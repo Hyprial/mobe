@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { chatPage, openFromPlus, openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
-import { button, messages, submit } from './support/chat.mjs';
-import { addHarness, command, panel, question, state, toggle, verifyCreated, verifyStart } from './support/agents.mjs';
+import { button, ids, messages, submit } from './support/chat.mjs';
+import { addHarness, command, panel, question, reviewPlan, state, toggle, verifyStart } from './support/agents.mjs';
 import { receipt, run } from './support/runtime.mjs';
 import { fixture } from './support/fixture-3179.mjs';
 
@@ -271,22 +271,14 @@ async function assistant({ info, views: [view], control }) {
   const original = await control('state');
   assert.ok(!original.some(row => row.actor === 'Notes'));
   const since = calls.length;
-  const writes = () => calls.slice(since).filter(c => c.method === 'agent.create');
-  await submit(view, '请创建 Agent Notes，职责是核对资料，资料路径为 ' + info.folder + '，请先给出方案。');
-  const dialog = page.getByRole('dialog').filter({ hasText: 'Notes' });
-  const answer = messages(page).and(page.locator('[data-author="other"]')).filter({ hasText: 'Notes' });
-  await dialog.or(answer).first().waitFor({ timeout: 60_000 });
-  const plan = await dialog.isVisible() ? dialog : answer;
-  const text = await plan.innerText();
-  assert.ok(text.includes('核对资料') && text.includes(info.folder));
-  const pending = await control('state');
-  assert.deepEqual(pending.map(a => a.agentId).sort(), original.map(a => a.agentId).sort());
-  assert.equal(writes().length, 0);
-  await button(plan, '确认创建').click();
-  await receipt(calls, 'agent.create', since);
-  if (plan === dialog) await dialog.waitFor({ state: 'hidden' });
-  const duty = await control('duty');
-  verifyCreated(original, pending, writes(), await control('state'), duty, info.folder);
+  for (const cancel of [true, false]) {
+    const previous = await ids(page);
+    await submit(view, '请创建 Agent Notes，职责是核对资料，资料路径为 ' + info.folder + '，请先给出方案。');
+    const dialog = page.getByRole('dialog').filter({ hasText: 'Notes' });
+    const exclude = previous.map(id => ':not([data-message-id=' + JSON.stringify(id) + '])').join('');
+    const answer = messages(page).and(page.locator('[data-author="other"]' + exclude)).filter({ hasText: 'Notes' }).last();
+    await reviewPlan(view, { dialog, answer }, { control, original, since, folder: info.folder }, cancel);
+  }
 }
 
 await run({

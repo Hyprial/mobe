@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import { bubble, button, group, ids, submit, token } from './support/chat.mjs';
-import { addHarness, command, lostResponse, panel, preserved, question, running, state, verifyBinding, verifyHistory } from './support/agents.mjs';
+import { addHarness, command, panel, preserved, question, recoverReset, running, state, verifyBinding, verifyHistory } from './support/agents.mjs';
 import { receipt } from './support/runtime.mjs';
 import { fixture } from './support/fixture-3179.mjs';
 
@@ -246,15 +246,8 @@ async function unknown({ control, views: [view] }) {
   const old = await state(control, 'Code');
   const prior = await question(view, old);
   const { dialog, operationId } = await preview(view, old);
-  const confirm = button(dialog, '重置');
-  const result = await lostResponse(view, 'agent.reset', () => confirm.dblclick(), async () => {
-    assert.equal(await view.page.getByText('已重置 Code').count(), 0);
-    assert.ok(!await confirm.isEnabled());
-  }, row => row.agentId === old.agentId && row.uri === old.uri);
-  assert.ok(result.reset && result.actor === old.uri);
+  const since = await recoverReset(view, dialog, old, operationId);
   assert.equal((await state(control, 'Code')).agentId, old.agentId);
-  const since = view.calls.length;
-  await openTargetChat(view.page, old.actor);
   const history = () => view.calls.slice(since).filter(c => c.method === 'conversations.history' &&
     c.params.conversationId === prior.documentId && c.answer?.ok);
   await waitFor(() => history().length > 0, 'history after reset');

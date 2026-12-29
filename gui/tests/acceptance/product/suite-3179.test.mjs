@@ -1,8 +1,9 @@
 // @vitest-environment node
+import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { checkJourneys } from './support/registration.mjs';
 import {
-  running, stopped, verifyStart, verifyHistory, verifyBinding, verifyCreated, reconciled,
+  running, stopped, verifyStart, verifyHistory, verifyBinding, verifyCreated, reconciled, reviewPlan, recoverReset,
 } from './support/agents.mjs';
 
 const cases = {
@@ -64,8 +65,119 @@ const cases = {
   ]
 };
 
+function proposal({ early, cancel, changed, unwanted } = {}) {
+  const original = [{ agentId: 'main', actor: 'Assistant' }];
+  const agent = { agentId: 'new', actor: 'Notes', cwd: '/data' };
+  const calls = [];
+  const events = [];
+  const create = () => calls.push({
+    method: 'agent.create', params: { name: 'Notes' }, answer: { ok: true, result: { created: true, agent } },
+  });
+  let clicked;
+  let attempts = 0;
+  let acted = false;
+  const page = { exposeFunction: async (_, callback) => { clicked = callback; } };
+  const control = async key => {
+    if (key === 'duty') return '核对资料';
+    return acted && (!cancel || changed) ? [...original, agent] : original;
+  };
+  const answer = { getByRole: () => ({ isVisible: async () => false }) };
+  const dialog = {
+    innerText: async () => 'Notes 核对资料 /data',
+    waitFor: async ({ state }) => events.push(state),
+    getByRole: (_, { name }) => ({
+      isVisible: async () => ++attempts > 1,
+      isEnabled: async () => attempts > 2,
+      evaluate: async () => events.push('armed'),
+      click: async () => {
+        if (early) create();
+        events.push(name);
+        acted = true;
+        if (!cancel) clicked();
+        if ((!cancel && !early) || unwanted) create();
+      },
+    }),
+  };
+  return reviewPlan({ calls, page }, { dialog, answer }, { control, original, since: 0, folder: '/data' }, cancel)
+    .then(() => ({ calls, events, attempts }));
+}
+
+function resetAfterFailure({ enabled, retry, wrongOperation } = {}) {
+  const page = new EventEmitter();
+  const calls = [];
+  const events = [];
+  const old = { actor: 'Code', agentId: 'original', uri: 'agent:code' };
+  const request = {};
+  let handler;
+  const list = () => calls.push({ method: 'agent.list', answer: { ok: true, result: { agents: [old] } } });
+  page.route = async (_, callback) => { handler = callback; };
+  page.getByText = () => ({ count: async () => 0 });
+  const write = { method: 'agent.reset', params: { operationId: wrongOperation ? 'old' : 'op' } };
+  const confirm = {
+    dblclick: async () => {
+      calls.push(write);
+      void handler({
+        request: () => request,
+        fetch: async () => ({ json: async () => ({ ok: true, result: { actor: old.uri, reset: true } }) }),
+        abort: async () => {
+          list();
+          events.push('failed');
+          page.emit('requestfailed', request);
+        },
+      });
+    },
+    isEnabled: async () => Boolean(enabled && events.includes('failed')),
+  };
+  const alert = {
+    waitFor: async () => events.push('alert'),
+    innerText: async () => '请求已发出但结果未知；不会自动重试，请核对列表确认实际状态。',
+  };
+  const dialog = {
+    getByRole: (role, options) => {
+      if (role === 'alert') return alert;
+      return options.name === '重置' ? confirm : { click: async () => events.push('close') };
+    },
+    waitFor: async ({ state }) => events.push(state),
+  };
+  const open = async (_, name) => {
+    events.push(name);
+    if (retry) calls.push(write);
+    list();
+  };
+  return recoverReset({ calls, page }, dialog, old, 'op', open).then(() => events);
+}
+
 describe('agent journeys', () => {
   checkJourneys(cases);
+
+  it('waits for the delayed usable dialog even when the text arrived first', async () => {
+    const { calls, events, attempts } = await proposal();
+    expect(attempts).toBeGreaterThan(2);
+    expect(events).toEqual(['armed', '确认创建', 'hidden']);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('rejects creation during the wait for the actual click even if the receipt succeeds', async () => {
+    await expect(proposal({ early: true })).rejects.toThrow(/before confirmation/);
+  });
+
+  it('requires both zero writes and the same objects after cancelling a plan', async () => {
+    const { calls, events } = await proposal({ cancel: true });
+    expect(calls).toEqual([]);
+    expect(events).toEqual(['取消', 'hidden']);
+    await expect(proposal({ cancel: true, changed: true })).rejects.toThrow();
+    await expect(proposal({ cancel: true, unwanted: true })).rejects.toThrow();
+  });
+
+  it('can close the locked unknown-result dialog before the first fresh readback', async () => {
+    await expect(resetAfterFailure()).resolves.toEqual(['failed', 'alert', 'close', 'hidden', 'Code']);
+  });
+
+  it('rejects an unlocked reset, another write or a mismatched operation after a lost receipt', async () => {
+    for (const bad of [{ enabled: true }, { retry: true }, { wrongOperation: true }]) {
+      await expect(resetAfterFailure(bad)).rejects.toThrow();
+    }
+  });
 
   it('rejects a lost member binding even with unchanged configuration fields', () => {
     const status = {

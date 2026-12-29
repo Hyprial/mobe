@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { chatPage, openContacts, openTargetChat } from '../../support/browser.mjs';
 import { waitFor } from '../../support/home.mjs';
 import { bubble, button, ids, input, messages, submit, token } from './chat.mjs';
+import { receipt } from './runtime.mjs';
 
 export function verifyStart(params, result, id, cwd) {
   assert.ok(id);
@@ -46,6 +47,54 @@ export function verifyCreated(original, pending, writes, current, duty, folder) 
   assert.equal(notes[0].agentId, agent.agentId);
   assert.equal(notes[0].cwd, folder);
   assert.equal(duty, '核对资料');
+}
+
+export async function reviewPlan({ page, calls }, { dialog, answer }, { control, original, since, folder }, cancel) {
+  const writes = (end = calls.length) => calls.slice(since, end).filter(c => c.method === 'agent.create');
+  const unchanged = async () => {
+    const rows = await control('state');
+    assert.deepEqual(rows.map(a => a.agentId).sort(), original.map(a => a.agentId).sort());
+    assert.equal(writes().length, 0, 'creation before confirmation');
+    return rows;
+  };
+  let plan;
+  await waitFor(async () => {
+    for (const candidate of [dialog, answer]) {
+      const confirm = button(candidate, '确认创建');
+      if (await confirm.isVisible() && await confirm.isEnabled()) {
+        plan = candidate;
+        return true;
+      }
+    }
+    return false;
+  }, 'usable creation proposal', 60_000);
+  const text = await plan.innerText();
+  assert.ok(text.includes('Notes') && text.includes('核对资料') && text.includes(folder));
+  const pending = await unchanged();
+  const confirm = button(plan, '确认创建');
+  const closed = () => (plan === dialog ? dialog : confirm).waitFor({ state: 'hidden' });
+  if (cancel) {
+    await button(plan, '取消').click();
+    await closed();
+    await unchanged();
+    return;
+  }
+  const mark = token();
+  let clickedAt;
+  await page.exposeFunction(mark, () => { clickedAt = calls.length; });
+  await confirm.evaluate((node, key) => {
+    node.addEventListener('click', event => {
+      if (event.isTrusted) void window[key]();
+    }, { once: true, capture: true });
+  }, mark);
+  await confirm.click();
+  await waitFor(() => clickedAt !== undefined, 'confirmation click');
+  assert.equal(writes(clickedAt).length, 0, 'creation before confirmation');
+  await receipt(calls, 'agent.create', clickedAt);
+  if (plan === dialog) await closed();
+  const duty = await control('duty');
+  const current = await control('state');
+  verifyCreated(original, pending, writes(), current, duty, folder);
 }
 
 export function reconciled(calls, failedAt, matches) {
@@ -128,7 +177,7 @@ export async function preserved(page, old) {
   assert.equal((await bubble(page, old.id).innerText()).trim(), old.expected);
 }
 
-export async function lostResponse(view, method, click, verifyPending, matches) {
+export async function lostResponse(view, method, click, verifyPending, matches, afterFailure) {
   const { page, calls } = view;
   const since = calls.length;
   const path = '**/daemon/request/' + method;
@@ -174,9 +223,35 @@ export async function lostResponse(view, method, click, verifyPending, matches) 
   if (intercepted) await waitFor(() => dropped, 'lost response', 45_000);
   if (pendingError) throw pendingError;
   assert.equal(received?.ok, true);
+  await afterFailure?.();
   await waitFor(() => reconciled(calls, failedAt, matches), 'readback of target');
   assert.equal(calls.slice(since).filter(c => c.method === method).length, 1);
   return received.result;
+}
+
+export async function recoverReset(view, dialog, old, operationId, open = openTargetChat) {
+  const confirm = button(dialog, '重置');
+  const locked = async () => {
+    assert.equal(await view.page.getByText('已重置 ' + old.actor).count(), 0);
+    assert.equal(await confirm.isEnabled(), false);
+  };
+  let since;
+  const result = await lostResponse(view, 'agent.reset', () => confirm.dblclick(), locked,
+    row => row.agentId === old.agentId && row.uri === old.uri, async () => {
+      const notice = dialog.getByRole('alert');
+      await notice.waitFor();
+      assert.match(await notice.innerText(), /结果未知.*核对/);
+      await locked();
+      await button(dialog, '取消').click();
+      await dialog.waitFor({ state: 'hidden' });
+      since = view.calls.length;
+      await open(view.page, old.actor);
+    });
+  assert.ok(result.reset && result.actor === old.uri);
+  const writes = view.calls.filter(c => c.method === 'agent.reset');
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].params, { operationId });
+  return since;
 }
 
 export async function command(page, name, alternative) {
