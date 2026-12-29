@@ -24,12 +24,36 @@ export function switchRejected(dropped, failed, before, current, target) {
   const compact = text => text.replace(/\s+/g, '');
   const old = new Set(before.map(compact));
   const notices = current.map(compact);
-  if (notices.some(text => /正在(?:重试|切换组织)|切换中|即将重试/.test(text))) return false;
+  if (notices.some(text => /正在(?:重试|切换组织|核对组织成员资格)|切换中|即将重试/.test(text))) return false;
   return notices.some(text => {
     if (old.has(text)) return false;
     if (/^(?:切换组织失败|组织切换失败|无法切换组织|未能切换组织)(?:[，。,！!：:]|$)/.test(text)) return true;
     return text.includes(compact(target)) && /(?:无法|未能)切换(?:至|到)|切换(?:至|到).+失败/.test(text);
   });
+}
+
+export function noRepeatedRead(dropped) {
+  const methods = new Set(Array.from(dropped, request => new URL(request.url()).pathname));
+  return dropped.size > 0 && methods.size === dropped.size;
+}
+
+export async function recoveryStep(stage, run, report = console.error) {
+  try {
+    return await run();
+  } catch (error) {
+    report('F05.03 recovery failed at', stage);
+    throw error;
+  }
+}
+
+export async function confirmOriginal({ visible, selected, close, open }, report) {
+  if (await recoveryStep('rejected switcher visibility', visible, report)) {
+    await recoveryStep('selection before Escape', selected, report);
+    await recoveryStep('dismiss rejected switcher', close, report);
+  }
+  await recoveryStep('reopen original switcher', open, report);
+  await recoveryStep('selection after reopening', selected, report);
+  await recoveryStep('dismiss reopened switcher', close, report);
 }
 
 export function matchesWrite(params, source, text) {
