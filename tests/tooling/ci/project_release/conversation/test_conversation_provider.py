@@ -11,7 +11,7 @@ import pytest
 
 @pytest.fixture
 def provider(monkeypatch):
-    e2e = Path(__file__).resolve().parents[4] / "contract/e2e"
+    e2e = Path(__file__).resolve().parents[5] / "contract/e2e"
     monkeypatch.syspath_prepend(str(e2e))
     return importlib.import_module("contract.e2e.product.provider")
 
