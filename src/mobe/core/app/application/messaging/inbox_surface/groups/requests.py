@@ -419,9 +419,9 @@ def get_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -
     caller = caller_member_id(app, "conversations.get", params, trusted_origin)
     group_id = str(params["conversationId"])
     read, state, member = _member_read(app, group_id, caller)
+    can_manage = member.manager and read.group_id is None and caller == state.created_by and _can_manage(app, read)
     return {**_group_json(group_id, state, read.overlays), "groupId": read.group_id or group_id,
-            "self": member.member_id,
-            "canManageMembers": member.manager and read.group_id is None}
+            "self": member.member_id, "canManageMembers": can_manage}
 
 
 def _commit_member(
@@ -448,14 +448,18 @@ def _commit_member(
         raise write_refused(error, _unavailable()) from None
 
 
-def _require_management(app: Any, read: GroupRead) -> None:
+def _can_manage(app: Any, read: GroupRead) -> bool:
     from .remote import seats
 
     try:
-        if read.state.created_by != owner_member_id(app) or not seats.can_manage(app, read):
-            raise _not_authorized()
+        return read.state.created_by == owner_member_id(app) and seats.can_manage(app, read)
     except RecordUnavailable:
         raise _unavailable() from None
+
+
+def _require_management(app: Any, read: GroupRead) -> None:
+    if not _can_manage(app, read):
+        raise _not_authorized()
 
 
 def _resolve_add(app: Any, read: GroupRead, reference: str) -> tuple[Candidate, str | None, str | None]:
