@@ -362,7 +362,10 @@ class MemberReports:
 
 
 class SubmissionPort:
-    def admission(self, delivery_id):
+    def submission(self, delivery_id, attempt):
+        return nullcontext()
+
+    def admission(self, delivery_id, attempt):
         return nullcontext()
 
     def __init__(self, launch='launch-a'):

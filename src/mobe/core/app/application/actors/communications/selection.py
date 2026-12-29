@@ -21,23 +21,40 @@ class DispatchBusy(PermissionError):
 
 
 _dispatch_lock = Lock()
-_dispatching: dict[tuple[str, str], set[str | None]] = {}
+_dispatching: dict[tuple[str, str], set[object]] = {}
+_attempts: set[tuple[str, str, str, int]] = set()
 
 
 @contextmanager
-def dispatch_window(actor, member, *, delivery_id: str | None):
-    """A pause (None) excludes every delivery. Independent delivery IDs can overlap."""
-    key = actor, member
+def attempt_window(actor, member, delivery_id, attempt):
+    """Exclude reauthorization of the same attempt through its receipt without delaying a pause."""
+    key = actor, member, delivery_id, attempt
     with _dispatch_lock:
-        active = _dispatching.setdefault(key, set())
-        if active and (delivery_id is None or None in active or delivery_id in active):
-            raise DispatchBusy("Member dispatch in progress")
-        active.add(delivery_id)
+        if key in _attempts:
+            raise DispatchBusy("Member attempt in progress")
+        _attempts.add(key)
     try:
         yield
     finally:
         with _dispatch_lock:
-            active.remove(delivery_id)
+            _attempts.remove(key)
+
+
+@contextmanager
+def dispatch_window(actor, member, *, pause=False):
+    """Only a pause is exclusive. End the write window before waiting for a receipt."""
+    key = actor, member
+    token = None if pause else object()
+    with _dispatch_lock:
+        active = _dispatching.setdefault(key, set())
+        if active and (pause or None in active):
+            raise DispatchBusy("Member dispatch in progress")
+        active.add(token)
+    try:
+        yield
+    finally:
+        with _dispatch_lock:
+            active.remove(token)
             if not active:
                 del _dispatching[key]
 
@@ -123,13 +140,14 @@ class Selections:
             return bool(row and row["started"])
 
     def mark_launch(self, choice, *, started):
+        """Track completion of this launch, including a new explicit start of an approved version."""
         with self._db(write=True) as db:
             if self._read(db, choice.intent.subject) != choice or choice.phase not in {"external", "native"}:
                 raise PermissionError("Superseded connection")
             db.execute("UPDATE selections SET started=? WHERE version=?", (int(started), choice.version))
 
     def reject_launch(self, subject, version):
-        """Expire only the current unstarted destination when its installation fails verification."""
+        """Reject only the current choice while its launch is incomplete."""
         with self._db(write=True) as db:
             db.execute("""
                 UPDATE selections SET phase='needs-recovery'
@@ -165,7 +183,7 @@ class Selections:
                     proposed != subject.assignment(proposed.route, version, proposed.public_key)):
                 raise PermissionError("Invalid target")
             raw = protocol.wire_bytes({"route": asdict(proposed.route), "key": proposed.public_key.hex()}).decode()
-        with dispatch_window(subject.agent, subject.member, delivery_id=None), self._db(write=True) as db:
+        with dispatch_window(subject.agent, subject.member, pause=True), self._db(write=True) as db:
             prior = self._read(db, subject, op)
             if prior:
                 if prior.intent != intent or prior.retire != retire:

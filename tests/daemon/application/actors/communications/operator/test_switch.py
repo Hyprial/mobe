@@ -255,15 +255,19 @@ def test_stopped_external_member_cannot_be_claimed_by_an_implicit_native_start(s
     assert not rig.launcher.launches
 
 
-@pytest.mark.parametrize("stopped", [False, True], ids=["first-start", "restart"])
-@pytest.mark.parametrize("receipt", [False, True], ids=["before-hc", "hc-receipt"])
-def test_installation_lost_in_launch_does_not_reactivate_on_return(supervised, monkeypatch, receipt, stopped):
+@pytest.mark.parametrize("stopped,stage", [
+    (False, "before-hc"), (False, "hc-receipt"),
+    (True, "before-launch"), (True, "before-hc"), (True, "hc-receipt"),
+])
+@pytest.mark.parametrize("loss", ["revoked", "rotated", "unreadable"])
+def test_installation_lost_in_launch_does_not_reactivate_on_return(supervised, monkeypatch, stage, stopped, loss):
     rig = supervised
     request = external(rig)
     version = request["connector"]["version"]
     if stopped:
         assert rig.app.start_agent(request)["accepted"]
         assert rig.app.handle("agent.stop", {"name": "foo"})["ok"]
+        assert status(rig)["state"] == "stopped"
         request = {**request, "connector": {"resume": True, "version": version}}
     launches = len(rig.supervisor.launches)
     start_program = rig.launcher.start
@@ -272,7 +276,9 @@ def test_installation_lost_in_launch_does_not_reactivate_on_return(supervised, m
 
     def missing(host):
         checks.append(host)
-        return None
+        if loss == "unreadable":
+            raise OSError("installation unavailable")
+        return bytes(32) if loss == "rotated" else None
 
     def start_without_installation(spec):
         patch.setattr(rig.app._communication_offers, "resolve", missing)
@@ -284,18 +290,41 @@ def test_installation_lost_in_launch_does_not_reactivate_on_return(supervised, m
         return result
 
     with monkeypatch.context() as patch:
-        if receipt:
+        if stage == "before-launch":
+            patch.setattr(rig.app._communication_offers, "resolve", missing)
+        elif stage == "hc-receipt":
             patch.setattr(rig.supervisor, "ensure_running_and_run_terminal", lose_before_acceptance)
         else:
             patch.setattr(rig.launcher, "start", start_without_installation)
         with pytest.raises(DaemonRequestError):
             rig.app.start_agent(request)
     assert checks and not rig.supervisor.rows
-    assert len(rig.supervisor.launches) == launches + int(receipt)
-    assert status(rig)["state"] == "needs-recovery"
+    assert len(rig.supervisor.launches) == launches + int(stage == "hc-receipt")
+    failed = status(rig)
     with pytest.raises(DaemonRequestError):
         resume(rig, version)
+    assert failed["state"] == "needs-recovery" and "endpoint" not in failed
+    assert failed["version"] == version
+    assert status(rig) == failed and not rig.supervisor.rows
     assert release(rig, version)["state"] == "revoked"
+
+
+def test_previously_started_version_can_resume_after_an_ordinary_launch_failure(supervised, monkeypatch):
+    rig = supervised
+    version = start(rig)
+    assert rig.app.handle("agent.stop", {"name": "foo"})["ok"]
+
+    def unavailable(*args, **kwargs):
+        raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "No hc")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.app, "_run_lifecycle_operation", unavailable)
+        with pytest.raises(DaemonRequestError):
+            resume(rig, version)
+    assert not rig.supervisor.rows
+    assert resume(rig, version)["accepted"]
+    with connected(rig) as (active, _):
+        assert active.reachable() and status(rig)["version"] == version
 
 
 def test_launch_failure_after_upgrade_never_restores_former_custody(supervised, monkeypatch):

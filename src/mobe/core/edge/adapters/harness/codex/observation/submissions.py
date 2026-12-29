@@ -9,7 +9,9 @@ from typing import Protocol
 
 
 class BoundSubmissionPort(Protocol):
-    def admission(self, delivery_id: str) -> AbstractContextManager: ...
+    def submission(self, delivery_id: str, attempt: int) -> AbstractContextManager: ...
+
+    def admission(self, delivery_id: str, attempt: int) -> AbstractContextManager: ...
 
     def reserve(self, delivery_id: str, message_ids: tuple[str, ...], cursor: str, *,
                 expected_attempt: int = 0) -> Mapping[str, object]: ...
@@ -21,7 +23,8 @@ class BoundSubmissionPort(Protocol):
 
 class MemberSubmissions:
     def __init__(self, port: BoundSubmissionPort, binding):
-        if not all(callable(getattr(port, name, None)) for name in ('reserve', 'admission', 'confirm', 'deliveries')):
+        methods = ('submission', 'reserve', 'admission', 'confirm', 'deliveries')
+        if not all(callable(getattr(port, name, None)) for name in methods):
             raise ValueError('Codex member requires a bound inbox submission port')
         self.port = port
         self.launch = binding.launch_id
@@ -53,6 +56,10 @@ class MemberSubmissions:
             return delivery.confirmed_turn
         key = delivery.delivery_id
         expected = getattr(delivery, 'expected_attempt', 0)
+        with self.port.submission(key, expected + 1):
+            return self._submit(server, delivery, stopped, key, expected)
+
+    def _submit(self, server, delivery, stopped, key, expected):
         ticket = self.port.reserve(key, delivery.message_ids or (key,), delivery.batch_cursor, expected_attempt=expected)
         if ticket.get('reserved') is not True:
             raise ConnectionError('Inbox did not grant this native start')
@@ -62,7 +69,7 @@ class MemberSubmissions:
         if stopped():
             raise ConnectionError('Detached after inbox reservation')
         turn = server.start_turn(delivery.model_prompt(), request_id=f'mobe:{attempt}:{key}',
-                                 admission=self.port.admission(key))
+                                 admission=self.port.admission(key, attempt))
         if self.port.confirm(key, attempt, turn) is not True:
             raise ConnectionError('Inbox did not confirm this native start')
         return turn

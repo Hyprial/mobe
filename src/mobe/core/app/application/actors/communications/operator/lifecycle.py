@@ -74,9 +74,9 @@ def _launch(app, agent, choice, *, retained=None):
     name = agent.actor
     spec = HarnessLaunchSpec("external", name, False, cwd=str(app.state_dir.resolve()),
                              connector_version=choice.version)
-    approved(app, agent, spec, launching=True)
     store = Selections(app.state_dir)
     store.mark_launch(choice, started=False)
+    approved(app, agent, spec, launching=True)
     app._prepare_managed_agent_home(agent)
     app.agents.clear_restore_disposition(name, expected_entity_token=agent.entity_token)
     app._publish_restore_eligibility(spec=spec, entity_token=agent.entity_token, suppressed=False)

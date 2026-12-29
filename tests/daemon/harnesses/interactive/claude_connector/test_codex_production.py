@@ -412,9 +412,9 @@ def active_member_wire(adopted_pair, monkeypatch, socket_root, tmp_path):
     operator = SimpleNamespace(owner="owner", node_id="node", state_dir=owner.app.state_dir,
                                agents=owner.app.agents, _inbox=inbox)
 
-    def retry(key):
+    def retry(key, attempt=1):
         return _MemberDeliveryRecoveryMixin.retry_delivery_to_member(
-            operator, {"recipient": actor, "member": member, "deliveryId": key, "expectedAttempt": 1},
+            operator, {"recipient": actor, "member": member, "deliveryId": key, "expectedAttempt": attempt},
         )
 
     server = FakeAppServer(socket_root / "app-server.sock")
@@ -498,17 +498,26 @@ def test_handover_orders_reservation_and_wire_submission(active_member_wire, mon
 
 
 @pytest.mark.parametrize("adopted_pair", ["worker"], indirect=True)
-def test_another_retry_cannot_strand_a_reserved_start(active_member_wire, monkeypatch):
+@pytest.mark.parametrize("prior", ["prior", "first"], ids=["different-delivery", "same-stale-attempt"])
+def test_another_retry_cannot_strand_a_reserved_start(active_member_wire, monkeypatch, prior):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
     from mobe.core.app.application.actors.communications import DispatchBusy
+    from mobe.core.edge.adapters.harness.codex.settlement import _MemberDelivery
+    from mobe.kernel import DaemonRequestError, ipc_errors
     from tests.daemon.inbox.authority.full_writer.support import _message
 
     case = active_member_wire
     inbox = case.inbox
-    assert inbox.receive(replace(_message("prior"), recipient=case.actor)).accepted
-    assert case.port.reserve("prior", ("prior",), None)["reserved"]
+    delivery = case.delivery
+    if prior != "first":
+        assert inbox.receive(replace(_message(prior), recipient=case.actor)).accepted
+    assert case.port.reserve(prior, (prior,), None)["reserved"]
+    if prior == "first":
+        assert case.retry("first")["authorized"]
+        delivery = _MemberDelivery("first", "first", "from", case.actor, "hello", message_ids=("first",),
+                                   expected_attempt=1)
     retry = inbox.retry_member_delivery
     reserved, retrying, release = Event(), Event(), Event()
 
@@ -521,6 +530,10 @@ def test_another_retry_cannot_strand_a_reserved_start(active_member_wire, monkey
 
     def reserve_then_wait(*args, **kwargs):
         ticket = reserve(*args, **kwargs)
+        if prior == "first":
+            with pytest.raises(DaemonRequestError) as caught:
+                case.retry("first", 2)
+            assert caught.value.code == ipc_errors.SERVICE_UNAVAILABLE
         reserved.set()
         assert retrying.wait(5)
         return ticket
@@ -528,21 +541,116 @@ def test_another_retry_cannot_strand_a_reserved_start(active_member_wire, monkey
     monkeypatch.setattr(inbox, "retry_member_delivery", hold_retry)
     monkeypatch.setattr(case.port, "reserve", reserve_then_wait)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        sent = pool.submit(case.submit.start, case.client, case.delivery, lambda: False)
+        sent = pool.submit(case.submit.start, case.client, delivery, lambda: False)
         try:
             assert reserved.wait(5)
-            retrying_old = pool.submit(case.retry, "prior")
+            retrying_old = pool.submit(case.retry, prior)
             assert sent.result(timeout=5) == "turn-native-1"
             with pytest.raises(DispatchBusy):
                 case.pause()
         finally:
             release.set()
+        if prior == "first":
+            with pytest.raises(DaemonRequestError) as caught:
+                retrying_old.result(timeout=5)
+            assert caught.value.data == {"reason": "attempt_mismatch"}
+            assert case.server.start_request_ids == ["mobe:2:first"]
+            assert not case.port.confirm("first", 1, "late-turn")
+            row, = case.port.deliveries()
+            assert (row["attempt"], row["state"], row["turnId"]) == (2, "confirmed", "turn-native-1")
+            assert case.pause().phase == "stopping"
+            return
         assert retrying_old.result(timeout=5)["authorized"]
     assert case.server.start_request_ids == ["mobe:1:first"]
     assert [(r["deliveryId"], r["attempt"], r["state"]) for r in case.port.deliveries()] == [
         ("prior", 1, "retry_authorized"), ("first", 1, "confirmed"),
     ]
     assert case.pause().phase == "stopping"
+
+
+@pytest.mark.parametrize("adopted_pair", ["worker"], indirect=True)
+@pytest.mark.parametrize("when", ["before-write", "after-write", "confirm"])
+def test_same_retry_is_refused_through_confirmation_without_blocking_pause(active_member_wire, monkeypatch, when):
+    from mobe.kernel import DaemonRequestError, ipc_errors
+
+    case = active_member_wire
+    wire = case.client._socket._socket
+    send, confirm = wire.send_json, case.port.confirm
+    refused = []
+
+    def check():
+        with pytest.raises(DaemonRequestError) as caught:
+            case.retry("first")
+        refused.append(caught.value.code)
+        if when != "before-write":
+            assert case.pause().phase == "stopping"
+
+    def around_send(value, **kwargs):
+        if when == "before-write" and value.get("method") == "turn/start":
+            check()
+        send(value, **kwargs)
+        if when == "after-write" and value.get("method") == "turn/start":
+            check()
+
+    def before_confirm(*args):
+        if when == "confirm":
+            check()
+        return confirm(*args)
+
+    monkeypatch.setattr(wire, "send_json", around_send)
+    monkeypatch.setattr(case.port, "confirm", before_confirm)
+    assert case.submit.start(case.client, case.delivery, lambda: False) == "turn-native-1"
+    assert refused == [ipc_errors.SERVICE_UNAVAILABLE]
+    assert case.server.start_request_ids == ["mobe:1:first"]
+    row, = case.port.deliveries()
+    assert (row["attempt"], row["state"], row["turnId"]) == (1, "confirmed", "turn-native-1")
+    with pytest.raises(DaemonRequestError):
+        case.retry("first")
+
+
+@pytest.mark.parametrize("adopted_pair", ["worker"], indirect=True)
+def test_writer_rejects_another_launch_even_with_same_attempt(active_member_wire):
+    case = active_member_wire
+    ticket = case.inbox.reserve_member_delivery(
+        case.actor, "worker", "prior-launch", "first", ("first",), expected_attempt=0,
+    )
+    assert ticket["reserved"] and ticket["attempt"] == 1
+    with pytest.raises(ConnectionError, match="Inbox no longer grants"):
+        with case.port.admission("first", 1):
+            pytest.fail("an earlier launch granted admission")
+    assert case.retry("first")["authorized"]
+
+
+@pytest.mark.parametrize("adopted_pair", ["worker"], indirect=True)
+@pytest.mark.parametrize("state", ["retry_authorized", "confirmed", "superseded"])
+def test_inbox_change_during_encoding_forbids_the_old_frame(active_member_wire, monkeypatch, state):
+    from mobe.core.edge.adapters.harness.codex.transport import connection
+
+    case = active_member_wire
+    encode = connection.encode_app_server_message
+
+    def changed(value):
+        frame = encode(value)
+        if value.get("method") == "turn/start":
+            row, = case.port.deliveries()
+            if state == "confirmed":
+                assert case.port.confirm("first", 1, "prior-receipt")
+            else:
+                args = case.actor, row["member"]
+                assert case.inbox.retry_member_delivery(*args, "first", 1)["authorized"]
+                if state == "superseded":
+                    assert case.inbox.reserve_member_delivery(
+                        *args, row["launchId"], "first", ("first",), expected_attempt=1,
+                    )["attempt"] == 2
+        return frame
+
+    monkeypatch.setattr(connection, "encode_app_server_message", changed)
+    with pytest.raises(ConnectionError):
+        case.submit.start(case.client, case.delivery, lambda: False)
+    assert not case.server.start_request_ids
+    row, = case.port.deliveries()
+    assert (row["attempt"], row["state"]) == ((2, "unknown") if state == "superseded" else (1, state))
+    assert row["turnId"] == ("prior-receipt" if state == "confirmed" else None)
 
 
 @pytest.mark.parametrize("adopted_pair", ["worker"], indirect=True)
@@ -620,6 +728,7 @@ def test_expired_frame_budget_prevents_a_write_and_keeps_socket_usable(active_me
     assert rpc.request("thread/read", {"threadId": "thread-whole-terminal"}, "probe")["id"] == "probe"
     assert not case.server.start_request_ids
     assert case.port.deliveries()[0]["state"] == "unknown"
+    assert case.retry("first")["authorized"]
     assert case.pause().phase == "stopping"
 
 

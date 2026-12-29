@@ -41,31 +41,48 @@ class _BoundSubmissionPort:
         process = self._relay.process
         return process.connector, process.binding
 
+    @contextmanager
+    def submission(self, delivery_id, attempt):
+        from mobe.core.app.application.actors.communications import DispatchBusy, attempt_window
+
+        _, binding = self._bound()
+        try:
+            with attempt_window(binding.actor, binding.member, delivery_id, attempt):
+                yield
+        except DispatchBusy:
+            raise ConnectionError("Member attempt in progress") from None
+
     def reserve(self, delivery_id, message_ids, cursor, *, expected_attempt=0):
         owner, binding = self._bound()
         keys = owner.app._consumer_read_keys(binding.actor)
-        with self._permit(binding, delivery_id):
+        with self._permit(binding):
             return owner.inbox.reserve_member_delivery(
                 binding.actor, binding.member, binding.launch_id, delivery_id, message_ids,
                 batch_cursor=cursor, recipient_keys=keys, expected_attempt=expected_attempt,
             )
 
     @contextmanager
-    def _permit(self, binding, delivery_id):
+    def _permit(self, binding):
         from mobe.core.app.application.actors.communications import DispatchBusy, dispatch_window
 
         process = self._relay.process
         try:
-            with dispatch_window(binding.actor, binding.member, delivery_id=delivery_id):
+            with dispatch_window(binding.actor, binding.member):
                 if not process._can_dispatch() or not process._launch_current():
                     raise ConnectionError("Member no longer accepts new attempts")
                 yield
         except DispatchBusy:
             raise ConnectionError("Member admission in progress") from None
 
-    def admission(self, delivery_id):
-        _, binding = self._bound()
-        return self._permit(binding, delivery_id)
+    @contextmanager
+    def admission(self, delivery_id, attempt):
+        owner, binding = self._bound()
+        with self._permit(binding):
+            row = owner.inbox.member_delivery(binding.actor, binding.member, delivery_id)
+            if (not row or row["state"] != "unknown" or row["attempt"] != attempt
+                    or row["launchId"] != binding.launch_id):
+                raise ConnectionError("Inbox no longer grants this native start")
+            yield
 
     def confirm(self, delivery_id, attempt, turn_id):
         owner, binding = self._bound(existing=True)
