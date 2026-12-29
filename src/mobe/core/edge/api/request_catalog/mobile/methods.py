@@ -172,7 +172,17 @@ def _ensure_mobile_exposure(app: MobilePort, owner_uid: str, store: MobileAccess
         if getattr(error, 'code', None) == SIDECAR_EXPOSE_UNSUPPORTED:
             raise DaemonRequestError(SIDECAR_EXPOSE_UNSUPPORTED, str(error)) from error
         raise DaemonRequestError(FORWARDING_UNAVAILABLE, str(error)) from error
+    store.exposure_open = True
     return port
+
+
+def retire_unused_exposure(app: MobilePort, store: MobileAccessStore, owner_uid: str) -> None:
+    if store.needs_exposure(owner_uid):
+        return
+    unexpose = app.mobile_unexpose
+    if unexpose is not None and unexpose():
+        store.set_exposed_port(None)
+        store.exposure_open = False
 
 
 def desired_mobile_exposure_for_app(app: MobilePort) -> tuple[int, str] | None:
@@ -192,12 +202,16 @@ def desired_mobile_exposure_for_app(app: MobilePort) -> tuple[int, str] | None:
 
 
 def mobile_pair_create_handler(app: MobilePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
-    uid = require_serving_owner_uid(app)
     store = _store(app)
-    addr, pub = _read_forwarding_intro(app)
     with store.exposure_lock:
+        uid = require_serving_owner_uid(app)
+        addr, pub = _read_forwarding_intro(app)
         active_port = _ensure_mobile_exposure(app, uid, store, params.get('port'))
-        c = store.create(owner_uid=uid, target_host=derive_target_host(uid, pub), exposed_port=active_port)
+        try:
+            c = store.create(owner_uid=uid, target_host=derive_target_host(uid, pub), exposed_port=active_port)
+        except Exception:
+            retire_unused_exposure(app, store, uid)
+            raise
     return {
         'targetHost': c.target_host, 'expiresAtMs': c.expires_at_ms, 'generation': c.generation,
         'pairingId': c.pairing_id,
@@ -237,15 +251,11 @@ def mobile_pair_reject_handler(app: MobilePort, params: Mapping[str, Any], *, tr
 
 
 def mobile_pair_revoke_handler(app: MobilePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
-    uid = require_serving_owner_uid(app)
     store = _store(app)
     with store.exposure_lock:
+        uid = require_serving_owner_uid(app)
         r = store.revoke(owner_uid=uid, binding_id=params.get('bindingId'), client_public=params.get('clientPublic'))
-        if not store.needs_exposure(uid):
-            store.set_exposed_port(None)
-            unexpose = app.mobile_unexpose
-            if unexpose is not None:
-                unexpose()
+        retire_unused_exposure(app, store, uid)
     return {'revoked': True, 'bindingId': r.binding_id, 'clientPublic': r.client_public, 'generation': r.generation}
 
 

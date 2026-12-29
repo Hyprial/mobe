@@ -17,7 +17,8 @@ from mobe.core.app.application import DaemonApplication
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.edge.api.request_catalog.mobile import (
     DEFAULT_MOBILE_PORT, MOBILE_PAIR_CONFIRM_SPEC, LEGACY_MOBILE_STREAM_WHITELIST, LEGACY_MOBILE_WHITELIST, MOBILE_PAIR_CREATE_SPEC,
-    MOBILE_PAIR_REJECT_SPEC, MOBILE_PAIR_REVOKE_SPEC, MOBILE_PAIR_STATUS_SPEC, PAIRING_TTL_MS, SIDECAR_EXPOSE_UNSUPPORTED,
+    MAX_PAIR_ATTEMPTS, MOBILE_PAIR_REJECT_SPEC, MOBILE_PAIR_REVOKE_SPEC, MOBILE_PAIR_STATUS_SPEC, PAIRING_TTL_MS,
+    MobileAdmissionServer, SIDECAR_EXPOSE_UNSUPPORTED,
     derive_target_host, desired_mobile_exposure_for_app,
     parse_intro_code, parse_pairing_code, parse_pairing_link,
 )
@@ -273,6 +274,10 @@ def test_pair_create_wires_mobile_expose_and_rejects_unsupported_or_busy(tmp_pat
     assert sup.mobile_exposed_port == 7449 and sup.mobile_unexpose_calls == []
 
     clock.advance_ms(PAIRING_TTL_MS)
+    sup._fail_mobile_unexpose = RuntimeError('busy')
+    _err(app, 'mobile.pair.create', {'port': 7555}, 'FORWARDING_UNAVAILABLE')
+    assert sup.mobile_exposed_port == 7449 and sup.mobile_expose_calls == [(7449, expected_target)]
+    sup._fail_mobile_unexpose = None
     created_custom = _inv(app, 'mobile.pair.create', {'port': 7555})
     assert parse_intro_code(created_custom['introCode']).port == 7555
     assert sup.mobile_exposed_port == 7555 and sup.mobile_unexpose_calls == [7449]
@@ -322,6 +327,10 @@ def test_restart_daemon_replays_persisted_custom_port_and_logs_unexpose_warn(
         assert restarted_target is not None and restarted_target.startswith('local:') and len(restarted_target) == 38
         assert desired_mobile_exposure_for_app(restarted) == (7555, restarted_target)
         assert sup_restarted.mobile_expose_calls == [(7555, restarted_target)]
+        sup_restarted._fail_mobile_unexpose = RuntimeError('busy')
+        assert restarted.mobile_unexpose() is False and sup_restarted.mobile_exposed_port == 7555
+        sup_restarted._fail_mobile_unexpose = None
+        assert restarted.mobile_unexpose() is True and sup_restarted.mobile_exposed_port is None
     finally:
         if restarted._mobile_admission_server is not None:
             restarted._mobile_admission_server.close()
@@ -410,7 +419,8 @@ def test_refuse_current_pair_and_retry_same_phone_without_reusing_decisions(tmp_
     _err(app, 'mobile.pair.reject', current, E.TARGET_NOT_FOUND)
     assert store.handle_pair_status(secret=second.secret, **args).bearer is not None
     clock.advance_ms(PAIRING_TTL_MS)
-    assert not store.retire_expired_exposure()
+    MobileAdmissionServer(app)._retire_expired_exposure()
+    assert sup.mobile_unexpose_calls == []
     assert desired_mobile_exposure_for_app(app) == (7555, FAKE_MOBILE_INGRESS_TARGET)
 
 
@@ -431,7 +441,107 @@ def test_expiring_a_rejection_preserves_a_new_request_and_another_binding(tmp_pa
     clock.advance_ms(1000)
     second = _inv(app, 'mobile.pair.create', {})
     clock.advance_ms(PAIRING_TTL_MS - 1000)
-    assert not store.retire_expired_exposure()
+    MobileAdmissionServer(app)._retire_expired_exposure()
+    assert sup.mobile_unexpose_calls == []
     assert desired_mobile_exposure_for_app(app) == (7555, FAKE_MOBILE_INGRESS_TARGET)
     assert _inv(app, 'mobile.pair.status', {})['pending']['pairingId'] == second['pairingId']
     assert not any('rejectedClient' in item for item in json.loads(store.path.read_bytes())['tombstones'])
+
+
+@pytest.mark.parametrize('reason', ['expired', 'rate-limit'])
+def test_exposure_cleanup_retries_after_the_store_forgets_the_port(tmp_path: Path, reason: str) -> None:
+    host = derive_target_host(bind_home_identity(tmp_path), PUB)
+    clock, sup = FakeClock(), Sup(address=ADDR, fail_mobile_unexpose=RuntimeError('busy'))
+    app = App(mobe_home=tmp_path, forwarding_supervisor=sup, clock_ms=clock)
+    server, store = MobileAdmissionServer(app), app.mobile_access_store()
+    first = _inv(app, 'mobile.pair.create', {'port': 7555})
+    args = dict(target_host=host, client_public=CP_A, tunnel_public=CP_A, expected_target_host=host)
+    store.handle_pair_request(secret=parse_pairing_code(first['pairingCode']).secret, installation_name='Phone A', **args)
+    _inv(app, 'mobile.pair.reject', {'clientPublic': CP_A, 'pairingId': first['pairingId']})
+    clock.advance_ms(1000)
+    second = _inv(app, 'mobile.pair.create', {})
+    clock.advance_ms(PAIRING_TTL_MS - 1000)
+    server._retire_expired_exposure()
+    assert not app.logs and sup.mobile_exposed_port == 7555
+    if reason == 'expired':
+        clock.advance_ms(1000)
+        with pytest.raises(DaemonRequestError) as error:
+            store.handle_pair_status(secret=parse_pairing_code(second['pairingCode']).secret, **args)
+        assert error.value.code == E.PREVIEW_EXPIRED
+    else:
+        for _ in range(MAX_PAIR_ATTEMPTS + 1):
+            with pytest.raises(DaemonRequestError) as error:
+                store.handle_pair_request(secret='X' * 43, installation_name='Phone A', **args)
+        assert error.value.code == E.RATE_LIMITED
+    assert store.exposed_port() is None
+    server._retire_expired_exposure()
+    assert any(ev == 'mobile.expose.unexpose_failed' for _, _, ev, _ in app.logs)
+    assert sup.mobile_exposed_port == 7555
+    sup._fail_mobile_unexpose = None
+    server._retire_expired_exposure()
+    server._retire_expired_exposure()
+    assert sup.mobile_unexpose_calls == [7555] and sup.mobile_exposed_port is None
+
+
+def test_creation_disk_failure_retires_only_an_unneeded_exposure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mobe.core.edge.api.request_catalog.mobile import state as mobile_state
+
+    bind_home_identity(tmp_path)
+    sup = Sup(address=ADDR)
+    app = App(mobe_home=tmp_path, forwarding_supervisor=sup)
+    for active in (False, True):
+        if active:
+            _pair_binding(app, _inv(app, 'mobile.pair.create', {'port': 7555}), CP_B, 'Phone B')
+        with monkeypatch.context() as bad_disk:
+            bad_disk.setattr(mobile_state, 'atomic_json_write', lambda *_a, **_k: (_ for _ in ()).throw(OSError('disk full')))
+            with pytest.raises((OSError, DaemonRequestError)):
+                _inv(app, 'mobile.pair.create', {'port': 7555})
+        assert sup.mobile_unexpose_calls == [7555]
+        assert sup.mobile_exposed_port == (7555 if active else None)
+
+
+def test_other_owner_binding_does_not_keep_this_owner_ingress_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bind_home_identity(tmp_path)
+    sup = Sup(address=ADDR)
+    app = App(mobe_home=tmp_path, forwarding_supervisor=sup)
+    _pair_binding(app, _inv(app, 'mobile.pair.create', {'port': 7555}), CP_B, 'Phone B')
+    monkeypatch.setattr(app, 'trusted_owner_uid', lambda: 'u.another')
+    assert desired_mobile_exposure_for_app(app) is None
+    MobileAdmissionServer(app)._retire_expired_exposure()
+    assert sup.mobile_unexpose_calls == [7555] and sup.mobile_exposed_port is None
+
+
+def test_disk_failure_cleanup_waits_for_new_pairing_and_leaves_idle_listener_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mobe.core.edge.api.request_catalog.mobile import state as mobile_state
+
+    bind_home_identity(tmp_path)
+    clock, sup = FakeClock(), Sup(address=ADDR, fail_mobile_unexpose=RuntimeError('busy'))
+    app = App(mobe_home=tmp_path, forwarding_supervisor=sup, clock_ms=clock)
+    server = MobileAdmissionServer(app)
+    with monkeypatch.context() as bad_disk:
+        bad_disk.setattr(mobile_state, 'atomic_json_write', lambda *_a, **_k: (_ for _ in ()).throw(OSError('disk full')))
+        with pytest.raises((OSError, DaemonRequestError)):
+            _inv(app, 'mobile.pair.create', {'port': 7555})
+    assert any(ev == 'mobile.expose.unexpose_failed' for _, _, ev, _ in app.logs)
+    sup._fail_mobile_unexpose = None
+    store = app.mobile_access_store()
+    create = store.create
+
+    def during_create(**kwargs: Any) -> Any:
+        assert store.exposure_lock.locked()
+        server._retire_expired_exposure()
+        assert sup.mobile_unexpose_calls == []
+        return create(**kwargs)
+
+    with monkeypatch.context() as concurrent:
+        concurrent.setattr(store, 'create', during_create)
+        _inv(app, 'mobile.pair.create', {'port': 7555})
+    server._retire_expired_exposure()
+    assert sup.mobile_exposed_port == 7555 and sup.mobile_unexpose_calls == []
+    clock.advance_ms(PAIRING_TTL_MS)
+    server._retire_expired_exposure()
+    assert sup.mobile_unexpose_calls == [7555] and sup.mobile_exposed_port is None
+    monkeypatch.setattr(app, 'mobile_unexpose', lambda: pytest.fail('idle cleanup invoked forwarding'))
+    monkeypatch.setattr(app, 'trusted_owner_uid', lambda: pytest.fail('idle cleanup read identity'))
+    monkeypatch.setattr(mobile_state, 'atomic_json_write', lambda *_a, **_k: pytest.fail('idle cleanup wrote to disk'))
+    server._retire_expired_exposure()

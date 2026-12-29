@@ -36,6 +36,7 @@ from .admission import (
 if TYPE_CHECKING:
     from ..registry import MethodRegistry
 from .codec import NODEKEY_RE
+from .methods import retire_unused_exposure
 from .paired import paired_session
 from .state import MobileAccessStore
 from .wire import (
@@ -219,15 +220,20 @@ class MobileAdmissionServer:
                 pass
 
     def _retire_expired_exposure(self) -> None:
-        lookup = getattr(self._app, "mobile_access_store", None)
+        try:
+            lookup = self._app.mobile_access_store
+        except AttributeError:
+            return
         store = lookup() if lookup is not None else None
         if not isinstance(store, MobileAccessStore) or not store.exposure_lock.acquire(blocking=False):
             return
         try:
-            if store.retire_expired_exposure():
-                unexpose = self._app.mobile_unexpose
-                if unexpose is not None:
-                    unexpose()
+            if store.exposure_open:
+                resolve = self._app.trusted_owner_uid
+                uid = resolve() if resolve is not None else None
+                if isinstance(uid, str) and uid.strip():
+                    retire_unused_exposure(self._app, store, uid.strip())
+            store.prune_expired_receipts()
         except (OSError, RuntimeError) as error:
             self._warn("mobile.exposure.cleanup_failed", reason=type(error).__name__)
         finally:

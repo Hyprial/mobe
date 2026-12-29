@@ -298,6 +298,7 @@ class MobileAccessStore:
         self._tombstones: list[PairingTombstone] = []
         self._exposed_port: int | None = None
         self._load()
+        self.exposure_open = self._exposed_port is not None or self._has_live_access(self._clock_ms())
 
     @property
     def path(self) -> Path:
@@ -374,17 +375,14 @@ class MobileAccessStore:
         with self._lock:
             return self._has_live_access(self._clock_ms(), owner_uid)
 
-    def retire_expired_exposure(self) -> bool:
+    def prune_expired_receipts(self) -> None:
         with self._lock:
             now = self._clock_ms()
-            retire = self._exposed_port is not None and not self._has_live_access(now)
-            if not retire and not any(t.rejected_client is not None and t.expires_at_ms <= now for t in self._tombstones):
-                return False
+            if not any(t.rejected_client is not None and t.expires_at_ms <= now for t in self._tombstones):
+                return
             snap = self._snap()
             self._prune(now)
-            self._sync_exposed_port(now)
             self._persist(snap)
-            return retire
 
     def _sync_exposed_port(self, now: int) -> None:
         if not self._has_live_access(now):
