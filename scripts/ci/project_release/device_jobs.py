@@ -14,8 +14,6 @@ receipt. A failed matrix retains failures but no passes.
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 import os
 from pathlib import Path
 import shutil
@@ -24,7 +22,7 @@ import time
 import zipfile
 
 from . import __main__ as cli
-from . import catalog, execute, packages, paired, sessions, source
+from . import catalog, execute, managed, packages, paired, sessions, source
 from .lab import entry
 
 
@@ -50,11 +48,13 @@ def validate(info: dict) -> None:
         raise ValueError("different run, attempt or controller")
     if info["catalog"] != catalog.digest(catalog.SOURCE):
         raise ValueError("different catalog")
-    body = {k: info[k] for k in ("sha", "track", "parts", "installed")}
-    if (
-        info["batch"]
-        != hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
-    ):
+    if info.get("managed", False) is not managed.requested():
+        raise ValueError("wrong pair mode")
+    if info.get("managed"):
+        managed.check_dispatch()
+        if info["suite"] not in managed.SUITES:
+            raise ValueError("not a managed desktop module")
+    if info["batch"] != packages.batch(info):
         raise ValueError("different package batch")
     if not info.get("gate") or info["installed"]["source"] != info["sha"]:
         raise ValueError("unverified install")
@@ -101,7 +101,8 @@ def role() -> str:
 
 def rendezvous(info: dict, timeout: int = 600, *, lab: bool = False) -> None:
     """Do not start an operation while the other VM is still provisioning."""
-    names = {f"devices ({r})" for r in paired.ROLES}
+    group = "managed" if info.get("managed") else "devices"
+    names = {f"{group} ({r})" for r in paired.ROLES}
     required = {"Verify paired installation"}
     if lab:
         required.add("Publish public lab identity")
@@ -132,8 +133,14 @@ def rendezvous(info: dict, timeout: int = 600, *, lab: bool = False) -> None:
 
 
 def installed(work: Path, info: dict) -> None:
-    actual = packages.install(work, info)
-    if actual != info["installed"]:
+    if info.get("managed"):
+        native = managed.target(role())
+        expected = packages.native_wheel(info, native)
+        actual = packages.install(work, info, target=native)
+    else:
+        expected = info["installed"]
+        actual = packages.install(work, info)
+    if actual != expected:
         raise ValueError("second install does not match")
     cli.save(work / "installed.json", actual)
 
@@ -165,7 +172,9 @@ def run_case(work, info, current, case, tls, pending=None):
 
 def worker(work: Path, info: dict) -> bool:
     current = role()
-    if cli.read(work / "installed.json") != info["installed"]:
+    native = managed.target(current) if info.get("managed") else None
+    proof = paired.binding(info, current, native)
+    if cli.read(work / "installed.json") != proof["installed"]:
         raise ValueError("missing local install")
     plan = selected(info)
     active = lab_active(info)
@@ -181,7 +190,7 @@ def worker(work: Path, info: dict) -> bool:
     validate(info)
     cli.save(
         work / "receipt.json",
-        {"identity": paired.binding(info, current), "cases": cases},
+        {"identity": proof, "cases": cases},
     )
     return not pending
 
@@ -233,8 +242,12 @@ def main() -> int:
             return 0
         data = read_plan(work)
         info = data["identity"]
+        if step != "collect" and info.get("managed"):
+            if os.environ.get(entry.ENDPOINT) != managed.endpoint():
+                raise ValueError("managed device requires its local mapping")
         if step == "fetch":
-            packages.paired_wheel(work, info)
+            native = managed.target(role()) if info.get("managed") else None
+            packages.paired_wheel(work, info, target=native)
         elif step == "install":
             installed(work, info)
         elif step == "register":

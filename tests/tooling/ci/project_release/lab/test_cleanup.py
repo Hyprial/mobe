@@ -160,7 +160,7 @@ def test_upload_uses_validated_receipt_even_when_key_cleanup_fails():
     assert upload["with"]["path"] == "${{ runner.temp }}/product-release/receipt.json"
     assert (
         doc["jobs"]["aggregate"]["env"]["PAIR_JOBS_RESULT"]
-        == "${{ needs.devices.result }}"
+        == "${{ inputs.managed_pair && needs.managed.result || needs.devices.result }}"
     )
 
 
