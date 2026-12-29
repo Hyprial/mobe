@@ -5,7 +5,7 @@ import { launchBrowser } from '../../support/browser.mjs';
 import { waitFor } from '../../support/home.mjs';
 import { button, inBrowser, product } from '../journey.mjs';
 import { field, item, select, submit } from '../publication.mjs';
-import { matchesWrite, switchRejected, targetRead } from './evidence.mjs';
+import { confirmOriginal, matchesWrite, noRepeatedRead, recoveryStep, switchRejected, targetRead } from './evidence.mjs';
 import { participants, socket } from './participants.mjs';
 
 const draft = '项目协作草稿 ' + randomUUID();
@@ -13,21 +13,31 @@ const chat = page => page.locator('.app-frame[data-shell-page="chat"]');
 const picker = page => page.getByRole('group', { name: '切换组织', exact: true });
 const row = (page, org) => picker(page).locator('li[data-org="' + org.org + '"]');
 
-async function menu(page, org) {
-  await sidebarPill(page).filter({ hasText: org.name }).click();
+const openMenu = (page, org) => sidebarPill(page).filter({ hasText: org.name }).click();
+
+async function selected(page, org) {
   await row(page, org).locator('button[aria-current="true"]').waitFor();
   assert.equal(await picker(page).locator('button[aria-current="true"]').count(), 1);
 }
 
-async function choose(page, before, after) {
-  await menu(page, before);
-  await button(row(page, after), after.name).click();
-  await picker(page).waitFor({ state: 'hidden' });
-  await sidebarPill(page).filter({ hasText: after.name }).waitFor();
-  await chat(page).waitFor();
-  await menu(page, after);
+async function menu(page, org) {
+  await openMenu(page, org);
+  await selected(page, org);
+}
+
+async function closeMenu(page) {
   await page.keyboard.press('Escape');
   await picker(page).waitFor({ state: 'hidden' });
+}
+
+async function choose(page, before, after, step = (_, run) => run()) {
+  await step('open switcher to return', () => menu(page, before));
+  await step('choose original organization', () => button(row(page, after), after.name).click());
+  await step('switcher closes after return', () => picker(page).waitFor({ state: 'hidden' }));
+  await step('original organization in sidebar', () => sidebarPill(page).filter({ hasText: after.name }).waitFor());
+  await step('chat remains open', () => chat(page).waitFor());
+  await step('confirm returned selection', () => menu(page, after));
+  await step('dismiss returned switcher', () => closeMenu(page));
 }
 
 async function roster(page, target, from) {
@@ -98,14 +108,17 @@ async function interruption(page, fixture, check, block, writes) {
     return route.abort('connectionfailed');
   };
   const probe = '切换失败原稿 ' + randomUUID();
-  await field(page).fill(probe);
-  await menu(page, source);
-  const before = await notices();
+  await recoveryStep('prepare interruption draft', async () => {
+    await field(page).fill(probe);
+    assert.equal(await field(page).inputValue(), probe);
+  });
+  await recoveryStep('open switcher before interruption', () => menu(page, source));
+  const before = await recoveryStep('read prior notices', notices);
   let settled;
   await page.route(endpoint, disconnect);
   page.on('requestfailed', failure);
   try {
-    await button(row(page, target), target.name).click();
+    await recoveryStep('attempt interrupted switch', () => button(row(page, target), target.name).click());
     const label = 'confirmed rejection of the attempted organization switch';
     try {
       await waitFor(async () => failed.size > 0 && switchRejected(dropped, failed, before, await notices(), target.name),
@@ -118,13 +131,16 @@ async function interruption(page, fixture, check, block, writes) {
     }
     settled = dropped.size;
     await check('recovery', async () => {
-      await picker(page).waitFor({ state: 'hidden' });
-      await menu(page, source);
-      await page.keyboard.press('Escape');
-      await item(page, fixture.original).waitFor();
-      assert.equal(await field(page).inputValue(), probe);
-      await sidebarPill(page).filter({ hasText: source.name }).waitFor();
-      writes.once();
+      await confirmOriginal({
+        visible: () => picker(page).isVisible(),
+        selected: () => selected(page, source),
+        close: () => closeMenu(page),
+        open: () => openMenu(page, source),
+      });
+      await recoveryStep('original message after rejection', () => item(page, fixture.original).waitFor());
+      await recoveryStep('unchanged draft after rejection', async () => assert.equal(await field(page).inputValue(), probe));
+      await recoveryStep('original sidebar after rejection', () => sidebarPill(page).filter({ hasText: source.name }).waitFor());
+      await recoveryStep('no write after rejection', writes.once);
     });
   } finally {
     await page.unroute(endpoint, disconnect);
@@ -132,6 +148,7 @@ async function interruption(page, fixture, check, block, writes) {
     if (settled !== undefined && dropped.size !== settled) {
       block('recovery', 'a target read retried after the observed switch rejection');
     }
+    if (dropped.size) await recoveryStep('no repeated target reads', () => assert.ok(noRepeatedRead(dropped)));
   }
 }
 
@@ -170,21 +187,23 @@ async function exercise({ page }, fixture, lab, { check, block }) {
     writes.unchanged();
   });
   if (!await check('recovery', async () => {
-    if (!await chat(page).isVisible()) await page.locator('[data-mobe-card="true"]').click();
-    await choose(page, target, source);
-    await select(page, group);
-    await item(page, original).waitFor();
-    assert.equal(await field(page).inputValue(), draft);
-    await lab.verify();
-    writes.unchanged();
-    const sent = await writes.send();
-    await item(page, sent).getByText(draft, { exact: true }).first().waitFor();
-    await lab.delivered(draft, sent);
-    writes.once();
+    await recoveryStep('return to chat workspace', async () => {
+      if (!await chat(page).isVisible()) await page.locator('[data-mobe-card="true"]').click();
+    });
+    await choose(page, target, source, recoveryStep);
+    await recoveryStep('select original group', () => select(page, group));
+    await recoveryStep('locate original message', () => item(page, original).waitFor());
+    await recoveryStep('restore original draft', async () => assert.equal(await field(page).inputValue(), draft));
+    await recoveryStep('verify original memberships', lab.verify);
+    await recoveryStep('no write before submission', writes.unchanged);
+    const sent = await recoveryStep('submit original draft', writes.send);
+    await recoveryStep('display restored post', () => item(page, sent).getByText(draft, { exact: true }).first().waitFor());
+    await recoveryStep('verify delivery', () => lab.delivered(draft, sent));
+    await recoveryStep('verify single submission', writes.once);
     console.log('F05.03 restored draft delivered once to the verified group');
   })) return;
   await check('recovery', () => interruption(page, fixture, check, block, writes));
-  await check('recovery', () => writes.once());
+  await check('recovery', () => recoveryStep('final single submission', writes.once));
 }
 
 await product('F05.03', async steps => {

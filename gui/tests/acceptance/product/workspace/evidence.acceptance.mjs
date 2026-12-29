@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { admitted, matchesWrite, rosterMatches, switchRejected, targetRead } from './evidence.mjs';
+import { admitted, confirmOriginal, matchesWrite, noRepeatedRead, rosterMatches, switchRejected, targetRead } from './evidence.mjs';
 
 const source = { org: 'group-a', spaceId: 'a', from: 'user:member', conversationId: 'project', joinId: 'first' };
 const seat = { organization: source.org, account: source.from, conversationId: source.conversationId,
@@ -57,9 +57,52 @@ test('old notices, other organizations, unrelated failures and pending work are 
   const dropped = new Set([{}]);
   const rejected = (current, before = []) => switchRejected(dropped, dropped, before, current, '测试切换空间');
   assert.equal(rejected(['组织切换失败'], ['组织切换失败']), false);
+  const alert = '无法切换组织，请核对账号和设备状态后重试。';
+  assert.equal(rejected([alert]), true);
+  assert.equal(rejected([alert, '正在核对组织成员资格…']), false);
   for (const notice of ['切换到其他组织失败', '组织名册读取失败', '正在切换组织', '切换失败原稿',
     '正在重试，切换组织失败', '切换组织失败，正在重试', '切换组织成功']) {
     assert.equal(rejected([notice]), false);
+  }
+});
+
+test('a rejected switch retains its original selection before Escape and when opened again', async () => {
+  for (const open of [true, false]) {
+    const order = [];
+    let visible = open;
+    await confirmOriginal({
+      visible: async () => visible,
+      selected: async () => { assert.ok(visible); order.push('checked'); },
+      close: async () => { assert.ok(visible); visible = false; order.push('escape'); },
+      open: async () => { assert.ok(!visible); visible = true; order.push('open'); },
+    });
+    assert.deepEqual(order, [...(open ? ['checked', 'escape'] : []), 'open', 'checked', 'escape']);
+    assert.equal(visible, false);
+  }
+});
+
+test('a changed original selection stops recovery before Escape and reports only a fixed stage', async () => {
+  const error = new Error('private marker');
+  error.name = 'TimeoutError';
+  const logs = [];
+  let closed = false;
+  await assert.rejects(() => confirmOriginal({
+    visible: async () => true,
+    selected: async () => { throw error; },
+    close: async () => { closed = true; },
+    open: () => assert.fail(),
+  }, (...args) => logs.push(args)), failure => failure === error);
+  assert.equal(closed, false);
+  assert.deepEqual(logs, [['F05.03 recovery failed at', 'selection before Escape']]);
+});
+
+test('the same dropped request method cannot be retried, including before a rejection appears', () => {
+  const read = method => ({ url: () => 'https://isolated.invalid/daemon/request/' + method });
+  const first = read('org.network');
+  const second = read('orgfs.members');
+  for (const requests of [[first], [second], [first, second]]) assert.ok(noRepeatedRead(new Set(requests)));
+  for (const requests of [[], [first, read('org.network')], [second, first, read('orgfs.members')]]) {
+    assert.equal(noRepeatedRead(new Set(requests)), false);
   }
 });
 
