@@ -4,6 +4,7 @@ import type { GuiRoute } from '../../../../state/routes';
 import { createGroupIdempotencyKey } from '../../../chat-channels';
 
 export interface GroupTabs {
+  membership?: { groupId: string; self: string; local?: string };
   items?: readonly { conversationId: string; title: string }[];
   busy?: boolean;
   error?: string;
@@ -13,6 +14,7 @@ export interface GroupTabs {
 }
 
 type Directory = {
+  membership?: GroupTabs['membership'];
   groupId: string;
   owner: boolean;
   items: NonNullable<GroupTabs['items']>;
@@ -47,7 +49,16 @@ function groupPort({ client, methodAccess }: GuiCapabilities, id: string | null)
       || new Set(items.map(item => item.conversationId)).size !== items.length) {
       throw new Error('Invalid group directory');
     }
-    return { groupId, items, owner: detail.createdBy === detail.self };
+    const owner = detail.createdBy === detail.self;
+    const member = detail.members?.find(row => row.kind === 'user' && row.memberId === detail.self);
+    const root = items[0];
+    const selectedRow = items.find(item => item.conversationId === selected.conversationId);
+    const membership = member && root.createdBy && detail.createdBy === selectedRow?.createdBy
+      && root.createdBy === detail.createdBy && Number.isFinite(member.joinedAtMs) ? {
+        groupId, self: detail.self,
+        local: owner ? JSON.stringify(['local', groupId, root.createdAtMs, detail.self, member.joinedAtMs]) : undefined,
+      } : undefined;
+    return { groupId, items, owner, membership };
   }
 
   const create = allowed('conversations.group.create') && conversations.group.create
@@ -132,6 +143,7 @@ export function useGroupTabs(
   const busy = current?.busy ?? true;
   return {
     busy, error: current?.error, items: directory?.items,
+    membership: !busy && !current?.error ? directory?.membership : undefined,
     onRefresh: () => void run(),
     onSelect: directory ? id => {
       if (scope.active && !scope.task && directory.items.some(row => row.conversationId === id)) {

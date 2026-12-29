@@ -26,6 +26,7 @@ export class TabDrafts {
   private allowed = new Set<string>();
   private pending = new Map<string, symbol>();
   private admissions = new Map<string, { key: string; readable: boolean }>();
+  private roots = new Map<string, string>();
   private resumed = new Set<(group: string) => void>();
   private active = true;
   private contexts = new Map<string, string>();
@@ -69,7 +70,31 @@ export class TabDrafts {
     if (this.active) this.resumed.add(listener);
   }
 
+  linkGroup(conversation: string, root: string, local?: string): void {
+    if (!this.active || !this.verifyOnResume || !root || !conversation) return;
+    if (conversation !== root) {
+      const previous = this.roots.get(conversation);
+      this.roots.set(conversation, root);
+      if ((previous && previous !== root) || !this.allowed.has(JSON.stringify(['group', root]))) {
+        this.setGroupAccess(conversation, undefined, false);
+        return;
+      }
+    }
+    if (local) this.setGroupAccess(conversation, local, true);
+    else if (conversation !== root) {
+      const grant = this.admissions.get(JSON.stringify(['group', root]));
+      if (grant) this.setGroupAccess(conversation, grant.key, grant.readable);
+    }
+  }
+
   groupAccess(group: string, key: string | undefined, readable: boolean): void {
+    this.setGroupAccess(group, key, readable);
+    for (const [conversation, root] of this.roots) {
+      if (root === group) this.setGroupAccess(conversation, key, readable);
+    }
+  }
+
+  private setGroupAccess(group: string, key: string | undefined, readable: boolean): void {
     if (!this.active) return;
     const address = ['group', group] as const;
     const id = JSON.stringify(address);
@@ -160,6 +185,10 @@ export class TabDrafts {
       ...sessions.map(s => JSON.stringify(['direct', s.peer, s.conversationId])),
       ...groups.map(g => JSON.stringify(['group', g.conversationId])),
     ]);
+    for (const [topic, root] of this.roots) {
+      if (!this.allowed.has(JSON.stringify(['group', root]))) this.setGroupAccess(topic, undefined, false);
+      if (!this.allowed.has(JSON.stringify(['group', topic]))) this.roots.delete(topic);
+    }
     let changed = false;
     for (const id of previous) {
       if (this.allowed.has(id)) continue;
@@ -230,6 +259,7 @@ export class TabDrafts {
     this.pending.clear();
     this.allowed.clear();
     this.admissions.clear();
+    this.roots.clear();
     this.contexts.clear();
     this.editing.clear();
     this.checks.forEach(notify => notify());

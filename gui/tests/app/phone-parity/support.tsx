@@ -23,7 +23,8 @@ import { connectContractMock } from '../../../src/dev/contract-mock';
 import type {
   AuthOperationGetParams, AuthOperationGetResult, AuthReloginParams, AuthReloginResult,
   ConversationsAdmissionParams, ConversationsAdmissionResult, ConversationsGetResult, ConversationsHistoryParams,
-  ConversationsHistoryResult, ConversationsListParams, ConversationsListResult, ConversationsMembersLeaveStatusResult,
+  ConversationsGroupListResult, ConversationsHistoryResult, ConversationsListParams, ConversationsListResult,
+  ConversationsMembersLeaveStatusResult,
   DaemonProxySetParams,
   DaemonProxySetResult, IdentityUsersListResult, MessageSendParams, MessageSendResult, OrgListResult,
   OnboardingStatusResult, OrgfsMembersParams, OrgfsMembersResult, TargetsParams, TargetsResult,
@@ -63,6 +64,7 @@ export interface Answers {
   readonly 'auth.relogin'?: Answer<AuthReloginParams, AuthReloginResult>;
   readonly 'conversations.admission'?: Answer<ConversationsAdmissionParams, ConversationsAdmissionResult>;
   readonly 'conversations.get'?: Answer<object, ConversationsGetResult>;
+  readonly 'conversations.group.list'?: Answer<object, ConversationsGroupListResult>;
   readonly 'conversations.history'?: Answer<ConversationsHistoryParams, ConversationsHistoryResult>;
   readonly 'conversations.list'?: Answer<ConversationsListParams, ConversationsListResult>;
   readonly 'conversations.members.leave.status'?: Answer<object, ConversationsMembersLeaveStatusResult>;

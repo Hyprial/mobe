@@ -116,6 +116,30 @@ it('holds a phone group draft offline, reads missing ids and sends once only aft
   expect(current.read(address)).toBeUndefined();
 });
 
+it.each(['revoked', 'removed', 'another root'])('forgets a linked topic when the root is %s', async reason => {
+  const shell = launch();
+  await screen.findByText('1:1');
+  const store = shell.getStore();
+  const topic = 'g.child';
+  const topicAddress = ['group', topic] as const;
+  store.allow([], [{ conversationId: group }, { conversationId: topic }]);
+  store.groupAccess(group, 'join-1', true);
+  store.linkGroup(topic, group);
+  store.confirmConversation(topicAddress, 'team', topic);
+  store.save(topicAddress, pending);
+  const chat = new GroupSendController({
+    draftStore: store, identity: 'user:alice',
+    post: createGroupPostApiFromClient(shell.active().connection.client),
+  });
+  chat.restore(topic);
+  expect(chat.getSnapshot().drafts[topic]).toBe(pending);
+  if (reason === 'revoked') store.groupAccess(group, undefined, false);
+  if (reason === 'removed') store.allow([], [{ conversationId: topic }]);
+  if (reason === 'another root') store.linkGroup(topic, 'g.other');
+  expect(store.read(topicAddress)).toBeUndefined();
+  expect(chat.getSnapshot().drafts[topic]).toBeUndefined();
+});
+
 const opaque = 'u.00000000-0000-4000-8000-000000000005';
 it.each([undefined, opaque, `user:${opaque}`, opaque.slice(2)])('never shows an account key offline when ownerName is %s', async ownerName => {
   const next = connected('1:1', opaque);

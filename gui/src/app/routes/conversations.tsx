@@ -81,8 +81,8 @@ function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
   const { snapshot } = useOrgDomain();
   const owner = userAddress(ctx.state.sessionIdentity ?? undefined);
   const chat = useChatController({
-    draftOrg: owner && owner === userAddress(ctx.capabilities.chatDrafts?.owner) && snapshot.status === 'ready'
-      ? resolveViewedOrgId(ctx.shell.currentOrgId, snapshot) : null,
+    draftOrg: owner && owner === userAddress(ctx.capabilities.chatDrafts?.owner) && snapshot.status === 'ready' && snapshot.orgs
+      ? JSON.stringify([resolveViewedOrgId(ctx.shell.currentOrgId, snapshot)]) : null,
     capabilities: ctx.capabilities,
     route,
     navigate,

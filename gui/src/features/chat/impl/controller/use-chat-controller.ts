@@ -471,6 +471,10 @@ function useChatProjection({
     if (!draftStore?.verifyOnResume || !draftOrg || !historyDocumentId || state.groupsUnknown) return;
     if (groupSelected && groupSendable && groupEntry?.historyStatus === 'ready' && !groupEntry.stale) {
       const address = ['group', groupSelected] as const;
+      const membership = groupTabs.membership;
+      if (membership && membership.self === userAddress(identity)) {
+        draftStore.linkGroup(groupSelected, membership.groupId, membership.local);
+      }
       draftStore.confirmConversation(address, draftOrg, historyDocumentId);
       const current = groupSend?.getSnapshot();
       draftStore.keepEdit(address, current?.drafts[groupSelected], current?.recapDrafts[groupSelected]);
@@ -485,7 +489,7 @@ function useChatProjection({
       if (saved.recap) controller?.setRecapDraft(directSelected, saved.recap);
     }
   }, [draftStore, draftVerified, draftOrg, historyDocumentId, state.groupsUnknown, groupSelected, groupSendable, groupEntry,
-    groupSend, directSelected, sendable, directEntry, state.drafts, state.recapDrafts, controller]);
+    groupSend, groupTabs.membership, identity, directSelected, sendable, directEntry, state.drafts, state.recapDrafts, controller]);
   const groupOperation = groupSelected ? groupSendState.operations[groupSelected] : undefined;
   const unknownGroupOperation = groupOperation?.status === 'unknown' ? groupOperation.requestId : undefined;
   useEffect(() => {
