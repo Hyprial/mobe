@@ -2,9 +2,6 @@
  * Decision record (first-use onboarding, #522 F01 / B01, 2026-12-12):
  * - Welcoming transition and setup progress for signed-out confirmed users on
  *   LoginRequiredPage. Uses the shared Avatar mobe figure and Stepper primitive.
- * - Keeps the direct 去登录 action and 请先登录 cue intact for existing shell routes
- *   and callers, while offering 立即加入 -> 登录 mobe 账号 with 首次设置进度 and
- *   重新开始 back to the welcome hero.
  * - Unconfirmed accounts stay on the honest 账号状态未确认 path with 刷新账号状态.
  */
 import { useEffect, useRef, useState } from 'react';
@@ -70,7 +67,6 @@ export function FirstUseWelcome({ confirmed, onLogin, onRefresh }: FirstUseWelco
           <p className="first-use-welcome__cue">请先登录</p>
           <div className="first-use__actions">
             <Button variant="primary" onClick={() => moveStage('login')}>立即加入</Button>
-            <Button variant="secondary" onClick={onLogin}>去登录</Button>
           </div>
         </div>
       ) : (

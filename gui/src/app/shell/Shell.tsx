@@ -148,7 +148,8 @@ function AccountAndDomain(props: AppShellProps) {
       account={account}
       authenticated={authenticated}
       loginConfirmed={accountStatus.status === 'unauthenticated'
-        || (accountStatus.status === 'failed' && accountStatus.loginEnding === 'start-failed')}
+        || (accountStatus.status === 'failed' && (accountStatus.loginEnding === 'start-failed'
+          || accountStatus.loginEnding === 'denied' || accountStatus.loginEnding === 'expired'))}
       onRefreshAccount={() => void account.run('read')}
     />
   );

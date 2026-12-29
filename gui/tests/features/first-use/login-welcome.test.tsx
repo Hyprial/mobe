@@ -8,6 +8,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { LoginRequiredPage } from '../../../src/app/LoginRequiredPage';
 
 describe('LoginRequiredPage welcoming transition (F01 / B01)', () => {
+  it('offers a single first step before asking the user to sign in', async () => {
+    const user = userEvent.setup();
+    const onLogin = vi.fn();
+    render(<LoginRequiredPage page="chat" confirmed onLogin={onLogin} onRefresh={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: '去登录' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '立即加入' }));
+    expect(onLogin).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '去登录' })).toBeEnabled();
+  });
+
   it('shows the mobe welcome hero and transitions to setup progress on 立即加入, with 重新开始 back to welcome', async () => {
     const user = userEvent.setup();
     const onLogin = vi.fn();
@@ -35,8 +45,9 @@ describe('LoginRequiredPage welcoming transition (F01 / B01)', () => {
     expect(screen.getByRole('heading', { name: '你好，我是 mobe' })).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: '首次设置进度' })).toBeNull();
 
-    await user.click(screen.getByRole('button', { name: '去登录' }));
-    expect(onLogin).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: '去登录' })).toBeNull();
+    expect(screen.getByRole('button', { name: '立即加入' })).toBeEnabled();
+    expect(onLogin).not.toHaveBeenCalled();
     expect(onRefresh).not.toHaveBeenCalled();
   });
 

@@ -42,7 +42,9 @@ it.each(['contacts', 'chat', 'org', 'feed'] as const)('keeps %s empty without mo
   render(<App initialPage={page} capabilities={{ ...capabilities, orgSource }} />);
   expect(await screen.findByText('请先登录')).toBeInTheDocument();
   expect(read).not.toHaveBeenCalled();
-  await userEvent.setup().click(screen.getByRole('button', { name: '去登录' }));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: '立即加入' }));
+  await user.click(screen.getByRole('button', { name: '去登录' }));
   expect(await screen.findByRole('button', { name: '登录 mobe' })).toBeInTheDocument();
 });
 

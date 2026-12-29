@@ -227,7 +227,7 @@ it('offers no invitation entry to a host that holds no invitation store', async 
   const actions = pendingActions({ getAccountState: async () => signedOut });
   render(<StrictMode><App capabilities={{ account: actions }} /></StrictMode>);
   await act(async () => {});
-  await screen.findByRole('button', { name: '去登录' });
+  await screen.findByRole('button', { name: '立即加入' });
   expect(screen.queryByLabelText('邀请码或邀请链接')).toBeNull();
   expect(screen.queryByRole('button', { name: '登录后加入组织' })).toBeNull();
 });
