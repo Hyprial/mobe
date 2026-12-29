@@ -347,6 +347,17 @@ class Trial:
             channel["57.6"] = "BLOCKED"
             print("Channel probe incomplete", type(exc).__name__)
 
+    def defer(self, install, checks, group, version):
+        receipt = json.loads(self.record.read_bytes())
+        try:
+            self.desktop(install, {}, version, group)
+        except CleanupError:
+            if (self.root / "defer-download").exists():
+                checks["outcome"] = "FAIL"
+            raise
+        (self.root / "defer-offer").unlink(missing_ok=True)
+        self.defer_results(checks, group, version, receipt)
+
     def defer_results(self, checks, group, version, receipt):
         attempted = (self.root / "defer-download").exists()
         if attempted:
@@ -657,9 +668,7 @@ def exercise(request, results, root, resources):
             raise ValueError("missing installed desktop")
         channel = results.get("F33.01", {})
         if group:
-            receipt = json.loads(trial.record.read_bytes())
-            trial.desktop(install, {}, info["version"], group)
-            trial.defer_results(deferred, group, info["version"], receipt)
+            trial.defer(install, deferred, group, info["version"])
         if channel or (install and not group):
             trial.desktop(install, channel, info["version"])
         if upgrade:

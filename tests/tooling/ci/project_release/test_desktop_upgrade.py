@@ -450,3 +450,29 @@ def test_download_is_a_failure_even_with_incomplete_desktop_report(tmp_path, par
         (tmp_path / "defer.json").write_text("{")
     trial.defer_results(saved, "g.original", "0.5.7", {})
     assert saved == {"action": "BLOCKED", "outcome": "FAIL", "recovery": "BLOCKED"}
+
+
+@pytest.mark.parametrize("unclean", [True, False])
+def test_interrupted_deferral_keeps_download_failure_and_isolates_channel(tmp_path, monkeypatch, unclean):
+    trial = upgrade.Trial(tmp_path)
+    trial.record.parent.mkdir(parents=True)
+    trial.record.write_text("{}")
+    saved = dict.fromkeys(["action", "outcome", "recovery"], "BLOCKED")
+    marker = tmp_path / "defer-offer"
+
+    def interrupted(*args, **kwargs):
+        marker.write_text("first")
+        (tmp_path / "defer-download").touch()
+        if unclean:
+            raise upgrade.CleanupError
+        raise subprocess.TimeoutExpired("node", 10)
+
+    monkeypatch.setattr(upgrade, "run", interrupted)
+    monkeypatch.setattr(trial, "cli", lambda *args: pytest.fail("do not launch a CLI during cleanup"))
+    if unclean:
+        with pytest.raises(upgrade.CleanupError):
+            trial.defer({}, saved, "g.original", "0.5.7")
+    else:
+        trial.defer({}, saved, "g.original", "0.5.7")
+    assert marker.exists() is unclean
+    assert saved["outcome"] == "FAIL"
