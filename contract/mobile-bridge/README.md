@@ -14,13 +14,15 @@ The native mobile bridge serializes `BridgeError` for the bundled WebView. An er
 
 The GUI returns the original error code to the caller and issues the invocation once. The local transport recovery rule matches `HOST_BRIDGE_TRANSPORT_ERROR` with `not-dispatched`. An unrecognized code follows the normal error path for its dispatch state. A missing or unrecognized `dispatch` normalizes to `not-dispatched`. The `unknown` dispatch state independently triggers recovery so the caller can reconcile the result.
 
-## Pairing and reconnect
+## Pairing and draft scope (`bindingScope`)
 
-The `connected` shell state supports an optional, opaque `bindingScope` string. The default phone bridge supplies a nonempty value after a successful handshake with a verified pairing. The phone keeps separate values in memory for each target. Reconnecting to the same host with the same owner and pairing reuses its value even when `descriptor.generation` changes. A confirmed re-pairing, revocation, missing or replaced credential, owner change or controller restart invalidates the old scope.
+After a successful handshake with a verified pairing, both the default phone controller and the single-host controller include a nonempty, opaque `bindingScope` string at the top level of the `connected` snapshot. All other states omit the key. Older bridges and snapshots without a verified binding can omit it even when connected.
 
-The single-host bridge keeps its existing snapshot shape. When a bridge has no verified scope, it omits the field. Other shell states also omit this field.
+The phone keeps separate scopes in memory for each target. Reconnecting to the same target with the same owner and pairing reuses the scope even when `descriptor.generation` changes. A confirmed re-pairing, revocation, missing or replaced credential, owner change or controller restart invalidates the previous scope.
 
-Use the scope only for equality checks. It grants no access and contains no credential material. Keep it in memory. Before restoring an unsent draft, match the scope, target host and owner, then revalidate the organization, conversation and membership. Skip restoration if any required identity is unavailable, including on older bridges that omit `bindingScope`.
+Use the scope only for equality checks. It contains no credential material, grants no authority and never goes on the daemon wire. Keep it in memory. Before restoring an unsent draft, match the target, owner and scope and revalidate the organization, conversation and membership. Skip restoration if any required identity is missing, including on older bridges that omit `bindingScope`.
+
+The single-host controller checks that a subscription belongs to the active binding before dialing and before registration. A missing or replaced credential retires the old connection and streams with `PAIRING_REQUIRED` and `not-dispatched`. A late stream response for a retired generation cannot register a stream or remove the new credential.
 
 When `pair-status` returns `PREVIEW_EXPIRED`, the bridge exits the wait and exposes the wire error in `unpaired.lastError`. Only `data.reason = pairing-rejected` identifies an explicit rejection. A transport timeout keeps the request in `pairing_pending`. The user can leave the wait through `disconnectHost`, which returns `disconnected` and stops local polling.
 

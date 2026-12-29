@@ -42,7 +42,7 @@ const KNOWN_HOSTS_FILE: &str = "known-hosts.json";
 const WRITE_LEDGER_FILE: &str = "write-ledger.json";
 const HISTORY_CURSORS_FILE: &str = "history-cursors.json";
 
-mod bindings;
+mod binding;
 mod streams;
 #[cfg(test)]
 mod tests;
@@ -74,7 +74,6 @@ enum RuntimePhase<T: TunnelTransport> {
     PairingPending(PendingPairingState),
     Connected {
         session: Box<MobileSession<T>>,
-        binding_scope: Option<String>,
         generation: String,
         descriptor: PublicDescriptor,
         skew_notice: Option<SkewNotice>,
@@ -90,10 +89,10 @@ enum RuntimePhase<T: TunnelTransport> {
 struct ControllerState<T: TunnelTransport, B: StoreBackend> {
     hosts_store: B,
     hosts: BTreeMap<String, KnownHostRecord>,
-    bindings: bindings::BindingScopes,
     ledger: WriteLedger<B>,
     cursors: CursorStore<B>,
     bridge_generation: u64,
+    bindings: binding::BindingScopes,
     phase: RuntimePhase<T>,
     streams: Arc<Mutex<StreamRegistry<T::Client, <T::Client as TunnelClient>::Stream>>>,
 }
@@ -163,10 +162,10 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             state: Mutex::new(ControllerState {
                 hosts_store,
                 hosts,
-                bindings: bindings::BindingScopes::default(),
                 ledger,
                 cursors,
                 bridge_generation: 0,
+                bindings: binding::BindingScopes::default(),
                 phase: RuntimePhase::Unpaired {
                     notice: None,
                     last_error: None,
@@ -413,7 +412,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             ));
         }
 
-                    let (mutates, owner_scope, daemon_generation) = {
+        let (mutates, owner_scope, daemon_generation) = {
             let missing_desc = matches!(
                 &guard.phase,
                 RuntimePhase::Connected { session, .. } if session.descriptor().is_none()
@@ -501,10 +500,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             transition_to_disconnected(
                 guard,
                 target_host,
-                BridgeError::not_dispatched(
-                    "HOST_BRIDGE_TRANSPORT_ERROR",
-                    "active session closed",
-                ),
+                BridgeError::not_dispatched("HOST_BRIDGE_TRANSPORT_ERROR", "active session closed"),
             );
             return Ok(());
         }
@@ -563,8 +559,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             }
         };
 
-        let phone_bearer_hash =
-            (!self.config.single_host).then(|| mobe_client_core::secret_hash_hex(&bearer));
+        guard.bindings.prepare(target_host, &bearer);
         let mut session = MobileSession::new(
             self.transport.clone(),
             intro,
@@ -612,6 +607,9 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             }
         };
 
+        if self.config.single_host {
+            self.session_bearer(guard, target_host)?;
+        }
         guard.bridge_generation += 1;
         let active_descriptor = session.descriptor().unwrap_or(&validated);
         let generation = format!(
@@ -620,13 +618,9 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             active_descriptor.generation()
         );
         let (public_desc, skew_notice) = build_public_descriptor(active_descriptor, &generation);
-        let binding_scope = phone_bearer_hash
-            .map(|hash| {
-                guard
-                    .bindings
-                    .scope(target_host, &public_desc.owner_scope, hash)
-            })
-            .transpose()?;
+        guard
+            .bindings
+            .confirm(target_host, &public_desc.owner_scope)?;
 
         if let Some(host) = guard.hosts.get_mut(target_host) {
             host.paired = true;
@@ -636,7 +630,6 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
 
         guard.phase = RuntimePhase::Connected {
             session: Box::new(session),
-            binding_scope,
             generation,
             descriptor: public_desc,
             skew_notice,
@@ -651,8 +644,11 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         target_host: &str,
         error: BridgeError,
     ) -> Result<(), BridgeError> {
-        teardown_active_session(guard);
+        if self.config.single_host {
+            self.session_bearer(guard, target_host)?;
+        }
         guard.bindings.forget(target_host);
+        teardown_active_session(guard);
         let _ = self.vault.delete_bearer(target_host);
         if let Some(host) = guard.hosts.get_mut(target_host) {
             host.paired = false;
@@ -846,14 +842,15 @@ fn snapshot_state<T: TunnelTransport, B: StoreBackend>(
         },
         RuntimePhase::Connected {
             session,
-            binding_scope,
             descriptor,
             skew_notice,
             last_reconcile,
             ..
         } => ShellState::Connected {
             target_host: session.target_host().to_string(),
-            binding_scope: binding_scope.clone(),
+            binding_scope: guard
+                .bindings
+                .scope(session.target_host(), &descriptor.owner_scope),
             hosts,
             descriptor: descriptor.clone(),
             skew_notice: skew_notice.clone(),

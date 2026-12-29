@@ -265,7 +265,9 @@ fn explicit_rejection_survives_the_wire_and_leaves_waiting_without_granting_acce
         controller.poll_pairing().unwrap_err().code,
         "HOST_BRIDGE_TRANSPORT_ERROR"
     );
-    assert_eq!(json!(controller.shell_state())["status"], "pairing_pending");
+    let waiting = json!(controller.shell_state());
+    assert_eq!(waiting["status"], "pairing_pending");
+    assert!(waiting.get("bindingScope").is_none());
     let stopped = json!(controller.disconnect_host().unwrap());
     assert_eq!(stopped["status"], "disconnected");
     assert_eq!(
