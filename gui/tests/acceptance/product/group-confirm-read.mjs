@@ -7,8 +7,19 @@ export async function clickAndRead(page, check, group, proof = {}) {
   await check.evaluate((element, { key, group }) => {
     const original = window.fetch;
     const state = { clicked: false, sent: false, write: false, complete: false };
-    const mark = event => { if (event.isTrusted) state.clicked = true; };
-    element.addEventListener('click', mark, { capture: true, once: true });
+    const isVerify = button => button.textContent.trim() === '核实结果';
+    const panel = isVerify(element) ? element.closest('aside.ui-object-panel') : null;
+    const mark = event => {
+      if (!event.isTrusted || state.clicked) return;
+      const path = event.composedPath();
+      if (path.includes(element)) {
+        state.clicked = true;
+      } else if (!element.isConnected && panel?.isConnected && path.includes(panel)) {
+        const candidates = [...panel.querySelectorAll('button')].filter(isVerify);
+        state.clicked = candidates.length === 1 && path.includes(candidates[0]);
+      }
+    };
+    document.addEventListener('click', mark, true);
     window.fetch = function (input, init) {
       const pending = original.call(this, input, init);
       if (!state.clicked) return pending;
@@ -26,7 +37,7 @@ export async function clickAndRead(page, check, group, proof = {}) {
     };
     window[key] = { state, restore() {
       window.fetch = original;
-      element.removeEventListener('click', mark, true);
+      document.removeEventListener('click', mark, true);
       delete window[key];
     } };
   }, { key: signal, group });
