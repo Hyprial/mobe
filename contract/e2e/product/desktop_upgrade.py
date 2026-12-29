@@ -176,16 +176,22 @@ def interrupt_target(root, uv, args):
     tools = Path(os.environ["UV_TOOL_DIR"])
     staged = root / "prepared"
     interrupted = root / "interrupted"
-    if tools != root / "tools":
+    live = root / "tools"
+    if not tools.resolve().is_relative_to(root.resolve()) or interrupted.exists():
+        return 75
+    if tools != live and not staged.exists() and "--offline" not in args:
         status = subprocess.run(
             command, timeout=remaining(until - 30 - TERM_GRACE - KILL_GRACE - 5, 150)
         ).returncode
         if status == 0 and (tools / "mobe/bin/mobe").is_file():
             staged.touch(exist_ok=False)
         return status
-    if not staged.exists() or interrupted.exists() or "--offline" not in args:
+    if not staged.exists() or "--offline" not in args:
         return 75
-    (old,) = tools.glob(
+    candidate = tools / "mobe/pyvenv.cfg"
+    if tools != live and (tools.parent.parent != root or not tools.parent.name.startswith(".mobe-install-") or candidate.exists()):
+        return 75
+    (old,) = live.glob(
         "mobe/lib/python*/site-packages/mobe-0.5.6.2.dist-info/METADATA"
     )
     deadline = min(until - TERM_GRACE - KILL_GRACE - 5, time.monotonic() + 30)
@@ -195,7 +201,7 @@ def interrupt_target(root, uv, args):
     replacing = False
     try:
         while process.poll() is None and time.monotonic() < deadline:
-            if not old.exists():
+            if (tools == live and not old.exists()) or (tools != live and candidate.is_file()):
                 replacing = True
                 break
             time.sleep(0.001)

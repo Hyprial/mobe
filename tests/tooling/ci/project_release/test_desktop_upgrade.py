@@ -129,20 +129,26 @@ def test_reader_cleanup_stops_the_inbox_command_before_handover(tmp_path):
     assert stopped.exists()
 
 
-def test_interruption_escalates_and_waits_before_recording_evidence(tmp_path, monkeypatch):
+@pytest.mark.parametrize("private", [False, True])
+def test_interruption_escalates_and_waits_before_recording_evidence(tmp_path, monkeypatch, private):
     tools = tmp_path / "tools"
     old = tools / "mobe/lib/python3.12/site-packages/mobe-0.5.6.2.dist-info/METADATA"
     old.parent.mkdir(parents=True)
     old.touch()
     (tmp_path / "prepared").touch()
-    monkeypatch.setenv("UV_TOOL_DIR", str(tools))
+    candidate = tmp_path / ".mobe-install-trial/tools"
+    monkeypatch.setenv("UV_TOOL_DIR", str(candidate if private else tools))
     events = []
 
     class SlowExit:
         returncode = None
 
         def __init__(self, *args, **kwargs):
-            old.unlink()
+            if private:
+                (candidate / "mobe").mkdir(parents=True)
+                (candidate / "mobe/pyvenv.cfg").touch()
+            else:
+                old.unlink()
 
         def __enter__(self):
             return self
@@ -168,10 +174,15 @@ def test_interruption_escalates_and_waits_before_recording_evidence(tmp_path, mo
             self.returncode = -9
             return self.returncode
 
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("forwarded an installation after prefetch"))
     monkeypatch.setattr(subprocess, "Popen", SlowExit)
     assert upgrade.interrupt_target(tmp_path, "uv", ["tool", "install", "--offline"]) == 75
     assert events == ["terminate", "wait", "kill", "wait"]
     assert (tmp_path / "interrupted").exists()
+    assert old.exists() is private
+    if private:
+        assert upgrade.interrupt_target(tmp_path, "uv", ["tool", "install"]) == 75
+        assert events == ["terminate", "wait", "kill", "wait"]
 
 
 @pytest.mark.posix_only(reason="Isolated POSIX sessions are used by this adapter")
