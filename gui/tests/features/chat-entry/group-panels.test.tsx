@@ -1,8 +1,5 @@
 /**
  * Decision record (GUI rework P1 layer F, 2026-12-09; P1-plan §1.13–§1.16):
- * - Pins the group panel (members, member click target, edit and add entries gated by port and permission), the
- *   group title write (in-place refusal, unknown result reconfirmed with the same key), sequential member adds
- *   (partial failure kept on its row, 重试 reusing the key, 放弃 clearing it) and the person panel name source.
  * - jsdom evidence with hand-written ports only.
  */
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
@@ -241,7 +238,27 @@ describe('group panel title edit', () => {
 });
 
 describe('group panel add members', () => {
-  it('lists only non-members and keeps an unknown add on its row until 重试 reuses the key', async () => {
+  it.each(['closed', 'account changed'])('stops a confirmed add during the final read when the panel is %s', async reason => {
+    let finish!: (group: GroupDetail) => void;
+    const read = new Promise<GroupDetail>(resolve => { finish = resolve; });
+    const getGroup = vi.fn<GroupAdminApi['getGroup']>()
+      .mockResolvedValueOnce(detail()).mockReturnValueOnce(read).mockResolvedValue(detail());
+    const addMember = vi.fn<GroupAdminApi['addMember']>();
+    const caps = capabilities({ getGroup, addMember });
+    const view = render(<GroupHarness caps={caps} />);
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Research' }));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
+    expect(getGroup).toHaveBeenCalledTimes(2);
+    if (reason === 'closed') view.unmount();
+    else view.rerender(<GroupHarness caps={{ ...caps, chatSession: { actor: 'user:other', generation: 'two' } }} />);
+    await act(async () => { finish(detail()); await read; });
+    expect(addMember).not.toHaveBeenCalled();
+  });
+
+  it('keeps earlier additions and verifies an unknown add without resubmitting', async () => {
     const calls: { member: string; key: string }[] = [];
     let current = [...BASE_MEMBERS];
     const addMember = vi.fn(async (params: AddParams) => {
@@ -252,7 +269,8 @@ describe('group panel add members', () => {
       current = [...current, member(params.member, 'agent', params.member === WRITER_ID ? 'Writer' : 'Research')];
       return { conversationId: GROUP_ID, members: current, entryId: null };
     });
-    render(<GroupHarness caps={capabilities({ addMember })} />);
+    const getGroup = vi.fn(async () => detail(current));
+    render(<GroupHarness caps={capabilities({ addMember, getGroup })} />);
     fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
     fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
     const research = await screen.findByRole('checkbox', { name: 'Research' });
@@ -266,12 +284,13 @@ describe('group panel add members', () => {
     expect(screen.queryByRole('checkbox', { name: 'Research' })).toBeNull();
     expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: '重试' }));
-    expect(await screen.findByText('5 位成员')).toBeInTheDocument();
-    const writerCalls = calls.filter(row => row.member === WRITER_ID);
-    expect(writerCalls).toHaveLength(2);
-    expect(writerCalls[0]?.key).toBe(writerCalls[1]?.key);
-    expect(calls.map(row => row.member)).toEqual([RESEARCH_ID, WRITER_ID, WRITER_ID]);
+    const before = getGroup.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: '核实结果' }));
+    await waitFor(() => expect(getGroup).toHaveBeenCalledTimes(before + 1));
+    expect(screen.getByText('4 位成员')).toBeVisible();
+    expect(screen.getByText('结果未知。')).toBeVisible();
+    expect(calls.map(row => row.member)).toEqual([RESEARCH_ID, WRITER_ID]);
+    expect(calls[0]?.key).not.toBe(calls[1]?.key);
   });
 
   it('stops on a refusal, offers only 放弃, and does not send the remaining selection', async () => {
@@ -312,7 +331,7 @@ describe('group panel add members', () => {
       act(() => { result.current.actions.onReviewSelected(); });
       const submit = result.current.actions.onConfirm;
       act(() => { submit(); submit(); });
-      expect(add).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(add).toHaveBeenCalledTimes(1));
       act(() => { result.current.actions.onBack(); });
       act(() => { result.current.actions.onEdit?.(); });
       await act(async () => {
@@ -404,8 +423,17 @@ describe('organization members on existing root groups', () => {
     expect(dialog.getByText(`@${second}`)).toBeVisible();
     expect(dialog.queryByText(`@${first}`)).toBeNull();
     fireEvent.click(dialog.getByRole('button', { name: '取消' }));
-    expect(choice(second)).toBeChecked();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('list', { name: '待添加成员' })).toBeNull();
+    expect(screen.getByText('3 位成员')).toBeVisible();
     expect(addMember).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    const reopen = (account: string) => screen.getByRole('checkbox', { name: `${name} @${account}` });
+    await waitFor(() => expect(reopen(second)).toBeEnabled());
+    expect(reopen(first)).not.toBeChecked();
+    expect(reopen(second)).not.toBeChecked();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+    fireEvent.click(reopen(second));
     fireEvent.click(screen.getByRole('button', { name: '下一步' }));
     fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
     expect(await screen.findByText('4 位成员')).toBeVisible();
