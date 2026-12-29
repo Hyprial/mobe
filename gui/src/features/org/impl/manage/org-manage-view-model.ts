@@ -173,7 +173,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
         name: child.name,
         lead: subOrgLead(child),
         agents: snapshot.orgAgentDirectory?.[child.id]?.map((agent) => agent.name) ?? null,
-        deletable: child.role === 'owner' && offers.deleteOrg,
+        deletable: child.role === 'owner' && !snapshot.details[child.id]?.identityIssue && offers.deleteOrg,
       }
     : null;
 

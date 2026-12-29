@@ -21,7 +21,9 @@ function setup(role: 'owner' | 'member' = 'owner') {
         return { hosts: [] };
       case 'org.network':
         return {
-          orgs: [params.org], unavailableOrgs: [], dataProblems: [], directory: { [String(params.org)]: [] },
+          orgs: [params.org], unavailableOrgs: [], dataProblems: [],
+          paneStatus: { directory: { available: true }, mappedPeers: { available: false }, sidecar: { available: false } },
+          directory: { [String(params.org)]: [{ deviceId: 'dev-a', owner: 'user:me', presence: 'online', updatedAt: '1' }] },
           self: { deviceId: 'dev-a', owner: 'user:me' },
         };
       case 'orgfs.spaces':
