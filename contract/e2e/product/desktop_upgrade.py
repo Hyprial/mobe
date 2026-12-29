@@ -337,6 +337,8 @@ class Trial:
                 return False
             with self.daemon() as status:
                 return status["version"] == "0.5.6.2" and self.snapshot() == snapshot
+        except (TimeoutError, subprocess.TimeoutExpired):
+            raise
         except (
             OSError,
             ValueError,

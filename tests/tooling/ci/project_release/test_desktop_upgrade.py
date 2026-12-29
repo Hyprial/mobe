@@ -313,3 +313,68 @@ def test_final_version_probe_requires_verified_exit(tmp_path, monkeypatch):
     with pytest.raises(upgrade.CleanupError):
         trial.desktop({}, channel, "0.5.7")
     assert channel["57.6"] == "BLOCKED"
+
+
+@pytest.mark.parametrize("error", [TimeoutError(), subprocess.TimeoutExpired("version", 40)])
+def test_old_tool_timeout_preserves_observed_stages_and_leaves_the_rest_blocked(
+    tmp_path, monkeypatch, error
+):
+    request = {
+        "token": "test", "sha": "a" * 40, "batch": "local",
+        "cases": {"F33.03": ["action", "outcome", "recovery", "download", "install"]},
+    }
+    output = tmp_path / "result"
+    monkeypatch.setenv("MOBE_PRODUCT_REQUEST", json.dumps(request))
+    monkeypatch.setenv("MOBE_PRODUCT_RESULTS", str(output))
+    monkeypatch.setattr(upgrade.tempfile, "tempdir", str(tmp_path))
+
+    def timeout(*args):
+        raise error
+
+    def interrupted(request, results, root, resources):
+        trial = upgrade.Trial(root)
+        trial.record.parent.mkdir(parents=True)
+        trial.record.write_bytes(b"receipt")
+        monkeypatch.setattr(trial, "cli", timeout)
+        resume = results["F33.03"]
+        resume["download"] = "PASS"
+        resume["install"] = "PASS" if trial.old_usable(b"receipt", ()) else "FAIL"
+
+    monkeypatch.setattr(upgrade, "exercise", interrupted)
+    upgrade.main()
+    assert json.loads(output.read_bytes())["results"]["F33.03"] == {
+        "download": "PASS", "install": "BLOCKED", "action": "BLOCKED",
+        "outcome": "BLOCKED", "recovery": "BLOCKED",
+    }
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_missing_or_wrong_old_tool_is_still_a_failure(tmp_path, monkeypatch, missing):
+    trial = upgrade.Trial(tmp_path)
+    trial.record.parent.mkdir(parents=True)
+    trial.record.write_bytes(b"receipt")
+
+    def version(*args):
+        if missing:
+            raise FileNotFoundError
+        return {"packageVersion": "0.5.7"}
+
+    monkeypatch.setattr(trial, "cli", version)
+    assert not trial.old_usable(b"receipt", ())
+
+
+@pytest.mark.posix_only(reason="The installer runs in its own POSIX session")
+def test_run_timeout_reaps_a_same_group_descendant(tmp_path):
+    marker = tmp_path / "terminated"
+    code = (
+        "import pathlib, signal, sys, time\n"
+        "def stop(*args):\n"
+        "    pathlib.Path(sys.argv[1]).touch()\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, stop)\n"
+        "time.sleep(10)\n"
+    )
+    child = shlex.join([sys.executable, "-I", "-c", code, str(marker)])
+    with pytest.raises(subprocess.TimeoutExpired):
+        upgrade.run(["sh", "-c", child + "; exit 0"], env={"HOME": str(tmp_path)}, timeout=2)
+    assert marker.exists()
