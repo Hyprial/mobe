@@ -672,6 +672,25 @@ describe('main Agent conversation on first use (journey A1)', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('lets a configured main Agent with no process reopen its panel and waits for observed readiness', async () => {
+    const openPanel = vi.fn();
+    const config = { preferredHarness: 'codex', lastHarness: 'codex' };
+    let current = mainRow({ ...config, runState: { runtime: 'offline', noProcess: true } });
+    const { capabilities, send } = setup(async () => [current], { deliverable: true });
+    renderChat(capabilities, { targetUri: MAIN }, new Set(), openPanel);
+    fireEvent.click(await screen.findByRole('button', { name: '主 Agent 未运行，打开对象面板' }));
+    expect(openPanel).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: MAIN_ID }));
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    const directory = agentDirectoryOf(capabilities.agents)!;
+    current = mainRow({ ...config, runState: { runtime: 'unknown', starting: true } });
+    await act(async () => { directory.reload(); });
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    current = mainRow({ ...config, runState: { runtime: 'online', summaryState: 'normal' } });
+    await act(async () => { directory.reload(); });
+    expect(await screen.findByRole('textbox', { name: '发消息' })).toBeVisible();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('keeps a saved first configuration behind setup across a reload until start is confirmed', async () => {
     const { capabilities, send } = setup(async () => [mainRow({
       preferredHarness: 'codex', lastHarness: null, runState: { runtime: 'unknown' },

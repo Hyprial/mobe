@@ -92,6 +92,7 @@ export interface AgentPanelControllerInput {
   readonly onOpenCredential?: () => void;
   readonly onOpenRecap?: () => void;
   readonly onDeleted?: () => void;
+  readonly onRuntimeChange?: () => void;
   readonly now?: () => number;
 }
 
@@ -127,7 +128,7 @@ function initialLibraryState(port: LibraryPort | undefined): LibraryState | null
 }
 
 export function useAgentPanelController(input: AgentPanelControllerInput): AgentPanelController {
-  const { agentId, ports, shell, sessionIdentity } = input;
+  const { agentId, ports, shell, sessionIdentity, onRuntimeChange } = input;
   const now = input.now ?? Date.now;
   const [loaded, setLoaded] = useState<Loaded>(ports?.list ? LOADING : { ...LOADING, status: 'unavailable' });
   const [tab, setTab] = useState<AgentPanelTab>('settings');
@@ -279,14 +280,17 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
         shellRef.current.notify({ tone: outcome.awaitingObservation ? 'warning' : 'error', text: outcome.text });
       } else if (outcome.text) shellRef.current.toast(outcome.text);
       warn();
-      if (outcome.dispatched) await reload();
+      if (outcome.dispatched) {
+        onRuntimeChange?.();
+        await reload();
+      }
     } finally {
       if (current === lifecycle.current) {
         togglePending.current = false;
         setToggling(null);
       }
     }
-  }, [runtime, agentId, approve, loaded, ports, reload, sessionIdentity]);
+  }, [runtime, agentId, approve, loaded, ports, reload, sessionIdentity, onRuntimeChange]);
 
   const renamePort = ports?.rename;
   const saveRename = useCallback(async () => {

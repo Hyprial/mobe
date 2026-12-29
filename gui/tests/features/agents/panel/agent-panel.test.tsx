@@ -425,6 +425,18 @@ describe('Agent panel on fake ports', () => {
     expect(list).toHaveBeenCalledTimes(1);
   });
 
+  it.each([true, false])('invalidates the shared Agent directory only for dispatched starts (%s)', async dispatched => {
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched });
+    const reload = vi.fn();
+    const list = vi.fn(async () => [row('offline', { main: true })]);
+    mount({ list, runtime, ...launchPorts() }, { onRuntimeChange: reload });
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    await act(async () => { fireEvent.click(toggle); });
+    expect(runtime).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledTimes(dispatched ? 1 : 0);
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+  });
+
   it('starts the agent, toasts the outcome and follows the reread row', async () => {
     let running = false;
     const runtime: RuntimeActionHandler = vi.fn(async () => {

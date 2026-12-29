@@ -71,7 +71,8 @@ function guidanceOf(agent: MainAgent, navigate?: (route: GuiRoute) => void, open
     onOpen: openPanel,
   };
   if (!agent.stopped) return null;
-  const reason = agent.stopped === 'failed' ? '上次启动失败' : '主 Agent 已停止';
+  const reason = agent.stopped === 'failed' ? '上次启动失败'
+    : agent.stopped === 'not-running' ? '主 Agent 未运行' : '主 Agent 已停止';
   return {
     title: harnessPrompt(agent.name).title,
     description: openPanel ? '在对象面板中启用主 Agent，启动后再提问。' : '主 Agent 启动后才能回答问题。',
