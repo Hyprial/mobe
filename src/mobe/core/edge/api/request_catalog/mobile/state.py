@@ -26,6 +26,7 @@ STATE_SCHEMA_VERSION = 1
 STATE_RELPATH = Path('state') / 'mobile-access.json'
 
 _LOGGER = logging.getLogger(__name__)
+_PAIRING_ID_RE = re.compile(r'[0-9a-f]{32}')
 _PENDING_STATUSES = frozenset({'PENDING_CONFIRM', 'CONFIRMED'})
 _BINDING_STATUSES = frozenset({'ACTIVE', 'REVOKED'})
 _INV, _AUTH, _NF, _EXP, _RL = E.INVALID_ARGUMENT, E.CALLER_NOT_AUTHORIZED, E.TARGET_NOT_FOUND, E.PREVIEW_EXPIRED, E.RATE_LIMITED
@@ -112,6 +113,7 @@ class PendingPairing:
     installation_name: str | None = None
     requested_at_ms: int | None = None
     confirmed_at_ms: int | None = None
+    pairing_id: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -121,6 +123,7 @@ class PendingPairing:
             'generation': self.generation, 'attempts': self.attempts, 'statusPolls': self.status_polls,
             'clientPublic': self.client_public, 'installationName': self.installation_name,
             'requestedAtMs': self.requested_at_ms, 'confirmedAtMs': self.confirmed_at_ms,
+            'pairingId': self.pairing_id,
         }
 
     @classmethod
@@ -138,6 +141,7 @@ class PendingPairing:
             _ru(d, 'attempts', 0), _ru(d, 'statusPolls', 0), cp,
             None if rn is None else validate_installation_name(rn),
             _ou(d, 'requestedAtMs'), _ou(d, 'confirmedAtMs'),
+            None if d.get('pairingId') is None else _rs(d, 'pairingId', _PAIRING_ID_RE),
         )
 
 
@@ -146,15 +150,27 @@ class PairingTombstone:
     secret_hash: str
     code_secret_hash: str
     expires_at_ms: int
+    rejected_client: str | None = None
+    rejected_host: str | None = None
+    rejected_owner: str | None = None
 
     def to_json(self) -> dict[str, Any]:
-        return {'secretHash': self.secret_hash, 'codeSecretHash': self.code_secret_hash, 'expiresAtMs': self.expires_at_ms}
+        data = {'secretHash': self.secret_hash, 'codeSecretHash': self.code_secret_hash, 'expiresAtMs': self.expires_at_ms}
+        if self.rejected_client is not None:
+            data.update(rejectedClient=self.rejected_client, rejectedHost=self.rejected_host, rejectedOwner=self.rejected_owner)
+        return data
 
     @classmethod
     def from_json(cls, d: object) -> PairingTombstone:
         if not isinstance(d, dict):
             raise ValueError('tombstone must be an object')
-        return cls(_rs(d, 'secretHash', SHA256_HEX_RE), _rs(d, 'codeSecretHash', SHA256_HEX_RE), _ru(d, 'expiresAtMs'))
+        denied = 'rejectedClient' in d
+        return cls(
+            _rs(d, 'secretHash', SHA256_HEX_RE), _rs(d, 'codeSecretHash', SHA256_HEX_RE), _ru(d, 'expiresAtMs'),
+            _rs(d, 'rejectedClient', NODEKEY_RE) if denied else None,
+            _rs(d, 'rejectedHost', TARGET_HOST_RE) if denied else None,
+            _rs(d, 'rejectedOwner') if denied else None,
+        )
 
 
 @dataclass(slots=True)
@@ -196,6 +212,7 @@ class CreatedPairing:
     generation: int
     secret: str
     short_code: str
+    pairing_id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +238,7 @@ class PendingSummary:
     expires_at_ms: int
     client_public: str | None
     installation_name: str | None
+    pairing_id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,6 +291,7 @@ class MobileAccessStore:
     def __init__(self, path: Path, *, clock_ms: ClockMs | None = None, log: LogCallback | None = None) -> None:
         self._path, self._clock_ms, self._log = Path(path), clock_ms or _default_clock_ms, log
         self._lock = threading.Lock()
+        self.exposure_lock = threading.Lock()
         self._gen = 0
         self._pending: PendingPairing | None = None
         self._bindings: list[MobileBinding] = []
@@ -342,9 +361,30 @@ class MobileAccessStore:
             self._gen, self._pending, self._bindings, self._tombstones, self._exposed_port = snap
             raise
 
-    def _has_live_access(self, now: int) -> bool:
-        has_pending = self._pending is not None and now < self._pending.expires_at_ms
-        return has_pending or any(x.status == 'ACTIVE' for x in self._bindings)
+    def _has_live_access(self, now: int, owner_uid: str | None = None) -> bool:
+        p = self._pending
+        return (
+            (p is not None and now < p.expires_at_ms and (owner_uid is None or owner_uid == p.owner_uid))
+            or any(x.status == 'ACTIVE' and (owner_uid is None or owner_uid == x.owner_uid) for x in self._bindings)
+            or any(x.rejected_client is not None and now < x.expires_at_ms and
+                   (owner_uid is None or owner_uid == x.rejected_owner) for x in self._tombstones)
+        )
+
+    def needs_exposure(self, owner_uid: str) -> bool:
+        with self._lock:
+            return self._has_live_access(self._clock_ms(), owner_uid)
+
+    def retire_expired_exposure(self) -> bool:
+        with self._lock:
+            now = self._clock_ms()
+            retire = self._exposed_port is not None and not self._has_live_access(now)
+            if not retire and not any(t.rejected_client is not None and t.expires_at_ms <= now for t in self._tombstones):
+                return False
+            snap = self._snap()
+            self._prune(now)
+            self._sync_exposed_port(now)
+            self._persist(snap)
+            return retire
 
     def _sync_exposed_port(self, now: int) -> None:
         if not self._has_live_access(now):
@@ -406,7 +446,13 @@ class MobileAccessStore:
         _req_owner(owner_uid)
         with self._lock:
             now, p = self._clock_ms(), self._pending
-            ps = PendingSummary(p.status, p.target_host, p.expires_at_ms, p.client_public, p.installation_name) if p is not None and now < p.expires_at_ms and _eq(p.owner_uid, owner_uid) else None
+            ps = None
+            if p is not None and now < p.expires_at_ms and _eq(p.owner_uid, owner_uid):
+                if p.pairing_id is None:
+                    snap = self._snap()
+                    p.pairing_id = secrets.token_hex(16)
+                    self._persist(snap)
+                ps = PendingSummary(p.status, p.target_host, p.expires_at_ms, p.client_public, p.installation_name, p.pairing_id)
             bs = tuple(BindingSummary(b.binding_id, b.client_public, b.installation_name, b.status, b.created_at_ms, b.revoked_at_ms) for b in self._bindings if _eq(b.owner_uid, owner_uid))
             return MobileStatusSnapshot(self._gen, ps, bs)
 
@@ -424,37 +470,76 @@ class MobileAccessStore:
             raise _err(_INV, 'ttl_ms must be positive')
         if exposed_port is not None and (type(exposed_port) is not int or exposed_port < 1024 or exposed_port > 65535):
             raise _err(_INV, 'invalid exposedPort')
-        secret, short_code = generate_pairing_secret(), generate_short_code()
-        code_secret = short_code_to_secret(short_code)
         with self._lock:
             snap, now = self._snap(), self._clock_ms()
+            occupied = {h for t in self._tombstones if t.expires_at_ms > now for h in (t.secret_hash, t.code_secret_hash)}
+            if self._pending is not None:
+                occupied.update((self._pending.secret_hash, self._pending.code_secret_hash))
+            for _ in range(MAX_PAIR_ATTEMPTS):
+                secret, short_code = generate_pairing_secret(), generate_short_code()
+                secret_hash, code_hash = sha256_hex(secret), sha256_hex(short_code_to_secret(short_code))
+                if secret_hash not in occupied and code_hash not in occupied:
+                    break
+            else:
+                raise _err(E.DAEMON_ERROR, 'could not allocate a distinct pairing code')
+            pairing_id = secrets.token_hex(16)
             self._tombstone(self._pending, now)
             exp = now + ttl_ms
-            self._pending = PendingPairing('PENDING_CONFIRM', target_host, owner_uid, sha256_hex(secret), sha256_hex(code_secret), now, exp, self._gen)
+            self._pending = PendingPairing('PENDING_CONFIRM', target_host, owner_uid, secret_hash, code_hash, now, exp, self._gen, pairing_id=pairing_id)
             if exposed_port is not None:
                 self._exposed_port = exposed_port
             self._persist(snap)
-            return CreatedPairing(target_host, exp, self._gen, secret, short_code)
+            return CreatedPairing(target_host, exp, self._gen, secret, short_code, pairing_id)
 
-    def confirm(self, *, owner_uid: str, client_public: str | None = None, request_id: str | None = None) -> ConfirmedPairing:
+    def _requested(self, owner_uid: str, pairing_id: str | None, now: int, snap: _StateSnapshot) -> PendingPairing:
+        p = self._pending
+        if p is None:
+            raise _err(_EXP, 'no pending pairing', 'pairing-expired')
+        if not _eq(p.owner_uid, owner_uid) or (pairing_id is not None and p.pairing_id != pairing_id):
+            raise _err(_NF, 'pending pairing does not match request')
+        if now >= p.expires_at_ms:
+            self._expire(now, snap)
+        if p.client_public is None or p.installation_name is None:
+            raise _err(_NF, 'no installation has requested pairing')
+        if pairing_id is not None and p.status != 'PENDING_CONFIRM':
+            raise _err(_NF, 'pairing request was already decided')
+        return p
+
+    def reject(self, *, owner_uid: str, client_public: str, pairing_id: str) -> None:
+        _req_owner(owner_uid)
+        _req_pat(client_public, NODEKEY_RE, 'clientPublic')
+        _req_pat(pairing_id, _PAIRING_ID_RE, 'pairingId')
+        with self._lock:
+            snap, now = self._snap(), self._clock_ms()
+            p = self._requested(owner_uid, pairing_id, now, snap)
+            if p.client_public != client_public:
+                raise _err(_NF, 'no matching request awaiting confirmation')
+            self._prune(now)
+            self._tombstones.append(PairingTombstone(
+                p.secret_hash, p.code_secret_hash, p.expires_at_ms, client_public, p.target_host, p.owner_uid,
+            ))
+            self._pending = None
+            self._persist(snap)
+
+    def confirm(
+        self, *, owner_uid: str, client_public: str | None = None,
+        request_id: str | None = None, pairing_id: str | None = None,
+    ) -> ConfirmedPairing:
         _req_owner(owner_uid)
         if (client_public is None) == (request_id is None):
             raise _err(_INV, 'exactly one of clientPublic or requestId is required')
+        if pairing_id is not None:
+            _req_pat(pairing_id, _PAIRING_ID_RE, 'pairingId')
+            if client_public is None:
+                raise _err(_INV, 'pairingId requires clientPublic')
         if client_public is not None:
             _req_pat(client_public, NODEKEY_RE, 'clientPublic')
         else:
             _req_pat(request_id, REQUEST_ID_RE, 'requestId')
         with self._lock:
-            snap, p = self._snap(), self._pending
-            if p is None:
-                raise _err(_EXP, 'no pending pairing', 'pairing-expired')
-            now = self._clock_ms()
-            if now >= p.expires_at_ms:
-                self._expire(now, snap)
-            if not _eq(p.owner_uid, owner_uid):
-                raise _err(_NF, 'pending pairing belongs to another owner')
-            if p.client_public is None or p.installation_name is None:
-                raise _err(_NF, 'no installation has requested pairing')
+            snap, now = self._snap(), self._clock_ms()
+            p = self._requested(owner_uid, pairing_id, now, snap)
+            assert p.client_public is not None and p.installation_name is not None
             if client_public is not None and not _eq(p.client_public, client_public):
                 raise _err(_NF, 'clientPublic does not match pending request')
             if request_id is not None:
@@ -511,13 +596,16 @@ class MobileAccessStore:
         if not _eq(cp, tp):
             raise _err(_AUTH, 'tunnel identity mismatch', 'tunnel-mismatch')
 
-    def _begin(self, th: str, secret: str, now: int, snap: _StateSnapshot) -> PendingPairing:
-        self._prune(now)
+    def _begin(
+        self, th: str, secret: str, now: int, snap: _StateSnapshot, *, polling_client: str | None = None,
+    ) -> PendingPairing:
         p = self._pending
         if not (p is not None and now < p.expires_at_ms and self._matches_secret(p, secret)):
             c, hit = sha256_hex(secret), False
             for x in self._tombstones:
                 if x.expires_at_ms > now and (hmac.compare_digest(c, x.secret_hash) or hmac.compare_digest(c, x.code_secret_hash)):
+                    if polling_client is not None and x.rejected_client == polling_client and x.rejected_host == th:
+                        raise _err(_EXP, 'pairing rejected', 'pairing-rejected')
                     hit = True
             if hit:
                 raise _err(_EXP, 'pairing secret invalidated', 'pairing-expired')
@@ -567,7 +655,7 @@ class MobileAccessStore:
         self._check_env(target_host, secret, client_public, tunnel_public, expected_target_host)
         with self._lock:
             snap, now = self._snap(), self._clock_ms()
-            p = self._begin(target_host, secret, now, snap)
+            p = self._begin(target_host, secret, now, snap, polling_client=client_public)
             if p.status_polls >= MAX_PAIR_STATUS_POLLS:
                 raise _err(_RL, 'pairing status poll limit exceeded')
             if not self._matches_secret(p, secret):

@@ -14,6 +14,16 @@ The native mobile bridge serializes `BridgeError` for the bundled WebView. An er
 
 The GUI returns the original error code to the caller and issues the invocation once. The local transport recovery rule matches `HOST_BRIDGE_TRANSPORT_ERROR` with `not-dispatched`. An unrecognized code follows the normal error path for its dispatch state. A missing or unrecognized `dispatch` normalizes to `not-dispatched`. The `unknown` dispatch state independently triggers recovery so the caller can reconcile the result.
 
+## Pairing rejection
+
+During the original code's lifetime, only a `pair-status` request matching the rejected code,
+target computer and authenticated phone receives `PREVIEW_EXPIRED` with
+`data.reason = pairing-rejected`. The bridge returns to the unpaired screen. The phone may
+then scan a new code. Other invalidated codes retain `pairing-expired`. A transport failure
+leaves the decision unknown. A rejected code cannot obtain a bearer or consume attempts
+against the next request. The daemon keeps the forwarding entry available until the last
+live receipt expires, unless another request or active pairing still needs it.
+
 ## Account name (`ownerName`)
 
 `hello-ok.ownerScope` is an opaque account id. Clients use it as a key and never show it.
