@@ -136,6 +136,11 @@ class _Site:
         body = _pack(
             self._directory / name, "mobe", version,
             "import os\nimport sys\nimport time\n\nimport mobedep\n\n\ndef main():\n"
+            f"    if os.environ.get('HOLD_LIVE') == sys.prefix and mobedep.VERSION == {NEW!r}:\n"
+            "        open(os.environ['PROBED'], 'x').close()\n"
+            "        limit = time.monotonic() + 26\n"
+            "        while not os.path.exists(os.environ['RELEASE']) and time.monotonic() < limit:\n"
+            "            time.sleep(0.05)\n"
             f"    if os.environ.get('FAIL_LIVE') == sys.prefix and mobedep.VERSION == {NEW!r}:\n"
             "        open(os.environ['PROBED'], 'w').close()\n"
             "        sys.exit(1)\n"
@@ -369,6 +374,51 @@ def test_unusable_candidate_preserves_public_command_and_receipt(installed, site
     retried = _install(installed)
     assert retried.returncode == 0, retried.stderr
     assert _says(installed) == f"mobe {NEW}"
+
+
+def test_recovery_waits_for_the_interrupted_publishers_live_probe(installed, tmp_path):
+    filename = "install.ps1" if WINDOWS else "install.sh"
+    script = (ROOT / filename).read_text(encoding="utf-8")
+    boundary = "            protect_entry(state)"
+    start = "            raw = decide(state)"
+    assert script.count(boundary) == script.count(start) == 1
+    fault = """
+            def interrupt():
+                while not Path(os.environ["PROBED"]).exists():
+                    time.sleep(0.02)
+                os._exit(71)
+            threading.Thread(target=interrupt, daemon=True).start()
+"""
+    script = script.replace(boundary, fault + boundary)
+    script = script.replace(start, '            Path(os.environ["RECOVERING"]).touch()\n' + start)
+    (tmp_path / filename).write_text(script, encoding="utf-8")
+    live = Path(installed["UV_TOOL_DIR"]) / "mobe"
+    original = live.stat()
+    receipt = _receipt(installed)
+    reached, release, recovering = tmp_path / "reached", tmp_path / "release", tmp_path / "recovering"
+    try:
+        result = _install(installed | {
+            "HOLD_LIVE": str(live), "PROBED": str(reached), "RELEASE": str(release),
+        }, tmp_path)
+        assert reached.exists() and result.returncode != 0, result.stderr
+        candidate = live.stat()
+        assert not os.path.samestat(candidate, original)
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            try:
+                reader = workers.submit(_says, installed | {"RECOVERING": str(recovering), "UV_OFFLINE": "1"})
+                until = time.monotonic() + 12
+                while not recovering.exists() and not reader.done() and time.monotonic() < until:
+                    time.sleep(0.05)
+                assert recovering.exists()
+                time.sleep(1)
+                assert not reader.done() and os.path.samestat(candidate, live.stat())
+            finally:
+                release.touch()
+            assert reader.result(timeout=25) == f"mobe {OLD}"
+    finally:
+        release.touch()
+    assert os.path.samestat(original, live.stat())
+    assert _receipt(installed) == receipt
 
 
 def test_failed_live_check_rolls_back_before_publishing(installed, tmp_path):
