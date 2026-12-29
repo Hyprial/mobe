@@ -212,9 +212,15 @@ function useChatProjection({
   const participant = identity?.startsWith('u.') ? state.participant ?? userAddress(identity) : identity;
   const groupPort = useMemo<GroupChatPort | undefined>(() => (
     capabilities.groupChatRead && controller
-      ? { read: capabilities.groupChatRead, refreshDirectory, reportUnavailable, identity: participant }
+      ? {
+        read: capabilities.groupChatRead, refreshDirectory, reportUnavailable, identity: participant,
+        onRemoved: id => {
+          if (capabilities.chatDrafts) capabilities.chatDrafts.store.discardGroup(id);
+          else GROUP_SENDERS.get(capabilities)?.controller.discardDraft(id);
+        },
+      }
       : undefined
-  ), [capabilities.groupChatRead, controller, refreshDirectory, reportUnavailable, participant]);
+  ), [capabilities, controller, refreshDirectory, reportUnavailable, participant]);
   const groupController = useGroupChat(groupPort, state.groups, state.targets);
   const groupState = useSyncExternalStore(
     groupController?.subscribe ?? noSubscription,

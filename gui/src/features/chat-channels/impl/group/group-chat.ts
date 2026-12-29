@@ -45,6 +45,7 @@ export interface GroupTargetNameSource {
 
 export interface GroupChatPort {
   readonly read: GroupChatReadApi;
+  readonly onRemoved?: (groupId: string) => void;
   readonly refreshDirectory?: () => Promise<void>;
   readonly reportUnavailable?: (subject: string, detail: UnavailableDetail) => void;
   readonly identity?: string;
@@ -296,6 +297,7 @@ export class GroupChatController {
     const membership = code === 'CONVERSATION_NOT_MEMBER' ? (wasRemoved(error) ? 'removed' : 'not-member')
       : code === 'CONVERSATION_NOT_FOUND' ? 'not-found' : null;
     if (membership === null) return false;
+    if (membership === 'removed') this.port.onRemoved?.(groupId);
     this.rechecking = false;
     this.reads.clear();
     this.rawEntries.delete(groupId);

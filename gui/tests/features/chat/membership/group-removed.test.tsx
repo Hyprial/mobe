@@ -10,7 +10,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../../src/app/capabilities';
 import { DomainError, HttpError } from '../../../../src/client';
 import { ChatView, useChatController } from '../../../../src/features/chat';
-import type { GroupChatReadApi, HistoryPage } from '../../../../src/features/chat-channels';
+import { TabDrafts, type GroupChatReadApi, type HistoryPage } from '../../../../src/features/chat-channels';
 
 const OWNER = 'user:u.aaaaaaaaaaaaaaaaaaaaaaaaaa';
 const PEER = 'user:u.bbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -32,7 +32,9 @@ const page: HistoryPage = {
   nextCursor: null,
 };
 
-function setup() {
+function setup(phone = false) {
+  const store = phone ? new TabDrafts(sessionStorage, 'phone', false, true) : undefined;
+  store?.groupAccess(GROUP_ID, 'first', true);
   const state = { listed: true, fail: null as Error | null };
   const history = vi.fn<GroupChatReadApi['history']>(async () => {
     if (state.fail) throw state.fail;
@@ -42,6 +44,7 @@ function setup() {
   const listWatchers = new Set<() => void>();
   const capabilities: GuiCapabilities = {
     ...createWebGuiCapabilities(),
+    chatDrafts: store && { owner: OWNER, store },
     chatTargets: async () => [],
     messageRead: {
       conversations: async () => ({
@@ -70,12 +73,12 @@ function setup() {
   function Page() {
     const [route, setRoute] = useState<{ conversationId?: string }>({ conversationId: GROUP_ID });
     show = setRoute;
-    const chat = useChatController({ capabilities, route, navigate, openPanel: vi.fn() });
+    const chat = useChatController({ capabilities, route, navigate, openPanel: vi.fn(), draftOrg: 'team' });
     return <ChatView {...chat} />;
   }
   const view = render(<Page />);
   return {
-    state, history, navigate,
+    state, history, navigate, store,
     leavePage: () => act(async () => { view.rerender(<p>通讯录</p>); }),
     returnToPage: () => act(async () => { view.rerender(<Page />); }),
     show: (conversationId?: string) => act(async () => { show({ conversationId }); }),
@@ -125,6 +128,41 @@ describe('the open group after the reader was removed', () => {
     chat.state.fail = removed();
     await chat.listNotice();
     expect(await screen.findByText(REMOVED)).toBeVisible();
+  });
+
+  it.each([false, true])('forgets a removed group before history returns ahead of membership (phone %s)', async phone => {
+    const chat = setup(phone);
+    await screen.findByText('shared draft');
+    fireEvent.change(composer()!, { target: { value: '移除前的输入' } });
+    expect(composer()).toHaveValue('移除前的输入');
+    if (phone) expect(chat.store?.read(['group', GROUP_ID])?.text).toBe('移除前的输入');
+    chat.state.fail = removed();
+    await chat.historyNotice();
+    expect(await screen.findByText(REMOVED)).toBeVisible();
+    chat.state.fail = null;
+    await chat.listNotice();
+    await screen.findByText('shared draft');
+    expect(composer()).toHaveValue('');
+    expect(chat.store?.read(['group', GROUP_ID])).toBeUndefined();
+    if (chat.store) {
+      await act(async () => chat.store?.groupAccess(GROUP_ID, 'second', true));
+      expect(composer()).toHaveValue('');
+      fireEvent.change(composer()!, { target: { value: '重新入群后' } });
+      await waitFor(() => expect(chat.store?.read(['group', GROUP_ID])?.text).toBe('重新入群后'));
+    }
+  });
+
+  it('keeps the draft when a missing history gives no evidence of removal', async () => {
+    const chat = setup(true);
+    await screen.findByText('shared draft');
+    fireEvent.change(composer()!, { target: { value: '暂时离线' } });
+    chat.state.fail = domain('CONVERSATION_NOT_FOUND', { conversationId: GROUP_ID });
+    await chat.historyNotice();
+    expect(await screen.findByText(FAILED)).toBeVisible();
+    chat.state.fail = null;
+    await chat.listNotice();
+    await screen.findByText('shared draft');
+    expect(composer()).toHaveValue('暂时离线');
   });
 
   it('opens again after the reader was added back', async () => {
