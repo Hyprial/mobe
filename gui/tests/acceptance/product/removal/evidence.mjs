@@ -104,6 +104,12 @@ export async function observeWindows(chat, roster) {
   return { reports, error };
 }
 
+export function focusedRosterRead(requests, request, focus) {
+  if (!Number.isFinite(focus) || focus <= 0 || requests.size !== 1 || !requests.has(request)) return false;
+  const start = request.timing().startTime;
+  return Number.isFinite(start) && start > focus;
+}
+
 export function foregroundChanged(before, after) {
   return before.chat === true && before.roster === false && after.chat === false && after.roster === true;
 }

@@ -4,7 +4,7 @@ import { CONNECTED_READY } from '../../support/home.mjs';
 import { button } from '../journey.mjs';
 import { item, select } from '../publication.mjs';
 import { assertNoWrites } from '../roster/observations.mjs';
-import { currentMemberSession, foregroundChanged, observeWindows, organizationSignals, originalRosterRead, rosterDenial, windowDecision } from './evidence.mjs';
+import { currentMemberSession, focusedRosterRead, foregroundChanged, observeWindows, organizationSignals, originalRosterRead, rosterDenial, windowDecision } from './evidence.mjs';
 
 const visible = locator => locator.filter({ visible: true }).first().isVisible();
 const group = page => page.locator('[data-page="chat"][data-chat-kind="group"]');
@@ -104,11 +104,16 @@ async function waitVisible(locator) {
 
 async function observeRoster(window, lab) {
   const { page } = window;
-  const requests = new Set();
-  const listen = request => {
-    if (originalRosterRead(request, window, lab.spaceId)) requests.add(request);
-  };
-  page.on('request', listen);
+  const { requests } = window;
+  const focus = await page.evaluateHandle(() => {
+    const record = { at: null };
+    window.addEventListener('focus', event => {
+      if (event.isTrusted && event.target === window && document.hasFocus()) {
+        record.at = performance.timeOrigin + event.timeStamp;
+      }
+    }, { once: true, capture: true });
+    return record;
+  });
   try {
     const [response] = await Promise.all([
       page.waitForResponse(reply => requests.has(reply.request()), { timeout: 8500 }),
@@ -119,13 +124,15 @@ async function observeRoster(window, lab) {
     const verified = organizationSignals(lab, [], body?.result).verifiedIdentity;
     if (!code) return { removed: false, verified };
     const area = page.locator('[data-page="org"] [data-org-section="members"], [data-page="org-manage"]');
-    const removed = await waitVisible(area.getByText(denied[code], { exact: true }));
-    return { removed, verified };
+    const message = await waitVisible(area.getByText(denied[code], { exact: true }));
+    const fresh = focusedRosterRead(requests, response.request(), await focus.evaluate(record => record.at));
+    console.log('F08.02 single targeted read after focus', fresh);
+    return { removed: message && fresh, verified };
   } catch (error) {
     if (error.name === 'TimeoutError' || error instanceof SyntaxError) return { removed: false, verified: false };
     throw error;
   } finally {
-    page.off('request', listen);
+    await focus.dispose();
   }
 }
 
@@ -159,11 +166,21 @@ export async function inspectWindows({ chat, directory, methods }, lab, block) {
   const focus = view => view?.page.evaluate(() => document.hasFocus()).catch(() => undefined);
   const foreground = async () => ({ chat: await focus(chat), roster: await focus(directory) });
   const { reports, error } = await observeWindows(() => inspect(chat, lab, 'chat'), async () => {
-    const before = await foreground();
-    const report = await inspect(directory, lab, 'roster');
-    const changed = foregroundChanged(before, await foreground());
-    console.log('F08.02 foreground changed', changed);
-    return { ...report, focused: report.focused && changed };
+    if (!directory || directory.page.isClosed()) return { ready: false };
+    const requests = new Set();
+    const listen = request => {
+      if (originalRosterRead(request, directory, lab.spaceId)) requests.add(request);
+    };
+    directory.page.on('request', listen);
+    try {
+      const before = await foreground();
+      const report = await inspect({ ...directory, requests }, lab, 'roster');
+      const changed = foregroundChanged(before, await foreground());
+      console.log('F08.02 foreground changed', changed, 'roster reads', requests.size);
+      return { ...report, focused: report.focused && changed, removed: report.removed && requests.size === 1 };
+    } finally {
+      directory.page.off('request', listen);
+    }
   });
   console.log('F08.02 prior chat', reports[0]);
   console.log('F08.02 prior roster', reports[1]);
