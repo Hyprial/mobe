@@ -22,19 +22,13 @@ export function verifyVisiblePosts(rows, markers, sent) {
   assert.deepEqual(observed, sent ? [4, 5] : [4]);
 }
 
-function latch() {
-  let release;
-  const done = new Promise(resolve => { release = resolve; });
-  return { done, release };
-}
-
 async function holdOriginal(member, { group, names, org, rejoin, facts }) {
   const { returnToForeground } = await import('../support/browser.mjs');
   const { folder, phase, joinId, version } = rejoin;
   const origin = new URL(member.url()).origin;
   const url = origin + statusPath;
   const terminal = join(folder, 'terminal');
-  const gate = latch();
+  const session = await member.context().newCDPSession(member);
   let held;
   let unavailable = false;
   let closing = false;
@@ -43,28 +37,44 @@ async function holdOriginal(member, { group, names, org, rejoin, facts }) {
     if (held && request.method() === 'POST' && request.url() === origin + '/daemon/request/conversations.get'
         && request.postDataJSON()?.conversationId === group) completed.push(request);
   };
-  const routeStatus = async route => {
-    if (closing || held || !existsSync(terminal)) return route.fallback();
+  const failed = ({ requestId }) => {
+    if (held && held.networkId === requestId) facts.rejoin.cancelled = true;
+  };
+  const resume = requestId => session.send('Fetch.continueRequest', { requestId });
+  const pause = async ({ requestId, networkId, request, responseStatusCode }) => {
     try {
-      const response = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
-      if (closing || held || !response.ok()) return await route.fulfill({ response });
-      const body = await response.json();
+      if (closing || held || !existsSync(terminal) || request.method !== 'POST' || request.url !== url
+          || !networkId || responseStatusCode !== 200) return await resume(requestId);
+      const raw = await session.send('Fetch.getResponseBody', { requestId });
+      const body = JSON.parse(raw.base64Encoded ? Buffer.from(raw.body, 'base64').toString('utf8') : raw.body);
       const row = rowFor(body.result, group);
-      if (closing || held || !body.requestId || row?.account !== 'user:' + names[1] || row.organization !== org
+      if (closing || held || !body.ok || !body.requestId || row?.account !== 'user:' + names[1] || row.organization !== org
           || row.phase !== phase || row.joinId !== joinId || row.version !== version || row.available !== false) {
-        return await route.fulfill({ response });
+        return await resume(requestId);
       }
-      held = { request: route.request(), body, row };
+      held = { requestId, networkId, body, row };
       await writeFile(join(folder, 'held'), '', { flag: 'wx' });
-      if (!await gate.done) return await route.abort();
-      await route.fulfill({ response });
     } catch (error) {
       unavailable = true;
       if (!closing) console.error('G33 interception unavailable', error.name);
-      await route.abort().catch(() => undefined);
+      await resume(requestId).catch(() => undefined);
     }
   };
-  await member.route(url, routeStatus);
+  const detach = async () => {
+    closing = true;
+    session.off('Network.loadingFailed', failed);
+    session.off('Fetch.requestPaused', pause);
+    await session.detach();
+  };
+  session.on('Network.loadingFailed', failed);
+  session.on('Fetch.requestPaused', pause);
+  try {
+    await session.send('Network.enable');
+    await session.send('Fetch.enable', { patterns: [{ urlPattern: url, requestStage: 'Response' }] });
+  } catch (error) {
+    await detach();
+    throw error;
+  }
   member.on('requestfinished', recordRead);
   return {
     async ready() {
@@ -74,8 +84,7 @@ async function holdOriginal(member, { group, names, org, rejoin, facts }) {
       if (!held) await returnToForeground(member);
       const active = join(folder, 'active.json');
       await waitFor(() => unavailable || (held && existsSync(active)), 'new admission after held reply', 75_000);
-      if (unavailable || !held || held.request.failure()) {
-        facts.rejoin.cancelled = Boolean(held?.request.failure());
+      if (unavailable || !held || facts.rejoin.cancelled) {
         throw new Error('late receipt unavailable');
       }
       return JSON.parse(await readFile(active, 'utf8'));
@@ -92,11 +101,12 @@ async function holdOriginal(member, { group, names, org, rejoin, facts }) {
           facts.rejoin.beforeRelease = fresh.joinedAtMs;
         }
       }
-      const received = member.waitForResponse(response => response.request() === held.request);
-      gate.release(true);
-      const response = await received;
-      if (unavailable || !response.ok() || await response.finished() || held.request.failure()) {
-        facts.rejoin.cancelled = Boolean(held.request.failure());
+      const received = member.waitForResponse(async response => {
+        if (response.url() !== url || !response.ok() || response.request().method() !== 'POST') return false;
+        return (await response.json()).requestId === held.body.requestId;
+      });
+      const [response] = await Promise.all([received, resume(held.requestId)]);
+      if (unavailable || facts.rejoin.cancelled || await response.finished() || response.request().failure()) {
         throw new Error('original request did not finish');
       }
       assert.deepEqual(await response.json(), held.body);
@@ -125,10 +135,8 @@ async function holdOriginal(member, { group, names, org, rejoin, facts }) {
       }
     },
     async close() {
-      closing = true;
       member.off('requestfinished', recordRead);
-      gate.release(false);
-      await member.unroute(url, routeStatus);
+      await detach();
     },
   };
 }
