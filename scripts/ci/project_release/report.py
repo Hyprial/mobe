@@ -77,7 +77,7 @@ def evaluate(
         or not ({"clients", "wheels", "ios"} <= identity.get("parts", {}).keys())
     ):
         blockers.append("缺 0.5.7 同批正式候选包")
-    return {
+    result = {
         "identity": identity,
         "devices": paired.installations(identity, devices),
         "blockers": blockers,
@@ -86,6 +86,13 @@ def evaluate(
         "e2e": e2e,
         "verdict": "BLOCKED" if blockers else "READY_FOR_MANUAL_TEST",
     }
+    if identity.get("managed") and devices:
+        result["device_packages"] = {
+            role: {k: devices[role]["identity"][k] for k in ("platform", "installed")}
+            for role in paired.ROLES
+            if result["devices"][role] == "PASS"
+        }
+    return result
 
 
 def registered(row: dict) -> bool:
@@ -131,11 +138,21 @@ def progress(data: dict) -> list[str]:
     if pairs:
         bound = sum(bool(row["paired"].get("adapter")) for _, row in pairs)
         hosts = "、".join(f"{r} {LABELS[data['devices'][r]]}" for r in paired.ROLES)
+        mode = (
+            "内网 Mac 与 Linux " if data["identity"].get("managed") else "macOS 虚拟机"
+        )
         lines += [
             "",
             "### 双机复验（并入原编号，不增加分母）",
             "",
-            f"双机脚本 {bound} / {len(pairs)}。同批 macOS 虚拟机实装核对 · {hosts}。iPhone 操作仍需真机取证。",
+            f"双机脚本 {bound} / {len(pairs)}。同批 {mode}实装核对 · {hosts}。iPhone 操作仍需真机取证。",
+        ]
+        for role, package in data.get("device_packages", {}).items():
+            installed = package["installed"]
+            lines.append(
+                f"- {role} `{package['platform']}` · `{installed['file']}` · `{installed['sha256']}`"
+            )
+        lines += [
             "",
             "| 编号 | 单机 | A | B | 双机 | 原因 |",
             "|---|---|---|---|---|---|",
@@ -178,6 +195,12 @@ def package_links(info: dict) -> list[str]:
             lines.append(
                 f"- {link} · [下载构建包]({root}/{run}/artifacts/{part['artifact']})"
             )
+        elif name == "wheels" and part.get("parts"):
+            lines.append(f"- {link} · 诊断构建")
+            for target, item in sorted(part["parts"].items()):
+                lines.append(
+                    f"  - [{target}]({root}/{run}/artifacts/{item['artifact']})"
+                )
         for filename, digest in part.get("files", {}).items():
             if filename.endswith((".dmg", ".apk", ".exe", ".deb", ".AppImage")):
                 lines.append(f"  - `{filename}` · `{digest}`")
