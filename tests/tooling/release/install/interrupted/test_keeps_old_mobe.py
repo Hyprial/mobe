@@ -413,10 +413,7 @@ def test_previous_receipt_version_must_match_the_live_tool(installed):
     assert _receipt(installed) == receipt
 
 
-@pytest.mark.parametrize("point", [
-    "protected", *(["between"] if WINDOWS else []), "switched", "checked", "published", "write-failed",
-])
-def test_public_entry_recovers_locally_before_any_retry(installed, site, tmp_path, point):
+def _interrupt_installation(installed, tmp_path, point):
     filename = "install.ps1" if WINDOWS else "install.sh"
     script = (ROOT / filename).read_text(encoding="utf-8")
     boundary = {
@@ -443,6 +440,26 @@ def test_public_entry_recovers_locally_before_any_retry(installed, site, tmp_pat
     result = _install(installed | {"INTERRUPTION": str(marker)}, tmp_path)
     assert marker.exists(), result.stderr
     assert result.returncode != 0
+    return receipt
+
+
+def test_installer_recovers_even_when_the_index_cannot_be_reached(installed, tmp_path):
+    live = Path(installed["UV_TOOL_DIR"]) / "mobe"
+    original = live.stat()
+    receipt = _interrupt_installation(installed, tmp_path, "switched")
+    assert not os.path.samestat(live.stat(), original)
+    offline = installed | {"UV_OFFLINE": "1", "MOBE_DL_BASE": "http://127.0.0.1:1"}
+    assert _install(offline).returncode != 0
+    assert os.path.samestat(live.stat(), original)
+    assert _receipt(installed) == receipt
+    assert _says(offline) == f"mobe {OLD}"
+
+
+@pytest.mark.parametrize("point", [
+    "protected", *(["between"] if WINDOWS else []), "switched", "checked", "published", "write-failed",
+])
+def test_public_entry_recovers_locally_before_any_retry(installed, site, tmp_path, point):
+    receipt = _interrupt_installation(installed, tmp_path, point)
     site.mode = "503"
     offline = installed | {"UV_OFFLINE": "1", "MOBE_DL_BASE": "http://127.0.0.1:1"}
     expected = NEW if point == "published" else OLD
@@ -453,6 +470,13 @@ def test_public_entry_recovers_locally_before_any_retry(installed, site, tmp_pat
         assert _receipt(installed) != receipt
     else:
         assert _receipt(installed) == receipt
+    if point == "checked":
+        record = Path(installed["XDG_CONFIG_HOME"]) / "mobe/install.json"
+        changed = receipt.replace(b"stable", b"nightly")
+        assert changed != receipt
+        record.write_bytes(changed)
+        assert _says(offline) == f"mobe {OLD}"
+        assert record.read_bytes() == changed
     site.mode = "ok"
     retry = _install(installed)
     assert retry.returncode == 0, retry.stderr
