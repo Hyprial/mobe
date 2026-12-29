@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
+import { withDigest } from '../contract-mock/contract.ts';
+import { loadTable } from '../contract-mock/serve.ts';
 import { withOrgApp } from './acceptance/org/org-page.mjs';
 import { withContractMockView } from './support/contract-mock-gui.mjs';
 import { browserExecutable } from './support/browser.mjs';
@@ -448,19 +450,58 @@ test('short notification panel and account surface in preview and dist-parity', 
   assert.deepEqual(problems, []);
 });
 
-test('contacts and chat stay usable in the narrowest desktop column with a panel open', async t => {
-  const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
-  t.after(() => browser.close());
+function contactLayoutCase(withSeatId) {
+  const { digest, ...projection } = loadTable();
   const cases = {
     targets: 'multi-org-directory',
     'org.list': 'multi-org-with-sub-org',
+    'org.network': 'configured-network',
+    'orgfs.members': 'mobe-dev-members',
+    'orgfs.spaces': 'producer-success',
+    'onboarding.status': 'first-run-recorded',
     'conversations.list': 'with-groups',
     'conversations.history': 'group-page',
   };
-  await withContractMockView({ cases }, async view => {
-    const page = await browser.newPage({ viewport: { width: 821, height: 900 }, reducedMotion: 'reduce' });
+  const example = (method, name = cases[method]) =>
+    projection.methods[method].examples.find(entry => entry.name === name).result;
+  const { owner, deviceId } = example('org.network').self;
+  const org = example('org.list').orgs.find(row => row.current);
+  const member = example('orgfs.members').members.find(row => row.space_id === org.spaceId);
+  assert.equal(member.user, 'user:' + owner);
+  example('onboarding.status').owner = owner;
+  const inbox = example('targets', 'bound-user-inbox').targets.find(row => row.targetKind === 'user');
+  assert.match(inbox.targetUri, /^user:u\./);
+  if (withSeatId) member.uidRef = inbox.targetUri.slice('user:'.length);
+  return {
+    cases, table: withDigest(projection),
+    principal: { owner, node: deviceId, actor: member.user },
+  };
+}
+
+async function openContactsColumn(browser, view) {
+  const page = await browser.newPage({ viewport: { width: 821, height: 900 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(15_000);
+  await page.goto(view.launchUrl());
+  await page.locator('.recents .ui-list-row').first().waitFor();
+  await page.getByRole('button', { name: '我的账号', exact: true }).click();
+  await page.getByRole('menuitem', { name: '通讯录' }).click();
+  await page.getByRole('main').locator('[data-contacts-group="local-users"] .ui-list-row').first().waitFor();
+  return page;
+}
+
+test('contacts and chat stay usable in the narrowest desktop column with a panel open', async t => {
+  const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
+  t.after(() => browser.close());
+  await withContractMockView(contactLayoutCase(false), async view => {
+    const page = await openContactsColumn(browser, view);
+    const denied = page.getByRole('main').getByRole('button', { name: '给 designer 发消息 · 没有可发消息的地址', exact: true });
+    await denied.waitFor();
+    assert.ok(await denied.isDisabled());
+    await page.close();
+  });
+  await withContractMockView(contactLayoutCase(true), async view => {
+    const page = await openContactsColumn(browser, view);
     const button = name => page.getByRole('button', { name, exact: true });
-    page.setDefaultTimeout(15_000);
     const main = page.getByRole('main');
     const issues = [];
     async function inspect(name) {
@@ -480,17 +521,13 @@ test('contacts and chat stay usable in the narrowest desktop column with a panel
         await page.screenshot({ path: process.env.MOBE_LAYOUT_SHOTS + '/' + name + '.png', clip: { ...box, y, height } });
       }
     }
-    await page.goto(view.launchUrl());
-    await page.locator('.recents .ui-list-row').first().waitFor();
-    await button('我的账号').click();
-    await page.getByRole('menuitem', { name: '通讯录' }).click();
-    await main.locator('[data-contacts-group="local-users"] .ui-list-row').first().waitFor();
-    await main.getByRole('button', { name: /^给 .* 发消息$/ }).first().waitFor();
+    const message = main.getByRole('button', { name: '给 designer 发消息', exact: true });
+    await message.waitFor();
     await main.locator('.contacts__row .ui-list-row').filter({ hasText: 'worker' }).first().click();
     await button('关闭面板').waitFor();
     await inspect('contacts');
     await button('新增本地用户').click({ trial: true });
-    await main.getByRole('button', { name: /^给 .* 发消息$/ }).first().click({ trial: true });
+    await message.click({ trial: true });
     await button('关闭面板').click();
     await button('返回对话').click();
     await page.locator('.recents .ui-list-row').first().click();
