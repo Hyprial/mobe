@@ -12,6 +12,7 @@ import pytest
 
 @pytest.mark.parametrize(("name", "codes"), [
     ("receipts", ("G10", "G24")),
+    ("departure", ("G26", "G27", "G28")),
 ])
 def test_registered_suite(monkeypatch, name, codes):
     root = Path(__file__).resolve().parents[4] / "contract/e2e"

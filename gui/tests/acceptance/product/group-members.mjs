@@ -3,6 +3,7 @@
  * reads back the member set, denied writes and history on both daemons.
  */
 import { runReceipts } from './group-receipts.mjs';
+import { departureViews } from './group-departure.mjs';
 import { observeCreation } from './group-create-checks.mjs';
 import { verifyOldWindow, withoutGroup } from './group-old-window.mjs';
 import assert from 'node:assert/strict';
@@ -421,6 +422,15 @@ try {
     }
   } else if (cases.G04 && Object.keys(cases).length === 1) {
     await selectPerson(a).catch(error => { facts.selectionError = error.name; });
+  } else if (cases.G26 || cases.G27 || cases.G28) {
+    try {
+      await departureViews(a, b, {
+        cases, browser, urls, open, openGroup, members, closePanel, verify, title, org, group, names,
+        button, chat, panel, roster, withoutGroup: page => withoutGroup(page, group), facts,
+      });
+    } catch (error) {
+      facts.departureError = error.name;
+    }
   } else if (Object.keys(cases).some(code => code !== 'G01')) {
     try {
       await addition(a, b);
