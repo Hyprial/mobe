@@ -1,0 +1,181 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { GuiCapabilities } from '../../../../../app/capabilities';
+import { unavailableText, type Notify } from '../../../../../components/notifications';
+import type { GroupAdminController, GroupCreateMutationState } from '../../../../chat-channels';
+import { orgDisplayName, type useOrgDomain } from '../../../../org';
+import { validateGroupCreate, type GroupCandidateSeed } from '../new-view-model';
+import {
+  addToCreatedGroup, agentsAvailable, originalCreation, rememberCreation, sameRoot,
+  sameSelection, selectionLabel, unfinished, verifiedSeat, type ConfirmedGroup,
+} from './confirmed';
+
+interface CreationInput {
+  readonly capabilities: GuiCapabilities;
+  readonly controller: GroupAdminController | null;
+  readonly state: GroupCreateMutationState;
+  readonly scope: string;
+  readonly org: ReturnType<typeof useOrgDomain>;
+  readonly orgId: string | null;
+  readonly actor?: string;
+  readonly candidates: readonly GroupCandidateSeed[];
+  readonly notify: Notify;
+  readonly finish: (id: string) => void;
+}
+
+export function useCreation(input: CreationInput) {
+  const { controller, scope, candidates, state, org, orgId, actor, capabilities, notify } = input;
+  const [dialog, setDialog] = useState<ConfirmedGroup | null>(null);
+  const [verification, setVerification] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [partial, setPartial] = useState<{ id?: string; message: string }>();
+  const active = useRef<{ plan?: ConfirmedGroup; invalid: boolean } | null>(null);
+  const latest = useRef(candidates);
+  useLayoutEffect(() => {
+    latest.current = candidates;
+    const running = active.current;
+    if (running?.plan && !sameSelection(running.plan, candidates)) running.invalid = true;
+  }, [candidates]);
+  const summary = org.snapshot.orgs?.find(row => row.id === orgId);
+  const retry = originalCreation(controller, state, scope);
+
+  useLayoutEffect(() => {
+    setPartial(undefined);
+    setDialog(null);
+    setVerification(undefined);
+    setBusy(false);
+    return () => { active.current = null; };
+  }, [scope, controller, org.gateway]);
+
+  function start(plan?: ConfirmedGroup) {
+    const operation = { plan, invalid: false };
+    active.current = operation;
+    setBusy(true);
+    setDialog(null);
+    setVerification(undefined);
+    return {
+      live: () => active.current === operation,
+      valid: () => active.current === operation && !operation.invalid,
+      end() {
+        if (active.current !== operation) return;
+        active.current = null;
+        setBusy(false);
+      },
+    };
+  }
+
+  async function verify() {
+    if (active.current || !capabilities.messageRead) return;
+    const run = start();
+    try {
+      const page = await capabilities.messageRead.conversations(undefined, ['group']);
+      if (run.live()) setVerification(page.recordAvailable === false
+        ? '暂时无法读取群列表。' : '已读取群列表，仍无法确认这次建群的结果。');
+    } catch {
+      if (run.live()) setVerification('暂时无法读取群列表。');
+    } finally {
+      run.end();
+    }
+  }
+
+  async function submit(plan: ConfirmedGroup, replay: boolean) {
+    if (!controller || active.current || partial) return;
+    const run = start(plan);
+    const people = plan.selected.filter(row => row.kind === 'user');
+    const current = () => run.valid() && people.every(row => row.seat
+      && verifiedSeat(org.currentSnapshot(), orgId, actor, row.id) === row.seat);
+    const refresh = async () => {
+      if (!orgId || !current()) return false;
+      const prior = org.currentSnapshot().details[orgId];
+      try {
+        const result = await org.gateway.loadOrgDetail(orgId);
+        return result.kind === 'ok' && org.currentSnapshot().details[orgId] !== prior && current();
+      } catch {
+        return false;
+      }
+    };
+    const stop = () => {
+      if (!run.live()) return;
+      const text = '无法核对原组织或完整成员名单，请重新确认。';
+      if (replay) setVerification(text);
+      else notify({ tone: 'warning', text });
+    };
+    try {
+      if (people.length && !await refresh()) return stop();
+      if (replay) {
+        try {
+          if (!await agentsAvailable(capabilities, plan)) return stop();
+        } catch {
+          return stop();
+        }
+      }
+      if (!current() || !sameSelection(plan, latest.current)) return stop();
+      const previous = controller.getSnapshot().create;
+      if (replay ? originalCreation(controller, previous, scope) !== plan
+        : previous.status === 'unknown' || previous.status === 'pending') return;
+      const receipt = replay ? controller.retryCreateGroup() : controller.createGroup(plan.title, plan.local);
+      rememberCreation(controller, plan);
+      const root = await receipt;
+      if (!run.live()) return;
+      if (!root) {
+        if (controller.getSnapshot().create.status === 'rejected') notify({ tone: 'error', text: unavailableText('创建群聊') });
+        return;
+      }
+      if (people.length) {
+        const owner = plan.owner;
+        if (!owner || !sameRoot(root, root.conversationId, owner) || root.title !== plan.title
+          || !root.members.some(row => row.memberId === owner && row.manager)) {
+          setPartial({ message: '无法确认创建的群聊，已停止添加。请先核对群列表。' });
+          return;
+        }
+        if (!current()) {
+          setPartial({ id: root.conversationId, message: unfinished(people) });
+          return;
+        }
+        const warning = await addToCreatedGroup(controller, plan, root.conversationId, owner, current, refresh);
+        if (!run.live()) return;
+        if (warning || !current()) {
+          setPartial({ id: root.conversationId, message: warning ?? unfinished([]) });
+          return;
+        }
+      }
+      input.finish(root.conversationId);
+    } finally {
+      run.end();
+    }
+  }
+
+  function create(name: string, ids: readonly string[]) {
+    const valid = validateGroupCreate(name, ids);
+    if (!valid.ok) {
+      notify({ tone: 'warning', text: valid.error.toast });
+      return;
+    }
+    const selected: GroupCandidateSeed[] = [];
+    for (const id of valid.members) {
+      const row = candidates.find(item => item.id === id && !item.blocked);
+      if (!row) {
+        notify({ tone: 'warning', text: '成员名单有变化，请重新选择。' });
+        return;
+      }
+      selected.push(row);
+    }
+    const owner = orgId ? org.snapshot.details[orgId]?.people?.find(row => row.isMe)?.id : undefined;
+    void submit({ scope, title: valid.title, selected, owner, orgName: summary && orgDisplayName(summary),
+      local: selected.filter(row => row.kind === 'agent').map(row => row.id) }, false);
+  }
+
+  return {
+    busy,
+    create,
+    partial: partial?.message,
+    onOpenCreated: partial?.id ? () => input.finish(partial.id!) : undefined,
+    verification: verification ?? (state.status === 'unknown' && !retry ? '无法核对原建群信息，不能直接重试。' : undefined),
+    retryConfirmation: dialog && dialog === retry ? {
+      title: dialog.title, organization: dialog.orgName, members: dialog.selected.map(selectionLabel),
+    } : undefined,
+    onVerifyCreate: capabilities.messageRead ? verify : undefined,
+    onRetryCreate: retry ? () => setDialog(retry) : undefined,
+    onConfirmRetry: dialog && dialog === retry ? () => { void submit(dialog, true); } : undefined,
+    onCancelRetry: () => setDialog(null),
+  };
+}

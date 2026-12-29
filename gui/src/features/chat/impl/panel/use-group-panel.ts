@@ -294,7 +294,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
 
   const visibleCandidates = useMemo(() => candidateRows.filter((row) =>
     row.id === failed?.id
-    || matchesMemberQuery(addQuery, [row.label, row.choiceLabel, row.id, row.typeLabel, row.ownerLabel, row.deviceLabel]),
+    || matchesMemberQuery(addQuery, [row.label, row.choiceLabel, row.accountLabel, row.id, row.typeLabel, row.ownerLabel, row.deviceLabel]),
   ), [candidateRows, addQuery, failed?.id]);
 
   const selectedItems = useMemo(() => {
