@@ -101,7 +101,7 @@ def test_retry_timeout_does_not_invent_a_failed_install(tmp_path, monkeypatch):
     assert resume == {"download": "PASS", "install": "FAIL", "recovery": "BLOCKED"}
 
 
-@pytest.mark.posix_only(reason="The desktop installer and inbox reader run under sh")
+@pytest.mark.posix_only("The desktop installer and inbox reader run under sh")
 def test_reader_cleanup_stops_the_inbox_command_before_handover(tmp_path):
     trial = upgrade.Trial(tmp_path)
     trial.bin.parent.mkdir()
@@ -185,7 +185,7 @@ def test_interruption_escalates_and_waits_before_recording_evidence(tmp_path, mo
         assert events == ["terminate", "wait", "kill", "wait"]
 
 
-@pytest.mark.posix_only(reason="Isolated POSIX sessions are used by this adapter")
+@pytest.mark.posix_only("Isolated POSIX sessions are used by this adapter")
 def test_probe_timeout_reaps_a_term_resistant_child(tmp_path, monkeypatch):
     monkeypatch.setattr(upgrade, "TERM_GRACE", 0.1)
     marker = tmp_path / "ready"
@@ -236,14 +236,14 @@ def test_deadline_reserves_teardown_before_another_command(tmp_path, monkeypatch
         trial.cli("version")
 
 
-@pytest.mark.posix_only(reason="The upgrade probe owns a fresh session on macOS and Linux")
+@pytest.mark.posix_only("The upgrade probe owns a fresh session on macOS and Linux")
 def test_completed_process_is_reaped_with_both_streams_captured():
     command = [sys.executable, "-I", "-c", "import sys; print('ok'); print('warning', file=sys.stderr)"]
     result = upgrade.run(command, timeout=15, env={}, check=True)
     assert (result.returncode, result.stdout, result.stderr) == (0, b"ok\n", b"warning\n")
 
 
-@pytest.mark.posix_only(reason="Only the probe's original POSIX group is safe to stop")
+@pytest.mark.posix_only("Only the probe's original POSIX group is safe to stop")
 def test_recycled_process_number_never_receives_a_signal(monkeypatch):
     process = subprocess.CompletedProcess([], 0)
     process.pid = os.getpgrp() + 1000
@@ -253,7 +253,7 @@ def test_recycled_process_number_never_receives_a_signal(monkeypatch):
         upgrade.signal_group(process, process.pid, signal.SIGTERM)
 
 
-@pytest.mark.posix_only(reason="The runner confirms termination of an owned POSIX session")
+@pytest.mark.posix_only("The runner confirms termination of an owned POSIX session")
 def test_unreaped_command_does_not_become_a_success(monkeypatch):
     signals = []
 
@@ -376,7 +376,7 @@ def test_missing_or_wrong_old_tool_is_still_a_failure(tmp_path, monkeypatch, mis
     assert not trial.old_usable(b"receipt", ())
 
 
-@pytest.mark.posix_only(reason="The installer runs in its own POSIX session")
+@pytest.mark.posix_only("The installer runs in its own POSIX session")
 def test_run_timeout_reaps_a_same_group_descendant(tmp_path):
     marker = tmp_path / "terminated"
     code = (

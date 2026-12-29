@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from base64 import urlsafe_b64encode
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
@@ -37,8 +39,13 @@ def _pack(path: Path, name: str, version: str, module: str, requires: str = "", 
         f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n{requires}",
         f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
         f"{info}/entry_points.txt": entry,
-        f"{info}/RECORD": "",
     }
+    rows = []
+    for member, content in files.items():
+        data = content.encode()
+        digest = urlsafe_b64encode(sha256(data).digest()).decode().rstrip("=")
+        rows.append(f"{member},sha256={digest},{len(data)}\n")
+    files[f"{info}/RECORD"] = "".join(rows) + f"{info}/RECORD,,\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w") as archive:
         for member, text in files.items():
@@ -125,7 +132,7 @@ class _Site:
         body = _pack(
             self._directory / name, "mobe", version,
             "import os\nimport sys\nimport time\n\nimport mobedep\n\n\ndef main():\n"
-            "    if os.environ.get('FAIL_LIVE') == sys.prefix:\n"
+            f"    if os.environ.get('FAIL_LIVE') == sys.prefix and mobedep.VERSION == {NEW!r}:\n"
             "        open(os.environ['PROBED'], 'w').close()\n"
             "        sys.exit(1)\n"
             "    if sys.argv[1:] == ['daemon', 'status', '--json']:\n"
@@ -218,7 +225,7 @@ def _installs(env: dict[str, str]) -> list[str]:
 
 def _says(env: dict[str, str]) -> str:
     command = Path(env["UV_TOOL_BIN_DIR"]) / ("mobe.exe" if WINDOWS else "mobe")
-    return subprocess.run([str(command)], capture_output=True, text=True, check=True, timeout=30).stdout.strip()
+    return subprocess.run([str(command)], env=env, capture_output=True, text=True, check=True, timeout=30).stdout.strip()
 
 
 def _receipt(env: dict[str, str]) -> bytes:
@@ -386,6 +393,26 @@ def test_existing_tool_with_damaged_uv_receipt_is_left_in_place(installed):
     assert _receipt(installed) == previous
 
 
+def test_public_command_replaced_by_someone_else_is_untouched(installed):
+    public = Path(installed["UV_TOOL_BIN_DIR"]) / ("mobe.exe" if WINDOWS else "mobe")
+    receipt = _receipt(installed)
+    public.unlink()
+    public.write_bytes(b"another command")
+    result = _install(installed)
+    assert result.returncode != 0
+    assert public.read_bytes() == b"another command"
+    assert _receipt(installed) == receipt
+
+
+def test_previous_receipt_version_must_match_the_live_tool(installed):
+    receipt = _receipt(installed).replace(OLD.encode(), b"0.4.0.1")
+    (Path(installed["XDG_CONFIG_HOME"]) / "mobe/install.json").write_bytes(receipt)
+    result = _install(installed)
+    assert result.returncode != 0
+    assert _says(installed) == f"mobe {OLD}"
+    assert _receipt(installed) == receipt
+
+
 @pytest.mark.parametrize("point", [
     "protected", *(["between"] if WINDOWS else []), "switched", "checked", "published", "write-failed",
 ])
@@ -419,7 +446,8 @@ def test_public_entry_recovers_locally_before_any_retry(installed, site, tmp_pat
     site.mode = "503"
     offline = installed | {"UV_OFFLINE": "1", "MOBE_DL_BASE": "http://127.0.0.1:1"}
     expected = NEW if point == "published" else OLD
-    assert _says(offline) == f"mobe {expected}"
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        assert list(workers.map(_says, [offline, offline])) == [f"mobe {expected}"] * 2
     assert _says(offline) == f"mobe {expected}"
     if point == "published":
         assert _receipt(installed) != receipt
