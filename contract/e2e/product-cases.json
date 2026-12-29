@@ -101,7 +101,7 @@
           {"id": "F06.03", "name": "登录后续办邀请", "test": null},
           {"id": "F06.04", "name": "更换过期邀请", "test": null},
           {"id": "F06.05", "name": "换设备重新打开邀请", "test": null},
-          {"id": "F06.06", "name": "核实加入结果", "test": null},
+          {"id": "F06.06", "name": "核实加入结果", "test": "contract/e2e/product/verify_join/receipt.py"},
           {"id": "F06.08", "name": "作废并重发组织邀请", "test": null}
         ]},
         {"section": "通讯录、角色与成员权限", "cases": [
