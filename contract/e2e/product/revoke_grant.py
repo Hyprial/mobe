@@ -17,7 +17,7 @@ def available(lab, device, grant_id):
                 lambda row: isinstance(row, dict) and row.get("effective") is True, timeout=40)
 
 
-def window(lab):
+def window(lab, ports=None):
     for daemon in (lab.a, lab.b):
         if daemon.request("org.use", {"org": ORG}).get("current") != ORG:
             raise Unavailable("grant window could not select the test organisation")
@@ -26,9 +26,12 @@ def window(lab):
             raise Unavailable("grant window requires one current test organisation")
     result = subprocess.run(
         ["node", "gui/tests/acceptance/product/grant-window.mjs", str(lab.a.root), str(lab.b.root)],
-        cwd=ROOT, env={key: value for key, value in os.environ.items() if key in {
-            "PATH", "LANG", "TMPDIR", "HOME", "MOBE_BROWSER_EXECUTABLE", "MOBE_BIN", "MOBE_NETWORK_ISOLATED",
-            "MOBE_SERVICE_AUTOINSTALL", "MOBE_DAEMON_AUTOSTART", "PYTHONDONTWRITEBYTECODE"}},
+        cwd=ROOT, env={"MOBE_TEST_GRANT_MAPPINGS": json.dumps(ports)} | {
+            key: value for key, value in os.environ.items() if key in {
+                "PATH", "LANG", "TMPDIR", "HOME", "MOBE_BROWSER_EXECUTABLE", "MOBE_BIN", "MOBE_NETWORK_ISOLATED",
+                "MOBE_SERVICE_AUTOINSTALL", "MOBE_DAEMON_AUTOSTART", "PYTHONDONTWRITEBYTECODE",
+            }
+        },
         capture_output=True, text=True, timeout=140, stdin=subprocess.DEVNULL,
     )
     for line in result.stderr.splitlines():
@@ -78,7 +81,7 @@ def run(lab, steps):
         return record
 
     retained = exact_direct()
-    observations = window(lab)
+    observations = window(lab, [port, carol, original])
     print("desktop steps", observations, flush=True)
     steps.update(observations)
     if any(r["grantId"] == common and r["effective"] for r in grants()):

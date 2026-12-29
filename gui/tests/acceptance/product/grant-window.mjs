@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { launchBrowser } from '../support/browser.mjs';
-import { delay, waitFor } from '../support/home.mjs';
+import { delay, PYTHON, REPO_ROOT, run as execute, waitFor } from '../support/home.mjs';
 import { bar, button, inBrowser } from './journey.mjs';
 
 const [owner, recipient] = process.argv.slice(2);
@@ -21,6 +21,14 @@ const run = async (step, test) => {
     return false;
   }
 };
+
+async function stillAvailable(phase) {
+  const { stdout } = await execute(PYTHON, ['contract/e2e/product/_grant_checks.py', 'revoke'],
+    { cwd: REPO_ROOT, timeout: 24000 });
+  const replies = JSON.parse(stdout);
+  assert.deepEqual(replies, [true, true, true]);
+  console.error('window', phase, 'both recipients and named connection echo');
+}
 
 async function proof(provider, viewer) {
   const { page, ipc, count } = provider;
@@ -43,6 +51,11 @@ async function proof(provider, viewer) {
   other.setDefaultTimeout(18000);
   const before = await list();
   assert.equal(before.length, 2);
+  const shared = before.filter(entry => entry.service?.name === 'team-grant');
+  const retained = before.filter(entry => entry.service?.name === 'direct-grant');
+  assert.equal(shared.length, 1);
+  assert.equal(retained.length, 1);
+  assert.notEqual(shared[0].grantId, retained[0].grantId);
   if (!await run('action', async () => {
     await waitFor(async () => {
       if (await original.first().isVisible()) return true;
@@ -56,8 +69,11 @@ async function proof(provider, viewer) {
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(count('service.revoke'), 0);
     assert.deepEqual(await list(), before);
+    await stillAvailable('cancelled');
+    assert.equal(count('service.revoke'), 0);
   })) return;
   await run('recovery', async () => {
+    const attempts = count('service.revoke');
     await begin();
     await page.context().setOffline(true);
     try {
@@ -73,6 +89,14 @@ async function proof(provider, viewer) {
       await page.context().setOffline(false);
       if (await dialog.isVisible()) await button(dialog, '取消').click();
     }
+    await page.waitForFunction(() => navigator.onLine);
+    await button(page, '刷新').first().click();
+    await button(common, '撤销').waitFor();
+    await button(remaining, '撤销').waitFor();
+    assert.deepEqual(await list(), before);
+    await stillAvailable('reconnected');
+    assert.equal(count('service.revoke'), attempts + 1);
+    assert.equal(await page.getByText(/已撤销授权|撤销成功/).count(), 0);
   });
   await run('outcome', async () => {
     await button(page, '刷新').first().click();
@@ -83,8 +107,12 @@ async function proof(provider, viewer) {
       button(dialog, '确认撤销').click(),
     ]);
     assert.equal(response.status(), 200);
+    const { ok, result } = await response.json();
+    assert.ok(ok && result?.revoked === true);
+    assert.equal(result.grantId, shared[0].grantId);
     assert.equal(count('service.revoke'), attempts + 1);
     await waitFor(async () => (await list()).length === 1, 'authoritative removal', 10000);
+    assert.deepEqual(await list(), retained);
     await button(remaining, '撤销').waitFor();
     await waitFor(async () => {
       await button(other, '刷新').first().click();
