@@ -139,12 +139,21 @@ def prepare(work, info, role, code, progress):
                         services.check()
                         progress["step"] = "device"
         progress["step"] = "cleanup"
+        fixtures.check(not progress["pending"])
         peer.settimeout(240)
         confirm_stopped(control, progress["pending"])
 
 
 @contextmanager
-def quiet_preparation(work, info, role, code, progress):
+def quiet_preparation(work, info, role, code, progress, pending):
+    """Block the next case before opening a connection.
+
+    The job owns this barrier. Local actors have their own set in progress so
+    their private roots can be reclaimed as soon as they have actually exited.
+    Only a normal return from prepare proves that both sides stopped and the
+    control socket closed. In particular, never release this in a finally.
+    """
+    pending.add("session")
     with (
         open(os.devnull, "w") as sink,
         redirect_stderr(sink),
@@ -152,13 +161,16 @@ def quiet_preparation(work, info, role, code, progress):
         prepare(work, info, role, code, progress),
     ):
         yield
+    if progress["pending"]:
+        raise ValueError("unconfirmed device shutdown")
+    pending.remove("session")
 
 
 def probe(work, info, role, tls, pending):
     """Log only environment readiness. Never submit a case result or adapter token."""
-    progress = {"step": "relay", "tls": tls, "pending": pending}
+    progress = {"step": "relay", "tls": tls, "pending": set()}
     try:
-        with quiet_preparation(work, info, role, "lab-preflight", progress):
+        with quiet_preparation(work, info, role, "lab-preflight", progress, pending):
             shared = progress["sameSpace"]
     except Exception:
         print(f"Device {role} preflight: blocked at {progress['step']}", flush=True)
@@ -183,13 +195,13 @@ def run(work, info, role, code, launch, tls=None, pending=None):
         pending = set()
     if pending:
         return {"status": "BLOCKED", "reason": "cleanup"}
-    progress = {"step": "relay", "tls": tls, "pending": pending}
+    progress = {"step": "relay", "tls": tls, "pending": set()}
     row = None
     try:
-        with quiet_preparation(work, info, role, code, progress):
+        with quiet_preparation(work, info, role, code, progress, pending):
             row = launch()
     except Exception:
-        if pending:
+        if progress["pending"] or row is not None:
             progress["step"] = "cleanup"
         print(f"Device {role} {code}: blocked at {progress['step']}", flush=True)
         if row and row.get("status") == "FAIL":

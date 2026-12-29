@@ -71,18 +71,14 @@ def test_all_actors_checked_and_only_confirmed_roots_deleted(tmp_path, fault, fa
             shutil.rmtree(root)
 
 
-@pytest.mark.parametrize("fault", ["stop", "timeout"])
-@pytest.mark.parametrize("outcome", ["PASS", "FAIL"])
-def test_worker_quarantines_and_retains_real_failures(
-    monkeypatch, tmp_path, capsys, fault, outcome
-):
+def two_case_worker(monkeypatch, tmp_path, role):
     info = identity()
     first = inventory(monkeypatch)
     second = replace(first, code="F26.04")
     monkeypatch.setattr(catalog, "load", lambda _: [first, second])
     monkeypatch.setenv(entry.ENDPOINT, "lab.invalid:9443")
     monkeypatch.setattr(entry, "trust", lambda *_: object())
-    monkeypatch.setenv("PAIR_ROLE", "A")
+    monkeypatch.setenv("PAIR_ROLE", role)
     for k, field in (
         ("GITHUB_SHA", "controller"),
         ("GITHUB_RUN_ID", "run"),
@@ -96,6 +92,15 @@ def test_worker_quarantines_and_retains_real_failures(
     cli.save(work / "installed.json", info["installed"])
     monkeypatch.setattr(device_jobs, "read_plan", lambda _: {"identity": info})
     monkeypatch.setattr(sys, "argv", ["device_jobs", "run"])
+    return info, first, second, work
+
+
+@pytest.mark.parametrize("fault", ["stop", "timeout"])
+@pytest.mark.parametrize("outcome", ["PASS", "FAIL"])
+def test_worker_quarantines_and_retains_real_failures(
+    monkeypatch, tmp_path, capsys, fault, outcome
+):
+    info, first, second, work = two_case_worker(monkeypatch, tmp_path, "A")
     visited = []
 
     @contextmanager
@@ -271,3 +276,147 @@ def test_unverified_or_unwritten_receipt_cannot_enable_upload(
         (work / "receipt.json").mkdir()
     assert device_jobs.main() == 1
     assert not (tmp_path / "output").exists()
+
+
+class ControlPeer:
+    """Loop real Exchange frames back, with a fault at one protocol boundary."""
+
+    def __init__(self, fault, events):
+        self.fault, self.events = fault, events
+        self.buffer = b""
+
+    def settimeout(self, timeout):
+        pass
+
+    def sendall(self, data):
+        session, step, _ = json.loads(data[4:])
+        self.events.append(step)
+        if self.fault == "finished-send" and step == "finished":
+            raise BrokenPipeError("private-account")
+        if self.fault == step:
+            return
+        if self.fault == "wrong-session" and step == "stopped":
+            payload = json.dumps([session[::-1], step, {}]).encode()
+            data = len(payload).to_bytes(4, "big") + payload
+        self.buffer = data
+
+    def recv(self, n):
+        data, self.buffer = self.buffer[:n], self.buffer[n:]
+        return data
+
+
+@pytest.mark.parametrize("role", ["A", "B"])
+@pytest.mark.parametrize("outcome", ["FAIL", "PASS"])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "finished-send",
+        "finished",
+        "service-check",
+        "service-exit",
+        "stopped",
+        "wrong-session",
+        "socket-exit",
+        "ok",
+    ],
+)
+def test_real_prepare_requires_shutdown_before_the_next_case(
+    tmp_path, monkeypatch, capsys, fault, outcome, role
+):
+    """Keep prepare, Exchange, home discovery, room lifetime and the actual worker."""
+    from contextlib import nullcontext
+    import socket
+    from scripts.ci.project_release.lab import channel, link, rooms
+
+    info, first, second, work = two_case_worker(monkeypatch, tmp_path, role)
+    events, homes = [], []
+    monkeypatch.setattr(sys, "path", list(sys.path))
+
+    @contextmanager
+    def dial(*args):
+        events.append("open")
+        yield ControlPeer(fault, events)
+        if fault == "socket-exit":
+            raise ConnectionError("private-account")
+        events.append("closed")
+
+    class Services:
+        def __init__(self, *args):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def check(self):
+            if events[-1] == "finished" and fault == "service-check":
+                raise ConnectionError("private-account")
+
+        def __exit__(self, *args):
+            events.append("services-exit")
+            if fault == "service-exit":
+                raise OSError("private-account")
+
+    @contextmanager
+    def actor(base, name, accounts, derp, index, pending):
+        homes.append(base)
+        home = base / name
+        (home / "home").mkdir(mode=0o700)
+        (home / "state").mkdir(mode=0o700)
+        path = home / "state/daemon.sock"
+        with fixtures.supervise(Daemon("ok"), name, pending):
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.bind(str(path))
+                path.chmod(0o600)
+                yield object(), {}
+        events.append("actor-exit")
+
+    def launch(test, cases, *args, **kwargs):
+        events.append(cases[0].code)
+        return {
+            cases[0].code: {
+                "status": outcome,
+                "checks": {**GOOD["checks"], "action": outcome},
+            }
+        }
+
+    monkeypatch.setattr(link, "dial", dial)
+    monkeypatch.setattr(channel, "Services", Services)
+    monkeypatch.setattr(fixtures, "owner", lambda *_: nullcontext((None, {})))
+    monkeypatch.setattr(fixtures, "recipient", lambda *_: nullcontext((None, {})))
+    monkeypatch.setattr(fixtures, "actor", actor)
+    monkeypatch.setattr(rooms, "create", lambda *_: ("org", ["one", "two"]))
+    monkeypatch.setattr(rooms, "accept", lambda *_: ("org", ["one", "two"]))
+    monkeypatch.setattr(rooms, "check_rooms", lambda *_: None)
+    monkeypatch.setattr(rooms, "home", lambda *_: "shared")
+    monkeypatch.setattr(device_jobs.execute, "run_file", launch)
+    code = device_jobs.main()
+    assert first.code in events
+    assert homes and not any(base.exists() for base in homes)
+    assert not list(work.rglob("scope.json"))
+    receipt = cli.read(work / "receipt.json")
+    assert "receipt=true" in (tmp_path / "out").read_text().splitlines()
+    assert "private-account" not in str(receipt) + capsys.readouterr().out
+    cases = receipt["cases"]
+    if fault == "ok":
+        assert code == 0 and set(cases) == {first.code, second.code}
+        assert all(result["status"] == outcome for result in cases.values())
+        assert (
+            events.count("open")
+            == events.count("stopped")
+            == events.count("closed")
+            == 2
+        )
+        boundary = events.index("closed")
+        assert (
+            events.index("actor-exit")
+            < events.index("services-exit")
+            < events.index("stopped")
+            < boundary
+        )
+        assert events[boundary + 1] == "open" and second.code in events
+    else:
+        assert code == 1 and events.count("open") == 1
+        assert set(cases) == {first.code} and second.code not in events
+        expected = "FAIL" if outcome == "FAIL" else "BLOCKED"
+        assert cases[first.code]["status"] == expected
+        assert paired.evaluate(first, info, {role: receipt})["status"] == expected
