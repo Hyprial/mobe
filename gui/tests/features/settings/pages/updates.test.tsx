@@ -5,7 +5,7 @@
  */
 import { render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { DomainError, type RequestDiagnostics } from '../../../../src/client';
 import type { AutoupdateStatusResult } from '../../../../src/client/generated/types';
 import { connectContractMock, contractExamples } from '../../../../src/dev/contract-mock/index.ts';
@@ -193,11 +193,14 @@ describe('updates section', () => {
 });
 
 describe('update preferences', () => {
-  it('uses supported tracks and reloads each single-setting write before displaying it', async () => {
+  beforeAll(() => {
     window.Element.prototype.hasPointerCapture ??= () => false;
     window.Element.prototype.releasePointerCapture ??= () => {};
     window.Element.prototype.setPointerCapture ??= () => {};
     window.HTMLElement.prototype.scrollIntoView ??= () => {};
+  });
+
+  it('uses supported tracks and reloads each single-setting write before displaying it', async () => {
     const original = status({ supportedTracks: ['nightly', 'stable'] });
     const disabled = { ...original, autoUpgradeEnabled: false };
     const switched = { ...disabled, track: 'stable' };
@@ -215,6 +218,52 @@ describe('update preferences', () => {
     expect(autoupdate).toHaveBeenCalledTimes(3);
     expect(configureUpdate.mock.calls).toEqual([[{ enabled: false }], [{ track: 'stable' }]]);
     expect(screen.getByText(/不会自动降级/)).toBeInTheDocument();
+  });
+
+  it('keeps the confirmed track during recovery until the user explicitly selects it again', async () => {
+    const user = userEvent.setup();
+    const original = status({ track: 'nightly' });
+    const switched = status({ track: 'stable' });
+    let current = original;
+    const autoupdate = vi.fn(async () => current);
+    const configureUpdate = vi.fn()
+      .mockRejectedValueOnce(new DomainError('SERVICE_UNAVAILABLE', 'private/.recovery-pending', null,
+        diagnostics('autoupdate.configure', 'dispatched')))
+      .mockImplementationOnce(async () => { current = switched; return current; });
+    const apis = { autoupdate, configureUpdate };
+    const view = render(<Updates application apis={apis} />);
+    const select = await screen.findByRole('combobox', { name: '更新轨道' });
+    const chooseStable = async () => {
+      await user.click(select);
+      await user.click(await screen.findByRole('option', { name: 'stable' }));
+    };
+    await chooseStable();
+    const hint = /请先从本机原入口打开 mobe 完成恢复，再重新选择轨道/;
+    expect(await screen.findByText(hint)).toBeInTheDocument();
+    expect(screen.queryByText(/private|recovery-pending|已保存|保存结果未知/)).toBeNull();
+    expect(select).toHaveTextContent('nightly');
+    expect(screen.getByRole('switch')).toBeChecked();
+    expect(configureUpdate).toHaveBeenCalledTimes(1);
+    await chooseStable();
+    await waitFor(() => expect(select).toHaveTextContent('stable'));
+    expect(screen.queryByText(hint)).toBeNull();
+    expect(configureUpdate.mock.calls).toEqual([[{ track: 'stable' }], [{ track: 'stable' }]]);
+    expect(autoupdate).toHaveBeenCalledTimes(2);
+    view.unmount();
+    render(<Updates application apis={apis} />);
+    expect(await screen.findByRole('combobox')).toHaveTextContent('stable');
+    expect(configureUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not give track recovery instructions when the automatic upgrade switch fails', async () => {
+    const configureUpdate = vi.fn().mockRejectedValue(new DomainError('SERVICE_UNAVAILABLE', 'private', null,
+      diagnostics('autoupdate.configure', 'dispatched')));
+    render(<Updates application apis={{ autoupdate: async () => status(), configureUpdate }} />);
+    await userEvent.click(await screen.findByRole('switch'));
+    expect(await screen.findByText('更新设置保存失败')).toBeInTheDocument();
+    expect(screen.queryByText(/完成恢复|重新选择轨道|private/)).toBeNull();
+    expect(screen.getByRole('switch')).toBeChecked();
+    expect(configureUpdate.mock.calls).toEqual([[{ enabled: false }]]);
   });
 
   it('keeps developer installs and read-only catalogs read-only', async () => {

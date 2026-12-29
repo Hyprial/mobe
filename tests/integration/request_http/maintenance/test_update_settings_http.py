@@ -51,6 +51,54 @@ def test_script_preferences_over_http(isolation, installation):
         daemon.stop()
 
 
+@pytest.mark.parametrize("phase", ["before-switch", "candidate-in-place", "receipt-committed"])
+def test_pending_recovery_rejects_track_changes_until_an_explicit_retry(isolation, installation, phase):
+    receipt = installation
+    marker = receipt.with_name(".recovery-pending")
+    origin = isolation.root / "mobe-2.0.dist-info" / "direct_url.json"
+    old_metadata = origin.read_bytes()
+    configure = "/daemon/request/autoupdate.configure"
+    status = "/daemon/request/autoupdate.status"
+    daemon = DaemonProcess(isolation, pythonpath=isolation.root)
+    daemon.start()
+    try:
+        with running_http(isolation) as http:
+            _, _, opened = http.request("POST", status, body={})
+            assert opened["result"]["track"] == "nightly"
+            pending = b"{damaged" if phase == "candidate-in-place" else b"{}"
+            marker.write_bytes(pending)
+            if phase != "before-switch":
+                metadata = json.loads(old_metadata)
+                metadata["archive_info"]["hashes"]["sha256"] = "b" * 64
+                origin.write_text(json.dumps(metadata))
+            if phase == "receipt-committed":
+                updates.write_install_receipt(
+                    track="internal", installed_version="2.0", wheel_asset_name=wheel_name("2.0"),
+                    wheel_sha256="b" * 64, environ=isolation.env,
+                )
+            before = receipt.read_bytes()
+            code, _, refused = http.request("POST", configure, body={"track": "stable"})
+            assert (code, refused.get("code"), refused["dispatch"]) == (500, "SERVICE_UNAVAILABLE", "dispatched")
+            assert str(receipt.parent) not in str(refused) and ".recovery-pending" not in str(refused)
+            assert marker.read_bytes() == pending and receipt.read_bytes() == before
+
+            if phase == "candidate-in-place":
+                origin.write_bytes(old_metadata)
+            marker.unlink()
+            _, _, recovered = http.request("POST", status, body={})
+            assert recovered["result"]["track"] == json.loads(before)["install"]["track"]
+            assert receipt.read_bytes() == before
+            code, _, saved = http.request("POST", configure, body={"track": "stable"})
+            assert code == 200 and saved["result"]["track"] == "stable"
+            _, _, reopened = http.request("POST", status, body={})
+            assert reopened["result"]["track"] == "stable"
+            expected = json.loads(before)
+            expected["install"]["track"] = "stable"
+            assert json.loads(receipt.read_bytes()) == expected
+    finally:
+        daemon.stop()
+
+
 def test_explicit_check_retries_a_failed_manifest_without_installing(isolation, installation):
     before = installation.read_bytes()
     paths = []

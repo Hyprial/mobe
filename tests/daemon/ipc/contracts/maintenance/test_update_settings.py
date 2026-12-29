@@ -135,6 +135,41 @@ def test_unconfirmed_write_does_not_report_success_or_retry(install, monkeypatch
     assert error.value.code == "SUBMIT_OUTCOME_UNKNOWN" and calls == [False]
 
 
+def test_pending_recovery_preserves_preferences_across_homes(install):
+    home, receipt = install
+    other = home.parent / "other"
+    other.mkdir(mode=0o700)
+    first, second = app_for(home), app_for(other)
+    assert configure(second, {"enabled": False})["autoUpgradeEnabled"] is False
+    before = receipt.read_bytes()
+    marker = receipt.with_name(".recovery-pending")
+    marker.write_bytes(b"{broken")
+    preferences = [root / "settings.json" for root in (home, other)]
+    saved = [path.read_bytes() for path in preferences]
+    for app in (first, second):
+        with pytest.raises(DaemonRequestError) as invalid:
+            configure(app, {"track": "stable", "enabled": False})
+        assert invalid.value.code == "INVALID_ARGUMENT"
+        with pytest.raises(DaemonRequestError) as refused:
+            configure(app, {"track": "stable"})
+        assert refused.value.code == "SERVICE_UNAVAILABLE"
+        assert refused.value.data is None and str(marker.parent) not in str(refused.value)
+        assert receipt.read_bytes() == before
+        assert [path.read_bytes() for path in preferences] == saved
+    assert marker.read_bytes() == b"{broken"
+
+
+def test_pending_recovery_allows_enabled_only_without_changing_the_track(install):
+    home, receipt = install
+    before = receipt.read_bytes()
+    marker = receipt.with_name(".recovery-pending")
+    marker.write_bytes(b"{broken")
+    changed = configure(app_for(home), {"enabled": False})
+    assert changed["track"] == "nightly" and changed["autoUpgradeEnabled"] is False
+    assert json.loads((home / "settings.json").read_bytes()) == {"other": 1, "autoUpgrade": False}
+    assert receipt.read_bytes() == before and marker.read_bytes() == b"{broken"
+
+
 def test_missing_scheduler_refuses_configure_with_not_ready():
     with pytest.raises(DaemonRequestError) as error:
         configure(App(), {"enabled": False})
