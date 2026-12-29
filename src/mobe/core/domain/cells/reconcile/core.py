@@ -150,6 +150,8 @@ class _MemberSlot:
     removed_reason: str | None = None
     stop_failed: bool = False
     missing_facts_error: str | None = None
+    drain_carrier_on_stop: bool = False
+    binding_deferred: bool = False
     effective_spec: DesiredMemberSpec | None = None
     pending_policy_spec: DesiredMemberSpec | None = None
     policy_failed: bool = False
@@ -175,6 +177,7 @@ class _MemberSlot:
                 if self.effective_spec is not None and self.active_digest is not None
                 else None
             ),
+            binding_deferred=self.binding_deferred,
         )
 
     def to_snapshot(self) -> ReconcileMemberSnapshot:
@@ -186,9 +189,9 @@ class _MemberSlot:
             active_digest=self.active_digest,
             in_flight_work_id=self.in_flight_work_id,
             last_error=self.last_error,
-            waiting_for_restart_turn=self.pending_restart_spec is not None and (
-                self.in_flight_work_id is not None or self.waiting_for_carrier
-            ),
+            waiting_for_restart_turn=(
+                self.pending_restart_spec is not None or self.drain_carrier_on_stop
+            ) and (self.in_flight_work_id is not None or self.waiting_for_carrier),
             policy_digest=(
                 self.effective_spec.policy_digest
                 if self.effective_spec is not None and self.active_digest is not None
@@ -285,6 +288,13 @@ class _CellReconcileCore:
             member_name = action.key.member
             if awaiting is not None and member_name not in awaiting:
                 continue
+            if action.kind is ReconcileStepKind.DEFER:
+                slot = self.members.get(member_name)
+                if slot is not None:
+                    slot.binding_deferred = True
+                continue
+            if (existing_slot := self.members.get(member_name)) is not None:
+                existing_slot.binding_deferred = False
             if action.kind is ReconcileStepKind.NOOP:
                 slot = self.members[member_name]
                 slot.desired = action.desired
@@ -329,11 +339,13 @@ class _CellReconcileCore:
                     or slot.stop_failed
                 ):
                     slot.missing_facts_error = reason
+                    slot.drain_carrier_on_stop = action.drain_carrier
                     self._drain_or_issue_stop(slot, cell.revision, reason=reason)
                 else:
                     slot.running = False
                     slot.stop_failed = False
                     slot.missing_facts_error = None
+                    slot.drain_carrier_on_stop = False
                     slot.pending_intent = None
                     slot.phase = ReconcileMemberPhase.FAILED
                 continue
@@ -343,6 +355,7 @@ class _CellReconcileCore:
                 slot.removing = False
                 slot.removed_reason = None
                 slot.missing_facts_error = None
+                slot.drain_carrier_on_stop = False
                 slot.desired = action.desired
                 slot.admitting_work = False
                 if self._needs_stop_before_ensure(slot):
@@ -364,6 +377,7 @@ class _CellReconcileCore:
                 slot.admitting_work = False
                 slot.removing = False
                 slot.missing_facts_error = None
+                slot.drain_carrier_on_stop = False
                 slot.desired = action.desired
                 slot.pending_restart_spec = action.desired
                 if not slot.stop_failed:
@@ -378,6 +392,7 @@ class _CellReconcileCore:
                 slot.removing = True
                 slot.removed_reason = action.reason
                 slot.missing_facts_error = None
+                slot.drain_carrier_on_stop = False
                 slot.pending_restart_spec = None
                 slot.desired = None
                 if (
@@ -408,7 +423,12 @@ class _CellReconcileCore:
             if (slot := self.members.get(name)) is not None
             and slot.pending_intent is None
             and not slot.removing
-            and (slot.phase is ReconcileMemberPhase.FAILED or slot.ensure_failed)
+            and (
+                slot.phase is ReconcileMemberPhase.FAILED
+                or slot.ensure_failed
+                or slot.binding_deferred
+                or slot.missing_facts_error is not None
+            )
         )
 
     def _defer_rechecks(self, names: frozenset[str]) -> None:
@@ -421,8 +441,11 @@ class _CellReconcileCore:
         return frozenset(
             name
             for name, slot in self.members.items()
-            if slot.phase is ReconcileMemberPhase.FAILED
-            and (slot.last_error or "").startswith(MISSING_FACTS_PREFIX)
+            if slot.binding_deferred
+            or (
+                slot.phase is ReconcileMemberPhase.FAILED
+                and (slot.last_error or "").startswith(MISSING_FACTS_PREFIX)
+            )
         )
 
     def can_admit_work(self, member: str) -> bool:
@@ -479,7 +502,7 @@ class _CellReconcileCore:
             return True
         if slot.missing_facts_error is not None:
             if self._member_active_or_pending(slot) or slot.stop_failed:
-                self._issue_stop(
+                self._drain_or_issue_stop(
                     slot,
                     self.effective_revision or self.observed_revision,
                     reason=slot.missing_facts_error,
@@ -488,6 +511,7 @@ class _CellReconcileCore:
                 slot.phase = ReconcileMemberPhase.FAILED
                 slot.last_error = slot.missing_facts_error
                 slot.missing_facts_error = None
+                slot.drain_carrier_on_stop = False
             return True
         if slot.phase is ReconcileMemberPhase.IN_TURN:
             slot.phase = ReconcileMemberPhase.READY
@@ -564,6 +588,7 @@ class _CellReconcileCore:
                 slot.phase = ReconcileMemberPhase.FAILED
                 slot.last_error = slot.missing_facts_error
                 slot.missing_facts_error = None
+                slot.drain_carrier_on_stop = False
                 slot.pending_restart_spec = None
                 return self.snapshot()
             restart_spec = slot.pending_restart_spec
@@ -738,9 +763,15 @@ class _CellReconcileCore:
         if slot.pending_intent is not None and slot.pending_intent.action is MemberEffectAction.STOP:
             return
         slot.restart_reason = reason
+        drain_spec = slot.effective_spec or slot.pending_restart_spec
+        needs_carrier_drain = (
+            slot.pending_restart_spec is not None or slot.drain_carrier_on_stop
+        )
         slot.waiting_for_carrier = (
-            slot.pending_restart_spec is not None and slot.in_flight_work_id is None
-            and self._carrier_blocks_restart(slot, slot.effective_spec or slot.pending_restart_spec)
+            needs_carrier_drain
+            and slot.in_flight_work_id is None
+            and drain_spec is not None
+            and self._carrier_blocks_restart(slot, drain_spec)
         )
         if slot.in_flight_work_id is not None or slot.waiting_for_carrier:
             slot.phase = ReconcileMemberPhase.STOPPING
@@ -764,7 +795,9 @@ class _CellReconcileCore:
 
     def recheck_turns(self) -> CellReconcileSnapshot:
         for slot in self.members.values():
-            if slot.waiting_for_carrier and slot.pending_restart_spec is not None:
+            if slot.waiting_for_carrier and (
+                slot.pending_restart_spec is not None or slot.drain_carrier_on_stop
+            ):
                 self._drain_or_issue_stop(slot, self.effective_revision, reason=slot.restart_reason)
         return self.snapshot()
 

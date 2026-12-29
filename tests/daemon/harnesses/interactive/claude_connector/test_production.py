@@ -194,7 +194,8 @@ def test_fresh_adopt_then_fenced_exit(rig):
     assert kwargs['env']['MOBE_WORKER_ACTOR'] == 'agent:owner:node:worker'
     cfg = Path(argv[argv.index('--mcp-config') + 1])
     args = json.loads(cfg.read_bytes())['mcpServers']['mobe']['args']
-    assert args[2:] == ['agent-channel', '--actor', 'agent:owner:node:worker', '--session-ref', process.session_ref]
+    assert args[:3] == ['-P', '-m', 'mobe.core.edge.api.mcp.entry']
+    assert args[3:] == ['agent-channel', '--actor', 'agent:owner:node:worker', '--session-ref', process.session_ref]
     assert not process.dispatch_ready and process._current() is None
     durable = replace(rig.spec, session_ref=process.session_ref)
     assert rig.desired.confirm_harness_lifecycle(request.attempt_token, provenance.resource_token, durable)

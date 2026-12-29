@@ -367,3 +367,307 @@ def test_removed_member_blocks_new_work_before_drain_and_rejects_stale_terminal(
         approval=None,
         env_ref=None,
     )
+
+
+def test_binding_pending_defers_only_affected_member_and_reconciles_sibling() -> None:
+    aid = _agent_id()
+    backing = {
+        (aid, "w1"): _facts(aid, "w1", model="sonnet"),
+        (aid, "w2"): _facts(aid, "w2", model="sonnet"),
+    }
+
+    class _Facts:
+        def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None:
+            return backing.get((agent_id, member))
+
+        def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet:
+            return MemberTurnSet(complete=True)
+
+    effects = _RecordingEffects()
+    coordinator = CellReconcileCoordinator(facts_port=_Facts(), effects_port=effects)
+
+    rev1 = _agent_cell(
+        aid,
+        members=(("w1", "harness"), ("w2", "harness")),
+        cell_members={
+            "w1": {"kind": "claude", "model": "sonnet"},
+            "w2": {"kind": "claude", "model": "sonnet"},
+        },
+        entry="w1",
+        revision=1,
+    )
+    coordinator.reconcile_cell(rev1)
+    for intent in list(effects.intents):
+        assert intent.spec is not None
+        coordinator.complete_effect(
+            MemberEffectCompletion(
+                fence=intent.fence,
+                attempt_id=intent.attempt_id,
+                action=MemberEffectAction.ENSURE,
+                succeeded=True,
+                reported_digest=intent.spec.config_digest,
+            )
+        )
+    effects.intents.clear()
+
+    backing[(aid, "w1")] = LocalMemberLaunchFacts(
+        aid,
+        "w1",
+        binding_error="MODEL_CONFIGURATION_INCOMPLETE: bind/operation-in-progress",
+        binding_pending=True,
+    )
+    backing[(aid, "w2")] = _facts(aid, "w2", model="opus")
+    rev2 = _agent_cell(
+        aid,
+        members=(("w1", "harness"), ("w2", "harness")),
+        cell_members={
+            "w1": {"kind": "claude", "model": "opus"},
+            "w2": {"kind": "claude", "model": "opus"},
+        },
+        entry="w1",
+        revision=2,
+    )
+    snap2 = coordinator.reconcile_cell(rev2)
+    assert snap2 is not None
+    by_name = {m.name: m for m in snap2.members}
+    assert by_name["w1"].phase is ReconcileMemberPhase.READY
+    assert by_name["w1"].last_error is None
+    assert [(i.fence.member, i.action) for i in effects.intents] == [
+        ("w2", MemberEffectAction.STOP)
+    ]
+
+    backing[(aid, "w1")] = _facts(aid, "w1", model="opus")
+    effects.intents.clear()
+    coordinator.reconcile_cell(rev2)
+    assert [(i.fence.member, i.action) for i in effects.intents] == [
+        ("w1", MemberEffectAction.STOP)
+    ]
+
+
+def test_binding_resume_mismatch_waits_for_carrier_turn_before_stopping() -> None:
+    aid = _agent_id()
+    backing = {(aid, "w1"): _facts(aid, "w1", model="sonnet")}
+    carrier_complete = False
+
+    class _Facts:
+        def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None:
+            return backing.get((agent_id, member))
+
+        def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet:
+            return MemberTurnSet(launch_id="l1", complete=carrier_complete)
+
+    effects = _RecordingEffects()
+    coordinator = CellReconcileCoordinator(facts_port=_Facts(), effects_port=effects)
+
+    rev1 = _agent_cell(
+        aid,
+        members=(("w1", "harness"),),
+        cell_members={"w1": {"kind": "claude", "model": "sonnet"}},
+        revision=1,
+    )
+    coordinator.reconcile_cell(rev1)
+    ensure = effects.intents[0]
+    assert ensure.spec is not None
+    coordinator.complete_effect(
+        MemberEffectCompletion(
+            fence=ensure.fence,
+            attempt_id=ensure.attempt_id,
+            action=MemberEffectAction.ENSURE,
+            succeeded=True,
+            reported_digest=ensure.spec.config_digest,
+        )
+    )
+    effects.intents.clear()
+
+    backing[(aid, "w1")] = LocalMemberLaunchFacts(
+        aid,
+        "w1",
+        binding_error="MODEL_RESUME_MISMATCH: resume/model-changed",
+        binding_drain=True,
+    )
+    rev2 = _agent_cell(
+        aid,
+        members=(("w1", "harness"),),
+        cell_members={"w1": {"kind": "claude", "model": "opus"}},
+        revision=2,
+    )
+    snap2 = coordinator.reconcile_cell(rev2)
+    assert snap2 is not None
+    assert snap2.members[0].phase is ReconcileMemberPhase.STOPPING
+    assert snap2.members[0].waiting_for_restart_turn is True
+    assert effects.intents == []
+
+    carrier_complete = True
+    coordinator._recheck_turns(rev2.cell_id)
+    assert [(i.fence.member, i.action) for i in effects.intents] == [
+        ("w1", MemberEffectAction.STOP)
+    ]
+    stop = effects.intents[0]
+    snap3 = coordinator.complete_effect(
+        MemberEffectCompletion(
+            fence=stop.fence,
+            attempt_id=stop.attempt_id,
+            action=MemberEffectAction.STOP,
+            succeeded=True,
+        )
+    )
+    assert snap3 is not None
+    assert snap3.members[0].phase is ReconcileMemberPhase.FAILED
+    assert snap3.members[0].last_error == "MODEL_RESUME_MISMATCH: resume/model-changed"
+
+
+def test_binding_resume_mismatch_after_managed_work_waits_for_carrier_before_stopping() -> None:
+    aid = _agent_id()
+    backing = {(aid, "w1"): _facts(aid, "w1", model="sonnet")}
+    carrier_complete = False
+    turns_reads = 0
+
+    class _Facts:
+        def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None:
+            return backing.get((agent_id, member))
+
+        def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet:
+            nonlocal turns_reads
+            turns_reads += 1
+            return MemberTurnSet(launch_id="l1", complete=carrier_complete)
+
+    effects = _RecordingEffects()
+    coordinator = CellReconcileCoordinator(facts_port=_Facts(), effects_port=effects)
+    try:
+        rev1 = _agent_cell(
+            aid,
+            members=(("w1", "harness"),),
+            cell_members={"w1": {"kind": "claude", "model": "sonnet"}},
+            revision=1,
+        )
+        coordinator.reconcile_cell(rev1)
+        ensure = effects.intents[0]
+        assert ensure.spec is not None
+        coordinator.complete_effect(
+            MemberEffectCompletion(
+                fence=ensure.fence,
+                attempt_id=ensure.attempt_id,
+                action=MemberEffectAction.ENSURE,
+                succeeded=True,
+                reported_digest=ensure.spec.config_digest,
+            )
+        )
+        assert coordinator.begin_work(rev1.cell_id, "w1", "work-1") is True
+        effects.intents.clear()
+
+        backing[(aid, "w1")] = LocalMemberLaunchFacts(
+            aid,
+            "w1",
+            binding_error="MODEL_RESUME_MISMATCH: resume/model-changed",
+            binding_drain=True,
+        )
+        rev2 = _agent_cell(
+            aid,
+            members=(("w1", "harness"),),
+            cell_members={"w1": {"kind": "claude", "model": "opus"}},
+            revision=2,
+        )
+        snap2 = coordinator.reconcile_cell(rev2)
+        assert snap2 is not None
+        assert snap2.members[0].phase is ReconcileMemberPhase.STOPPING
+        assert snap2.members[0].in_flight_work_id == "work-1"
+        assert snap2.members[0].waiting_for_restart_turn is True
+        assert turns_reads == 0
+        assert effects.intents == []
+
+        assert coordinator.finish_work(rev2.cell_id, "w1", "work-1") is True
+        snap_waiting = coordinator.snapshot(rev2.cell_id)
+        assert snap_waiting is not None
+        assert snap_waiting.members[0].phase is ReconcileMemberPhase.STOPPING
+        assert snap_waiting.members[0].in_flight_work_id is None
+        assert snap_waiting.members[0].waiting_for_restart_turn is True
+        assert turns_reads == 1
+        assert effects.intents == []
+
+        coordinator._recheck_turns(rev2.cell_id)
+        assert effects.intents == []
+
+        carrier_complete = True
+        coordinator._recheck_turns(rev2.cell_id)
+        assert [(i.fence.member, i.action) for i in effects.intents] == [
+            ("w1", MemberEffectAction.STOP)
+        ]
+        stop = effects.intents[0]
+        assert stop.fence.revision == 2
+        snap_stopping = coordinator.snapshot(rev2.cell_id)
+        assert snap_stopping is not None
+        assert snap_stopping.members[0].waiting_for_restart_turn is False
+
+        snap3 = coordinator.complete_effect(
+            MemberEffectCompletion(
+                fence=stop.fence,
+                attempt_id=stop.attempt_id,
+                action=MemberEffectAction.STOP,
+                succeeded=True,
+            )
+        )
+        assert snap3 is not None
+        assert snap3.members[0].phase is ReconcileMemberPhase.FAILED
+        assert snap3.members[0].last_error == "MODEL_RESUME_MISMATCH: resume/model-changed"
+    finally:
+        coordinator.close()
+
+    aid_ctrl = _agent_id()
+    backing_ctrl = {(aid_ctrl, "w1"): _facts(aid_ctrl, "w1", model="sonnet")}
+    ctrl_turns_reads = 0
+
+    class _ControlFacts:
+        def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None:
+            return backing_ctrl.get((agent_id, member))
+
+        def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet:
+            nonlocal ctrl_turns_reads
+            ctrl_turns_reads += 1
+            return MemberTurnSet(launch_id="l2", complete=False)
+
+    ctrl_effects = _RecordingEffects()
+    ctrl_coordinator = CellReconcileCoordinator(
+        facts_port=_ControlFacts(), effects_port=ctrl_effects
+    )
+    try:
+        ctrl_rev1 = _agent_cell(
+            aid_ctrl,
+            members=(("w1", "harness"),),
+            cell_members={"w1": {"kind": "claude", "model": "sonnet"}},
+            revision=1,
+        )
+        ctrl_coordinator.reconcile_cell(ctrl_rev1)
+        ctrl_ensure = ctrl_effects.intents[0]
+        assert ctrl_ensure.spec is not None
+        ctrl_coordinator.complete_effect(
+            MemberEffectCompletion(
+                fence=ctrl_ensure.fence,
+                attempt_id=ctrl_ensure.attempt_id,
+                action=MemberEffectAction.ENSURE,
+                succeeded=True,
+                reported_digest=ctrl_ensure.spec.config_digest,
+            )
+        )
+        assert ctrl_coordinator.begin_work(ctrl_rev1.cell_id, "w1", "work-2") is True
+        ctrl_effects.intents.clear()
+
+        backing_ctrl.clear()
+        ctrl_rev2 = _agent_cell(
+            aid_ctrl,
+            members=(("w1", "harness"),),
+            cell_members={"w1": {"kind": "claude", "model": "sonnet"}},
+            revision=2,
+        )
+        ctrl_coordinator.reconcile_cell(ctrl_rev2)
+        assert ctrl_effects.intents == []
+
+        assert ctrl_coordinator.finish_work(ctrl_rev2.cell_id, "w1", "work-2") is True
+        assert [(i.fence.member, i.action) for i in ctrl_effects.intents] == [
+            ("w1", MemberEffectAction.STOP)
+        ]
+        assert ctrl_turns_reads == 0
+        ctrl_snap = ctrl_coordinator.snapshot(ctrl_rev2.cell_id)
+        assert ctrl_snap is not None
+        assert ctrl_snap.members[0].waiting_for_restart_turn is False
+    finally:
+        ctrl_coordinator.close()

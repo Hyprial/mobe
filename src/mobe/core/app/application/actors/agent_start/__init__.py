@@ -87,7 +87,7 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 from ..harness_args import PI_APPROVAL, pi_folder_now
-from .preflight import check_member
+from .preflight import check_member, check_member_not_running
 from .orchestrator import member_start_gate, old_codex_warning, start_member
 from mobe.kernel import DECLARED_HARNESSES, WORKER_HARNESS, DaemonRequestError, HarnessLaunchSpec, ipc_errors
 from mobe.kernel import LIFECYCLE_WAIT_MARGIN_SECONDS
@@ -214,12 +214,13 @@ class _AgentStartMixin:
             if any(key in params for key in ("provider", "model", "sessionRef")):
                 raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Start Jev with its saved model binding only.")
         headless = harness == WORKER_HARNESS
-        selected = prepare_start(
-            self,
-            HarnessLaunchSpec(harness, name, member=requested_member, model=requested_model).with_model_vendor(
-                requested_vendor
-            ),
+        requested = HarnessLaunchSpec(
+            harness, name, member=requested_member, model=requested_model
+        ).with_model_vendor(requested_vendor)
+        check_member_not_running(
+            self, agent, requested, members, confirm_deadline=confirm_deadline
         )
+        selected = prepare_start(self, requested)
         agent = self.agents.get(name)
         if binding is None and agent is not None:
             binding = status(
@@ -256,7 +257,7 @@ class _AgentStartMixin:
             )
         check_member(
             self, agent, selected, members, logical=binding is not None,
-            confirm_deadline=confirm_deadline,
+            confirm_deadline=confirm_deadline, running_checked=True,
         )
         prior = next((item for item in members if item.harness == harness), None)
         pinned_binary: str | None = None

@@ -101,6 +101,8 @@ class LocalMemberLaunchFacts:
     held: bool = False
     model_binding: Mapping[str, object] | None = None
     binding_error: str | None = None
+    binding_pending: bool = False
+    binding_drain: bool = False
     waived_deny: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:

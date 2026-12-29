@@ -60,6 +60,7 @@ class MemberProcess:
         self._closed = False
         self._listening = False
         self._reported = False
+        self._ended_removed = False
         self.pid = observed.process_pid
         marker = process_birth_identity(self.pid) if self.pid else None
         if not marker:
@@ -162,7 +163,10 @@ class MemberProcess:
                     state = ProcessLivenessState.ALIVE
                 elif evidence is TerminalEvidence.UNKNOWN:
                     state = ProcessLivenessState.UNKNOWN
-                elif evidence is TerminalEvidence.PROGRAM_ENDED and not self._settle_end():
+                elif (
+                    evidence is TerminalEvidence.PROGRAM_ENDED
+                    or (evidence is TerminalEvidence.ABSENT and self._ended_removed)
+                ) and not self._settle_end():
                     state = ProcessLivenessState.UNKNOWN
                 else:
                     self._release(cleanup=True)
@@ -172,17 +176,44 @@ class MemberProcess:
     def _shelve(self):
         return shelve_member_launch(self.connector.app, self.spec, self.token, launch_binding=self.launch_binding)
 
+    def _shelve_ready(self, state):
+        key = f"harness:{self.spec.harness}:{self.spec.member or self.spec.name}"
+        if not any(
+            row == self.spec and row.status == "running" and not row.headless
+            for row in state.harnesses
+        ):
+            return False
+        return not any(
+            receipt.domain == "harness"
+            and receipt.resource_key == key
+            and not receipt.completed
+            and receipt.provenance.resource_token == self.token
+            for receipt in state.lifecycle_receipts
+        )
+
     def _settle_end(self):
         desired = self.connector.desired
         if self.connector.app.stop_event.is_set():
             return False
-        if launch_resource_token(desired.load(), self.spec) != self.token:
+        state = desired.load()
+        if launch_resource_token(state, self.spec) != self.token:
+            self._ended_removed = False
             return True
+        if not self._ended_removed:
+            if not self._shelve_ready(state):
+                return False
+            try:
+                self._stop_observed(ended_only=True)
+            except TerminalStopUnconfirmedError:
+                return False
+            self._ended_removed = True
         try:
-            self._stop_observed(ended_only=True)
-        except TerminalStopUnconfirmedError:
+            settled = self._shelve() or launch_resource_token(desired.load(), self.spec) != self.token
+        except Exception:
             return False
-        return self._shelve() or launch_resource_token(desired.load(), self.spec) != self.token
+        if settled:
+            self._ended_removed = False
+        return settled
 
     @property
     def running(self):

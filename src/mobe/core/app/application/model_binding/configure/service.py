@@ -118,6 +118,7 @@ def report(coordinator, operation_id=None, result=None):
 
 
 def handle(app, method, params):
+    from mobe.core.app.composition.cells.reconcile import nudge_member_reconcile
     from mobe.core.app.terminals.members import announce_unread
 
     try:
@@ -138,6 +139,7 @@ def handle(app, method, params):
             )
             if waited:
                 announce_unread(app, waited)
+        nudge_member_reconcile(app, coordinator.cell.agent.actor)
         return report(coordinator, result=result)
     except ModelBindingError as error:
         refuse(error.code, error.reason, error.phase)

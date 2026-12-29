@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import logging
+import os
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -52,11 +53,13 @@ class _FakeChannel:
 
 
 class _FakeDesired:
-    def __init__(self, spec: HarnessLaunchSpec, token: str) -> None:
+    def __init__(self, spec: HarnessLaunchSpec, token: str, *, receipts: tuple[object, ...] = ()) -> None:
         self.spec = spec
         self.token = token
         self.active = True
+        self.receipts = receipts
         self.shelve_calls = 0
+        self.shelve_error: Exception | None = None
 
     def load(self):
         key = f"harness:{self.spec.harness}:{self.spec.member or self.spec.name}"
@@ -66,10 +69,16 @@ class _FakeDesired:
             resource_key=key,
             resource_token=self.token,
         )
-        return SimpleNamespace(lifecycle_resources=(resource,))
+        return SimpleNamespace(
+            harnesses=(self.spec,) if self.active else (),
+            lifecycle_resources=(resource,),
+            lifecycle_receipts=self.receipts,
+        )
 
     def shelve_terminal_launch(self, _row, tok: str) -> bool:
         self.shelve_calls += 1
+        if self.shelve_error is not None:
+            raise self.shelve_error
         if not self.active or tok != self.token:
             return False
         self.active = False
@@ -145,7 +154,7 @@ def _make_member_process(tmp_path: Path, supervisor, observed, *, evidence_seq):
     process = MemberProcess(
         connector,
         supervisor,
-        observed,
+        replace(observed, process_pid=os.getpid()),
         spec,
         "tok-1",
         _FakeChannel("agent:owner:node:worker", "sess-1"),
@@ -409,3 +418,77 @@ def test_idle_core_stop_failure_does_not_reverse_member_stop_or_falsify_core_sta
     finally:
         supervisor2.close_for_daemon_shutdown()
         server2.close()
+
+
+def test_settle_end_defers_while_same_token_receipt_is_in_flight(tmp_path: Path) -> None:
+    server, supervisor, _key, _launch_id, _terminal, observed = _start_tracked_terminal(tmp_path)
+    try:
+        stop_calls: list[object] = []
+        supervisor.stop_member_terminal = lambda row, **_kw: stop_calls.append(row)
+        process, desired, _directory, _sentinel, _forgotten = _make_member_process(
+            tmp_path,
+            supervisor,
+            observed,
+            evidence_seq=[TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.PROGRAM_ENDED],
+        )
+        receipt = SimpleNamespace(
+            domain="harness",
+            resource_key="harness:claude:worker",
+            completed=False,
+            provenance=SimpleNamespace(resource_token="tok-1"),
+        )
+        desired.receipts = (receipt,)
+
+        assert process.liveness().state is ProcessLivenessState.UNKNOWN
+        assert stop_calls == []
+        assert desired.shelve_calls == 0
+        assert desired.active is True
+
+        desired.receipts = ()
+        assert process.liveness().state is ProcessLivenessState.DEAD
+        assert len(stop_calls) == 1
+        assert desired.shelve_calls == 1
+        assert desired.active is False
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        server.close()
+
+
+def test_settle_end_retries_shelve_on_absent_after_terminal_removal_when_persistence_fails(
+    tmp_path: Path,
+) -> None:
+    server, supervisor, _key, _launch_id, _terminal, observed = _start_tracked_terminal(tmp_path)
+    try:
+        stop_calls: list[object] = []
+        supervisor.stop_member_terminal = lambda row, **_kw: stop_calls.append(row)
+        process, desired, _directory, _sentinel, _forgotten = _make_member_process(
+            tmp_path,
+            supervisor,
+            observed,
+            evidence_seq=[
+                TerminalEvidence.PROGRAM_ENDED,
+                TerminalEvidence.ABSENT,
+                TerminalEvidence.ABSENT,
+            ],
+        )
+        desired.shelve_error = OSError("transient disk error")
+
+        assert process.liveness().state is ProcessLivenessState.UNKNOWN
+        assert len(stop_calls) == 1
+        assert desired.shelve_calls == 1
+        assert process._closed is False
+
+        assert process.liveness().state is ProcessLivenessState.UNKNOWN
+        assert len(stop_calls) == 1
+        assert desired.shelve_calls == 2
+        assert process._closed is False
+
+        desired.shelve_error = None
+        assert process.liveness().state is ProcessLivenessState.DEAD
+        assert len(stop_calls) == 1
+        assert desired.shelve_calls == 3
+        assert desired.active is False
+        assert process._closed is True
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        server.close()

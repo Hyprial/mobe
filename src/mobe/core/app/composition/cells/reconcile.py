@@ -327,12 +327,25 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
         from mobe.core.app.application.model_binding.facts import launch_row
         from mobe.core.app.application.model_binding.waiting import waits_for_model
         from mobe.core.app.composition.cells.agents import waived_deny_rules
+        from mobe.error import codes
         from mobe.kernel import DaemonRequestError
 
         try:
             row = launch_row(self._app, agent, member, row)
         except DaemonRequestError as error:
-            return LocalMemberLaunchFacts(agent_id, member, binding_error=str(error))
+            pending = (
+                error.code == codes.MODEL_CONFIGURATION_INCOMPLETE
+                and isinstance(error.data, dict)
+                and error.data.get("reason") == "operation-in-progress"
+            )
+            drain = error.code == codes.MODEL_RESUME_MISMATCH
+            return LocalMemberLaunchFacts(
+                agent_id,
+                member,
+                binding_error=str(error),
+                binding_pending=pending,
+                binding_drain=drain,
+            )
         if row is None:
             return None
         spec = _restore_launch_row(self._app, row)

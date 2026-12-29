@@ -235,17 +235,8 @@ def _pipe_terminals(socket, *, without_interactive_row):
         raise DaemonRequestError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, message) from error
 
 
-def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None):
-    """Refuse a start beside a member that runs.
-
-    A socket file that nobody answers is what a power cut leaves.  A start in a
-    terminal goes on: it brings the host up and looks for a live terminal itself.
-    """
-    if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
-        raise DaemonRequestError(
-            ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
-            STORED_MODEL_KEY_REFUSED,
-        )
+def check_member_not_running(app, agent, spec, previous_rows, *, confirm_deadline=None):
+    """Confirm exit observation before deciding whether a member is already running."""
     if agent is not None and app._harnesses is not None:
         for row in _confirmed_status(app._harnesses, spec, confirm_deadline):
             if not matches_member(row, spec.name, spec.member):
@@ -260,6 +251,25 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
                     AgentAlreadyRunning.code,
                     _running_member_message(app._harnesses, row, previous_rows),
                 )
+
+
+def check_member(
+    app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None, running_checked=False
+):
+    """Refuse a start beside a member that runs.
+
+    A socket file that nobody answers is what a power cut leaves.  A start in a
+    terminal goes on: it brings the host up and looks for a live terminal itself.
+    """
+    if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
+        raise DaemonRequestError(
+            ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
+            STORED_MODEL_KEY_REFUSED,
+        )
+    if not running_checked:
+        check_member_not_running(
+            app, agent, spec, previous_rows, confirm_deadline=confirm_deadline
+        )
     if not spec.headless:
         with terminal_errors():
             validate_hc_socket_paths(app.mobe_home)

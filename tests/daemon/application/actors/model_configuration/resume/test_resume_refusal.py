@@ -215,3 +215,21 @@ def test_the_commands_name_a_member_whose_name_has_a_space(make) -> None:
     bound.follow(stop)
     bound.follow(start)
     assert (bound.launch[0].member, bound.launch[0].session_ref) == ("second desk", None)
+
+
+def test_stale_running_with_explicit_model_still_pins_and_refuses_resume(make) -> None:
+    bound = make("claude")
+    bound.bind(SECOND)
+    text = bound.refusal("model-changed", model=SECOND, provider="magpie", sessionRef=OLD)
+    assert f"set the model back to {FIRST}" in text
+
+
+def test_truly_running_member_with_different_harness_refuses_already_running(make) -> None:
+    bound = make("claude")
+    bound.launch[2].running = True
+    with pytest.raises(DaemonRequestError) as caught:
+        bound.app.handle(
+            "agent.start",
+            {"name": "chooser", "harness": "codex", "cwd": bound.app.test_workspace},
+        )
+    assert caught.value.code == "AGENT_ALREADY_RUNNING"

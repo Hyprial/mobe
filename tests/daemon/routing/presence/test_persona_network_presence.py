@@ -303,7 +303,11 @@ def test_restore_withdraws_only_the_failed_members_own_route(
     tmp_path: Path, case: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from types import SimpleNamespace
+    from mobe.core.app.composition.cells import close_cell_runtime
+    from mobe.core.app.composition.cells.reconcile import CellReconcileStartBarrier
     from mobe.kernel import HarnessLaunchSpec
+    from tests.daemon.cells.runtime.cell_runtime_support import uid_for
+    from tests.support.members.model_binding import bind_launch, configure_cells
 
     app, transport, inbox = _application(tmp_path)
     author = f"{URI}@author"
@@ -337,10 +341,15 @@ def test_restore_withdraws_only_the_failed_members_own_route(
             )
 
     try:
+        app.user_id = uid_for(f"user:{app.owner}")
+        app.user_issuer = ""
+        app._cell_reconcile_barrier = CellReconcileStartBarrier(opened=False)
+        assert configure_cells(app, monkeypatch) is not None
         app.handle("agent.create", {"name": "persona"})
         parent = _official(app, "persona")
         for member in ("author", "copy editor"):
-            app.desired_state.upsert_harness(HarnessLaunchSpec("pi", "persona", True, member=member))
+            bound = bind_launch(app, HarnessLaunchSpec("pi", "persona", True, member=member))
+            app.desired_state.upsert_harness(bound)
         if case == "preexisting":
             app._routes.ensure(app._actor_route_spec(editor), owner_lease=lease)
         app._seed_agent_bindings()
@@ -376,6 +385,7 @@ def test_restore_withdraws_only_the_failed_members_own_route(
         else:
             assert app._routes.owners(editor) == (lease,)
     finally:
+        close_cell_runtime(app)
         _close_application(app, inbox)
 
 

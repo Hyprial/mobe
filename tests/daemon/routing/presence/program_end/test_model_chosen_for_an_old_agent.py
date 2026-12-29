@@ -74,7 +74,13 @@ def make_world(tmp_path_factory, monkeypatch):
         built.append(world)
         app = world.app
         files, _ = org_fs(f"user:{app.owner}")
-        monkeypatch.setattr(app, "_require_orgfs_runtime", lambda: SimpleNamespace(facade=files))
+        monkeypatch.setattr(
+            app,
+            "_require_orgfs_runtime",
+            lambda: SimpleNamespace(
+                facade=files, bind_transport=lambda *_args, **_kwargs: None
+            ),
+        )
         app._cell_runtime, _ = runtime(app.state_dir, files, name="cells-of-the-case.sqlite3")
         app._agent_cell_registrar = registrar = attach_agent_cells(app, app._cell_runtime)
         app._agent_cells_detach = registrar.detach
