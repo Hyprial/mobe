@@ -86,7 +86,7 @@
           {"id": "F04.01", "name": "取消退出登录", "test": "gui/tests/acceptance/product/identity/cancel-logout.mjs"},
           {"id": "F04.02", "name": "退出本机账号", "test": "contract/e2e/product/confirm_logout/run.py"},
           {"id": "F04.03", "name": "改用另一个账号", "test": "contract/e2e/product/account_change/run.py"},
-          {"id": "F04.06", "name": "核对本机登录与配对", "test": null}
+          {"id": "F04.06", "name": "核对本机登录与配对", "test": "gui/tests/acceptance/product/identity/device-info.mjs"}
         ]},
         {"section": "组织空间", "cases": [
           {"id": "F05.01", "name": "创建组织", "test": "gui/tests/acceptance/product/org-create.mjs"},
