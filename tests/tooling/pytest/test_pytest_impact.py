@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
+REPO_LINT = "tests/tooling/architecture/repo/test_stale_repo_url_lint.py"
 GUARDS = (
     "tests/kernel/language/test_exception_handler_bindings.py",
     "tests/daemon/harnesses/actors/test_harness_restore_admission.py",
@@ -96,15 +97,91 @@ def test_source_changes_run_the_full_suite(tmp_path):
     assert "product" in " ".join(result["reasons"])
 
 
-def test_unreferenced_docs_skip_pytest(tmp_path):
+@pytest.mark.parametrize("doc", ["docs/guides/new-page.md", "docs/notes/archive.md"])
+def test_unreferenced_docs_skip_pytest(tmp_path, doc):
     impact = _impact()
     root, _base, head = merge_fixture(
-        tmp_path, {"docs/guides/new-page.md": "new page\n"}
+        tmp_path, {doc: "new page\n"}
     )
     result = impact.plan(root, event(head), "pull_request")
     assert result["mode"] == "skip"
     assert result["kind"] == "no-python-impact"
     assert result["tests"] == []
+    for shard in range(1, 5):
+        output, meta = root / "tests.txt", root / "plan.env"
+        assert impact.emit_shard(root, result, shard, 4, output, meta) == 0
+        assert output.read_bytes() == b""
+        assert "PLAN_TOTAL=0\n" in meta.read_text(encoding="utf-8")
+        assert "SHARD_COUNT=0\n" in meta.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("scope", ["design", "index", "both"])
+def test_design_and_decision_index_select_repo_lint(tmp_path, scope):
+    impact = _impact()
+    index = "docs/reference/decisions.md"
+    files = {"docs/design/installation.md": "Design\n"} if scope != "index" else {}
+    if scope != "design":
+        files[index] = "Decision\n"
+    root, _base, head = merge_fixture(
+        tmp_path, files,
+        {
+            "GLOSSARY.md": f"| [decision]({index}#d-example) | docs/design/old.md、{index} |\n",
+            REPO_LINT: "def test_lint(): pass\n",
+        },
+    )
+    result = impact.plan(root, event(head), "pull_request")
+    assert result["mode"] == "selected"
+    assert result["kind"] == "docs-only"
+    assert result["tests"] == [REPO_LINT]
+    for shard in range(1, 5):
+        output, meta = root / "tests.txt", root / "plan.env"
+        assert impact.emit_shard(root, result, shard, 4, output, meta) == 0
+        assert output.read_text().splitlines() == ([REPO_LINT] if shard == 1 else [])
+
+
+@pytest.mark.parametrize(
+    "reader", ["src/reader.py", "tests/test_reader.py", "scripts/check.py", "contract/check.mjs", ".github/check.yml"]
+)
+def test_decision_index_with_runtime_reference_still_runs_full(tmp_path, reader):
+    impact = _impact()
+    index = "docs/reference/decisions.md"
+    root, _base, head = merge_fixture(
+        tmp_path,
+        {index: "Decision\n"},
+        {"GLOSSARY.md": f"[decision]({index}#d-example)\n", reader: f"INDEX = '{index}'\n"},
+    )
+    result = impact.plan(root, event(head), "pull_request")
+    assert result["mode"] == "full"
+    assert result["reasons"] == [f"{index}: runtime reference"]
+
+
+@pytest.mark.parametrize("include_index", [True, False])
+def test_conversation_design_selects_repo_lint_and_write_checker(tmp_path, include_index):
+    impact = _impact()
+    doc = "docs/design/conversation-files-2026-12-24.md"
+    index = "docs/reference/decisions.md"
+    target = "tests/tooling/ci/conversation_writes/test_conversation_writes.py"
+    files = {doc: "Recovery\n"}
+    if include_index:
+        files.update({"docs/design/identity.md": "Identity\n", index: "Decision\n"})
+    root, _base, head = merge_fixture(
+        tmp_path, files,
+        {
+            "GLOSSARY.md": f"[decision]({index}#d-example)\n",
+            "scripts/ci/check_conversation_writes.py": f"DESIGN = '{doc}'\n",
+            REPO_LINT: "def test_lint(): pass\n",
+            target: "def test_checker(): pass\n",
+        },
+    )
+    result = impact.plan(root, event(head), "pull_request")
+    assert result["mode"] == "selected"
+    assert result["tests"] == [REPO_LINT, target]
+
+
+@pytest.mark.parametrize("checks", [{}, {REPO_LINT: "def test_lint(): pass\n"}])
+def test_design_missing_required_check_falls_back_to_full(tmp_path, checks):
+    root, _base, head = merge_fixture(tmp_path, {"docs/design/conversation-files-2026-12-24.md": "Design\n"}, checks)
+    assert _impact().plan(root, event(head), "pull_request")["mode"] == "full"
 
 
 def test_referenced_docs_fail_closed_to_full(tmp_path):
@@ -281,7 +358,7 @@ def test_full_metadata_rejects_an_empty_shard(tmp_path):
         impact.emit_shard(tmp_path, decision, 1, 4, tmp_path / "out", tmp_path / "meta")
 
 
-def test_pr135_docs_and_brand_assets_select_only_documentation_tests(tmp_path):
+def test_pr135_docs_and_brand_assets_keep_design_lint_and_documentation_tests(tmp_path):
     impact = _impact()
     root, _base, head = merge_fixture(
         tmp_path,
@@ -294,13 +371,14 @@ def test_pr135_docs_and_brand_assets_select_only_documentation_tests(tmp_path):
         },
         {
             "tests/tooling/documentation/test_open_source_project_docs.py": "README = 'README.md'\n",
+            REPO_LINT: "def test_lint(): pass\n",
             "tests/daemon/test_runtime.py": "def test_runtime(): pass\n",
         },
     )
     result = impact.plan(root, event(head), "pull_request")
     assert result["mode"] == "selected"
     assert result["kind"] == "docs-only"
-    assert result["tests"] == ["tests/tooling/documentation/test_open_source_project_docs.py"]
+    assert result["tests"] == [REPO_LINT, "tests/tooling/documentation/test_open_source_project_docs.py"]
 
 
 @pytest.mark.parametrize(
