@@ -1,0 +1,232 @@
+name: Bridge binding verification
+
+on:
+  push:
+    branches: ['probe/2430b3-binding-2092c89c-b5ee6416']
+
+permissions:
+  contents: read
+
+jobs:
+  binding:
+    if: github.event.created && !github.event.deleted && github.run_attempt == '1' && github.ref == 'refs/heads/probe/2430b3-binding-2092c89c-b5ee6416'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: '1.93.1'
+    steps:
+      - name: Check out the verification commit with GREEN and RED history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Install pinned Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = '31f353234e44695111933eef0e10d0133381c1b0'
+          test "$(git rev-parse HEAD^^)" = '439502379b400a99bb8479f76fbdd59bca1c02d2'
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustc -vV
+          cargo -V
+      - name: Verify both lifecycle targets and the original library regressions
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import datetime as dt
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import signal
+          import subprocess as sp
+          import tempfile
+
+          CASES = {'stream_lifecycle': {'binding::replaced_binding_retires_existing_stream_before_dial': ['mobile-bridge/tests/stream_lifecycle/binding.rs', 128, 'accepted-stream'], 'binding::missing_binding_retires_existing_stream_before_dial': ['mobile-bridge/tests/stream_lifecycle/binding.rs', 132, 'still-open'], 'binding::missing_intro_and_binding_retire_stream_and_rotate_scope_on_same_binding_restore': ['mobile-bridge/tests/stream_lifecycle/binding.rs', 129, 'intro-first'], 'binding::default_phone_keeps_intro_error_first_when_both_entries_are_missing': None, 'binding::retired_open_cannot_register_a_late_success': ['mobile-bridge/tests/stream_lifecycle/binding.rs', 253, 'accepted-stream'], 'binding::retired_open_cannot_purge_the_replacement_on_late_revocation': ['mobile-bridge/tests/stream_lifecycle/binding.rs', 253, 'accepted-stream'], 'binding::changed_binding_during_open_is_rechecked_before_registration': ['mobile-bridge/tests/stream_lifecycle/binding.rs', 259, 'accepted-stream'], 'binding::changed_binding_during_open_is_rechecked_before_purge': ['mobile-bridge/tests/stream_lifecycle/binding.rs', 260, 'replacement-lost'], 'stream_runs_independently_of_serial_writes_and_cancels_on_suspend_or_switch': None, 'stream_open_rejects_legacy_daemon_and_purges_revoked_binding': None, 'suspend_during_stream_open_rejects_stale_stream_and_single_stream_per_generation_enforced': None, 'concurrent_stream_open_quota_is_bounded_without_blocking_writes': None, 'event_stream_and_rpc_reconnects_share_one_tunnel_client': None, 'event_stream_reopens_on_one_client_after_transient_loss': None}, 'bridge_lifecycle': {'transport::single_host_scope_survives_transport_loss_but_not_replacement_or_reopen': ['mobile-bridge/tests/bridge_lifecycle/transport.rs', 22, 'scope-absent'], 'transport::single_host_confirmation_rotates_scope_even_for_same_host_and_owner': ['mobile-bridge/tests/bridge_lifecycle/transport.rs', 22, 'scope-absent'], 'transport::default_phone_connection_omits_binding_scope': None, 'transport::daemon_wire_refusal_keeps_its_code_and_dispatch': None, 'transport::in_session_read_timeout_reports_bridge_transport_error_and_retires_connection': None, 'pairing_vault_protection_host_switch_and_disconnect_never_logout': None, 'write_drop_records_unknown_and_reconciles_on_reconnect_after_restart': None, 'revocation_purges_vault_and_blocks_subsequent_calls': None, 'version_mismatch_skew_notice_and_history_cursor_sync': None, 'tailcat_adapter_and_vault_helpers_preserve_invariants': None, 'in_session_write_drop_transitions_to_disconnected_and_reconciles_on_connect': None, 'switch_host_failure_exits_connected_and_advances_generation': None, 'idle_reconnect_advances_generation_and_retires_stale_caller': None}, 'lib': {'controller::tests::single_host_checks_identity_before_writing_secrets_even_after_restart': None, 'controller::tests::single_host_rejects_ambiguous_disk_state_without_pruning_mobile_hosts': None, 'controller::tests::successful_call_with_closed_session_publishes_bridge_transport_error': None, 'controller::tests::not_ready_and_unpaired_read_skew_do_not_create_a_version_notice': None, 'tailcat_transport::tests::explicit_close_drains_eof_and_drop_is_idempotent': None, 'tailcat_transport::tests::drop_without_explicit_close_runs_close_write_drain_close': None, 'tailcat_transport::tests::drain_timeout_still_completes_close_within_bound': None}}
+          PINS = {'red': ['439502379b400a99bb8479f76fbdd59bca1c02d2', '81dda66efe5151fe02e96ed4f0ef71faa8ed3f59', '2092c89cc2d6067107b9b2fd2e67555a93fa0687'], 'green': ['31f353234e44695111933eef0e10d0133381c1b0', '439502379b400a99bb8479f76fbdd59bca1c02d2', 'b5ee6416808668d490d4995e860e3d9a5c1fef1b']}
+          BLOBS = {'clients/native/mobile-bridge/tests/bridge_lifecycle/transport.rs': '55149562e424fc6da9844f9ac518a4c141104977', 'clients/native/mobile-bridge/tests/stream_lifecycle.rs': '82cbedeca88a2f84ebb80d699e0a50fa6ef763fa', 'clients/native/mobile-bridge/tests/stream_lifecycle/binding.rs': '6df5a9ca7486117367854d10b60f836bd37cf1de'}
+          WORKFLOW = '.github/workflows/bridge-binding-probe.yml'
+          RULES = {
+              'accepted-stream': r'called `Result::unwrap_err\(\)` on an `Ok` value: "ms_[0-9]+"',
+              'still-open': r'assertion `left == right` failed\s+left: 0\s+right: 1',
+              'intro-first': r'assertion `left == right` failed\s+left: "INTRO_REQUIRED"\s+right: "PAIRING_REQUIRED"',
+              'replacement-lost': r'assertion failed: f\.vault\.load_bearer\(&f\.host\)\.unwrap\(\)\s*==\s*Some\("B"\.repeat\(43\)\)',
+              'scope-absent': r'missing bindingScope',
+          }
+
+          def now():
+              return dt.datetime.now(dt.timezone.utc).isoformat()
+
+          def analyze(phase, target, output, rc, expired):
+              spec = CASES[target]
+              failures = {n: rule for n, rule in spec.items() if phase == 'red' and rule}
+              rows = re.findall(r'^test (\S+) \.\.\. (ok|FAILED|ignored(?:, [^\n]*)?)$', output, re.M)
+              rows = [(name, status.split(',')[0]) for name, status in rows]
+              nodes = {}
+              for name in spec:
+                  results = [result for key, result in rows if key == name]
+                  nodes[name] = results[0] if len(results) == 1 else ('duplicate' if results else 'missing')
+              panics = list(re.finditer(r"^thread '([^']+)'(?: \(\d+\))? panicked at ([^\n]+?):(\d+):(\d+):\n", output, re.M))
+              matched = {}
+              locations = {}
+              for panic in panics:
+                  name, path, line, col = panic.groups()
+                  if name not in spec:
+                      continue
+                  if path in ('mobile-bridge/tests/stream_lifecycle/binding.rs', 'mobile-bridge/tests/bridge_lifecycle/transport.rs'):
+                      locations.setdefault(name, []).append([path, int(line), int(col)])
+                  if name not in failures:
+                      continue
+                  source, number, rule = failures[name]
+                  if path == source and int(line) == number and re.match(RULES[rule] + r'(?=\n|$)', output[panic.end():]):
+                      matched[name] = rule
+              passed = len(spec) - len(failures)
+              label = 'FAILED' if failures else 'ok'
+              summary = f'test result: {label}. {passed} passed; {len(failures)} failed; 0 ignored; 0 measured; 0 filtered out;'
+              summaries = re.findall(r'^test result: .*$', output, re.M)
+              expected = {n: 'FAILED' if n in failures else 'ok' for n in spec}
+              handshake_timeout = any(output[p.end():].startswith('called `Result::unwrap()` on an `Err` value: Timeout') for p in panics)
+              if expired or handshake_timeout:
+                  reason = 'timeout' if expired else 'channel-timeout'
+              elif 'could not compile' in output or re.search(r'^error\[E\d+\]', output, re.M):
+                  reason = 'compile'
+              elif not rows:
+                  reason = 'not-run-or-setup'
+              elif 'ignored' in nodes.values() or 'missing' in nodes.values():
+                  reason = 'skipped-or-incomplete'
+              elif nodes != expected or len(rows) != len(spec):
+                  reason = 'unexpected-results'
+              elif set(matched) != set(failures) or len(panics) != len(failures) or output.count('panicked at ') != len(failures):
+                  reason = 'fixture-or-unexpected-assertion'
+              elif len(summaries) != 1 or not summaries[0].startswith(summary) or rc != (101 if failures else 0):
+                  reason = 'unexpected-summary-or-exit'
+              else:
+                  reason = 'expected-red' if failures else 'pass'
+              return dict(nodes=nodes, assertion=matched, locations=locations, rc=rc, result=reason,
+                          timeout=expired or handshake_timeout, compiler_codes=sorted(set(re.findall(r'^error\[(E\d{4})\]', output, re.M))))
+
+          def git(root, *args):
+              return sp.check_output(['git', *args], cwd=root, stderr=sp.DEVNULL, timeout=60).decode().strip()
+
+          def identity(root, sha, parent, tree=None):
+              actual = git(root, 'rev-parse', 'HEAD')
+              actual_tree = git(root, 'rev-parse', 'HEAD^{tree}')
+              headers = git(root, 'cat-file', 'commit', 'HEAD').split('\n\n', 1)[0].splitlines()
+              if actual != sha or (tree and actual_tree != tree) or [v for v in headers if v.startswith('parent ')] != ['parent ' + parent]:
+                  raise ValueError('unexpected checkout')
+              if git(root, 'status', '--porcelain=v1', '-uall'):
+                  raise ValueError('unexpected checkout changes')
+              return dict(head=actual, tree=actual_tree, parent=parent)
+
+          def group_clear(pid):
+              try:
+                  os.killpg(pid, 0)
+              except ProcessLookupError:
+                  return True
+              return False
+
+          def execute(root, phase, target, env):
+              args = ['cargo', 'test', '--locked', '--manifest-path', 'clients/native/Cargo.toml', '-p', 'mobe-mobile-bridge']
+              args += ['--lib'] if target == 'lib' else ['--test', target]
+              args += ['--', '--format', 'pretty', '--test-threads=1']
+              start = now()
+              expired = False
+              proc = sp.Popen(args, cwd=root, env=env, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.STDOUT, start_new_session=True)
+              try:
+                  raw, _ = proc.communicate(timeout=300)
+              except sp.TimeoutExpired:
+                  expired = True
+                  try:
+                      os.killpg(proc.pid, signal.SIGKILL)
+                  except ProcessLookupError:
+                      pass
+                  raw, _ = proc.communicate(timeout=10)
+              clear = group_clear(proc.pid)
+              result = analyze(phase, target, raw.decode(errors='replace'), proc.returncode, expired)
+              result.update(start=start, end=now(), group_clear=clear, output_sha256=hashlib.sha256(raw).hexdigest())
+              return result
+
+          def run_phase(workspace, phase, record):
+              sha, parent, tree = PINS[phase]
+              with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as scratch:
+                  folder = Path(scratch)
+                  root = folder / 'checkout'
+                  git(workspace, 'worktree', 'add', '--detach', str(root), sha)
+                  try:
+                      record['checkout'] = identity(root, sha, parent, tree)
+                      blobs = {p: git(root, 'rev-parse', 'HEAD:' + p) for p in BLOBS}
+                      if blobs != BLOBS:
+                          raise ValueError('test inputs changed')
+                      record['tests'] = blobs
+                      print(phase, sha, tree, flush=True)
+                      home = folder / 'home'
+                      home.mkdir(mode=0o700)
+                      env = {k: os.environ[k] for k in ['PATH', 'RUSTUP_TOOLCHAIN']}
+                      env.update(HOME=str(home), RUSTUP_HOME=os.environ.get('RUSTUP_HOME') or str(Path.home()/'.rustup'),
+                                 CARGO_HOME=str(folder/'cargo'), CARGO_TARGET_DIR=str(folder/'build'),
+                                 CARGO_TERM_COLOR='never', RUST_BACKTRACE='0', LANG='C.UTF-8')
+                      for target, row in record['targets'].items():
+                          try:
+                              with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                                  row.update(execute(root, phase, target, dict(env, TMPDIR=tmp)))
+                              row['temp_removed'] = not os.path.lexists(tmp)
+                          except Exception:
+                              row['result'] = 'target-infrastructure-error'
+                          print(phase, target, row['result'], row.get('rc'), flush=True)
+                      record['checkout_after'] = identity(root, sha, parent, tree)
+                  finally:
+                      git(workspace, 'worktree', 'remove', str(root))
+                      record['detached_checkout_removed'] = not os.path.lexists(root) and str(root) not in git(workspace, 'worktree', 'list', '--porcelain')
+              record['scratch_removed'] = not os.path.lexists(scratch)
+              return (record['scratch_removed'] and record['detached_checkout_removed'] and all(
+                  row['result'] == ('expected-red' if phase == 'red' else 'pass') and row.get('group_clear') and row.get('temp_removed')
+                  for row in record['targets'].values()))
+
+          def main():
+              os.umask(0o077)
+              workspace = Path.cwd()
+              report = dict(run=int(os.environ['GITHUB_RUN_ID']), attempt=int(os.environ['GITHUB_RUN_ATTEMPT']), start=now(), accepted=False)
+              for phase in PINS:
+                  report[phase] = dict(targets={target: {'result': 'not-run'} for target in CASES if phase == 'green' or target != 'lib'})
+              stage = 'carrier'
+              try:
+                  report['carrier'] = identity(workspace, os.environ['GITHUB_SHA'], PINS['green'][0])
+                  if git(workspace, 'diff', '--name-status', '--no-renames', PINS['green'][0], 'HEAD') != 'A\t' + WORKFLOW:
+                      raise ValueError('carrier changed')
+                  for phase in PINS:
+                      stage = phase
+                      if not run_phase(workspace, phase, report[phase]):
+                          break
+                  else:
+                      report['accepted'] = True
+              except Exception:
+                  report['infrastructure_error'] = stage
+              report['end'] = now()
+              payload = (json.dumps(report, sort_keys=True, indent=2) + '\n').encode()
+              with (Path(os.environ['RUNNER_TEMP'])/'binding-evidence.json').open('xb') as out:
+                  out.write(payload)
+              print('Evidence SHA-256', hashlib.sha256(payload).hexdigest())
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+                  print('accepted=' + str(report['accepted']).lower(), file=out)
+
+          if __name__ == '__main__':
+              main()
+          PY
+      - name: Upload only the bounded result
+        if: steps.verify.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: binding-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/binding-evidence.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Require verified RED and GREEN and a clean exit
+        if: always()
+        env:
+          ACCEPTED: ${{ steps.verify.outputs.accepted }}
+        run: test "$ACCEPTED" = true
