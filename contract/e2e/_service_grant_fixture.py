@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from mobe.identity import SecretResolutionError, read_user_provider_value
 from mobe.kernel import write_private_file_atomic
@@ -22,6 +23,9 @@ if _SIBLINGS not in sys.path:
     sys.path.insert(0, _SIBLINGS)
 
 from _service_grant_runtime import ScenarioFailure  # noqa: E402
+
+
+ORG = f"group-{uuid4()}"
 
 
 def require_provider_entry_id(value: object) -> str:

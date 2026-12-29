@@ -5,12 +5,12 @@
   "decisions": 3139,
   "paired": {
     "F06.05": null,
-    "F26.04": null,
-    "F27.02": null,
+    "F26.04": "gui/tests/acceptance/product/paired-feed.mjs",
+    "F27.02": "gui/tests/acceptance/product/paired-unread.mjs",
     "F30.06": null,
     "F30.08": null
   },
-  "collaboration": {"id": "team", "name": "三人普通协作与手机接续", "test": null, "also": ["section-2", "section-7"]},
+  "collaboration": {"id": "team", "name": "三人普通协作与手机接续", "test": "contract/e2e/product/team.py", "also": ["section-2", "section-7"]},
   "daily": [
     {"ids": ["F01.02", "F01.03"], "action": "CLI、桌面和后台实装匹配，重开能恢复原账号与会话"},
     {"ids": ["F33.01"], "action": "从头像进入应用设置，检查更新、切换支持的渠道，重开后保留所选渠道"},
@@ -259,33 +259,33 @@
       "deferred": ["F18.04", "F18.05", "F18.06", "F20.01", "F20.02", "F20.04", "F20.08", "F20.09", "F20.10", "F22.01", "F22.02", "F22.03", "F22.05"],
       "sections": [
         {"section": "来源、群分享与附件", "cases": [
-          {"id": "F18.01", "name": "核对职责和目录", "test": null},
-          {"id": "F18.02", "name": "核对接入和资料库", "test": null},
-          {"id": "F18.03", "name": "分享前自行提问", "test": null},
+          {"id": "F18.01", "name": "核对职责和目录", "test": "gui/tests/acceptance/product/agent-duty.mjs"},
+          {"id": "F18.02", "name": "核对接入和资料库", "test": "gui/tests/acceptance/product/agent-library.mjs"},
+          {"id": "F18.03", "name": "分享前自行提问", "test": "gui/tests/acceptance/product/agent-question.mjs"},
           {"id": "F18.04", "name": "将 Agent 带入群", "test": null},
           {"id": "F18.05", "name": "核对回答来源", "test": null},
           {"id": "F18.06", "name": "预览或下载会话附件", "test": null}
         ]},
         {"section": "平台与组织", "cases": [
-          {"id": "F19.01", "name": "选择并接入平台", "test": null},
-          {"id": "F19.02", "name": "核对消息去向与启停", "test": null},
-          {"id": "F19.04", "name": "添加并核对组织内的 Agent", "test": null},
-          {"id": "F19.06", "name": "核对同名服务的来源", "test": null}
+          {"id": "F19.01", "name": "选择并接入平台", "test": "gui/tests/acceptance/product/agent-platform.mjs"},
+          {"id": "F19.02", "name": "核对消息去向与启停", "test": "gui/tests/acceptance/product/agent-routing.mjs"},
+          {"id": "F19.04", "name": "添加并核对组织内的 Agent", "test": "gui/tests/acceptance/product/agent-directory.mjs"},
+          {"id": "F19.06", "name": "核对同名服务的来源", "test": "gui/tests/acceptance/product/service-origin.mjs"}
         ]},
         {"section": "授权、到期与撤销", "cases": [
           {"id": "F20.01", "name": "查看服务权限", "test": null},
           {"id": "F20.02", "name": "给多名成员添加一条授权", "test": null},
           {"id": "F20.04", "name": "找回授权结果", "test": null},
-          {"id": "F20.05", "name": "删除一条授权", "test": null},
-          {"id": "F20.06", "name": "授权自然到期", "test": null},
+          {"id": "F20.05", "name": "删除一条授权", "test": "contract/e2e/product/revoke_grant.py"},
+          {"id": "F20.06", "name": "授权自然到期", "test": "contract/e2e/product/expiry_grant.py"},
           {"id": "F20.08", "name": "核对授权变更", "test": null},
           {"id": "F20.09", "name": "核对全选的成员范围", "test": null},
           {"id": "F20.10", "name": "编辑成员、范围和自定义期限", "test": null}
         ]},
         {"section": "复用服务与使用记录", "cases": [
-          {"id": "F21.01", "name": "找回原服务", "test": null},
-          {"id": "F21.02", "name": "继续原会话", "test": null},
-          {"id": "F21.03", "name": "交付一项新任务", "test": null},
+          {"id": "F21.01", "name": "找回原服务", "test": "gui/tests/acceptance/product/service-reopen.mjs"},
+          {"id": "F21.02", "name": "继续原会话", "test": "gui/tests/acceptance/product/chat-continue.mjs"},
+          {"id": "F21.03", "name": "交付一项新任务", "test": "gui/tests/acceptance/product/chat-topic.mjs"},
           {"id": "F22.01", "name": "查看使用记录", "test": null},
           {"id": "F22.02", "name": "判断任务进度", "test": null},
           {"id": "F22.03", "name": "区分无权与无记录", "test": null},
@@ -297,43 +297,43 @@
       "deferred": ["F24.05", "F25.07", "F25.10", "F25.12", "F26.05", "F27.10", "F27.12", "F27.14"],
       "sections": [
         {"section": "发布与草稿", "cases": [
-          {"id": "F24.01", "name": "手动发动态与自动发布进度", "test": null},
-          {"id": "F24.02", "name": "从消息引用到动态", "test": null},
-          {"id": "F24.03", "name": "直接发布动态", "test": null},
-          {"id": "F24.04", "name": "核对发布后的操作范围", "test": null},
+          {"id": "F24.01", "name": "手动发动态与自动发布进度", "test": "gui/tests/acceptance/product/publish-manual.mjs"},
+          {"id": "F24.02", "name": "从消息引用到动态", "test": "gui/tests/acceptance/product/publish-reference.mjs"},
+          {"id": "F24.03", "name": "直接发布动态", "test": "gui/tests/acceptance/product/publish-direct.mjs"},
+          {"id": "F24.04", "name": "核对发布后的操作范围", "test": "gui/tests/acceptance/product/publish-limit.mjs"},
           {"id": "F24.05", "name": "删除动态", "test": null},
-          {"id": "F24.06", "name": "恢复未发布内容", "test": null}
+          {"id": "F24.06", "name": "恢复未发布内容", "test": "gui/tests/acceptance/product/publish-draft.mjs"}
         ]},
         {"section": "阅读、评论和筛选", "cases": [
-          {"id": "F25.01", "name": "从聊天打开动态", "test": null},
-          {"id": "F25.02", "name": "发现新动态", "test": null},
-          {"id": "F25.03", "name": "点赞和收藏", "test": null},
-          {"id": "F25.04", "name": "筛选与找回", "test": null},
-          {"id": "F25.05", "name": "在动态下评论", "test": null},
-          {"id": "F25.06", "name": "回复指定评论", "test": null},
+          {"id": "F25.01", "name": "从聊天打开动态", "test": "gui/tests/acceptance/product/feed-layout.mjs"},
+          {"id": "F25.02", "name": "发现新动态", "test": "gui/tests/acceptance/product/feed-discover.mjs"},
+          {"id": "F25.03", "name": "点赞和收藏", "test": "gui/tests/acceptance/product/feed-reactions.mjs"},
+          {"id": "F25.04", "name": "筛选与找回", "test": "gui/tests/acceptance/product/feed-filter.mjs"},
+          {"id": "F25.05", "name": "在动态下评论", "test": "gui/tests/acceptance/product/feed-comment.mjs"},
+          {"id": "F25.06", "name": "回复指定评论", "test": "gui/tests/acceptance/product/feed-reply.mjs"},
           {"id": "F25.07", "name": "查看与我有关", "test": null}
         ]},
         {"section": "个人动态、回跳与资料", "cases": [
-          {"id": "F25.08", "name": "分享动态链接", "test": null},
-          {"id": "F25.09", "name": "标为已读或未读", "test": null},
+          {"id": "F25.08", "name": "分享动态链接", "test": "gui/tests/acceptance/product/feed-link.mjs"},
+          {"id": "F25.09", "name": "标为已读或未读", "test": "gui/tests/acceptance/product/feed-dwell.mjs"},
           {"id": "F25.10", "name": "查找本人发布的内容", "test": null},
-          {"id": "F25.11", "name": "恢复未发出的评论", "test": null},
+          {"id": "F25.11", "name": "恢复未发出的评论", "test": "gui/tests/acceptance/product/feed-drafts.mjs"},
           {"id": "F25.12", "name": "全部动态标为已读", "test": null},
-          {"id": "F26.01", "name": "定位原消息", "test": null},
-          {"id": "F26.02", "name": "直接阅读引用", "test": null},
-          {"id": "F26.03", "name": "恢复动态草稿", "test": null},
-          {"id": "F26.04", "name": "换电脑找回动态", "test": null},
+          {"id": "F26.01", "name": "定位原消息", "test": "gui/tests/acceptance/product/feed-locate.mjs"},
+          {"id": "F26.02", "name": "直接阅读引用", "test": "gui/tests/acceptance/product/feed-quote.mjs"},
+          {"id": "F26.03", "name": "恢复动态草稿", "test": "gui/tests/acceptance/product/feed-retry.mjs"},
+          {"id": "F26.04", "name": "换电脑找回动态", "test": "gui/tests/acceptance/product/feed-recover.mjs"},
           {"id": "F26.05", "name": "从资料库找回群内分享", "test": null}
         ]},
         {"section": "通知和未读", "cases": [
-          {"id": "F27.01", "name": "查看成员加入通知", "test": null},
-          {"id": "F27.02", "name": "核对未读数", "test": null},
-          {"id": "F27.03", "name": "区分动态与通知", "test": null},
-          {"id": "F27.07", "name": "预览通知不改变未读", "test": null},
-          {"id": "F27.08", "name": "单条通知标为已读", "test": null},
-          {"id": "F27.09", "name": "全部标为已读", "test": null},
+          {"id": "F27.01", "name": "查看成员加入通知", "test": "gui/tests/acceptance/product/notice-members.mjs"},
+          {"id": "F27.02", "name": "核对未读数", "test": "gui/tests/acceptance/product/notice-chats.mjs"},
+          {"id": "F27.03", "name": "区分动态与通知", "test": "gui/tests/acceptance/product/notice-feed.mjs"},
+          {"id": "F27.07", "name": "预览通知不改变未读", "test": "gui/tests/acceptance/product/notice-preview.mjs"},
+          {"id": "F27.08", "name": "单条通知标为已读", "test": "gui/tests/acceptance/product/notice-open.mjs"},
+          {"id": "F27.09", "name": "全部标为已读", "test": "gui/tests/acceptance/product/notice-all.mjs"},
           {"id": "F27.10", "name": "把通知重新标为未读", "test": null},
-          {"id": "F27.11", "name": "筛选未读并返回全部", "test": null},
+          {"id": "F27.11", "name": "筛选未读并返回全部", "test": "gui/tests/acceptance/product/notice-filter.mjs"},
           {"id": "F27.12", "name": "打开失效通知", "test": null},
           {"id": "F27.14", "name": "撤销批量已读", "test": null}
         ]}
