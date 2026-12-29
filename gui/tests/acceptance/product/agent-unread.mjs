@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { recentConversation } from '../support/browser.mjs';
 import { OWNER, pairedUserId, waitFor } from '../support/home.mjs';
-import { visibleText } from './daily-checks.mjs';
+import { clearedConversation, visibleText } from './daily-checks.mjs';
 import { from } from './journey.mjs';
 import { badge, noticeDesk, snapshot } from './notices.mjs';
 import { conversation, field, item, select } from './publication.mjs';
@@ -76,9 +76,10 @@ export async function agentUnread({ check, block }) {
     await check('recovery', async () => {
       await recent.click();
       await item(page, incoming).getByText(message, { exact: true }).first().waitFor();
-      await count.waitFor({ state: 'detached' });
+      await waitFor(() => clearedConversation(recent, direct), 'selected Agent chat without unread badge', 6000);
       assert.deepEqual(await snapshot(ipc), notifications);
       await badge(page, 2);
+      assert.ok(await clearedConversation(recent, direct));
     });
     if (!shown) block('recovery', 'Cannot verify clearing a badge that did not appear');
   }, existingChat);

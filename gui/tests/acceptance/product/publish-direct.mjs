@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chatPage } from '../support/browser.mjs';
 import { delay, waitFor } from '../support/home.mjs';
 import { checkDraft, openDraft } from './draft-dialog.mjs';
-import { matchesPublication, samePublisher, visibleText } from './daily-checks.mjs';
+import { matchesPublication, readOriginalPost, samePublisher, visibleText } from './daily-checks.mjs';
 import { button, from, product } from './journey.mjs';
 import {
   field, item, method, mode, publish, sendRecap, submit, tags, text, verifySingle, writer,
@@ -125,13 +125,25 @@ await product('F24.03', async ({ check, block }) => {
     await check('recovery', async () => {
       const draft = await fillPublication(session);
       const confirm = button(draft.dialog, '确认发布');
-      await confirm.click();
-      await waitFor(() => proxy.dropped.length === 1, 'lost post receipt', 8000);
+      let observed = false;
+      let unreadable = 0;
+      const observe = request => {
+        readOriginalPost(request, proxy.dropped, session.group, from).then(match => {
+          if (match) observed = true;
+        }).catch(() => { unreadable += 1; });
+      };
+      page.on('request', observe);
+      try {
+        await confirm.click();
+        await waitFor(() => proxy.dropped.length === 1, 'lost post receipt', 8000);
+        await waitFor(() => observed, 'original message in same-group history after lost receipt', 8000);
+      } finally {
+        page.off('request', observe);
+        console.log('original history before retry', { observed, unreadable });
+      }
       const original = proxy.dropped[0].response.result?.messageId;
       assert.ok(original);
       const posts = () => proxy.posts.filter(r => r.method === 'conversations.post');
-      await waitFor(() => proxy.posts.slice(proxy.posts.indexOf(posts()[0]) + 1)
-        .some(r => r.method === 'conversations.history'), 'read after lost receipt', 8000);
       await delay(1800);
       assert.equal(posts().length, 1);
       assert.equal(count(method), 0);
@@ -143,7 +155,7 @@ await product('F24.03', async ({ check, block }) => {
       assert.equal(posts().length, 2);
       const keys = posts().map(row => row.params.idempotencyKey);
       assert.ok(keys[0] && keys[0] === keys[1]);
-      console.log('direct publication after lost receipt', { manualRetry: true, sameKey: true, stored: 1 });
+      console.log('direct publication after lost receipt', { observed, manualRetry: true, sameKey: true, stored: 1 });
     });
   }, { throughProxy: true, dropMethod: 'conversations.post', env: { MOBE_USER_ID: undefined } });
 });

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { delay, waitFor } from '../support/home.mjs';
 import { button, desktop, from, postCard, product } from './journey.mjs';
+import { ownsOpenMenu } from './daily-checks.mjs';
 import { seedUnread } from './unread-state.mjs';
 import { item, method, select } from './publication.mjs';
 import { history } from './feed-comments.mjs';
@@ -39,17 +40,22 @@ async function locked(session, ref, changes) {
 }
 
 async function menuLocked(page, card) {
-  const menu = button(card, /^(更多|动态菜单)/).first();
-  const opened = await menu.isVisible();
-  if (opened) await menu.click();
+  await card.hover();
+  const trigger = button(card, /^(更多|动态菜单)/);
+  await trigger.first().waitFor({ timeout: 4000 });
+  assert.equal(await trigger.count(), 1);
+  await trigger.click();
   try {
+    const menu = card.getByRole('menu');
+    await menu.first().waitFor({ timeout: 4000 });
+    assert.equal(await menu.count(), 1);
+    assert.ok(await trigger.evaluate(ownsOpenMenu));
+    await menu.getByRole('menuitem', { name: '下架', exact: true }).waitFor({ timeout: 4000 });
     assert.equal(await editOffered(card), false);
-    if (opened) {
-      await page.getByRole('menuitem', { name: '下架', exact: true }).waitFor();
-      assert.equal(await editOffered(page.getByRole('menu')), false);
-    }
+    assert.equal(await editOffered(menu), false);
+    console.log('card menu opened and verified');
   } finally {
-    if (opened) await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
   }
 }
 
