@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { delay } from '../support/home.mjs';
 import { product } from './journey.mjs';
-import { noticeDesk, row, show, visitMember } from './notices.mjs';
+import { joinedNotices, noticeDesk, row, show, visitMember } from './notices.mjs';
 
 const same = ['同名项目组', '同名项目组'];
 const visitor = i => 'visitor-' + i + '@example.invalid';
@@ -45,6 +45,44 @@ await product('F27.01', async ({ check, block }) => {
       console.log('deleted target', { sameNameFallback: exposed[0], deletedContent: exposed[1] });
       assert.deepEqual(exposed, [false, false]);
     });
-    block('recovery', 'Deleted target checked separately. Revoking only the viewer requires a second authority.');
   }, undefined, same);
+  await joinedNotices(async ({ page, ipc, fixture: { events: [a, b], org, peers } }, user) => {
+    const selected = (await ipc('org.list')).orgs.filter(entry => entry.org === org);
+    if (selected.length !== 1 || !selected[0].spaceId) return block('recovery', 'No unique test organization');
+    const roster = async () => {
+      const result = await ipc('orgfs.members', { spaceId: selected[0].spaceId });
+      if (result.identityError) throw new Error('Unable to check member identity');
+      return result.members.map(m => m.user.replace(/^user:/, '')).sort();
+    };
+    const before = await roster();
+    if (!peers.every(name => before.includes(name))) return block('recovery', 'Member roster incomplete');
+    const opened = await check('outcome', async () => {
+      await show(page, a);
+      await visitMember(page, a);
+      for (const peer of peers) {
+        await members(page).getByText(peer, { exact: true }).first().waitFor();
+      }
+    });
+    if (!opened) return block('recovery', 'Original member roster unavailable');
+    const params = { org, user };
+    const preview = await ipc('org.remove', params);
+    if (preview.phase !== 'pending-confirmation' || !preview.operationId || preview.deviceIds?.length !== 1) {
+      return block('recovery', 'Member removal not ready');
+    }
+    const result = await ipc('org.remove', {
+      ...params, confirmed: true, operationId: preview.operationId, deviceIds: preview.deviceIds,
+    });
+    if (result.phase !== 'complete') return block('recovery', 'Target member removal not complete');
+    await check('recovery', async () => {
+      assert.deepEqual(await roster(), before.filter(name => name !== user));
+      await show(page, b);
+      assert.equal(await row(page, a).count(), 1);
+      const target = row(page, b).getByRole('button');
+      if (await target.isVisible() && await target.isEnabled()) await target.click();
+      await delay(1000);
+      const exposed = await members(page).getByText(user, { exact: true }).first().isVisible();
+      console.log('departed member in target roster', exposed);
+      assert.equal(exposed, false);
+    });
+  });
 });
