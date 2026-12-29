@@ -240,6 +240,28 @@ CONVERSATION_EXAMPLES = (
                 ),
             ),
             MethodExample(
+                name="message-states", kind="success",
+                description="an Agent was interrupted in the operator's message, which has one reaction",
+                params={"from": _OPERATOR, "conversationId": "c.interruptedconversationaaa"},
+                result={
+                    "ok": True,
+                    "conversationId": "c.interruptedconversationaaa",
+                    "entries": [{
+                        **_ENTRY,
+                        "messageId": "interrupted-message-1",
+                        "conversationId": "dc.interrupted-conversation",
+                        "from": _OPERATOR,
+                        "to": _AGENT,
+                        "states": [{"state": "interrupted", "reason": "agent-stopped", "agent": _AGENT}],
+                        "reactions": [{"label": "like", "by": _AGENT}],
+                    }],
+                    "nextCursor": None,
+                    "legacyConversationId": "dc.interrupted-conversation",
+                    "recordAvailable": True,
+                    "pageCompleteness": "complete",
+                },
+            ),
+            MethodExample(
                 name="direct-device-delivery", kind="success",
                 description="the other person's device acknowledged the operator's private message",
                 params={"from": _OPERATOR, "conversationId": "c.privateconversationaaaaaaa"},
