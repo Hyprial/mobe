@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { recentConversation } from '../support/browser.mjs';
 import { OWNER, pairedUserId, waitFor } from '../support/home.mjs';
+import { visibleText } from './daily-checks.mjs';
 import { from } from './journey.mjs';
 import { badge, noticeDesk, snapshot } from './notices.mjs';
 import { conversation, field, item, select } from './publication.mjs';
@@ -61,12 +62,12 @@ export async function agentUnread({ check, block }) {
     }
     const shown = await check('outcome', async () => {
       try {
-        await waitFor(async () => (await count.allTextContents()).includes('1'), 'Agent unread badge', 11000);
+        await waitFor(async () => (await visibleText(count)) === '1', 'visible Agent unread badge', 11000);
       } finally {
         console.log('Agent reply in history', { originalWindow: await item(page, anchor).isVisible(),
-          draftIntact: await field(page).inputValue() === draft, oneUnread: (await count.allTextContents()).includes('1') });
+          draftIntact: await field(page).inputValue() === draft, oneUnread: (await visibleText(count)) === '1' });
       }
-      assert.deepEqual(await count.allTextContents(), ['1']);
+      assert.equal(await visibleText(count), '1');
       assert.ok(await item(page, anchor).isVisible());
       assert.equal(await field(page).inputValue(), draft);
       assert.deepEqual(await snapshot(ipc), notifications);

@@ -78,6 +78,8 @@ async function fromChat(session) {
   const { page, call, posts: [ref, other], cards } = session;
   const read = async () => (await history(session)).find(row => row.messageId === ref.blockId);
   const visible = async () => (await call('feed.blocks.list', { list: 'all' })).items.map(row => row.blockId);
+  const ids = await thread(session);
+  await session.chat();
   const initial = await read();
   assert.equal(initial.published, true);
   assert.ok((await visible()).includes(ref.blockId));
@@ -106,6 +108,7 @@ async function fromChat(session) {
   assert.equal(after.published, false);
   assert.equal(after.message, initial.message);
   assert.deepEqual(after.tags, initial.tags);
+  await preserved(session, ids);
   assert.deepEqual(await visible(), [other.blockId]);
   await openList(page);
   await cards[1].waitFor();
@@ -135,8 +138,10 @@ await product('F24.04', async ({ check, block }) => {
       assert.equal(before.message, authorText);
       assert.deepEqual(before.tags, ['进度']);
       await preserved(session, ids);
+      const after = (await history(session)).find(entry => entry.messageId === session.posts[0].blockId);
+      assert.deepEqual(after.tags, before.tags);
     });
   });
-  await room(session => check('recovery', () => fromChat(session)), { startInChat: true });
+  await room(session => check('recovery', () => fromChat(session)));
   await otherAuthor(check);
 });
