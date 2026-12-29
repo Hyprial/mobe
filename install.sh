@@ -510,6 +510,7 @@ if ! cp "$tmp/install.json" "$receipt_tmp" || ! mv -f "$receipt_tmp" "$receipt_d
     fail 'Installed, but could not write receipt'
 fi
 printf 'Installed mobe %s\nReceipt: %s/install.json\n' "$installed" "$receipt_dir"
+printf 'Platform: %s/%s\n' "$system" "$arch"
 printf 'If mobe is not on PATH, use uv tool update-shell, then open a new terminal.\n'
 if [ ! -d "${MOBE_HOME:-${HOME:-}/.mobe}" ]; then
     printf 'Next: run "mobe init", then "mobe login".\n'
