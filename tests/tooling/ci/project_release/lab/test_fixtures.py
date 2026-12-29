@@ -50,7 +50,7 @@ def test_no_external_login(origin):
 
 def test_exclusive_short_roots_and_cleanup_even_on_error(tmp_path):
     with pytest.raises(InterruptedError):
-        with fixtures.roots(tmp_path, SESSION, "A") as (base, manifest):
+        with fixtures.roots(tmp_path, SESSION, "A", set()) as (base, manifest):
             assert base.parent == Path("/tmp").resolve()
             assert len(base.name.removeprefix("mobe-lab-")) == 24
             assert {p.name for p in base.iterdir()} == {"sender", "member"}
@@ -67,10 +67,10 @@ def test_exclusive_short_roots_and_cleanup_even_on_error(tmp_path):
 
 
 def test_actor_not_reused_and_no_foreign_removal(tmp_path):
-    with fixtures.roots(tmp_path, SESSION, "B") as (base, _):
+    with fixtures.roots(tmp_path, SESSION, "B", set()) as (base, _):
         assert {p.name for p in base.iterdir()} == {"member"}
         with pytest.raises(FileExistsError):
-            with fixtures.roots(tmp_path, SESSION, "B"):
+            with fixtures.roots(tmp_path, SESSION, "B", set()):
                 pytest.fail("reused fixture")
         assert base.is_dir()
 
@@ -78,7 +78,7 @@ def test_actor_not_reused_and_no_foreign_removal(tmp_path):
 @pytest.mark.parametrize("wrong", ["../", "A/../../x", "unknown"])
 def test_reject_invalid_role(tmp_path, wrong):
     with pytest.raises(ValueError):
-        with fixtures.roots(tmp_path, SESSION, wrong):
+        with fixtures.roots(tmp_path, SESSION, wrong, set()):
             pytest.fail("accepted unexpected role")
 
 
@@ -87,7 +87,7 @@ def test_reject_unsafe_parent(tmp_path):
     elsewhere.mkdir()
     (tmp_path / "device-lab").symlink_to(elsewhere, target_is_directory=True)
     with pytest.raises(ValueError):
-        with fixtures.roots(tmp_path, SESSION, "A"):
+        with fixtures.roots(tmp_path, SESSION, "A", set()):
             pytest.fail("accepted symlink")
     assert not list(elsewhere.iterdir())
 

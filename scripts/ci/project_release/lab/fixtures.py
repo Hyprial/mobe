@@ -38,9 +38,29 @@ def write(path, data):
 
 
 @contextmanager
-def roots(work: Path, session: str, role: str):
-    """Never follow a stale scope or use a home picked by a caller."""
+def supervise(daemon, name: str, pending: set[str]):
+    """Start tracking before login. Neither stop nor wait alone proves exit."""
+    check(name not in pending)
+    pending.add(name)
+    try:
+        yield
+    finally:
+        try:
+            daemon.stop()
+        finally:
+            daemon.wait_stopped(timeout=30)
+        pending.remove(name)
+
+
+@contextmanager
+def roots(work: Path, session: str, role: str, pending: set[str]):
+    """Never follow a stale scope or use a home picked by a caller.
+
+    Remove the discovery entry on exit. If any actor might still own state,
+    leave the private directory for the disposable VM to reclaim.
+    """
     check(role in ("A", "B") and re.fullmatch("[a-f0-9]{64}", session))
+    check(not pending)
     folder = work
     for part in ("device-lab", session, role):
         folder /= part
@@ -60,7 +80,8 @@ def roots(work: Path, session: str, role: str):
         try:
             shutil.rmtree(folder)
         finally:
-            shutil.rmtree(base)
+            if not pending:
+                shutil.rmtree(base)
 
 
 def bootstrap(document: dict, ca: str) -> dict:
@@ -170,7 +191,7 @@ def wait(read, ready, timeout=80):
 
 
 @contextmanager
-def actor(base, name, accounts, derp, index):
+def actor(base, name, accounts, derp, index, pending):
     import mobe
     from _service_grant_runtime import ServiceGrantDaemon, require_role_profile
     from _tailcat_isolation import require_tailcat_forwarding_isolation
@@ -185,7 +206,7 @@ def actor(base, name, accounts, derp, index):
         prefix / "bin/mobe", base / name, name, tailcat_forwarding=True
     )
     daemon.prepare_role_environment()
-    try:
+    with supervise(daemon, name, pending):
         identity = accounts.login(
             daemon, index, str(binary), derp, protected=set(), protect_identity=False
         )
@@ -202,6 +223,3 @@ def actor(base, name, accounts, derp, index):
             daemon,
             dict(owner=identity.device.owner, deviceId=identity.device.device_id),
         )
-    finally:
-        daemon.stop()
-        daemon.wait_stopped(timeout=30)

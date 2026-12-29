@@ -166,12 +166,14 @@ def ready(ctl, base, role, accounts, derp, group_required, progress):
     with ExitStack() as stack:
         progress["step"] = "account"
         member, identity = stack.enter_context(
-            fixtures.actor(base, "member", accounts, derp, int(role == "A"))
+            fixtures.actor(
+                base, "member", accounts, derp, int(role == "A"), progress["pending"]
+            )
         )
         if role == "A":
             progress["step"] = "sender"
             sender, creator = stack.enter_context(
-                fixtures.actor(base, "sender", accounts, derp, 0)
+                fixtures.actor(base, "sender", accounts, derp, 0, progress["pending"])
             )
             progress["step"] = "groups"
             org, ids = create(ctl, sender, member, creator, identity, group_required)

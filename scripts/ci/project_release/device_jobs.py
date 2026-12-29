@@ -7,7 +7,8 @@ produce a new batch; do not combine individual job retries across attempts.
 
 Targeted module runs can check both installations before the first adapter
 lands. Daily runs reserve two Macs only for registered work. A job can fail
-after uploading a receipt, so a failed matrix retains failures but no passes.
+during key cleanup. Signal uploads only after validating and writing the
+receipt. A failed matrix retains failures but no passes.
 """
 
 from __future__ import annotations
@@ -137,7 +138,7 @@ def installed(work: Path, info: dict) -> None:
     cli.save(work / "installed.json", actual)
 
 
-def run_case(work, info, current, case, tls):
+def run_case(work, info, current, case, tls, pending=None):
     """Keep the original adapter path for manually provided, validated devices."""
 
     def launch():
@@ -149,7 +150,7 @@ def run_case(work, info, current, case, tls):
         return {**row, "started": start, "ended": time.time_ns()}
 
     if entry.enabled(case.code):
-        row = entry.run(work, info, current, case.code, launch, tls)
+        row = entry.run(work, info, current, case.code, launch, tls, pending)
     else:
         row = launch()
         location = work / "device-lab" / paired.session(info, case.code) / current
@@ -162,21 +163,27 @@ def run_case(work, info, current, case, tls):
     return {**row, "session": paired.session(info, case.code)}
 
 
-def worker(work: Path, info: dict) -> None:
+def worker(work: Path, info: dict) -> bool:
     current = role()
     if cli.read(work / "installed.json") != info["installed"]:
         raise ValueError("missing local install")
     plan = selected(info)
     active = lab_active(info)
     tls = entry.trust(work, info, current) if active else None
+    pending: set[str] = set()
     if active and not plan:
-        entry.probe(work, info, current, tls)
-    cases = {c.code: run_case(work, info, current, c, tls) for c in plan}
+        entry.probe(work, info, current, tls, pending)
+    cases = {}
+    for case in plan:
+        if pending:
+            break
+        cases[case.code] = run_case(work, info, current, case, tls, pending)
     validate(info)
     cli.save(
         work / "receipt.json",
         {"identity": paired.binding(info, current), "cases": cases},
     )
+    return not pending
 
 
 def collect(work: Path, data: dict) -> int:
@@ -243,7 +250,13 @@ def main() -> int:
             if active:
                 entry.fetch_peer(work, info, role())
         elif step == "run":
-            worker(work, info)
+            stopped = worker(work, info)
+            if output := os.environ.get("GITHUB_OUTPUT"):
+                with Path(output).open("a", encoding="utf-8") as out:
+                    print("receipt=true", file=out)
+            if not stopped:
+                print("::error::device shutdown unconfirmed, further setup stopped")
+                return 1
         else:
             return collect(work, data)
     except (

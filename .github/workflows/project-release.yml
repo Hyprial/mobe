@@ -204,11 +204,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs wait
       - name: Execute only this device role without workflow credentials
+        id: device
         run: uv run --no-project --python .venv/bin/python python -m scripts.ci.project_release.device_jobs run
       - name: Remove the ephemeral key even if setup stopped early
         if: always() && steps.lab.outcome != 'skipped'
         run: rm -f "$RUNNER_TEMP/lab-identity/key.pem"
       - name: Retain only validated per-role evidence
+        if: always() && steps.device.outputs.receipt == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: device-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.role }}

@@ -65,6 +65,15 @@ def trust(work, info, side):
         (dest / "key.pem").unlink(missing_ok=True)
 
 
+def confirm_stopped(control, pending: set[str]):
+    """Synchronize after both actors and local services exit. Abort if the peer is gone."""
+    pending.add("peer")
+    control.send("stopped", {})
+    if control.receive("stopped") != {}:
+        raise ValueError("peer did not confirm cleanup")
+    pending.remove("peer")
+
+
 @contextmanager
 def prepare(work, info, role, code, progress):
     from . import link, fixtures, channel, rooms
@@ -90,7 +99,10 @@ def prepare(work, info, role, code, progress):
                     setup = fixtures.recipient(Path(directory), services, control)
                 with (
                     setup as (accounts, derp),
-                    fixtures.roots(work, session, role) as (base, manifest),
+                    fixtures.roots(work, session, role, progress["pending"]) as (
+                        base,
+                        manifest,
+                    ),
                 ):
                     with rooms.ready(
                         control,
@@ -126,6 +138,9 @@ def prepare(work, info, role, code, progress):
                         fixtures.check(control.receive("finished") == {})
                         services.check()
                         progress["step"] = "device"
+        progress["step"] = "cleanup"
+        peer.settimeout(240)
+        confirm_stopped(control, progress["pending"])
 
 
 @contextmanager
@@ -139,9 +154,9 @@ def quiet_preparation(work, info, role, code, progress):
         yield
 
 
-def probe(work, info, role, tls):
+def probe(work, info, role, tls, pending):
     """Log only environment readiness. Never submit a case result or adapter token."""
-    progress = {"step": "relay", "tls": tls}
+    progress = {"step": "relay", "tls": tls, "pending": pending}
     try:
         with quiet_preparation(work, info, role, "lab-preflight", progress):
             shared = progress["sameSpace"]
@@ -154,7 +169,7 @@ def probe(work, info, role, tls):
     )
 
 
-def run(work, info, role, code, launch, tls=None):
+def run(work, info, role, code, launch, tls=None, pending=None):
     """A missing setup or teardown cannot approve a pass or erase a failure.
 
     Fixture dependencies can put login data in arbitrary exception types.
@@ -164,12 +179,18 @@ def run(work, info, role, code, launch, tls=None):
         return {"status": "BLOCKED", "reason": "phone"}
     if not enabled(code):
         return {"status": "BLOCKED", "reason": "relay"}
-    progress = {"step": "relay", "tls": tls}
+    if pending is None:
+        pending = set()
+    if pending:
+        return {"status": "BLOCKED", "reason": "cleanup"}
+    progress = {"step": "relay", "tls": tls, "pending": pending}
     row = None
     try:
         with quiet_preparation(work, info, role, code, progress):
             row = launch()
     except Exception:
+        if pending:
+            progress["step"] = "cleanup"
         print(f"Device {role} {code}: blocked at {progress['step']}", flush=True)
         if row and row.get("status") == "FAIL":
             return row
