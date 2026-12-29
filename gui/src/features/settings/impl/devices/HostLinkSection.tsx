@@ -26,7 +26,7 @@ export function HostLinkSection({ snapshot, actions }: HostLinkSectionProps) {
             titleSuffix={<span className="device-row__current">已连接</span>}
           />
         </li>
-        {others.map((host) => (
+        {!snapshot.singleTarget && others.map((host) => (
           <li key={host.targetHost}>
             <ListRow
               className="device-row"
@@ -39,7 +39,9 @@ export function HostLinkSection({ snapshot, actions }: HostLinkSectionProps) {
         ))}
       </ul>
       <div className="device-popover__host-actions">
-        <Button size="sm" variant="secondary" disabled={busy} onClick={actions.addComputer}>添加电脑</Button>
+        {!snapshot.singleTarget && (
+          <Button size="sm" variant="secondary" disabled={busy} onClick={actions.addComputer}>添加电脑</Button>
+        )}
         <Button size="sm" variant="ghost" disabled={busy} onClick={actions.disconnect}>断开连接</Button>
       </div>
     </section>
