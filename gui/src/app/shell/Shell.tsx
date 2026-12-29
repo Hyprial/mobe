@@ -286,7 +286,7 @@ function ShellBody({
     const fn = module?.sidebar?.[name];
     return module && fn ? { module, fn } : null;
   };
-  const value = <T,>(name: 'accountOrgLine' | 'accountIdentity' | 'notificationsUnread' | 'feedUnread' | 'deviceLabel', fallback: T): T => {
+  const value = <T,>(name: 'accountOrgLine' | 'accountIdentity' | 'notificationsUnread' | 'pairingUnread' | 'feedUnread' | 'deviceLabel', fallback: T): T => {
     const slot = sidebarSlot(name);
     return slot ? (slot.fn as (ctx: RouteContext) => T)(contextFor(slot.module)) : fallback;
   };
@@ -299,7 +299,9 @@ function ShellBody({
 
   const accountOrgLine = value<string | null>('accountOrgLine', null);
   const identity = value<ReturnType<NonNullable<NonNullable<RouteModule['sidebar']>['accountIdentity']>>>('accountIdentity', null);
-  const notificationsUnread = value<number | boolean>('notificationsUnread', 0);
+  const ordinaryUnread = value<number | boolean>('notificationsUnread', 0);
+  const pairingUnread = value<boolean>('pairingUnread', false);
+  const notificationsUnread = pairingUnread && can('device') ? Number(ordinaryUnread) + 1 : ordinaryUnread;
   const feedUnread = value<number | boolean>('feedUnread', 0);
   const deviceLabel = value<string | null>('deviceLabel', null);
 
