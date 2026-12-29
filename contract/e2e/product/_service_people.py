@@ -13,11 +13,15 @@ from _local_members import ORG, ROOT, Unavailable, members
 def main(script: Path) -> int:
     with members() as lab:
         directory = script.name == "agent-directory.mjs"
+        origin = script.name == "service-origin.mjs"
         identities = []
         grant_id = None
         if directory:
             lab.phase_expose(keep_recipient_mapping=True)
             grant_id = lab._grant(lab._device_target("b"), "desk-port", credential=False)["grant"]["grantId"]
+        elif origin:
+            lab.phase_expose(keep_recipient_mapping=True)
+            lab._grant(lab._device_target("c"), "other-desk", credential=False)
         for device in ((lab.a,) if directory else (lab.a, lab.b, lab.c)):
             name = "project-helper" if directory else "shared-desk"
             agent = device.request("agent.create", {"name": name})["agent"]
@@ -41,6 +45,8 @@ def main(script: Path) -> int:
         }
         if directory:
             private["rosterMappings"] = [lab.bob_mapping_port, lab.carol_mapping_port]
+        elif origin:
+            private["sourceMappings"] = [lab.carol_mapping_port, lab.bob_mapping_port]
         return subprocess.run(
             ["node", str(script), "view"], cwd=ROOT, input=json.dumps(private), text=True, timeout=230,
         ).returncode
