@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { ipcCall } from '../../support/daemon.mjs';
 import { waitFor } from '../../support/home.mjs';
 import { assertAccess, validateLab } from '../roles/membership.mjs';
-import { checkedRoster, disambiguated, failure, isDenied, isOriginalSeat } from './evidence.mjs';
+import {
+  checkedRoster, disambiguated, failure, groupSignals, isDenied, isOriginalSeat, organizationDecision, organizationSignals,
+} from './evidence.mjs';
 
 export const socket = actor => join(actor.root, 'state', 'daemon.sock');
 export const call = (actor, method, params = {}) => ipcCall(socket(actor), method, params);
@@ -94,7 +96,9 @@ export async function lostGroup(lab, block, code = 'F08.02') {
   const target = lab.peers[2];
   const params = chat(lab, target);
   const answer = await call(target, 'conversations.history', { ...params, mode: 'tail', limit: 50 }).catch(failure);
-  assert.ok(!Array.isArray(answer.entries));
+  const signals = groupSignals(lab, answer.entries);
+  console.log(code, 'original group history', signals);
+  assert.ok(!signals.entriesReturned);
   if (!isDenied(answer, lab.group)) {
     block('recovery', 'no removal-specific refusal for the original group');
     return;
@@ -103,19 +107,22 @@ export async function lostGroup(lab, block, code = 'F08.02') {
   console.log(code, 'original member refused group history');
 }
 
-export async function lostOrganization(lab, block) {
+export async function lostOrganization(lab, block, windowsConfirmed) {
   const target = lab.peers[2];
   const login = await call(target, 'onboarding.status');
-  assert.ok(login.authenticated && login.owner === target.account);
+  assert.ok(login.authenticated && login.deviceReady && login.initialized && !login.loginExpired && login.owner === target.account);
   const { orgs } = await call(target, 'org.list');
-  const active = orgs.some(row => row.org === lab.org && row.state === 'active');
-  const reply = await members(lab, target).catch(error => ({ identityError: failure(error).code }));
-  if (reply.identityError && !['MEMBER_REVOKED', 'ORG_ACTION_NOT_AUTHORIZED'].includes(reply.identityError)) {
+  const reply = await members(lab, target).catch(error => {
+    const { code } = failure(error);
+    if (code === 'UNVERIFIED') throw error;
+    return { refusal: code };
+  });
+  const signals = organizationSignals(lab, orgs, reply);
+  console.log('F08.02 removed member roster', signals);
+  const decision = organizationDecision(signals, windowsConfirmed);
+  if (decision === 'BLOCKED') {
     block('recovery', 'target roster read unavailable without a membership decision');
     return;
   }
-  assert.ok(!active);
-  assert.ok(['MEMBER_REVOKED', 'ORG_ACTION_NOT_AUTHORIZED'].includes(reply.identityError));
-  assert.equal(reply.members?.length ?? 0, 0);
-  console.log('F08.02 target lost organization read access');
+  assert.equal(decision, 'PASS');
 }

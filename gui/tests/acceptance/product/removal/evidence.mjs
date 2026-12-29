@@ -29,6 +29,56 @@ export function isDenied(info, id) {
   return info.code === 'CONVERSATION_NOT_MEMBER' && info.data?.conversationId === id && info.data.reason === 'removed';
 }
 
+export function organizationSignals(lab, orgs, reply) {
+  const known = Array.isArray(orgs) && orgs.every(row => typeof row?.org === 'string' && row.org.length > 0
+    && typeof row.state === 'string' && row.state.length > 0);
+  const scoped = known ? orgs.filter(row => row.org === lab.org || row.spaceId === lab.spaceId) : [];
+  const rows = reply?.members;
+  const refused = !!reply && Object.hasOwn(reply, 'refusal');
+  const validRows = Array.isArray(rows) && rows.every(row => row?.space_id === lab.spaceId &&
+    lab.peers.some(peer => row.user === 'user:' + peer.account)) && new Set(rows.map(row => row.user)).size === rows.length;
+  const revoked = ['MEMBER_REVOKED', 'ORG_ACTION_NOT_AUTHORIZED'];
+  return {
+    active: scoped.some(row => row.state === 'active' || row.state === 'legacy-active'),
+    scopeConfirmed: known && scoped.length === 0,
+    reportedRevoked: refused ? revoked.includes(reply.refusal) && !Object.hasOwn(reply, 'members')
+      && !Object.hasOwn(reply, 'identityError') : reply?.identityError === 'MEMBER_REVOKED',
+    unverifiedRows: validRows && rows.length > 0 && rows.every(row => !Object.hasOwn(row, 'uidRef')),
+    verifiedIdentity: validRows && rows.some(row => Object.hasOwn(row, 'uidRef')),
+    emptyRoster: validRows && rows.length === 0,
+    refused: refused && !Object.hasOwn(reply, 'members'),
+  };
+}
+
+export function organizationDecision(signals, windowsConfirmed) {
+  if (signals.verifiedIdentity || (signals.active && signals.reportedRevoked)) return 'FAIL';
+  if (!signals.scopeConfirmed || !signals.reportedRevoked) return 'BLOCKED';
+  return (signals.unverifiedRows && windowsConfirmed === true) || signals.emptyRoster || signals.refused ? 'PASS' : 'BLOCKED';
+}
+
+export function groupSignals(lab, entries) {
+  const entriesReturned = Array.isArray(entries);
+  const exactOriginal = entriesReturned && Boolean(lab.group && lab.original && lab.marker && lab.peers[0].account) &&
+    entries.some(row => row?.conversationId === lab.group && row.messageId === lab.original &&
+      row.from === 'user:' + lab.peers[0].account && row.message === lab.marker);
+  return { entriesReturned, exactOriginal };
+}
+
+export function currentMemberSession(target, session, status) {
+  return session?.ok === true && session.driver === 'daemon' && session.phase === 'ready' &&
+    typeof session.view === 'string' && session.view.length > 0 &&
+    typeof session.generation === 'string' && session.generation.length > 0 &&
+    session.principal?.owner === target.account && session.principal.actor === 'user:' + target.account &&
+    session.principal.node === target.device && status?.ok === true && status.current === true;
+}
+
+export function windowDecision(...windows) {
+  const leaks = ['oldRoster', 'oldGroup', 'oldMessage', 'writeEntry'];
+  if (windows.some(report => leaks.some(key => report?.[key] === true))) return 'FAIL';
+  return windows.length === 2 && windows.every(report => report?.ready === true && report.current === true && report.removed === true &&
+    leaks.every(key => report[key] === false)) ? 'PASS' : 'BLOCKED';
+}
+
 export function failure(error) {
   try {
     const info = JSON.parse(error.message);
