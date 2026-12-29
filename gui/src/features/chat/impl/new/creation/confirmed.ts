@@ -92,10 +92,11 @@ export async function addToCreatedGroup(
     }
     const reply = await controller.addMember(id, person.reference, { id: person.id, name: person.name });
     if (reply?.conversationId !== id || !reply.entryId || !reply.members.some(row => row.memberId === person.id)) {
-      const unknown = controller.getSnapshot().addMembers[id]?.status === 'unknown' || reply !== null;
+      const verifying = controller.getSnapshot().addMembers[id]?.status === 'unknown';
+      const unknown = verifying || reply !== null;
       const reason = unknown ? '添加结果未知' : '未能添加';
       const rest = pending.length > 1 ? `尚未提交：${pending.slice(1).join('、')}。` : '';
-      if (current()) await controller.loadMembers(id);
+      if (!verifying && current()) await controller.loadMembers(id);
       return `群聊已创建。${pending[0]} ${reason}。${rest}请到群内管理成员核对。`;
     }
     expected.push(person.id);
