@@ -5,18 +5,30 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { App } from '../../src/App';
 import { COMPACT_QUERY } from '../../src/app/shell/use-compact-layout';
 import { connectContractMock } from '../../src/dev/contract-mock';
+import type { OrgfsMembersParams } from '../../src/client/generated/types';
 
 afterEach(() => vi.unstubAllGlobals());
 
-async function connected() {
+async function connected(switching = false) {
   const { connection } = await connectContractMock({ scenario: 'success', cases: {
-    'onboarding.status': 'authenticated-device-pending', 'org.list': 'multi-org-with-sub-org',
+    'onboarding.status': switching ? 'first-run-recorded' : 'authenticated-device-pending', 'org.list': 'multi-org-with-sub-org',
     'orgfs.members': 'mobe-dev-members', 'org.network': 'sub-org-network',
     'user.provider.list': 'accepted', 'user.provider.catalog': 'directory',
     'service.grants': 'empty', 'service.list': 'empty',
   } });
   const invite = vi.fn(connection.client.org.invite);
-  const client = { ...connection.client, org: { ...connection.client.org, invite } };
+  const { onboarding, orgfs } = connection.client;
+  const client = {
+    ...connection.client,
+    org: { ...connection.client.org, invite },
+    ...(switching ? {
+      onboarding: { ...onboarding, status: async () => ({ ...await onboarding.status({}), owner: 'alice' }) },
+      orgfs: { ...orgfs, members: async (params: OrgfsMembersParams) => {
+        const roster = await orgfs.members(params);
+        return { members: roster.members!.map(row => ({ ...row, space_id: params.spaceId, uidRef: 'u.ou_aaaaaaaaaaaaaaaa' })) };
+      } },
+    } : {}),
+  };
   const mount = (generation: string) => <App backend={{ status: 'connected', connection: {
     ...connection, client, descriptor: { ...connection.descriptor, generation },
   } }} />;
@@ -79,7 +91,7 @@ it('keeps the pinned roster invitation on its own target when the current organi
 });
 
 it('keeps a pinned members tab bound to the original organisation across a switch', async () => {
-  const { invite, current } = await connected();
+  const { invite, current } = await connected(true);
   fireEvent.click(current);
   fireEvent.click(await screen.findByRole('button', { name: '组织名册 · mobe dev' }));
   const main = within(screen.getByRole('main'));
@@ -106,7 +118,7 @@ it('keeps the page shortcut when the compact organisation screen hides the toolb
 });
 
 it.each(['reconnect', 'switch'] as const)('clears a generated invitation after %s even when the same organisation returns', async (action) => {
-  const { invite, reconnect } = await connected();
+  const { invite, reconnect } = await connected(action === 'switch');
   const original = invite.getMockImplementation()!;
   invite.mockImplementationOnce(async (input) => ({ ...await original(input), expiresAt: new Date(Date.now() + 60_000).toISOString() }));
   fireEvent.click(openNew().getByRole('menuitem', { name: /邀请成员/ }));
@@ -125,7 +137,7 @@ it.each(['reconnect', 'switch'] as const)('clears a generated invitation after %
 });
 
 it('targets the selected sub-organisation and calls the verified invite only on explicit confirmation', async () => {
-  const { invite } = await connected();
+  const { invite } = await connected(true);
   await switchTo('acme lab');
   expect(openNew().queryByRole('menuitem', { name: /邀请成员/ })).toBeNull();
   fireEvent.keyDown(document, { key: 'Escape' });

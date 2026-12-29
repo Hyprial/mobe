@@ -27,7 +27,7 @@
  *   validated canonical v2 bytes. Pending and unknown continuations retain that same canonical value for recheck.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { membershipNotice, resolveRequestOrg } from '../domain/membership';
+import { membershipNotice, resolveRequestOrg, sameMembershipSnapshot } from '../domain/membership';
 import { useMembershipRecheck } from './use-membership-recheck';
 import { useOrgDomain } from '../domain/context';
 import {
@@ -147,21 +147,47 @@ export function useOrgPill(shell: OrgEntryShell): OrgPillController {
 
 export interface OrgSwitcherController {
   readonly rows: readonly OrgSwitcherRow[];
+  readonly checking: boolean;
+  readonly failed: boolean;
   readonly onSelect: (orgId: string) => void;
   readonly onRoster?: (orgId: string) => void;
   readonly onManage?: (orgId: string) => void;
   readonly onJoinOrCreate?: () => void;
 }
 
-export function useOrgSwitcher(shell: OrgEntryShell, manage: boolean, roster: boolean): OrgSwitcherController {
-  const { gateway, snapshot } = useOrgDomain();
+export function useOrgSwitcher(shell: OrgEntryShell, manage: boolean, roster: boolean, owner?: string): OrgSwitcherController {
+  const { gateway, snapshot, currentSnapshot, refusal } = useOrgDomain();
   const rows = orgSwitcherRows(snapshot, shell.currentOrgId);
+  const attempt = useRef(0);
+  const [status, setStatus] = useState<'idle' | 'checking' | 'failed'>('idle');
+  useLayoutEffect(() => {
+    setStatus('idle');
+    return () => { attempt.current += 1; };
+  }, [gateway, owner, shell.currentOrgId, snapshot.orgs]);
   return {
     rows,
-    onSelect: (orgId) => {
+    checking: status === 'checking',
+    failed: status === 'failed',
+    onSelect: async (orgId) => {
+      const id = ++attempt.current;
       const org = snapshot.orgs?.find(row => row.id === orgId);
       if (snapshot.status === 'ready' && org && (membershipNotice(org) || rows.some(row => row.current && row.id === orgId))) {
+        shell.closePopover();
         void gateway.refresh(orgId);
+        return;
+      }
+      if (!org || snapshot.status !== 'ready' || !owner || !gateway.verifyMembership) {
+        setStatus('failed');
+        return;
+      }
+      setStatus('checking');
+      const isCurrent = () => id === attempt.current && refusal('verifyMembership') === null
+        && sameMembershipSnapshot(snapshot, currentSnapshot(), orgId);
+      const verified = await gateway.verifyMembership(org, owner, isCurrent).then(result => result.kind === 'ok', () => false);
+      if (id !== attempt.current) return;
+      if (!verified || !isCurrent()) {
+        setStatus('failed');
+        return;
       }
       shell.setCurrentOrgId(selectionFor(orgId, snapshot));
       shell.closePopover();

@@ -108,10 +108,13 @@ function useOrgAvailable(): boolean {
   return useOrgDomain().snapshot.status !== 'unwired';
 }
 
-function OrgSwitcherRoute({ shell }: { readonly shell: RouteContext<OrgPorts>['shell'] }) {
+function OrgSwitcherRoute({ ctx }: { readonly ctx: RouteContext<OrgPorts> }) {
   const manage = usePageAvailable('org-manage');
   const roster = usePageAvailable('org');
-  return <OrgSwitcherScreen shell={shell} manage={manage} roster={roster} />;
+  const { account, device } = useAccountSettings(ctx.capabilities.account).snapshot;
+  const owner = account.status === 'authenticated' && !account.loginExpired && device.status === 'ready'
+    ? account.owner?.trim() : undefined;
+  return <OrgSwitcherScreen shell={ctx.shell} manage={manage} roster={roster} owner={owner} />;
 }
 
 function OrgDialogRoute({ ctx, initialMode }: { readonly ctx: RouteContext<OrgPorts>; readonly initialMode: 'create' | 'join' | 'request' }) {
@@ -142,7 +145,7 @@ export const orgModule = defineRouteModule<OrgPorts>({
     'org-manage': useOrgAvailable,
   },
   popovers: {
-    'org-switcher': ({ shell }) => <OrgSwitcherRoute shell={shell} />,
+    'org-switcher': ctx => <OrgSwitcherRoute ctx={ctx} />,
     'org-dialog': (ctx) => <OrgDialogRoute ctx={ctx} initialMode="create" />,
     'org-join-dialog': (ctx) => <OrgDialogRoute ctx={ctx} initialMode="join" />,
     'org-request-dialog': (ctx) => <OrgDialogRoute ctx={ctx} initialMode="request" />,

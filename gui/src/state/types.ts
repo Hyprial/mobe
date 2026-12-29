@@ -155,7 +155,7 @@ export type AppAction =
   | { readonly type: 'shell-popover'; readonly popover: ShellPopover | null }
   | { readonly type: 'shell-panel'; readonly subject: ObjectPanelSubject | null }
   | { readonly type: 'shell-sidebar-collapsed'; readonly collapsed: boolean }
-  | { readonly type: 'shell-current-org'; readonly orgId: string | null }
+  | { readonly type: 'shell-current-org'; readonly orgId: string | null; readonly scopeChanged?: true }
   | { readonly type: 'open-chat'; readonly targetId: string }
   | { readonly type: 'open-agent-chat'; readonly targetId: string }
   | { readonly type: 'agent-deleted'; readonly targetId: string }

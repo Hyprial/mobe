@@ -221,8 +221,24 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         shell: { ...(state.shell ?? INITIAL_SHELL_STATE), sidebarCollapsed: action.collapsed },
       };
 
-    case 'shell-current-org':
-      return { ...state, shell: { ...(state.shell ?? INITIAL_SHELL_STATE), currentOrgId: action.orgId } };
+    case 'shell-current-org': {
+      const shell = state.shell ?? INITIAL_SHELL_STATE;
+      if (shell.currentOrgId === action.orgId && !action.scopeChanged) return state;
+      return {
+        ...state,
+        ...(state.page === 'chat' ? { route: { page: 'chat' } as const } : {}),
+        activeTargetId: '',
+        lastChatTargetId: null,
+        chatIntentTargetId: null,
+        shell: {
+          ...shell,
+          currentOrgId: action.orgId,
+          lastChat: null,
+          panel: null,
+          popover: shell.popover === 'org-switcher' || shell.popover === 'search' ? null : shell.popover,
+        },
+      };
+    }
 
     case 'open-chat': {
       const target = state.targets.find(

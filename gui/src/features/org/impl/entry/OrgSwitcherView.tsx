@@ -168,6 +168,8 @@ export function OrgSwitcherView({ controller }: { readonly controller: OrgSwitch
       ) : undefined}
     >
       <h2 className="org-switcher__heading">你所在的组织</h2>
+      {controller.checking && <p role="status">正在核对组织成员资格…</p>}
+      {controller.failed && <p role="alert">无法切换组织，请核对账号和设备状态后重试。</p>}
       <ul className={tree ? 'org-switcher__list org-switcher__list--tree' : 'org-switcher__list'}>
         {items.map((item) => (
           <SwitcherRow
@@ -188,6 +190,8 @@ export function OrgSwitcherView({ controller }: { readonly controller: OrgSwitch
 }
 
 /** The `org-switcher` popover wired to the shell. */
-export function OrgSwitcherScreen({ shell, manage, roster }: { readonly shell: OrgEntryShell; readonly manage: boolean; readonly roster: boolean }) {
-  return <OrgSwitcherView controller={useOrgSwitcher(shell, manage, roster)} />;
+export function OrgSwitcherScreen({ shell, manage, roster, owner }: {
+  readonly shell: OrgEntryShell; readonly manage: boolean; readonly roster: boolean; readonly owner?: string;
+}) {
+  return <OrgSwitcherView controller={useOrgSwitcher(shell, manage, roster, owner)} />;
 }

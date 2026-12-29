@@ -102,7 +102,8 @@ import {
   TransportError,
 } from '../../../../client';
 import type { OrgStore, OrgDomainSource } from '../domain/context';
-import { listedRequestOrg, needsMembershipCheck, resolveRequestOrg } from './membership';
+import { isCanonicalUserUri } from '../../../../lib/user-address';
+import { listedRequestOrg, needsMembershipCheck, resolveRequestOrg, sameMembershipSnapshot } from './membership';
 import { UNWIRED_SNAPSHOT } from '../domain/unwired';
 import { orgMethodRefusal, orgTabProvided, orgTabRefusal } from '../api/method-access';
 import { LOGIN_BUSY_FAILURE, LOGIN_SERVICE_BUSY, ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS, ORG_LOCAL_FAILURE, ORG_LOCAL_PHASES } from '../domain/copy';
@@ -764,6 +765,44 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       return {
         refresh,
         ...requestActions,
+        async verifyMembership(org, owner, isCurrent = () => true) {
+          const refusal = orgMethodRefusal(access, 'verifyMembership');
+          if (refusal) return { kind: 'unavailable', refusal };
+          const denied = { kind: 'failed', message: '无法核对组织成员资格。' } as const;
+          const { id, spaceId } = org;
+          if (!spaceId || !owner || !org.role || org.legacyActive || org.lifecycle !== 'active') return denied;
+          const before = store.get();
+          const current = () => isCurrent() && sameMembershipSnapshot(before, store.get(), id)
+            && orgMethodRefusal(access, 'verifyMembership') === null
+            && accessRefusal(access, 'org.network', { org: id }) === null
+            && accessRefusal(access, 'orgfs.members', { spaceId }) === null;
+          if (!current()) return denied;
+          try {
+            const listed = await api.listOrgs();
+            if (!current() || listed.leftOrgs.includes(id)) return denied;
+            const matches = listed.orgs.filter(row => row.org === id || row.spaceId === spaceId);
+            const row = matches[0];
+            if (matches.length !== 1 || row.org !== id || row.spaceId !== spaceId || row.state !== 'active' ||
+                row.role !== org.role || (row.authority && row.authority.syncState !== 'ready')) return denied;
+            const network = await api.network(id).catch(() => null);
+            if (!current() || !network) return denied;
+            const self = network.self;
+            if (!self?.deviceId || !sameUser(owner, self.owner) || !network.orgs?.includes(id) ||
+                network.unavailableOrgs?.some(item => item.org === id) || network.dataProblems?.some(item => item.org === id) ||
+                network.paneStatus?.directory?.available === false) return denied;
+            const devices = network.directory?.[id]?.filter(item => item.deviceId === self.deviceId);
+            if (devices?.length !== 1 || !sameUser(owner, devices[0].owner)) return denied;
+            const roster = await orgfs.members(spaceId, { verifySpace: true, isCurrent: current }).catch(() => null);
+            if (!current() || !roster || roster.identityError !== undefined) return denied;
+            const seats = roster.rows.filter(person => sameUser(owner, person.user));
+            const uidRef = seats[0]?.uidRef;
+            if (seats.length !== 1 || !isCanonicalUserUri(`user:${uidRef}`) ||
+                roster.rows.filter(person => person.uidRef === uidRef).length !== 1) return denied;
+            return { kind: 'ok', value: undefined };
+          } catch (error) {
+            return failed(error);
+          }
+        },
         async loadOrgDetail(orgId, recheck) {
           if (recheck) return recheckRoster(orgId, recheck.roster, recheck.signal);
           const generation = beginDetailRead(orgId);
