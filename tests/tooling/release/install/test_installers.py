@@ -121,10 +121,19 @@ def test_native_installer_selects_wheel_and_records_version(sandbox, system, arc
     web, env = sandbox
     env.update(TEST_OS=system, TEST_ARCH=arch)
     env.update(MOBE_TRACK=track, TEST_INSTALLED_VERSION=version)
+    _, incompatible = wheel(web, "win_amd64", track=track, version=version, abi="cp312-abi3")
+    sums(web, incompatible, track)
+    refused = run(env)
+    assert refused.returncode != 0 and "found 0" in refused.stderr
+    assert not Path(env["RECORD"]).exists()
+    assert not (Path(env["HOME"]) / ".config/mobe/install.json").exists()
+
     name, line = wheel(web, tag, track=track, version=version, abi="cp312-abi3")
     sums(web, line, track)
     result = run(env)
     assert result.returncode == 0, result.stderr
+    assert f"Installed mobe {version}" in result.stdout.splitlines()
+    assert f"Platform: {system}/{arch}" in result.stdout.splitlines()
     receipt = json.loads((Path(env["HOME"]) / ".config/mobe/install.json").read_text())
     assert receipt["install"]["selected_version"] == version
     assert receipt["install"]["wheel_asset_name"] == name
@@ -442,6 +451,8 @@ def test_powershell_verified_install_and_receipt(sandbox, tmp_path, track, versi
                              "Bypass", "-File", str(ROOT / "install.ps1")],
                             capture_output=True, text=True, env=env, timeout=45)
     assert result.returncode == 0, result.stderr
+    assert f"Installed mobe {version}" in result.stdout.splitlines()
+    assert "Platform: Windows/AMD64" in result.stdout.splitlines()
     receipt = json.loads((tmp_path / "config/mobe/install.json").read_text())["install"]
     assert receipt["track"] == track
     assert receipt["installed_version"] == version
