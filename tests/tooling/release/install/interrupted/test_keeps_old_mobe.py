@@ -429,6 +429,7 @@ def _interrupt_installation(installed, tmp_path, point):
     filename = "install.ps1" if WINDOWS else "install.sh"
     script = (ROOT / filename).read_text(encoding="utf-8")
     boundary = {
+        "before-protection": "protect_entry(state)",
         "protected": "protect_entry(state)",
         "between": "live.rename(backup)",
         "switched": "check_tool(live, version)",
@@ -495,6 +496,35 @@ def test_recovery_cannot_treat_another_digest_as_a_track_edit(installed, tmp_pat
     result = subprocess.run([str(public)], env=installed, timeout=30, capture_output=True)
     assert result.returncode != 0
     assert path.read_bytes() == invalid
+
+
+def test_unprotected_pending_installation_can_recover_before_downloading(installed, tmp_path):
+    record = updates.receipt_path(installed)
+    marker = record.with_name(".recovery-pending")
+    previous = _interrupt_installation(installed, tmp_path, "before-protection")
+    assert marker.is_file()
+    with pytest.raises(OSError, match="(?i)recover"):
+        updates.write_receipt_track("nightly", installed)
+    offline = installed | {"UV_OFFLINE": "1", "MOBE_DL_BASE": "http://127.0.0.1:1"}
+    assert _says(offline) == f"mobe {OLD}"
+    assert record.read_bytes() == previous
+    assert _install(offline).returncode != 0
+    assert not marker.exists() and record.read_bytes() == previous
+    assert updates.write_receipt_track("nightly", installed).track == "nightly"
+    assert _says(offline) == f"mobe {OLD}"
+
+
+def test_first_recovery_refuses_upgrade_without_preventing_a_later_retry(installed, tmp_path):
+    old = _interrupt_installation(installed, tmp_path, "switched")
+    public = Path(installed["UV_TOOL_BIN_DIR"]) / ("mobe.exe" if WINDOWS else "mobe")
+    offline = installed | {"UV_OFFLINE": "1", "MOBE_DL_BASE": "http://127.0.0.1:1"}
+    result = subprocess.run([str(public), "daemon", "upgrade"], env=offline, timeout=30, capture_output=True)
+    assert result.returncode != 0 and b"retry" in result.stderr.lower()
+    assert old == _receipt(installed)
+    assert not updates.receipt_path(installed).with_name(".recovery-pending").exists()
+    assert _says(offline) == f"mobe {OLD}"
+    assert _install(installed).returncode == 0
+    assert _says(installed) == f"mobe {NEW}"
 
 
 def test_live_recovery_user_prevents_an_installer_switch(installed):
