@@ -91,7 +91,7 @@
         {"section": "组织空间", "cases": [
           {"id": "F05.01", "name": "创建组织", "test": "gui/tests/acceptance/product/org-create.mjs"},
           {"id": "F05.02", "name": "加入后继续工作", "test": null},
-          {"id": "F05.03", "name": "切换组织", "test": null},
+          {"id": "F05.03", "name": "切换组织", "test": "contract/e2e/product/workspace/switch.py"},
           {"id": "F05.04", "name": "删除组织", "test": "gui/tests/acceptance/product/org-delete.mjs"},
           {"id": "F05.07", "name": "切换组织后检查来源", "test": null}
         ]},
