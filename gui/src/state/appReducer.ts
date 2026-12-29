@@ -48,7 +48,7 @@ import type {
   TargetChatState,
 } from './types';
 import { isChatTarget } from './types';
-import { INITIAL_SHELL_STATE } from './routes';
+import { DEFAULT_ROUTE, INITIAL_SHELL_STATE } from './routes';
 
 export function applyStateSeed(state: AppState, seed: StateSeed | undefined): AppState {
   if (!seed) {
@@ -581,6 +581,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       const changed = previous !== undefined && previous !== null
         && (next === null || (next !== '' && previous !== '' && next !== previous));
       const sessionIdentity = next === '' && previous ? previous : next;
+      if (changed && next === null) {
+        return { ...withRoute(state, DEFAULT_ROUTE, INITIAL_SHELL_STATE), sessionIdentity, notices: [] };
+      }
       return changed
         ? { ...state, sessionIdentity, notices: [], shell: INITIAL_SHELL_STATE }
         : { ...state, sessionIdentity };
