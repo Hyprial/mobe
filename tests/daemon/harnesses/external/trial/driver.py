@@ -121,6 +121,22 @@ def child():
     app._communication_offers = Offers(
         lambda name: {"lab-one": key[:32], "lab-two": key[32:]}.get(name)
     )
+    marker = d / "interrupt-inventory"
+    if marker.is_file():
+        from unittest.mock import patch
+        from mobe.core.app.application.actors.communications.operator import handover
+
+        inventory = handover._deliveries
+
+        def interrupt_once(application, agent):
+            if agent.actor == "alpha" and marker.is_file():
+                marker.unlink()
+                raise handover.unavailable()
+            return inventory(application, agent)
+
+        with patch.object(handover, "_deliveries", interrupt_once):
+            app.run()
+        return
     app.run()
 
 
@@ -307,10 +323,12 @@ class Trial:
             yield bot
 
 
-def run(f, archive):
+def run(f, archive, *, interrupt_inventory=False):
     with tempfile.TemporaryDirectory(prefix="e45-", dir=Path("/tmp").resolve()) as tmp:
         trial = Trial(Path(tmp), archive)
         try:
+            if interrupt_inventory:
+                (trial.d / "interrupt-inventory").touch()
             trial.start()
             f(trial)
             print(f"PASS {f.__name__}")

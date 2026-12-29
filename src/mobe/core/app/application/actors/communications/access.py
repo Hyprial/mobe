@@ -60,11 +60,34 @@ def allowed(app, agent, spec):
         return False
 
 
+def session_allowed(app, actor, *, native=False):
+    """Check the durable handover decision even when a running snapshot predates it."""
+    if getattr(app, "state_dir", None) is None:
+        return True
+    try:
+        store = Selections(app.state_dir)
+        if not store.path.exists():
+            return True
+        agent = app.agents.get(actor)
+        if native:
+            return not store.reserved(agent)
+        return store.phase_for(agent) in {None, "native", "revoked", "external"}
+    except Exception:
+        return False
+
+
+def native_allowed(app, spec):
+    return (spec.member or spec.name) != spec.name or session_allowed(app, spec.name, native=True)
+
+
 def worker_online(app, status):
     if not status.get("running"):
         return False
     if status.get("runtime") != "external" and not str(status.get("id", "")).startswith("external:"):
-        return True
+        _, _, member = str(status.get("id", "")).partition(":")
+        if member and member != status["name"]:
+            return True
+        return session_allowed(app, status["name"], native=True)
     connector = getattr(app, "_member_terminal_connector", None)
     actor = app._canonical_harness_uri(status["name"])
     process = connector.communication(actor) if connector else None

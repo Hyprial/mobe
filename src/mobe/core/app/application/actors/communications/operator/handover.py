@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from mobe.core.app.lifecycle_manager import LifecycleOperation
+from mobe.core.app.terminals.members import member_supervisor
 from mobe.core.domain.cells.interface import begin_supervision
 
 from ..access import denied, local_subject, offers_for
@@ -11,9 +12,8 @@ from . import _deliveries
 from .source import current_launch, current_terminals, source_for, unavailable
 
 
-def _fences(app, agent, source):
+def _fences(app, binding, source):
     fences = (("harness", source.token),)
-    binding = app._agent_liveness.binding(agent.uri)
     if not binding:
         return fences
     if binding.harness != source.row.harness:
@@ -39,10 +39,17 @@ def _stop_verified(app, agent, choice):
         result = manager.result(operation)
     except KeyError:
         source = source_for(app, agent.actor, stopping=choice)
-        if source.key != choice.intent.source or not source.row:
+        if not source.row or not source.retiring(choice.intent.source):
             raise unavailable() from None
+        binding = app._agent_liveness.binding(agent.uri)
         target = replace(app._lifecycle_spec(source.row), expected_entity_token=agent.entity_token,
-                         deactivate_fences=_fences(app, agent, source), retire_observed_harness=True)
+                         deactivate_fences=_fences(app, binding, source), retire_observed_harness=True)
+        if source.live and (not binding or not binding.operation_id):
+            supervisor = member_supervisor(app)
+            for role in sorted(source.live, key=lambda row: row.key.role != "tui"):
+                supervisor.stop_member_terminal(role)
+            if current_terminals(app, agent):
+                raise unavailable()
         app._run_lifecycle_operation(LifecycleOperation.deactivate(operation, target))
         result = manager.result(operation)
     if result.state != "completed":
