@@ -34,7 +34,7 @@ function target(agentId: string, name: string) {
 }
 
 interface Setup {
-  readonly members?: () => readonly GroupMember[] | Promise<readonly GroupMember[]>;
+  readonly members?: (id: string) => readonly GroupMember[] | Promise<readonly GroupMember[]>;
   readonly canManage?: boolean;
   readonly addMember?: GroupAdminApi['addMember'];
   readonly removeMember?: GroupAdminApi['removeMember'];
@@ -44,7 +44,7 @@ function session({ members = () => [owner, code, alice], canManage = true, addMe
   const api: GroupAdminApi = {
     getGroup: async conversationId => ({
       conversationId, title: conversationId === GROUP_A ? '服务群' : '另一个群', createdBy: SELF, createdAtMs: 1,
-      self: canManage ? SELF : ALICE, canManageMembers: canManage, members: await members(),
+      self: canManage ? SELF : ALICE, canManageMembers: canManage, members: await members(conversationId),
     }),
     addMember, removeMember, createGroup: vi.fn(),
   };
@@ -182,26 +182,39 @@ it('explains a refused removal on the member row and keeps the member', async ()
   expect(within(alert).queryByRole('button', { name: '重试' })).toBeNull();
 });
 
-it('reports a member who is gone after an unanswered removal without claiming the removal', async () => {
+it('G24 keeps an unanswered removal locked even when the first read no longer lists the member', async () => {
   let present = true;
-  const removeMember = vi.fn<GroupAdminApi['removeMember']>(async () => { present = false; throw lost(); });
-  session({ members: () => present ? [owner, code, alice] : [owner, code], removeMember })();
+  const removeMember = vi.fn<GroupAdminApi['removeMember']>()
+    .mockImplementationOnce(async () => { present = false; throw lost(); });
+  const members = vi.fn((_id: string) => present ? [owner, code, alice] : [owner, code]);
+  const addMember = vi.fn<GroupAdminApi['addMember']>();
+  session({ members, removeMember, addMember })();
   await askRemoval();
   await click('确认移除');
   expect(await screen.findByText('Alice 已不在群里。')).toBeVisible();
   expect(screen.getByText('2 位成员')).toBeVisible();
-  expect(screen.queryByText('结果未知。')).toBeNull();
+  expect(screen.getByRole('button', { name: '移除 Code' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
-  expect(screen.getByRole('button', { name: ADD })).toBeEnabled();
+  for (let check = 0; check < 2; check++) {
+    const before = members.mock.calls.length;
+    await click('核实结果');
+    await waitFor(() => expect(members.mock.calls.length).toBeGreaterThan(before));
+    expect(members).toHaveBeenLastCalledWith(GROUP_A);
+    expect(removeMember).toHaveBeenCalledTimes(1);
+    expect(addMember).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '移除 Code' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: ADD })).toBeDisabled();
+    expect(screen.getByText(/结果未知/)).toBeVisible();
+  }
 });
 
 it.each(['still listed', 'unreadable'])('keeps an unanswered removal unknown across reopening and another group (%s)', async scenario => {
   let fail = false;
   const removeMember = vi.fn<GroupAdminApi['removeMember']>()
     .mockImplementationOnce(async () => { fail = scenario === 'unreadable'; throw lost(); })
-    .mockResolvedValueOnce({ conversationId: GROUP_B, entryId: 'e-b', members: [owner, code] } satisfies Mutation)
-    .mockResolvedValueOnce({ conversationId: GROUP_A, entryId: 'e-a', members: [owner, code] } satisfies Mutation);
-  const open = session({ members: () => { if (fail) throw new Error('offline'); return [owner, code, alice]; }, removeMember });
+    .mockResolvedValueOnce({ conversationId: GROUP_B, entryId: 'e-b', members: [owner, code] } satisfies Mutation);
+  const members = vi.fn((_id: string) => { if (fail) throw new Error('offline'); return [owner, code, alice]; });
+  const open = session({ members, removeMember });
   const first = open();
   await askRemoval();
   await click('确认移除');
@@ -220,28 +233,66 @@ it.each(['still listed', 'unreadable'])('keeps an unanswered removal unknown acr
 
   open();
   expect(await screen.findByText('移除 Alice')).toBeVisible();
+  expect(removeMember.mock.calls.map(([request]) => request.conversationId)).toEqual([GROUP_A, GROUP_B]);
+  const before = members.mock.calls.length;
+  await click('核实结果');
+  await waitFor(() => expect(members.mock.calls.length).toBeGreaterThan(before));
+  expect(members).toHaveBeenLastCalledWith(GROUP_A);
+  expect(screen.getByText('3 位成员')).toBeVisible();
   expect(removeMember).toHaveBeenCalledTimes(2);
-  await click('重试');
-  expect(await screen.findByText('2 位成员')).toBeVisible();
-  expect(removeMember.mock.calls[2]).toEqual(removeMember.mock.calls[0]);
-  expect(screen.queryByText('结果未知。')).toBeNull();
+  expect(screen.getByText(/结果未知/)).toBeVisible();
 });
 
-it('settles an unknown removal when a later read no longer lists the member', async () => {
-  let present = true;
-  const open = session({
-    members: () => present ? [owner, code, alice] : [owner, code], removeMember: vi.fn(async () => { throw lost(); }),
-  });
+it('G24 leaves a rejoined account untouched until it is selected and confirmed again', async () => {
+  let current = alice;
+  const removeMember = vi.fn<GroupAdminApi['removeMember']>()
+    .mockRejectedValueOnce(lost())
+    .mockResolvedValueOnce({ conversationId: GROUP_A, entryId: 'e-a', members: [owner, code] });
+  const members = vi.fn((_id: string) => [owner, code, current]);
+  const open = session({ members, removeMember });
   const first = open();
   await askRemoval();
   await click('确认移除');
   expect(await screen.findByText('结果未知。')).toBeVisible();
   first.unmount();
-  present = false;
+  current = { ...alice, joinedAtMs: alice.joinedAtMs + 1 };
+  const second = open();
+  const verify = await screen.findByRole('button', { name: '核实结果' });
+  const before = members.mock.calls.length;
+  await userEvent.click(verify);
+  await waitFor(() => expect(members.mock.calls.length).toBeGreaterThan(before));
+  expect(members).toHaveBeenLastCalledWith(GROUP_A);
+  expect(screen.getByText('3 位成员')).toBeVisible();
+  expect(removeMember).toHaveBeenCalledTimes(1);
+  await click('放弃');
+  second.unmount();
   open();
-  expect(await screen.findByText('Alice 已不在群里。')).toBeVisible();
-  await click('知道了');
-  expect(screen.queryByText('Alice 已不在群里。')).toBeNull();
+  await askRemoval();
+  expect(removeMember).toHaveBeenCalledTimes(1);
+  await click('确认移除');
+  expect(await screen.findByText('2 位成员')).toBeVisible();
+  expect(removeMember).toHaveBeenCalledTimes(2);
+  expect(removeMember.mock.calls[1]?.[0].idempotencyKey).not.toBe(removeMember.mock.calls[0]?.[0].idempotencyKey);
+});
+
+it.each(['rejoined', 'absent', 'missing timestamp', 'read failed'])('G24 rechecks eligibility on confirmation before writing (%s)', async scenario => {
+  let stale = false;
+  const members = vi.fn(() => {
+    if (!stale) return [owner, code, alice];
+    if (scenario === 'read failed') throw new Error('offline');
+    if (scenario === 'absent') return [owner, code];
+    const joinedAtMs = scenario === 'missing timestamp' ? Number.NaN : alice.joinedAtMs + 1;
+    return [owner, code, { ...alice, joinedAtMs }];
+  });
+  const removeMember = vi.fn<GroupAdminApi['removeMember']>();
+  session({ members, removeMember })();
+  await askRemoval();
+  stale = true;
+  const before = members.mock.calls.length;
+  await click('确认移除');
+  await waitFor(() => expect(members.mock.calls.length).toBeGreaterThan(before));
+  expect(removeMember).not.toHaveBeenCalled();
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 it('runs one member operation at a time in a group', async () => {
@@ -260,19 +311,34 @@ it('runs one member operation at a time in a group', async () => {
   expect(removeMember).not.toHaveBeenCalled();
 });
 
-it('closes the confirmation without submitting when the member has left meanwhile', async () => {
+it('stops an old removal if its final read completes after the panel closes', async () => {
+  let finish!: (rows: readonly GroupMember[]) => void;
+  const read = new Promise<readonly GroupMember[]>(resolve => { finish = resolve; });
+  const members = vi.fn<NonNullable<Setup['members']>>().mockReturnValueOnce([owner, code, alice]).mockReturnValueOnce(read);
+  const removeMember = vi.fn<GroupAdminApi['removeMember']>();
+  const view = session({ members, removeMember })();
+  await askRemoval();
+  await click('确认移除');
+  expect(members).toHaveBeenCalledTimes(2);
+  view.unmount();
+  await act(async () => { finish([owner, code, alice]); await read; });
+  expect(removeMember).not.toHaveBeenCalled();
+});
+
+it.each(['left', 'rejoined'])('closes the confirmation on a background membership change (%s)', async scenario => {
   let present = true;
   const removeMember = vi.fn<GroupAdminApi['removeMember']>();
   const load = vi.spyOn(GroupAdminController.prototype, 'loadMembers');
   try {
-    session({ members: () => present ? [owner, code, alice] : [owner, code], removeMember })();
+    const next = scenario === 'left' ? [owner, code] : [owner, code, { ...alice, joinedAtMs: alice.joinedAtMs + 1 }];
+    session({ members: () => present ? [owner, code, alice] : next, removeMember })();
     await askRemoval();
     present = false;
     const controller = load.mock.contexts[0] as GroupAdminController;
     await act(async () => { await controller.loadMembers(GROUP_A, { background: true }); });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(removeMember).not.toHaveBeenCalled();
-    expect(screen.getByText('2 位成员')).toBeVisible();
+    expect(screen.getByText(`${next.length} 位成员`)).toBeVisible();
   } finally {
     load.mockRestore();
   }
