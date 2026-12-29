@@ -67,8 +67,7 @@ export class PhoneSession {
     if (next.status !== 'connected') {
       if (next.status === 'disconnected' && transient(next) && this.target === next.targetHost
         && next.hosts.some(host => host.targetHost === this.target && host.paired)) {
-        this.drafts?.store.retire(false);
-        this.drafts = undefined;
+        this.drafts?.store.suspend();
       } else this.clear();
       return;
     }
