@@ -388,11 +388,11 @@ def test_deferred_offer_requires_two_fresh_checks_and_catches_download(tmp_path)
     marker = tmp_path / "defer-offer"
     with upgrade.mirror("stable", filename, b"installed", False, tmp_path) as address:
         base = f"{address}/wheel/stable"
-        for stage in ("first", "second"):
+        for stage, version in (("first", "999.0.0"), ("second", "999.0.1")):
             marker.write_text(stage)
             with urlopen(f"{base}/SHA256SUMS", timeout=5) as response:
                 digest, name = response.read().decode().split()
-            assert name == offered
+            assert name == filename.replace("0.5.7", version)
             assert digest != sha256(b"installed").hexdigest()
             assert (tmp_path / f"defer-{stage}").exists()
         assert not (tmp_path / "defer-download").exists()
@@ -439,3 +439,14 @@ def test_defer_requires_unchanged_installation_and_group_message(tmp_path, monke
     assert saved["action"] == "PASS"
     assert saved["outcome"] == expected
     assert saved["recovery"] == "PASS"
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_download_is_a_failure_even_with_incomplete_desktop_report(tmp_path, partial):
+    trial = upgrade.Trial(tmp_path)
+    saved = dict.fromkeys(["action", "outcome", "recovery"], "BLOCKED")
+    (tmp_path / "defer-download").touch()
+    if partial:
+        (tmp_path / "defer.json").write_text("{")
+    trial.defer_results(saved, "g.original", "0.5.7", {})
+    assert saved == {"action": "BLOCKED", "outcome": "FAIL", "recovery": "BLOCKED"}

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 async function freshOffer(root, controls, stage) {
   await controls.before?.();
   await writeFile(join(root, 'defer-offer'), stage);
-  const offered = await controls.check(stage);
+  const offered = await controls.check(stage, stage === 'first' ? '999.0.0' : '999.0.1');
   if (!offered) return offered;
   try {
     await access(join(root, 'defer-' + stage));

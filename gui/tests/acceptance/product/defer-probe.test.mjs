@@ -17,7 +17,8 @@ test.each([
   const controls = {
     leave,
     send,
-    check: async stage => {
+    check: async (stage, version) => {
+      expect(version).toBe(stage === 'first' ? '999.0.0' : '999.0.1');
       expect(await readFile(join(root, 'defer-offer'), 'utf8')).toBe(stage);
       if (mode === 'absent') return null;
       if (mode === 'timeout' && stage === 'second') throw Object.assign(new Error(), { name: 'TimeoutError' });

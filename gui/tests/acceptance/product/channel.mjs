@@ -77,11 +77,11 @@ async function defer(page, group) {
   const chat = chatPage(page);
   await checkDeferral(root, {
     before: () => updates(page),
-    async check() {
+    async check(_stage, version) {
       const check = page.getByRole('button', { name: '检查更新', exact: true });
       if (!await check.isVisible()) return null;
       await check.click();
-      const available = page.getByText(/有可用更新.*999\.0\.0/).first();
+      const available = page.getByText(new RegExp('有可用更新.*' + version.replaceAll('.', '[.]') + '(?![.0-9])')).first();
       const other = page.getByText(/检查更新失败|已是最新版本|当前版本高于所选轨道/).first();
       await available.or(other).first().waitFor();
       return available.isVisible();
@@ -104,10 +104,10 @@ async function check(browser) {
   context.setDefaultTimeout(15_000);
   port = String(await freePort());
   const page = await open();
-  await writeFile(join(root, 'desktop-ready'), '', { flag: 'wx' });
+  await writeFile(join(root, process.env.MOBE_DEFER_GROUP ? 'defer-ready' : 'desktop-ready'), '', { flag: 'wx' });
   const channel = process.env.CHECK_CHANNEL === '1';
   if (channel) await checkChannel(root, await updates(page), async () => updates(await open()));
-  if (process.env.MOBE_DEFER_GROUP) await defer(channel ? await open() : page, process.env.MOBE_DEFER_GROUP);
+  if (process.env.MOBE_DEFER_GROUP) await defer(page, process.env.MOBE_DEFER_GROUP);
 }
 
 const browser = await launchBrowser();

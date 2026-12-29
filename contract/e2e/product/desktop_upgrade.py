@@ -115,7 +115,10 @@ def run(command, *, timeout, env, check=False):
 def mirror(track, filename, payload, interrupted, probe=None):
     endpoint = f"/wheel/{track}/"
     checksum = hashlib.sha256(payload).hexdigest()
-    offer = "mobe-999.0.0-" + filename.split("-", 2)[-1]
+    offers = {
+        stage: f"mobe-999.0.{number}-" + filename.split("-", 2)[-1]
+        for number, stage in enumerate(("first", "second"))
+    }
 
     class Wheel(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -131,15 +134,16 @@ def mirror(track, filename, payload, interrupted, probe=None):
                     (probe / "check-retried").touch()
                 if probe and (probe / "defer-offer").exists():
                     stage = (probe / "defer-offer").read_text()
-                    if stage not in {"first", "second"}:
+                    if stage not in offers:
                         self.send_error(503)
                         return
                     (probe / f"defer-{stage}").touch()
+                    offer = offers[stage]
                     digest = hashlib.sha256(offer.encode()).hexdigest()
                     data = f"{digest}  {offer}\n".encode()
                 else:
                     data = f"{checksum}  {filename}\n".encode()
-            elif probe and unquote(self.path) == endpoint + offer:
+            elif probe and unquote(self.path) in {endpoint + name for name in offers.values()}:
                 (probe / "defer-download").touch()
                 self.send_error(404)
                 return
@@ -324,7 +328,7 @@ class Trial:
             self.desktop_results(install, channel, version, cleanup_failed)
 
     def desktop_results(self, install, channel, version, cleanup_failed):
-        if (self.root / "desktop-ready").exists():
+        if (self.root / "desktop-ready").exists() or (self.root / "defer-ready").exists():
             install["outcome"] = "PASS"
         report = self.root / "channels.json"
         if not channel or not report.is_file():
@@ -344,6 +348,9 @@ class Trial:
             print("Channel probe incomplete", type(exc).__name__)
 
     def defer_results(self, checks, group, version, receipt):
+        attempted = (self.root / "defer-download").exists()
+        if attempted:
+            checks["outcome"] = "FAIL"
         report = self.root / "defer.json"
         if not report.is_file():
             return
@@ -355,7 +362,7 @@ class Trial:
             passed = checks["outcome"] == "PASS"
             if passed:
                 checks["outcome"] = "BLOCKED"
-            if (self.root / "defer-download").exists() or not self.record.is_file() or json.loads(self.record.read_bytes()) != receipt:
+            if attempted or not self.record.is_file() or json.loads(self.record.read_bytes()) != receipt:
                 checks["outcome"] = "FAIL"
                 return
             if not passed:
@@ -651,10 +658,10 @@ def exercise(request, results, root, resources):
         channel = results.get("F33.01", {})
         if group:
             receipt = json.loads(trial.record.read_bytes())
-        if channel or install or group:
-            trial.desktop(install, channel, info["version"], group)
-        if group:
+            trial.desktop(install, {}, info["version"], group)
             trial.defer_results(deferred, group, info["version"], receipt)
+        if channel or (install and not group):
+            trial.desktop(install, channel, info["version"])
         if upgrade:
             external = trial.external()
             inbox = trial.cli("message", "inbox", "external")["entries"]
