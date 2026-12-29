@@ -376,14 +376,20 @@ test('real-daemon UI group creation, member addition and real AGENT_NOT_FOUND re
       await page.getByRole('button', { name: /添加成员/ }).click();
       const candidateList = page.getByRole('list', { name: '待添加成员', exact: true });
       await candidateList.getByRole('checkbox', { name: names.c, exact: true }).click();
+      const membershipPosts = start => net.posts.slice(start).filter(entry =>
+        ['conversations.get', 'conversations.members.add', 'conversations.members.remove'].includes(entry.method));
       const addIdx = net.posts.length;
       await page.getByRole('button', { name: '下一步', exact: true }).click();
+      await page.getByRole('button', { name: '确认添加', exact: true }).waitFor();
+      assert.deepEqual(membershipPosts(addIdx), []);
       await page.getByRole('button', { name: '确认添加', exact: true }).click();
       await members.getByText(names.c, { exact: true }).waitFor();
-      const addPosts = net.posts.slice(addIdx).filter(entry => entry.method === 'conversations.members.add');
-      assert.equal(addPosts.length, 1);
-      assert.equal(addPosts[0].params.member, rows.c.agentId);
-      assert.equal(net.posts.slice(addIdx).filter(entry => entry.method === 'conversations.get').length, 0);
+      const addPosts = membershipPosts(addIdx);
+      assert.deepEqual(addPosts.map(entry => [entry.method, entry.params.conversationId]), [
+        ['conversations.get', existingGroupId],
+        ['conversations.members.add', existingGroupId],
+      ]);
+      assert.equal(addPosts[1].params.member, rows.c.agentId);
       assert.equal(await members.getByRole('listitem').count(), 4);
       const detailAfterAdd = await ipcCall(daemon.socketPath, 'conversations.get', {
         from: `user:${OWNER}`, conversationId: existingGroupId,

@@ -5,11 +5,6 @@
  * - 「管理成员」 needs `canManageMembers === true` and a served member write; 「＋ 添加成员」 and 「移除」 inside it each
  *   need their own method.
  * - Members are added one at a time in selection order. The first refusal or unknown result stops the run.
- *   An unknown result offers 重试 with the same key even when the candidate row is unavailable: the shared
- *   controller keeps the unsettled add per group with the selected member's display identity, so reopening the
- *   panel can still name the member and offer 重试 or 放弃 whatever the candidate list's state is. A member
- *   found in the group is reported as already joined; nothing is resent or counted as added on that basis.
- *   Every failure offers 放弃. Nothing is resent automatically.
  * - Checking candidates, continuing and cancelling send nothing. A confirmation keeps the ids it was opened with; when
  *   one of them, the group, the organisation or the permission changes, it closes and the members are read again (#2433).
  * - DEV-UI-04 (2026-12-12): adds search and surviving selected summary in add-members view, explicit cancel
@@ -23,10 +18,10 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { defaultMobeLook, type AvatarSubject } from '../../../../components/avatar';
 import { useNotifyUnavailable, type Notify } from '../../../../components/notifications';
-import { readableName, unnamedPerson, userAddress } from '../../../../lib/user-address';
+import { isCanonicalUserUri, readableName, unnamedPerson, userAddress } from '../../../../lib/user-address';
 import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
 import { avatarKey, useAvatar, useAvatars, type AvatarKey, type ResolvedAvatar } from '../../../avatar';
-import type { GroupMember } from '../../../chat-channels';
+import type { GroupDetail, GroupMember } from '../../../chat-channels';
 import { resolveViewedOrgId, useOrgDomain } from '../../../org';
 import { useGroupRoster } from '../members/use-group-roster';
 import { useSharedGroupAdmin } from '../controller/shared-group-admin';
@@ -55,6 +50,20 @@ export interface GroupPanelInput {
 }
 
 const USER_PREFIX = 'user:';
+
+type MemberRequest =
+  | { readonly kind: 'add'; readonly seeds: readonly GroupCandidateSeed[] }
+  | { readonly kind: 'remove'; readonly memberId: string; readonly joinedAtMs: number };
+
+function canManageRoot(detail: GroupDetail | undefined | null, id: string) {
+  return detail?.canManageMembers === true && detail.conversationId === id
+    && (detail.groupId ?? id) === id && Boolean(detail.self) && detail.self === detail.createdBy;
+}
+
+function sameMembership(members: readonly GroupMember[], request: Extract<MemberRequest, { kind: 'remove' }>) {
+  const row = members.find(member => member.memberId === request.memberId);
+  return row?.manager === false && Number.isFinite(request.joinedAtMs) && row.joinedAtMs === request.joinedAtMs;
+}
 
 function memberKey(member: Pick<GroupMember, 'kind' | 'memberId'>): AvatarKey {
   return member.kind === 'user'
@@ -101,19 +110,26 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const [requestedView, setView] = useState<GroupPanelModel['view']>(input.startAdding ? 'add' : 'members');
   const entry = snapshot.groups[id];
   const detail = entry?.status === 'ready' ? entry.detail : undefined;
-  const canAdd = Boolean(controller) && detail?.canManageMembers === true && canCall('conversations.members.add');
-  const canRemove = Boolean(controller) && detail?.canManageMembers === true && canCall('conversations.members.remove');
+  const actor = userAddress(capabilities.chatSession?.actor);
+  const generation = capabilities.chatSession?.generation;
+  const pairedOwner = userAddress(capabilities.pairedAccount?.owner);
+  const sameCaller = !actor || detail?.self === actor
+    || (pairedOwner === actor && isCanonicalUserUri(actor)
+      && /^user:[^\s:]+$/.test(detail?.self ?? '') && !isCanonicalUserUri(detail?.self));
+  const manager = Boolean(controller) && canManageRoot(detail, id) && sameCaller;
+  const canAdd = manager && canCall('conversations.members.add');
+  const canRemove = manager && canCall('conversations.members.remove');
   const canManage = canAdd || canRemove;
   const allowedView = requestedView === 'add' && !canAdd ? 'manage' : requestedView;
   const view = allowedView === 'manage' && !canManage ? 'members' : allowedView;
-  const [request, setRequest] = useState<{ readonly kind: 'add' | 'remove'; readonly ids: readonly string[] } | null>(null);
+  const [request, setRequest] = useState<MemberRequest | null>(null);
+  const [checking, setChecking] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [addQuery, setAddQuery] = useState('');
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [attempted, setAttempted] = useState<{
     readonly id: string;
-    readonly seed: GroupCandidateSeed | undefined;
-    readonly targetNotice?: string;
+    readonly seed: GroupCandidateSeed;
   } | null>(null);
   const groupOrg = resolveViewedOrgId(input.currentOrgId ?? null, org.snapshot);
   useLayoutEffect(() => {
@@ -121,16 +137,21 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     setAddQuery('');
     setAttempted(null);
     setRequest(null);
-  }, [id, groupOrg]);
-  const addView = useRef<symbol | null>(null);
-  const addRun = useRef<symbol | null>(null);
+  }, [controller, id, groupOrg, actor, generation, detail?.self, canAdd, canRemove]);
+  const memberView = useRef<symbol | null>(null);
+  const activeRequest = useRef<MemberRequest | null>(null);
+  useLayoutEffect(() => { activeRequest.current = request; }, [request]);
   useLayoutEffect(() => {
-    if (view === 'add') addView.current = Symbol();
-    return () => { addView.current = null; };
-  }, [controller, id, view, groupOrg]);
+    memberView.current = Symbol();
+    setChecking(false);
+    return () => { memberView.current = null; };
+  }, [controller, id, view, groupOrg, actor, generation, detail?.self, canAdd, canRemove]);
+  const previousOrg = useRef(groupOrg);
   useLayoutEffect(() => {
-    if (controller) void controller.loadMembers(id);
-  }, [controller, id]);
+    const background = previousOrg.current !== groupOrg;
+    previousOrg.current = groupOrg;
+    if (controller) void controller.loadMembers(id, { background });
+  }, [controller, id, groupOrg, actor, generation]);
 
   const title = useGroupTitle(ports?.setTitle, id);
   const shownTitle = title.state.title ?? detail?.title ?? id;
@@ -152,7 +173,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     return [...openSeeds, retainedSeed];
   }, [openSeeds, retainedSeed]);
 
-  const eligible = useMemo(() => new Set(openSeeds.filter(seed => !roster.reason(seed)).map(seed => seed.id)), [openSeeds, roster.reason]);
+  const eligible = useMemo(() => new Map(openSeeds.filter(seed => !roster.reason(seed)).map(seed => [seed.id, seed])), [openSeeds, roster.reason]);
   const eligibleNow = useRef(eligible);
   useLayoutEffect(() => { eligibleNow.current = eligible; }, [eligible]);
   const remaining = selected.filter(member => eligible.has(member));
@@ -193,7 +214,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     return map;
   }, [org.snapshot.orgAgentDirectory, candidates.agentRows]);
 
-  const selfActor = detail?.self ?? userAddress(capabilities.chatSession?.actor);
+  const selfActor = detail?.self ?? actor;
 
   const memberRows = useMemo<readonly PanelMember[]>(() => members.map((row) => {
     const resolveOwner = (rawOwner: string | null | undefined) => {
@@ -235,7 +256,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       id: row.memberId,
       label,
       accountLabel: row.kind === 'user' ? `@${ownerIdFromMember(row.memberId)}` : undefined,
-      removable: canRemove && !row.manager,
+      removable: canRemove && !row.manager && row.memberId !== detail?.createdBy && Number.isFinite(row.joinedAtMs),
       typeLabel: parts.join(' · '),
       ownerLabel,
       deviceLabel,
@@ -288,7 +309,6 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
         code: ownAdd.code,
         notice: ownAdd.message,
         crossOwner: ownAdd.code === 'UNSUPPORTED_TARGET',
-        targetNotice: attempted.targetNotice,
       }
       : null;
 
@@ -308,16 +328,17 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   }, [candidateRows, remaining]);
 
   const ownRemoval = snapshot.removeMembers[id];
-  const operationOpen = [ownAdd, ownRemoval].some(state => state?.status === 'pending' || state?.status === 'unknown');
+  const operationOpen = checking || [ownAdd, ownRemoval].some(state => state?.status === 'pending' || state?.status === 'unknown');
   const confirm = useMemo<GroupPanelConfirm | null>(() => {
     if (!request || operationOpen) return null;
     if (request.kind === 'remove') {
-      const target = panelMembers.find(row => row.id === request.ids[0]);
-      return view === 'manage' && target?.removable ? { kind: 'remove', target } : null;
+      const target = panelMembers.find(row => row.id === request.memberId);
+      return view === 'manage' && target?.removable && sameMembership(members, request) ? { kind: 'remove', target } : null;
     }
-    const targets = request.ids.flatMap(member => eligible.has(member) ? candidateRows.filter(row => row.id === member) : []);
-    return view === 'add' && targets.length === request.ids.length ? { kind: 'add', targets } : null;
-  }, [request, operationOpen, panelMembers, candidateRows, eligible, view]);
+    const targets = request.seeds.flatMap(seed => eligible.has(seed.id) && eligible.get(seed.id)?.reference === seed.reference
+      ? candidateRows.filter(row => row.id === seed.id) : []);
+    return view === 'add' && targets.length === request.seeds.length ? { kind: 'add', targets } : null;
+  }, [request, operationOpen, panelMembers, members, candidateRows, eligible, view]);
   useLayoutEffect(() => {
     if (!request || confirm) return;
     setRequest(null);
@@ -325,36 +346,46 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   }, [request, confirm, controller, id]);
 
   const leaveAdd = (next: 'members' | 'edit' | 'manage') => {
-    addView.current = null;
+    memberView.current = null;
     setView(next);
   };
-  const runAdds = async (queue: readonly string[], retryMember?: string) => {
-    const scope = addView.current;
-    if (!controller || scope === null || addRun.current !== null) return;
-    const state = controller.getSnapshot().addMembers[id];
-    if (state?.status === 'pending' || (retryMember ? state !== unknownAdd : state?.status === 'unknown')) return;
-    addRun.current = scope;
+  const submit = async () => {
+    const scope = memberView.current;
+    if (!controller || !confirm || !request || scope === null || activeRequest.current !== request) return;
+    activeRequest.current = null;
+    setRequest(null);
+    setChecking(true);
+    const readCurrent = async () => {
+      const current = await controller.loadMembers(id, { background: true });
+      return memberView.current === scope && canManageRoot(current, id) && current?.self === detail?.self ? current : null;
+    };
     try {
-      const membersToAdd = retryMember ? [retryMember, ...queue.filter(member => member !== retryMember)] : queue;
-      for (const member of membersToAdd) {
-        const seed = openSeeds.find(row => row.id === member);
-        if (member !== retryMember && (!seed || !eligibleNow.current.has(member))) return;
-        setAttempted({
-          id: member,
-          seed,
-          targetNotice: member === retryMember ? failed?.targetNotice : undefined,
-        });
-        const result = member === retryMember
-          ? await controller.retryAddMember(id)
-          : await controller.addMember(id, seed?.reference ?? member, seed && { id: seed.id, name: seed.name });
-        if (addView.current !== scope || !result) return;
-        setSelected(current => current.filter(row => row !== member));
+      if (request.kind === 'remove') {
+        const current = await readCurrent();
+        if (confirm.kind === 'remove' && current && sameMembership(current.members, request)) {
+          await controller.removeMember(id, request.memberId, confirm.target.label);
+        }
+        return;
+      }
+      for (const seed of request.seeds) {
+        const current = await readCurrent();
+        const candidate = eligibleNow.current.get(seed.id);
+        const reference = seed.reference ?? seed.id;
+        if (!current || !candidate || candidate.reference !== seed.reference
+          || current.members.some(row => row.memberId === seed.id || row.address === reference)) {
+          if (memberView.current === scope) setSelected([]);
+          return;
+        }
+        setAttempted({ id: seed.id, seed });
+        const result = await controller.addMember(id, reference, { id: seed.id, name: seed.name });
+        if (memberView.current !== scope || !result) return;
+        setSelected(current => current.filter(row => row !== seed.id));
       }
       setAttempted(null);
       setAddQuery('');
       leaveAdd('manage');
     } finally {
-      addRun.current = null;
+      if (memberView.current === scope) setChecking(false);
     }
   };
 
@@ -371,8 +402,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       id: ownRemoval.memberId,
       name: ownRemoval.name,
       status: ownRemoval.status,
-      notice: ownRemoval.status === 'pending' ? '正在移除…'
-        : ownRemoval.status === 'absent' ? '已不在群里。' : ownRemoval.message,
+      notice: ownRemoval.status === 'pending' ? '正在移除…' : ownRemoval.message,
     } : null,
     title: shownTitle,
     titleDraft: draft ?? shownTitle,
@@ -383,7 +413,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     membershipRole,
     titleWrite: { busy: title.state.phase === 'busy', unknown: title.state.phase === 'unknown', error: title.state.error },
     add: {
-      busy: ownAdd?.status === 'pending',
+      busy: checking || ownAdd?.status === 'pending',
       status: candidates.candidateStatus === 'ready' || candidateRows.length > 0 ? 'ready' : candidates.candidateStatus,
       error: candidates.candidateError,
       searchQuery: addQuery,
@@ -414,10 +444,10 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     leaveAdd('manage');
   };
   const actions: GroupPanelActions = {
-    onClose: () => { addView.current = null; openPanel(null); },
+    onClose: () => { memberView.current = null; openPanel(null); },
     onBack: () => { leaveAdd(view === 'add' ? 'manage' : 'members'); setDraft(null); edit?.clearError(); },
     onRetryRead: controller ? () => { void controller.loadMembers(id); } : undefined,
-    onOpenMember: subject => { addView.current = null; openPanel(subject); },
+    onOpenMember: subject => { memberView.current = null; openPanel(subject); },
     onEdit: status === 'ready' ? () => leaveAdd('edit') : undefined,
     onAvatar: status === 'ready'
       ? (input.canChangeAvatar
@@ -437,20 +467,17 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     } : undefined,
     onManage: canManage ? () => leaveAdd('manage') : undefined,
     onRemove: canRemove && !operationOpen ? memberId => {
+      const target = members.find(row => row.memberId === memberId);
+      if (!target || target.manager || !Number.isFinite(target.joinedAtMs)) return;
       if (ownRemoval) controller?.dismissRemoveMemberState(id);
-      setRequest({ kind: 'remove', ids: [memberId] });
+      setRequest({ kind: 'remove', memberId, joinedAtMs: target.joinedAtMs });
     } : undefined,
-    onConfirm: () => {
-      if (!confirm || !controller) return;
-      setRequest(null);
-      if (confirm.kind === 'add') void runAdds(confirm.targets.map(row => row.id));
-      else void controller.removeMember(id, confirm.target.id, confirm.target.label);
-    },
+    onConfirm: () => { void submit(); },
     onCancelConfirm: () => {
       setRequest(null);
       if (confirm?.kind === 'add') cancelAddition();
     },
-    onRetryRemove: canRemove && ownRemoval?.status === 'unknown' ? () => { void controller?.retryRemoveMember(id); } : undefined,
+    onVerify: unknownAdd || ownRemoval?.status === 'unknown' ? () => { void controller?.loadMembers(id, { background: true }); } : undefined,
     onDismissRemove: ownRemoval && ownRemoval.status !== 'pending' ? () => controller?.dismissRemoveMemberState(id) : undefined,
     onAdd: canAdd ? () => { setAddQuery(''); setView('add'); } : undefined,
     leave: status === 'ready' && view === 'members' && membershipRole === 'member' ? leave : undefined,
@@ -469,16 +496,14 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     onReviewSelected: () => {
       if (!canAdd || remaining.length === 0 || failed || operationOpen) return;
       if (ownRemoval) controller?.dismissRemoveMemberState(id);
-      setRequest({ kind: 'add', ids: remaining });
+      setRequest({ kind: 'add', seeds: remaining.map(member => eligible.get(member)!) });
     },
     onCancelAdd: cancelAddition,
     onRetryCandidates: candidates.retry,
     onRefreshRoster: roster.reload ? () => { setSelected([]); roster.reload?.(); } : undefined,
-    onRetryMember: unknownId ? () => { void runAdds(remaining, unknownId); } : undefined,
     onDismissMember: controller && failed ? () => {
       controller.dismissAddMemberState(id);
-      const rest = selected.filter(row => row !== failed.id);
-      setSelected(rest);
+      setSelected(unknownAdd ? [] : selected.filter(row => row !== failed.id));
       setAttempted(null);
     } : undefined,
     onTogglePublish: status === 'ready' && membershipRole === 'manager'
