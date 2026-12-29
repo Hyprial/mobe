@@ -6,7 +6,7 @@ import { ipcCall } from '../../support/daemon.mjs';
 import { waitFor } from '../../support/home.mjs';
 import { button, inBrowser, product } from '../journey.mjs';
 import { assertNoWrites, targetsRoster } from '../roster/observations.mjs';
-import { accepts, confirmedMembership, matchesRoster, permittedAttempt, readOnly, verified } from './evidence.mjs';
+import { confirmedMembership, matchesRoster, permittedAttempt, readOnly, receiptAction, verified } from './evidence.mjs';
 
 const socket = root => join(root, 'state', 'daemon.sock');
 const membership = (root, target) => ipcCall(socket(root), 'orgfs.members', { spaceId: target.spaceId });
@@ -19,6 +19,36 @@ async function admitted(ipc, target) {
   const authority = await membership(target.ownerRoot, target);
   const local = await membership(target.root, target);
   return verified({ login, list, self, authority, local }, target);
+}
+
+async function interruptSuccess(page, url, state, target) {
+  const session = await page.context().newCDPSession(page);
+  session.on('Fetch.requestPaused', async event => {
+    const { requestId, request } = event;
+    try {
+      if (request.method === 'POST' && request.url === url && state.busy) {
+        const response = await session.send('Fetch.getResponseBody', { requestId });
+        const action = receiptAction(event, response, target);
+        state.busy = false;
+        if (action === 'drop') {
+          state.lost = true;
+          await session.send('Fetch.failRequest', { requestId, errorReason: 'ConnectionReset' });
+          state.last = state.current;
+          return;
+        }
+        state.pending = action === 'pending';
+        state.rejected = !state.pending;
+      }
+    } catch {
+      state.unavailableTransport = true;
+    }
+    try {
+      await session.send('Fetch.continueRequest', { requestId });
+    } catch {
+      state.unavailableTransport = true;
+    }
+  });
+  await session.send('Fetch.enable', { patterns: [{ urlPattern: url, requestStage: 'Response' }] });
 }
 
 async function loseReceipt({ page, methods }, target) {
@@ -37,32 +67,20 @@ async function loseReceipt({ page, methods }, target) {
     return route.continue();
   });
   const start = methods.length;
-  await page.route(path('org.join'), async route => {
+  const joinUrl = path('org.join');
+  await interruptSuccess(page, joinUrl, state, target);
+  await page.route(joinUrl, route => {
     const request = route.request();
     if (request.method() !== 'POST') return route.continue();
     if (!permittedAttempt(state, request.postDataJSON(), target.link)) {
       state.repeated = true;
       return route.abort('blockedbyclient');
     }
+    state.current = request;
     state.busy = true;
+    state.pending = false;
     state.attempts++;
-    try {
-      const response = await route.fetch({ timeout: 95000, maxRetries: 0, maxRedirects: 0 });
-      const body = await response.json();
-      if (response.ok() && accepts(body, target)) {
-        state.lost = true;
-        state.last = request;
-        return route.abort('connectionreset');
-      }
-      state.pending = body.ok === false && body.code === 'REQUEST_PENDING';
-      state.rejected = !state.pending;
-      return route.fulfill({ response });
-    } catch {
-      state.unavailableTransport = true;
-      return route.abort('failed');
-    } finally {
-      state.busy = false;
-    }
+    return route.continue();
   });
   return {
     async receipt(block) {

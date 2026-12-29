@@ -35,6 +35,29 @@ test('only a final successful receipt for this exact target can be dropped', () 
   }
 });
 
+test('only the current successful reply may be interrupted at the response stage', async () => {
+  const { receiptAction } = await import('./evidence.mjs');
+  const link = 'current';
+  const request = { method: 'POST', postData: JSON.stringify({ link }) };
+  const event = { request, responseStatusCode: 200 };
+  const target = { ...fixture, link };
+  const read = value => ({ body: JSON.stringify(value), base64Encoded: false });
+  const success = read(receipt);
+  assert.equal(receiptAction(event, success, target), 'drop');
+  assert.equal(receiptAction(event, {
+    body: Buffer.from(success.body).toString('base64'), base64Encoded: true,
+  }, target), 'drop');
+  assert.equal(receiptAction(event, read({ ok: false, code: 'REQUEST_PENDING' }), target), 'pending');
+  assert.equal(receiptAction(event, read({ ok: false, code: 'MEMBER_REVOKED' }), target), 'reject');
+  assert.equal(receiptAction(event, read({ ...receipt, result: { ...receipt.result, org: 'other' } }), target), 'reject');
+  for (const change of [
+    { responseStatusCode: 409 }, { responseErrorReason: 'Failed' },
+    { request: { ...request, method: 'GET' } }, { request: { ...request, postData: '{}' } },
+    { request: { ...request, postData: JSON.stringify({ link: 'old' }) } },
+  ]) assert.notEqual(receiptAction({ ...event, ...change }, success, target), 'drop');
+  assert.throws(() => receiptAction(event, { body: 'not-json', base64Encoded: false }, target), SyntaxError);
+});
+
 test('only an explicit pending reply can lead to another attempt with this same input', () => {
   const initial = { attempts: 0, busy: false, lost: false, pending: false };
   const repeated = { ...initial, attempts: 1 };
