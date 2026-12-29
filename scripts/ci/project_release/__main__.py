@@ -67,14 +67,20 @@ def plan(work: Path) -> None:
                 "Daily package pointer unavailable. Only diagnostic results are possible."
             )
     go = ""
-    if refs:
-        info.update(packages.acquire(work, info, refs))
-    else:
-        mod = source.git("show", f"{info['sha']}:sidecar/mobe-tailcat/go.mod")
+    if not refs or suite in {"3178", "3179"}:
+        path = "sidecar/mobe-tailcat/go.mod"
+        mod = (
+            (catalog.ROOT / path).read_text(encoding="utf-8")
+            if refs
+            else source.git("show", f"{info['sha']}:{path}")
+        )
         match = re.search(r"^go ([0-9]+[.][0-9]+(?:[.][0-9]+)?)$", mod, re.MULTILINE)
         if not match:
             raise ValueError("missing target Go version")
         go = match[1]
+    if refs:
+        info.update(packages.acquire(work, info, refs))
+    else:
         source.git(
             "worktree",
             "add",
