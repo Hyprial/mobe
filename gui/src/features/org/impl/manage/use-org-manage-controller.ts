@@ -113,13 +113,13 @@ export function useOrgManage(
   });
   const avatars = useAvatars(avatarPorts, (model.roster ?? []).map((person) => personAvatarKey(person.owner)));
   const org = model.org;
-  const scope = org ? domain.snapshot.details[org.id]?.rosterScope : undefined;
+  const scope = viewedId ? domain.snapshot.details[viewedId]?.rosterScope : undefined;
   const rosterDialog = dialog?.kind === 'invite' || dialog?.kind === 'remove' ? dialog : null;
   const childDelete = dialog?.kind === 'delete' && dialog.target === 'sub-org' ? dialog : null;
   const canKeepDelete = !childDelete || (model.subOrg?.deletable === true
     && model.subOrg.id === childDelete.orgId && model.subOrg.name === childDelete.orgName);
-  const canKeepDialog = !revoked && canKeepDelete && (!rosterDialog || (rosterDialog.orgId === org?.id && rosterDialog.scope === scope
-    && (rosterDialog.kind === 'invite' ? model.canInvite : org.owner && !model.rosterIssue && !model.error)));
+  const canKeepDialog = !revoked && canKeepDelete && (!rosterDialog || (rosterDialog.orgId === viewedId && rosterDialog.scope === scope
+    && (rosterDialog.kind === 'invite' ? checking || model.canInvite : org?.owner && !model.rosterIssue && !model.error)));
   useEffect(() => {
     if (!canKeepDialog) setDialog(null);
     if (revoked || (sheet?.kind === 'member' && !model.member)) setSheet(null);
@@ -168,7 +168,7 @@ export function useOrgManage(
     model,
     rename,
     avatars,
-    dialog: !checking && canKeepDialog ? dialog : null,
+    dialog: canKeepDialog && (!checking || dialog?.kind === 'invite') ? dialog : null,
     onTab: (tab) => {
       setSheet(null);
       shell.navigate({ page: 'org-manage', ...pinned, tab });
