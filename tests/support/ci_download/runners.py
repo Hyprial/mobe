@@ -31,7 +31,9 @@ uses hosted ``macos-15``; iOS builds use hosted ``xcode-27``. ``macos-e2e``
 (2026-12-11, Gap 2) is the dedicated macOS isolated-E2E host runner, running
 as a standard non-admin user separate from the signing account; likewise a
 host label, restricted to one dispatch-only job by
-``gate_scope_policy.e2e_runner_offenders``.
+``gate_scope_policy.e2e_runner_offenders``. The two product-pair labels are
+reserved for the manual project-release job. Neither is a hosted VM or
+eligible for pull request jobs.
 """
 
 import re
@@ -45,7 +47,10 @@ CONTAINER_RUNNER_LABELS = frozenset({"ubuntu-latest", "publish-github", "release
 # release-macos-arm64 is the darwin/arm64 host (run 56118). Neither has a
 # per-job default image, so both are host labels, not container labels.
 HOST_RUNNER_LABELS = frozenset(
-    {"macos-host", "ci-light", "release-linux-arm64", "release-macos-arm64", "lark-e2e", "macos-e2e"}
+    {
+        "macos-host", "ci-light", "release-linux-arm64", "release-macos-arm64",
+        "lark-e2e", "macos-e2e", "product-pair-macos", "product-pair-linux",
+    }
 )
 GITHUB_HOSTED_VM_LABELS = frozenset(
     {

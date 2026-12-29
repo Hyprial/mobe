@@ -11,12 +11,25 @@ WORKFLOW = ROOT / ".github/workflows/project-release.yml"
 INVENTORY = ROOT / "contract/e2e/product-cases.json"
 
 
+def test_agent_gateway_is_verified_before_install_and_scoped_to_agent_or_full_runs():
+    workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    steps = workflow["jobs"]["acceptance"]["steps"]
+    [gateway] = [step for step in steps if "magpie.download" in step.get("run", "")]
+    [run] = [step for step in steps if "scripts.ci.project_release run" in step.get("run", "")]
+    assert steps.index(gateway) < steps.index(run)
+    assert gateway["if"] == "inputs.suite == '3179' || inputs.suite == 'all' || github.event_name == 'schedule'"
+    script = gateway["run"]
+    assert "set -euo pipefail" in script
+    assert script.index("curl -fsSL") < script.index("shasum -a 256 -c -") < script.index("install -m 700")
+
+
 def test_product_tests_are_daily_or_explicit_and_read_only():
     workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
     assert set(workflow["on"]) == {"schedule", "workflow_dispatch"}
     assert workflow["on"]["schedule"] == [{"cron": "0 0 * * *"}]
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
-    assert set(inputs) == {"sha", "suite", "manifest"}
+    assert set(inputs) == {"sha", "suite", "manifest", "managed_pair"}
+    assert inputs["managed_pair"]["default"] == "false"
     assert inputs["suite"]["default"] == "all"
     assert inputs["suite"]["options"] == ["all", *map(str, range(3175, 3183))]
     assert workflow["permissions"] == {"contents": "read", "actions": "read"}
