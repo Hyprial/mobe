@@ -14,6 +14,14 @@ The native mobile bridge serializes `BridgeError` for the bundled WebView. An er
 
 The GUI returns the original error code to the caller and issues the invocation once. The local transport recovery rule matches `HOST_BRIDGE_TRANSPORT_ERROR` with `not-dispatched`. An unrecognized code follows the normal error path for its dispatch state. A missing or unrecognized `dispatch` normalizes to `not-dispatched`. The `unknown` dispatch state independently triggers recovery so the caller can reconcile the result.
 
+## Pairing and reconnect
+
+The `connected` shell state includes a nonempty, opaque `bindingScope` string. The native controller assigns it in memory after a successful handshake. It stays stable across reconnects to the same host with the same owner and pairing, even when `descriptor.generation` changes. A confirmed re-pairing, revocation, missing or replaced credential, owner change or controller restart invalidates the old scope. Other shell states omit this field.
+
+Use the scope only for equality checks. It grants no access and contains no credential material. Keep it in memory. Before restoring an unsent draft, match the scope, target host and owner, then revalidate the organization, conversation and membership. Skip restoration if any required identity is unavailable, including on older bridges that omit `bindingScope`.
+
+When `pair-status` returns `PREVIEW_EXPIRED`, the bridge exits the wait and exposes the wire error in `unpaired.lastError`. Only `data.reason = pairing-rejected` identifies an explicit rejection. A transport timeout keeps the request in `pairing_pending`. The user can leave the wait through `disconnectHost`, which returns `disconnected` and stops local polling.
+
 ## Account name (`ownerName`)
 
 `hello-ok.ownerScope` is an opaque account id. Clients use it as a key and never show it.

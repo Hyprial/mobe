@@ -23,10 +23,10 @@ use mobe_mobile_bridge::{
 use mobe_tailcat_mobile::Error as TailcatError;
 use serde_json::{json, Value};
 use tempfile::TempDir;
-
+#[path = "bridge_lifecycle/pairing.rs"]
+mod pairing;
 #[path = "bridge_lifecycle/transport.rs"]
 mod transport;
-
 type Responder = Box<dyn FnMut(&Value) -> StreamReply + Send>;
 
 enum StreamReply {

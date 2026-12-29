@@ -42,6 +42,7 @@ const KNOWN_HOSTS_FILE: &str = "known-hosts.json";
 const WRITE_LEDGER_FILE: &str = "write-ledger.json";
 const HISTORY_CURSORS_FILE: &str = "history-cursors.json";
 
+mod bindings;
 mod streams;
 #[cfg(test)]
 mod tests;
@@ -73,6 +74,7 @@ enum RuntimePhase<T: TunnelTransport> {
     PairingPending(PendingPairingState),
     Connected {
         session: Box<MobileSession<T>>,
+        binding_scope: String,
         generation: String,
         descriptor: PublicDescriptor,
         skew_notice: Option<SkewNotice>,
@@ -88,6 +90,7 @@ enum RuntimePhase<T: TunnelTransport> {
 struct ControllerState<T: TunnelTransport, B: StoreBackend> {
     hosts_store: B,
     hosts: BTreeMap<String, KnownHostRecord>,
+    bindings: bindings::BindingScopes,
     ledger: WriteLedger<B>,
     cursors: CursorStore<B>,
     bridge_generation: u64,
@@ -160,6 +163,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             state: Mutex::new(ControllerState {
                 hosts_store,
                 hosts,
+                bindings: bindings::BindingScopes::default(),
                 ledger,
                 cursors,
                 bridge_generation: 0,
@@ -345,6 +349,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
                 Ok(snapshot_state(&guard))
             }
             PairStatusOutcome::Confirmed { bearer, .. } => {
+                guard.bindings.forget(&pairing.target_host);
                 self.vault
                     .store_bearer(&pairing.target_host, &bearer)
                     .map_err(|err| BridgeError::not_dispatched("VAULT_ERROR", err.to_string()))?;
@@ -533,6 +538,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         let bearer = match self.vault.load_bearer(target_host) {
             Ok(Some(bearer)) => bearer,
             Ok(None) => {
+                guard.bindings.forget(target_host);
                 guard.phase = RuntimePhase::Unpaired {
                     notice: Some("该目标电脑尚未完成配对，请重新配对。".into()),
                     last_error: None,
@@ -557,6 +563,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             }
         };
 
+        let bearer_hash = mobe_client_core::secret_hash_hex(&bearer);
         let mut session = MobileSession::new(
             self.transport.clone(),
             intro,
@@ -612,6 +619,9 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             active_descriptor.generation()
         );
         let (public_desc, skew_notice) = build_public_descriptor(active_descriptor, &generation);
+        let binding_scope = guard
+            .bindings
+            .scope(target_host, &public_desc.owner_scope, bearer_hash)?;
 
         if let Some(host) = guard.hosts.get_mut(target_host) {
             host.paired = true;
@@ -621,6 +631,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
 
         guard.phase = RuntimePhase::Connected {
             session: Box::new(session),
+            binding_scope,
             generation,
             descriptor: public_desc,
             skew_notice,
@@ -636,16 +647,16 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         error: BridgeError,
     ) -> Result<(), BridgeError> {
         teardown_active_session(guard);
+        guard.bindings.forget(target_host);
         let _ = self.vault.delete_bearer(target_host);
         if let Some(host) = guard.hosts.get_mut(target_host) {
             host.paired = false;
         }
-        save_known_hosts(&guard.hosts_store, &guard.hosts)?;
         guard.phase = RuntimePhase::Unpaired {
             notice: Some("目标电脑已撤销当前设备的访问授权，请重新配对。".into()),
             last_error: Some(error),
         };
-        Ok(())
+        save_known_hosts(&guard.hosts_store, &guard.hosts)
     }
 
     fn sync_post_call_session_locked(
@@ -830,12 +841,14 @@ fn snapshot_state<T: TunnelTransport, B: StoreBackend>(
         },
         RuntimePhase::Connected {
             session,
+            binding_scope,
             descriptor,
             skew_notice,
             last_reconcile,
             ..
         } => ShellState::Connected {
             target_host: session.target_host().to_string(),
+            binding_scope: binding_scope.clone(),
             hosts,
             descriptor: descriptor.clone(),
             skew_notice: skew_notice.clone(),

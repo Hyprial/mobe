@@ -182,6 +182,7 @@ fn successful_call_with_closed_session_publishes_bridge_transport_error() {
     guard.bridge_generation = 1;
     guard.phase = RuntimePhase::Connected {
         session: Box::new(session),
+        binding_scope: "test-binding".into(),
         generation: "1:1".into(),
         descriptor: PublicDescriptor {
             interface_version: 1,
