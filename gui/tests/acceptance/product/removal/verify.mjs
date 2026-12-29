@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { launchBrowser } from '../../support/browser.mjs';
 import { inBrowser, product } from '../journey.mjs';
-import { item, select } from '../publication.mjs';
 import { invitations } from './invitation.mjs';
 import { observeRecovery } from './evidence.mjs';
 import { cancel, loseReceipt, reread, unavailable } from './owner.mjs';
 import { authoritative, lostGroup, lostOrganization, prepare, retained, socket } from './rights.mjs';
+import { inspectWindows, openWindows } from './windows.mjs';
 
-async function exercise(session, oldWindow, lab, unchanged, { check, block }) {
+async function exercise(session, windows, lab, unchanged, { check, block }) {
   console.log('F08.02 verifying the invitation observer');
   const invites = await invitations(lab, block);
   await check('outcome', () => unavailable(session, lab));
@@ -37,13 +37,10 @@ async function exercise(session, oldWindow, lab, unchanged, { check, block }) {
     return;
   }
   await recover('retained member', () => retained(lab));
-  await recover('removed organization', () => lostOrganization(lab, block));
   await recover('removed group', () => lostGroup(lab, block));
-  if (oldWindow) {
-    await recover('old window', async () => {
-      await item(oldWindow, lab.original).waitFor({ state: 'hidden' });
-    });
-  }
+  let windowsConfirmed = false;
+  await recover('old windows', async () => { windowsConfirmed = await inspectWindows(windows, lab, block); });
+  await recover('removed organization', () => lostOrganization(lab, block, windowsConfirmed));
   await recover('old invitation', invites.revoked);
   await recover('final membership', async () => {
     await authoritative(lab, block);
@@ -63,19 +60,16 @@ await product('F08.02', async steps => {
   const browser = await launchBrowser();
   const visit = (actor, exercise) => inBrowser({ browser, root: actor.root, socket: socket(actor), visit: exercise });
   try {
-    await visit(target, async ({ page }) => {
+    await visit(target, async ({ page, initialSession }) => {
       console.log('F08.02 opened the selected member window');
-      const opened = await steps.check('action', async () => {
-        await select(page, lab.group);
-        await item(page, lab.original).getByText(lab.marker, { exact: true }).first().waitFor();
-      });
-      await visit(owner, session => exercise(session, opened ? page : null, lab, unchanged, steps));
+      const windows = await openWindows(page, initialSession, lab, steps.check);
+      await visit(owner, session => exercise(session, windows, lab, unchanged, steps));
     });
   } finally {
     await browser.close();
   }
 }).catch(error => {
-  const frame = error.stack?.match(/(?:membership|verify|rights|owner|invitation|daemon|journey|evidence|cli|browser)\.mjs:\d+:\d+/)?.[0];
+  const frame = error.stack?.match(/(?:membership|verify|rights|owner|invitation|daemon|journey|evidence|windows|cli|browser)\.mjs:\d+:\d+/)?.[0];
   const cause = /^IPC [a-z.]+ (timed out|closed before response)$/.test(error.message) ? 'IPC unavailable' :
     error.message.startsWith('GUI did not publish startup JSON') ? 'GUI startup timeout' : 'incomplete setup';
   console.error('F08.02 runner', error.name, frame, cause);

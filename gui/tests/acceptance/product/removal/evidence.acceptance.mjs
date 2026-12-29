@@ -57,6 +57,92 @@ test('denial must identify the removed group, not an unavailable or different re
   }
 });
 
+test('unverified roster rows need explicit removal and confirmation in both original windows', () => {
+  const lab = { org: group.org, spaceId: 'a', peers: [{ account: 'one' }, actor, { account: 'three' }] };
+  const members = lab.peers.map(peer => ({ user: 'user:' + peer.account, space_id: 'a' }));
+  const revoked = { members, identityError: 'MEMBER_REVOKED' };
+  const signals = (reply, orgs = []) => evidence.organizationSignals(lab, orgs, reply);
+  const decide = (...args) => evidence.organizationDecision(signals(...args));
+  const active = { org: lab.org, spaceId: lab.spaceId, state: 'active' };
+  const observed = signals(revoked);
+  assert.ok(!observed.active && observed.reportedRevoked && observed.unverifiedRows);
+  assert.ok(Object.values(observed).every(value => typeof value === 'boolean'));
+  assert.equal(decide(revoked), 'BLOCKED');
+  assert.equal(evidence.organizationDecision(observed, false), 'BLOCKED');
+  assert.equal(evidence.organizationDecision(observed, true), 'PASS');
+  assert.equal(decide({ ...revoked, members: [] }), 'PASS');
+  assert.equal(decide({ refusal: 'ORG_ACTION_NOT_AUTHORIZED' }), 'PASS');
+  assert.equal(decide(revoked, [active]), 'FAIL');
+  assert.equal(decide({ members: [{ ...members[0], uidRef: 'verified' }] }), 'FAIL');
+  assert.equal(decide({ ...revoked, members: [members[0], { ...members[1], uidRef: 'verified' }] }), 'FAIL');
+  for (const reply of [{ members }, { members: [] }, { refusal: 'SERVICE_UNAVAILABLE' },
+    { members, identityError: 'AUTHORITY_UNREACHABLE' }, { members, identityError: 'ROSTER_ROLLBACK' },
+    { ...revoked, members: [members[0], members[0]] }, { ...revoked, members: [{ ...members[0], space_id: 'b' }] },
+    { ...revoked, members: [{ ...members[0], user: 'user:other' }] }, { ...revoked, members: null }]) {
+    assert.equal(decide(reply), 'BLOCKED');
+  }
+  assert.equal(decide(revoked, null), 'BLOCKED');
+  assert.equal(decide(revoked, [{ ...active, org: 'other', state: 'removed' }]), 'BLOCKED');
+});
+
+test('a still-listed organization of unknown state cannot prove lost access', () => {
+  const lab = { org: group.org, spaceId: 'a', peers: [actor] };
+  const refusal = { refusal: 'MEMBER_REVOKED' };
+  const decide = (rows, reply = refusal) => evidence.organizationDecision(evidence.organizationSignals(lab, rows, reply), true);
+  for (const state of ['unknown', 'partial', 'creating', 'sync-problem', true]) {
+    assert.equal(decide([{ org: lab.org, spaceId: lab.spaceId, state }]), 'BLOCKED');
+  }
+  assert.equal(decide([], { ...refusal, members: [] }), 'BLOCKED');
+  assert.equal(decide([], { ...refusal, identityError: 'ROSTER_UNAVAILABLE' }), 'BLOCKED');
+  assert.equal(decide([], { identityError: 'ORG_ACTION_NOT_AUTHORIZED', members: [] }), 'BLOCKED');
+});
+
+test('old group evidence requires all four fields on the same entry and discloses no message data', () => {
+  const lab = { group: group.id, peers: [actor], original: 'first', marker: 'private' };
+  const row = { conversationId: group.id, from: 'user:two', messageId: lab.original, message: lab.marker };
+  const signals = entries => evidence.groupSignals(lab, entries);
+  assert.ok(signals([row]).exactOriginal);
+  assert.ok(Object.values(signals([row])).every(value => typeof value === 'boolean'));
+  const split = Object.keys(row).map(key => ({ ...row, [key]: 'other' }));
+  assert.ok(!signals(split).exactOriginal);
+  assert.ok(signals([]).entriesReturned);
+  assert.ok(!signals(undefined).entriesReturned);
+});
+
+test('only the original ready desktop and its current session identify the removed member', () => {
+  const principal = { owner: actor.account, actor: 'user:' + actor.account, node: actor.device };
+  const session = { ok: true, driver: 'daemon', phase: 'ready', view: 'a', generation: 'first', principal };
+  const current = { ok: true, current: true };
+  const matches = (change, status = current) => evidence.currentMemberSession(actor, { ...session, ...change }, status);
+  assert.equal(matches({}), true);
+  for (const change of [{ owner: 'other' }, { actor: 'user:other' }, { node: 'another-device' }]) {
+    assert.equal(matches({ principal: { ...principal, ...change } }), false);
+  }
+  for (const change of [{ ok: false }, { phase: 'bootstrap' }, { driver: 'contract-mock' },
+    { generation: '' }, { view: '' }, { principal: null }]) assert.equal(matches(change), false);
+  for (const status of [null, { ok: true }, { current: true }, { ...current, current: false, reason: 'evicted' }]) {
+    assert.equal(matches({}, status), false);
+  }
+});
+
+test('both old windows must be live and stale content or write access remains a failure', () => {
+  const clean = { ready: true, current: true, removed: true, oldRoster: false, oldGroup: false, oldMessage: false, writeEntry: false };
+  assert.equal(evidence.windowDecision(clean, clean), 'PASS');
+  for (const key of ['current', 'removed']) {
+    assert.equal(evidence.windowDecision(clean, { ...clean, [key]: false }), 'BLOCKED');
+    assert.equal(evidence.windowDecision({ ...clean, [key]: undefined }, clean), 'BLOCKED');
+  }
+  const missing = { ...clean, ready: false };
+  assert.equal(evidence.windowDecision(missing, clean), 'BLOCKED');
+  assert.equal(evidence.windowDecision(clean, missing), 'BLOCKED');
+  for (const key of ['oldRoster', 'oldGroup', 'oldMessage', 'writeEntry']) {
+    const stale = { ...clean, [key]: true };
+    assert.equal(evidence.windowDecision(stale, missing), 'FAIL');
+    assert.equal(evidence.windowDecision(missing, stale), 'FAIL');
+    assert.equal(evidence.windowDecision(clean, { ...clean, [key]: undefined }), 'BLOCKED');
+  }
+});
+
 test('only explicit withdrawal of an unexpired invitation proves the old link is unusable', () => {
   assert.ok(withdrawn('INVITE_WITHDRAWN', 200, 100));
   for (const code of ['INVITE_CONSUMED', 'INVITE_EXPIRED', 'INVITE_INVALID', 'MEMBER_REVOKED', 'SERVICE_UNAVAILABLE']) {
