@@ -114,7 +114,8 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const generation = capabilities.chatSession?.generation;
   const pairedOwner = userAddress(capabilities.pairedAccount?.owner);
   const sameCaller = !actor || detail?.self === actor
-    || (pairedOwner === actor && isCanonicalUserUri(actor) && !isCanonicalUserUri(detail?.self));
+    || (pairedOwner === actor && isCanonicalUserUri(actor)
+      && /^user:[^\s:]+$/.test(detail?.self ?? '') && !isCanonicalUserUri(detail?.self));
   const manager = Boolean(controller) && canManageRoot(detail, id) && sameCaller;
   const canAdd = manager && canCall('conversations.members.add');
   const canRemove = manager && canCall('conversations.members.remove');
