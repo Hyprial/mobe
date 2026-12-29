@@ -44,7 +44,7 @@ def _stop_verified(app, agent, choice):
         binding = app._agent_liveness.binding(agent.uri)
         target = replace(app._lifecycle_spec(source.row), expected_entity_token=agent.entity_token,
                          deactivate_fences=_fences(app, binding, source), retire_observed_harness=True)
-        if source.live and (not binding or not binding.operation_id):
+        if source.live and source.row.harness != "external" and (not binding or not binding.operation_id):
             supervisor = member_supervisor(app)
             for role in sorted(source.live, key=lambda row: row.key.role != "tui"):
                 supervisor.stop_member_terminal(role)
