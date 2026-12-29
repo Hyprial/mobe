@@ -269,8 +269,13 @@ export interface HeldInvitation {
   readonly take: () => string | undefined;
 }
 
-export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, deviceReady: boolean, initialMode: OrgDialogMode = 'create', held?: HeldInvitation): OrgDialogController {
+export function useOrgDialog(
+  shell: OrgEntryShell, accountName: string | null, deviceReady: boolean, initialMode: OrgDialogMode = 'create',
+  held: HeldInvitation | undefined, accountOwner: string | null,
+): OrgDialogController {
   const domain = useOrgDomain();
+  const currentDomain = useRef(domain);
+  useLayoutEffect(() => { currentDomain.current = domain; }, [domain]);
   const modes = useDialogModes();
   const [chosen, setChosen] = useState<OrgDialogMode>(initialMode);
   const mode = modes.includes(chosen) ? chosen : modes[0] ?? 'create';
@@ -336,18 +341,26 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     setChecking(false);
     setPreview(null);
   }, []);
+  const previousOwner = useRef(accountOwner);
   useLayoutEffect(() => {
-    if (mode !== 'join' || held !== undefined) return;
+    const changed = previousOwner.current !== accountOwner;
+    previousOwner.current = accountOwner;
+    if (mode !== 'join' || (held !== undefined && !changed)) return;
     discard();
     setDraft('');
     setFieldError(null);
     setOutcome(null);
     setProgress(null);
     setJoined(null);
-  }, [domain.gateway, mode, accountName, discard]);
+  }, [domain.gateway, mode, accountOwner, discard]);
   useLayoutEffect(() => {
-    if (!deviceReady) inviteAttempt.current?.abort();
-  }, [deviceReady]);
+    if (mode !== 'join' || deviceReady) return;
+    discard();
+    if (inFlight.current) {
+      setProgress(null);
+      setOutcome({ tone: 'unknown', text: ORG_COPY.joinUnknown, reviewMembership: inviteAttempt.current !== null });
+    }
+  }, [mode, deviceReady, discard, setOutcome]);
   useEffect(() => {
     if (!preview) return;
     const timer = window.setTimeout(() => {
@@ -460,7 +473,6 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
   const submitVerified = (link: string) => {
     const controller = new AbortController();
     inviteAttempt.current = controller;
-    const gateway = domain.labelled(ORG_COPY.joinOrg);
     let deadline = Date.now() + INVITE_WAIT_MS;
     let awaitedEarlier = false;
     let mayChangeId = false;
@@ -469,7 +481,9 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
       let requestId: string | undefined;
       try {
         while (!controller.signal.aborted && Date.now() < deadline) {
-          const result = await gateway.joinByLink(link, onStep);
+          const current = currentDomain.current;
+          if (requestId && (current.snapshot.status === 'unwired' || current.refusal('joinByLink'))) break;
+          const result = await current.labelled(ORG_COPY.joinOrg).joinByLink(link, onStep);
           if (result.kind !== 'failed' || result.unknown || result.code !== 'REQUEST_PENDING') return result;
           const delay = result.earlierRequest && result.retryAfterMs
             ? Math.min(result.retryAfterMs, INVITE_EARLIER_WAIT_MAX_MS) : result.retryAfterMs;
@@ -503,7 +517,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     }, 'verified');
   };
 
-  const heldAccount = held?.ask && heldTab && accountName && !busy && joined === null ? accountName : null;
+  const heldAccount = held?.ask && heldTab && accountOwner && accountName && !busy && joined === null ? accountName : null;
   const markShown = held?.markShown;
   useLayoutEffect(() => {
     if (heldAccount !== null) markShown?.();
@@ -600,7 +614,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
   };
 
   const onSubmit = () => {
-    if (inFlight.current || joined || checking || preview || checkUnavailable) return;
+    if (inFlight.current || joined || checking || preview || checkUnavailable || (mode === 'join' && !deviceReady)) return;
     if (mode === 'request') {
       if (!unknownRequest) void submitRequest(draft);
       return;
@@ -615,11 +629,11 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
         : { name: value, spaceId: globalThis.crypto.randomUUID() };
       createIntent.current = intent;
       void run('已创建组织', () => domain.labelled(ORG_COPY.createButton).createOrg(value, undefined, intent.spaceId), 'create');
-    } else if (!accountName) {
+    } else if (!accountOwner || !accountName) {
       setOutcome({ tone: 'error', text: '无法核对当前账号，请取消并检查登录状态。' });
     } else if (invitationVersion(value) === 'v4') {
-      if (deviceReady) submitVerified(value);
-    } else {
+      if (domain.guard(ORG_COPY.joinOrg, 'joinByLink')) submitVerified(value);
+    } else if (domain.guard('核对组织', 'previewJoin')) {
       void check(value);
     }
   };
@@ -672,15 +686,16 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     confirmAccount: heldAccount,
     held: held !== undefined,
     onConfirmAccount: () => {
-      if (!held || !deviceReady || inFlight.current) return;
+      if (!held || !heldAccount || !deviceReady || inFlight.current || !domain.guard(ORG_COPY.joinOrg, 'joinByLink')) return;
       const link = held.take();
       if (link) submitVerified(link);
     },
     checking,
     checkUnavailable,
     onConfirm: () => {
-      if (!preview || !accountName || inFlight.current || mode !== 'join') return;
+      if (!preview || !accountOwner || !accountName || !deviceReady || inFlight.current || mode !== 'join') return;
       discard();
+      if (!domain.guard('确认加入', 'confirmJoin')) return;
       const confirm = domain.labelled('确认加入').confirmJoin;
       if (!confirm || preview.expiresAtMs <= Date.now()) {
         setOutcome({ tone: 'error', text: '核对已失效，请重新核对。' });
