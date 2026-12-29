@@ -64,10 +64,16 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - if: steps.plan.outputs.build == 'true'
+      - if: steps.plan.outputs.go != ''
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version: ${{ steps.plan.outputs.go }}
+          cache: false
+      - name: Set up Go for the isolated relay when testing an existing package
+        if: steps.plan.outputs.build == 'false' && (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == '3180' || inputs.suite == '3181')
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
           cache: false
       - name: Build an isolated diagnostic wheel only when no batch is bound
         if: steps.plan.outputs.build == 'true'
@@ -99,11 +105,6 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
-      - if: steps.plan.outputs.build != 'true' && (hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != '' || inputs.suite == 'all' || github.event_name == 'schedule')
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with:
-          go-version-file: sidecar/mobe-tailcat/go.mod
-          cache: false
       - name: Prepare the isolated two-account relay
         if: hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != '' || inputs.suite == 'all' || github.event_name == 'schedule'
         working-directory: sidecar/mobe-tailcat
