@@ -458,21 +458,35 @@ test('real-daemon group create recovers dropped conversations.create answer with
 
       const firstIdx = net.posts.length;
       await form.getByRole('button', { name: '创建群聊', exact: true }).click();
-      const unknownNotice = form.locator('.ui-notice--warning').filter({ hasText: '结果未知。' });
+      const unknownNotice = form.locator('.ui-notice--warning').filter({ hasText: '建群结果未知' });
       await unknownNotice.waitFor({ timeout: 15_000 });
-      const retryButton = unknownNotice.getByRole('button', { name: '重试' });
+      const retryButton = unknownNotice.getByRole('button', { name: '重试建群', exact: true });
       assert.equal(await retryButton.count(), 1);
       const firstCreates = net.posts.slice(firstIdx).filter((entry) => entry.method === 'conversations.create');
       assert.equal(firstCreates.length, 1);
 
       const retryIdx = net.posts.length;
       const retryReceiptIdx = net.receipts.length;
+      await unknownNotice.getByRole('button', { name: '核实结果', exact: true }).click();
+      await waitForReceipt(net, retryReceiptIdx, 'conversations.list', entry => entry.body?.ok === true, 'read group directory');
       await retryButton.click();
+      const dialog = page.getByRole('dialog', { name: '重试建群？' });
+      await dialog.getByText('如果上次请求没有送达，这次将创建群聊。').waitFor();
+      assert.ok((await dialog.innerText()).includes(title));
+      assert.ok((await dialog.innerText()).includes(nameA));
+      await dialog.getByRole('button', { name: '取消', exact: true }).click();
+      await dialog.waitFor({ state: 'hidden' });
+      await retryButton.click();
+      const confirm = dialog.getByRole('button', { name: '确认重试', exact: true });
+      await confirm.waitFor();
+      assert.ok(!net.posts.slice(retryIdx).some(entry =>
+        ['conversations.create', 'conversations.members.add'].includes(entry.method)));
+      await confirm.click();
       await form.waitFor({ state: 'hidden' });
       await chatPage(page).getByRole('heading', { name: title, exact: true }).waitFor();
       const retryCreates = net.posts.slice(retryIdx).filter((entry) => entry.method === 'conversations.create');
       assert.equal(retryCreates.length, 1);
-      assert.equal(retryCreates[0].params.idempotencyKey, firstCreates[0].params.idempotencyKey);
+      assert.deepEqual(retryCreates[0].params, firstCreates[0].params);
 
       const retryReceipt = await waitForReceipt(
         net,

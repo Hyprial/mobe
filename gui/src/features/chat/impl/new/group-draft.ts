@@ -16,6 +16,7 @@ export interface GroupDraftScope {
 }
 
 export interface GroupNewDraft {
+  readonly orgId?: string | null;
   readonly title: string;
   readonly memberIds: readonly string[];
 }
@@ -55,7 +56,8 @@ function parseStoredDraft(raw: unknown, scope: GroupDraftScope): StoredGroupDraf
   if (typeof raw.title !== 'string') return null;
   const memberIds = sanitizeMemberIds(raw.memberIds);
   if (memberIds === null) return null;
-  return { version: 1, actor: scope.actor, generation: scope.generation, title: raw.title, memberIds };
+  const orgId = typeof raw.orgId === 'string' ? raw.orgId : null;
+  return { version: 1, actor: scope.actor, generation: scope.generation, orgId, title: raw.title, memberIds };
 }
 
 function readHistoryState(): Record<string, unknown> {
@@ -88,14 +90,14 @@ export function readGroupDraft(
   if (api) {
     const cached = memoryDrafts.get(api);
     if (cached && (!scope || (cached.actor === scope.actor && cached.generation === scope.generation))) {
-      return { draft: { title: cached.title, memberIds: cached.memberIds }, fromHistory: false };
+      return { draft: { title: cached.title, memberIds: cached.memberIds, orgId: cached.orgId }, fromHistory: false };
     }
   }
   if (!scope?.actor) return null;
   const map = readHistoryDraftMap();
   const parsed = parseStoredDraft(map[scopeKey(scope)], scope);
   if (!parsed) return null;
-  return { draft: { title: parsed.title, memberIds: parsed.memberIds }, fromHistory: true };
+  return { draft: { title: parsed.title, memberIds: parsed.memberIds, orgId: parsed.orgId }, fromHistory: true };
 }
 
 export function saveGroupDraft(
@@ -109,6 +111,7 @@ export function saveGroupDraft(
     version: 1,
     actor: scope?.actor ?? '',
     generation: scope?.generation ?? '',
+    orgId: draft.orgId,
     title: draft.title,
     memberIds,
   };

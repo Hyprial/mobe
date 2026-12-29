@@ -21,7 +21,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
-import { unavailableText, useNotifyUnavailable, type Notify } from '../../../../components/notifications';
+import { useNotifyUnavailable, type Notify } from '../../../../components/notifications';
 import type { SessionTarget } from '../../../../state/gui-view-model';
 import type { GuiRoute } from '../../../../state/routes';
 import { readableName, unnamedPerson, userAddress } from '../../../../lib/user-address';
@@ -33,7 +33,10 @@ import {
   isCanonicalAgentUri,
   type ConnectedChatPort,
 } from '../../../chat-channels';
-import { useOrgDomain } from '../../../org';
+import { resolveViewedOrgId, useOrgDomain } from '../../../org';
+import { useGroupRoster } from '../members/use-group-roster';
+import { originalCreation, verifiedSeat } from './creation/confirmed';
+import { useCreation } from './creation/use-creation';
 import { useSharedConnectedChat } from '../controller/shared-connected-chat';
 import { useSharedGroupAdmin } from '../controller/shared-group-admin';
 import type { ConversationPorts } from '../ports';
@@ -51,7 +54,6 @@ import {
   chatNewViewModel,
   groupNewViewModel,
   targetAvatarKey,
-  validateGroupCreate,
   type ChatNewActions,
   type ChatNewSource,
   type ChatNewViewModel,
@@ -202,6 +204,7 @@ export function useChatNewController({
 }
 
 export interface GroupNewControllerInput {
+  readonly currentOrgId?: string | null;
   readonly onCreateOrg?: () => void;
   readonly capabilities: GuiCapabilities;
   readonly navigate: (route: GuiRoute) => void;
@@ -217,6 +220,7 @@ export interface GroupNewController {
 }
 
 export function useGroupNewController({
+  currentOrgId,
   capabilities,
   navigate,
   notify,
@@ -231,12 +235,22 @@ export function useGroupNewController({
   const reportUnavailable = useCallback<Reporter>((subject, detail) => reporterRef.current(subject, detail), []);
 
   const org = useOrgDomain();
-  const { refreshDirectory, retry, candidateSeeds, candidateStatus, candidateError } = useGroupCandidates(capabilities, reportUnavailable, people);
-  const { controller: groupAdmin, snapshot: groupAdminState } = useSharedGroupAdmin(capabilities.groupAdmin, reportUnavailable);
-  const generation = useRef(0);
-  useLayoutEffect(() => () => { generation.current += 1; }, [groupAdmin]);
-
+  const groupOrg = currentOrgId ?? resolveViewedOrgId(null, org.snapshot);
   const draftScope = capabilities.chatSession;
+  const actor = userAddress(draftScope?.actor);
+  const scope = JSON.stringify([actor, draftScope?.generation, groupOrg]);
+  const roster = useGroupRoster(groupOrg, scope, true);
+  const { refreshDirectory, retry, candidateSeeds: seeds, candidateStatus, candidateError } =
+    useGroupCandidates(capabilities, reportUnavailable, people, true, groupOrg);
+  const candidateSeeds = useMemo(() => seeds.filter(row => row.kind === 'agent' ? !row.reference : Boolean(groupOrg))
+    .map(row => {
+      if (row.kind === 'agent') return row;
+      const seat = verifiedSeat(org.snapshot, groupOrg, actor, row.id);
+      const blocked = roster.reason(row) ?? (seat ? undefined : '请重新核对组织成员身份。');
+      return { ...row, seat, blocked };
+    }), [seeds, groupOrg, org.snapshot, actor, roster.reason]);
+  const { controller: groupAdmin, snapshot: groupAdminState } = useSharedGroupAdmin(capabilities.groupAdmin, reportUnavailable);
+  const original = originalCreation(groupAdmin, groupAdminState.create, scope);
   const initialDraft = useRef<ReturnType<typeof readGroupDraft> | undefined>(undefined);
   if (initialDraft.current === undefined) {
     initialDraft.current = groupAdminState.create.status === 'unknown'
@@ -247,23 +261,52 @@ export function useGroupNewController({
   const restoredMembers = useRef(initialDraft.current?.draft.memberIds);
 
   const [name, setName] = useState(() =>
-    groupAdminState.create.status === 'unknown'
-      ? groupAdminState.create.title
-      : (initialDraft.current?.draft.title ?? ''),
+    original?.title ?? initialDraft.current?.draft.title ?? '',
   );
   const [selectedIds, setSelectedIds] = useState<readonly string[]>(() =>
-    groupAdminState.create.status === 'unknown'
-      ? groupAdminState.create.members
-      : (initialDraft.current?.draft.memberIds ?? []),
+    original?.selected.map(row => row.id) ?? initialDraft.current?.draft.memberIds.filter(id =>
+      !id.startsWith('user:') || (groupOrg && initialDraft.current?.draft.orgId === groupOrg)) ?? [],
   );
   const [searchQuery, setSearchQuery] = useState('');
 
-  const eligibleIds = useMemo(() => new Set(candidateSeeds.map((seed) => seed.id)), [candidateSeeds]);
+  const prior = useRef({ scope, groupAdmin });
+  useLayoutEffect(() => {
+    if (prior.current.scope === scope && prior.current.groupAdmin === groupAdmin) return;
+    prior.current = { scope, groupAdmin };
+    restoredMembers.current = undefined;
+    persistHistory.current = false;
+    setName('');
+    setSearchQuery('');
+    setSelectedIds([]);
+  }, [scope, groupAdmin]);
+
+  const creation = useCreation({
+    capabilities, controller: groupAdmin, scope, state: groupAdminState.create, org, orgId: groupOrg, actor,
+    candidates: candidateSeeds, notify,
+    finish(id) {
+      persistHistory.current = false;
+      clearGroupDraft(capabilities.groupAdmin, draftScope);
+      setName('');
+      setSelectedIds([]);
+      refreshDirectory?.(id);
+      navigate({ page: 'chat', conversationId: id });
+    },
+  });
+  const eligibleIds = useMemo(() => new Set(candidateSeeds.filter(seed => !seed.blocked).map(seed => seed.id)), [candidateSeeds]);
   const isUnknown = groupAdminState.create.status === 'unknown';
-  const isBusy = groupAdminState.create.status === 'pending';
+  const isBusy = creation.busy || groupAdminState.create.status === 'pending';
+  const partial = creation.partial;
+  const draft = useMemo(() => ({ title: name, memberIds: selectedIds, orgId: groupOrg }), [name, selectedIds, groupOrg]);
+
+  useLayoutEffect(() => {
+    if (!partial) return;
+    persistHistory.current = false;
+    clearGroupDraft(capabilities.groupAdmin, draftScope);
+    setSelectedIds([]);
+  }, [partial, capabilities.groupAdmin, draftScope]);
 
   useEffect(() => {
-    if (candidateStatus !== 'ready' || isUnknown) return;
+    if (candidateStatus !== 'ready' || isUnknown || isBusy) return;
     const restored = restoredMembers.current;
     if (restored) {
       restoredMembers.current = undefined;
@@ -274,10 +317,10 @@ export function useGroupNewController({
       const next = revalidateDraftMembers(current, eligibleIds);
       return next.length === current.length ? current : next;
     });
-  }, [candidateStatus, eligibleIds, isUnknown, notify]);
+  }, [candidateStatus, eligibleIds, isUnknown, isBusy, notify]);
 
   useEffect(() => {
-    if (isUnknown || isBusy) return;
+    if (isUnknown || isBusy || partial) return;
     if (name.length === 0 && selectedIds.length === 0) {
       if (persistHistory.current) {
         clearGroupDraft(capabilities.groupAdmin, draftScope);
@@ -285,19 +328,19 @@ export function useGroupNewController({
       }
       return;
     }
-    saveGroupDraft(capabilities.groupAdmin, draftScope, { title: name, memberIds: selectedIds }, persistHistory.current);
-  }, [capabilities.groupAdmin, draftScope, isBusy, isUnknown, name, selectedIds]);
+    saveGroupDraft(capabilities.groupAdmin, draftScope, draft, persistHistory.current);
+  }, [capabilities.groupAdmin, draftScope, isBusy, isUnknown, partial, draft, name, selectedIds]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const handleBeforeUnload = () => {
-      if (isUnknown || isBusy) return;
+      if (isUnknown || isBusy || partial) return;
       if (name.trim().length === 0 && selectedIds.length === 0) return;
-      saveGroupDraft(capabilities.groupAdmin, draftScope, { title: name, memberIds: selectedIds }, true);
+      saveGroupDraft(capabilities.groupAdmin, draftScope, draft, true);
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [capabilities.groupAdmin, draftScope, isBusy, isUnknown, name, selectedIds]);
+  }, [capabilities.groupAdmin, draftScope, isBusy, isUnknown, partial, draft, name, selectedIds]);
 
   const needsOrg = org.provided && org.snapshot.status === 'ready' && org.snapshot.orgs?.length === 0;
   const orgSetupLabel = needsOrg
@@ -319,20 +362,6 @@ export function useGroupNewController({
     orgSetupLabel,
   });
 
-  const settle = (receipt: ReturnType<NonNullable<typeof groupAdmin>['createGroup']>) => {
-    const started = generation.current;
-    void receipt.then(detail => {
-      if (started !== generation.current) return;
-      if (detail) {
-        persistHistory.current = false;
-        clearGroupDraft(capabilities.groupAdmin, draftScope);
-        refreshDirectory?.(detail.conversationId);
-        navigate({ page: 'chat', conversationId: detail.conversationId });
-      } else if (groupAdmin?.getSnapshot().create.status === 'rejected') {
-        notify({ tone: 'error', text: unavailableText('创建群聊') });
-      }
-    });
-  };
   const actions: GroupNewActions = {
     onName: (nextName) => {
       if (groupAdminState.create.status === 'rejected') groupAdmin?.dismissCreateState();
@@ -343,15 +372,7 @@ export function useGroupNewController({
       if (groupAdminState.create.status === 'rejected') groupAdmin?.dismissCreateState();
       setSelectedIds(current => checked ? [...new Set([...current, id])] : current.filter(row => row !== id));
     },
-    onCreate: groupAdmin ? () => {
-      const validSelected = revalidateDraftMembers(selectedIds, eligibleIds);
-      const validation = validateGroupCreate(name, validSelected);
-      if (!validation.ok) {
-        notify({ tone: 'warning', text: validation.error.toast });
-        return;
-      }
-      settle(groupAdmin.createGroup(validation.title, validation.members));
-    } : undefined,
+    onCreate: groupAdmin ? () => creation.create(name, selectedIds) : undefined,
     onCancel: () => {
       if (isUnknown || isBusy) return;
       persistHistory.current = false;
@@ -365,18 +386,23 @@ export function useGroupNewController({
     onOpenOrgSetup: () => {
       if (isUnknown || isBusy) return;
       persistHistory.current = true;
-      saveGroupDraft(capabilities.groupAdmin, draftScope, { title: name, memberIds: selectedIds }, true);
+      saveGroupDraft(capabilities.groupAdmin, draftScope, draft, true);
       if (needsOrg && onCreateOrg) onCreateOrg();
       else navigate({ page: 'org' });
     },
-    onRetryCreate: groupAdmin && groupAdminState.create.status === 'unknown'
-      ? () => settle(groupAdmin.retryCreateGroup()) : undefined,
-    onDismissCreate: groupAdmin && (groupAdminState.create.status === 'unknown' || groupAdminState.create.status === 'rejected')
+    onVerifyCreate: creation.onVerifyCreate,
+    onRetryCreate: creation.onRetryCreate,
+    onOpenCreated: creation.onOpenCreated,
+    onConfirmRetry: creation.onConfirmRetry,
+    onCancelRetry: creation.onCancelRetry,
+    onRefreshRoster: roster.reload,
+    onDismissCreate: groupAdmin && !isBusy && (groupAdminState.create.status === 'unknown' || groupAdminState.create.status === 'rejected')
       ? () => groupAdmin.dismissCreateState() : undefined,
     onRetryCandidates: retry,
     onBack: backToChat,
   };
-  return { model, actions };
+  return { model: { ...model, partial, busy: isBusy, canCreate: model.canCreate && !isBusy && !partial, rosterHint: roster.hint,
+    verification: creation.verification, retryConfirmation: creation.retryConfirmation }, actions };
 }
 
 export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavailable: Reporter,
