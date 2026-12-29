@@ -8,6 +8,7 @@
  */
 import { ClientError, accessRefusal, type MethodAccess } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
+import { noticesFor } from '../mobile-pairing/pairing-notice';
 import type {
   MobilePairConfirmResult,
   MobilePairCreateResult,
@@ -34,6 +35,7 @@ export class MobilePairingError extends Error {
 }
 
 export interface MobilePairingApi {
+  readonly notices?: ReturnType<typeof noticesFor>;
   readonly create: () => Promise<MobilePairingSession>;
   readonly status: (signal?: AbortSignal) => Promise<MobilePairingStatus>;
   readonly confirm?: (clientPublic: string, pairingId?: string) => Promise<Readonly<MobilePairConfirmResult>>;
@@ -69,18 +71,22 @@ export function createMobilePairingApi(input: MobilePairingApiInput): MobilePair
   const pair = input.client.mobile?.pair;
   const open = (method: string, fn: unknown) => typeof fn === 'function' && accessRefusal(input.methodAccess, method) === null;
   if (!pair || !open('mobile.pair.status', pair.status) || !open('mobile.pair.create', pair.create)) return undefined;
+  const notices = noticesFor(input.client);
   return {
-    create: () => call('mobile.pair.create', () => pair.create({}), (r) => isObject(r) && typeof r.pairingLink === 'string' && typeof r.shortCode === 'string'),
-    status: (signal) => call('mobile.pair.status', () => pair.status({}, signal ? { signal } : undefined), (r) => isObject(r) && Array.isArray(r.bindings)),
+    notices,
+    create: () => notices.created(call('mobile.pair.create', () => pair.create({}),
+      (r) => isObject(r) && typeof r.pairingLink === 'string' && typeof r.shortCode === 'string')),
+    status: (signal) => notices.observe(call('mobile.pair.status', () => pair.status({}, signal ? { signal } : undefined),
+      (r) => isObject(r) && Array.isArray(r.bindings))),
     ...(open('mobile.pair.confirm', pair.confirm) ? {
-      confirm: (clientPublic: string, pairingId?: string) => call('mobile.pair.confirm',
+      confirm: (clientPublic: string, pairingId?: string) => notices.decided(pairingId, call('mobile.pair.confirm',
         () => pair.confirm(pairingId === undefined ? { clientPublic } : { clientPublic, pairingId }),
-        (r) => isObject(r) && r.status === 'confirmed' && r.clientPublic === clientPublic),
+        (r) => isObject(r) && r.status === 'confirmed' && r.clientPublic === clientPublic)),
     } : {}),
     ...(open('mobile.pair.reject', pair.reject) ? {
-      reject: (clientPublic: string, pairingId: string) => call('mobile.pair.reject',
+      reject: (clientPublic: string, pairingId: string) => notices.decided(pairingId, call('mobile.pair.reject',
         () => pair.reject({ clientPublic, pairingId }),
-        (r) => isObject(r) && r.rejected === true && r.pairingId === pairingId),
+        (r) => isObject(r) && r.rejected === true && r.pairingId === pairingId)),
     } : {}),
     ...(open('mobile.pair.revoke', pair.revoke) ? {
       revoke: (bindingId: string) => call('mobile.pair.revoke', () => pair.revoke({ bindingId }), (r) => isObject(r) && r.revoked === true),

@@ -111,6 +111,7 @@ export interface SidebarSlots<Ports> {
     readonly look?: MobeLook | null;
   } | null;
   readonly notificationsUnread?: (ctx: RouteContext<Ports>) => number | boolean;
+  readonly pairingUnread?: (ctx: RouteContext<Ports>) => boolean;
   readonly feedUnread?: (ctx: RouteContext<Ports>) => number | boolean;
   readonly deviceLabel?: (ctx: RouteContext<Ports>) => string | null;
 }

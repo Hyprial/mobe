@@ -240,7 +240,9 @@ export function useMobilePairingController(api: MobilePairingApi | undefined, op
       });
     },
     onDecline: () => {
-      if (prompt && !busy) setDeferred(request ?? null);
+      if (!prompt || busy) return;
+      api?.notices?.defer(prompt.pairingId);
+      setDeferred(request ?? null);
     },
     onReviewWaiting: () => setDeferred(null),
     onAskRevoke: (phone) => {
