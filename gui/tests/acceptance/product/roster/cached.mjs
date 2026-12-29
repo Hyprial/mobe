@@ -1,26 +1,11 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { openOrganisation } from '../../support/browser.mjs';
-import { cleanEnvironment, OWNER, PYTHON, REPO_ROOT, run } from '../../support/home.mjs';
-import { button, daemonVisit, desktop, product } from '../journey.mjs';
+import { button, product } from '../journey.mjs';
+import { withRoster } from './fixture.mjs';
 import { assertLocked, management, outage, rosterTab, verifySource, visibleRoster } from './session.mjs';
 
-async function prepare(root) {
-  const name = '名册重读甲组';
-  const peer = 'roster-' + randomUUID() + '@example.invalid';
-  const { org, spaceId } = await daemonVisit(root, { registryDouble: true }, async ipc => {
-    const created = await ipc('org.create', { name, spaceId: randomUUID() });
-    await ipc('org.use', { org: created.org });
-    return created;
-  });
-  await run(PYTHON, ['-m', 'tests.support.gui_home.org_roster', root, spaceId, peer], {
-    cwd: REPO_ROOT, env: cleanEnvironment(root), timeout: 60_000,
-  });
-  return { name, org, spaceId, accounts: [OWNER, peer] };
-}
-
 await product('F08.04', async ({ check, block }) => {
-  await desktop({ prepare }, async session => {
+  await withRoster(false, async session => {
     const { page, ipc, fixture } = session;
     const outageTest = outage(session, fixture);
     const view = management(page);

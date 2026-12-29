@@ -125,7 +125,7 @@ export function useCurrentInviteOrg(currentOrgId: string | null): OrgSummary | n
   if (snapshot.status !== 'ready' || refusal('createInvite') !== null || !tabShown('invites')) return null;
   const id = currentOrgId ?? snapshot.currentOrgId;
   const org = snapshot.orgs?.find(row => row.id === id);
-  if (!org || org.role !== 'owner' || org.lifecycle !== 'active' || org.namePending || org.legacyActive
+  if (!org || org.role !== 'owner' || snapshot.details[org.id]?.identityIssue || org.lifecycle !== 'active' || org.namePending || org.legacyActive
       || org.authorityDevice === false || (org.authority && org.authority.syncState !== 'ready')) return null;
   return org;
 }

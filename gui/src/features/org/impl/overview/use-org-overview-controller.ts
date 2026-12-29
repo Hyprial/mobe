@@ -183,6 +183,7 @@ export function useOrgOverview(
     requestedTab: route.tab,
     detailError,
     inviteOffered: domain.refusal('createInvite') === null,
+    membersRefused: domain.tabRefusal('members') !== null,
     filesRefused: domain.tabRefusal('files') !== null,
   });
   const openMemberChat = useMemberChat(shell, viewed, access.chat && (model.tab === 'overview' || model.tab === 'members'));

@@ -362,6 +362,8 @@ export interface OrgDetail {
   readonly identityIssue?: string;
   readonly identityError?: string;
   readonly pendingRoster?: PendingRoster;
+  readonly rosterScope?: PendingRoster & { readonly deviceId: string };
+  readonly previousRoster?: readonly OrgPerson[];
   readonly people: readonly OrgPerson[] | null;
   readonly agents: readonly OrgAgentRecord[] | null;
   readonly machines: readonly OrgMachineRecord[] | null;

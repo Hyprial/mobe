@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Card, Dialog, Notice } from '../../../../components/primitives';
 import { useOrgDomain } from '../domain/context';
+import { canConfirmRosterChange } from '../domain/roster/confirmation';
 import { ORG_COPY } from '../domain/copy';
 import type { InviteResult } from '../domain/types';
 
@@ -80,7 +81,14 @@ function useInviteIssuer(orgId: string) {
     setBusy(true);
     setOutcome(null);
     try {
-      const reply = await domain.labelled('生成邀请链接').createInvite(orgId, true);
+      const gateway = domain.labelled('生成邀请链接');
+      const read = await gateway.refresh(orgId);
+      if (current !== generation.current) return;
+      if (read.kind !== 'ok' || !canConfirmRosterChange(domain.snapshot, domain.currentSnapshot(), orgId)) {
+        setOutcome({ tone: 'danger', text: '未能确认当前组织的邀请权限。请重新读取名册后再试。' });
+        return;
+      }
+      const reply = await gateway.createInvite(orgId, true);
       if (current !== generation.current) return;
       if (reply.kind === 'ok') {
         if (reply.value.expiresAtMs <= Date.now()) expire();

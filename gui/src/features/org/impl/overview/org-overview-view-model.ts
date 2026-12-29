@@ -114,6 +114,7 @@ export interface OrgOverviewInput {
   readonly requestedTab: OrgTab | undefined;
   readonly detailError: string | null;
   readonly inviteOffered: boolean;
+  readonly membersRefused?: boolean;
   readonly filesRefused?: boolean;
 }
 
@@ -247,6 +248,8 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
   }
 
   const directory = snapshot.orgAgentDirectory?.[summary.id] ?? null;
+  const rosterIssue = input.detailError ?? detail.identityIssue;
+  const people = rosterIssue ? detail.previousRoster ?? null : detail.people;
   const children = childOrgs(orgs, summary.id);
   const root = ancestry(orgs, summary)[0]!;
   const isSub = summary.parentId !== null && root.id !== summary.id;
@@ -261,7 +264,7 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
     ? null
     : directory.filter((agent) => agent.runState === 'running').length;
   const stats: StatCard[] = [
-    card('members', detail.people?.length ?? null, '成员'),
+    card('members', people?.length ?? null, '成员'),
     card('agents', directory?.length ?? null, running === null ? 'Agent' : `Agent · ${running} 运行中`),
     isSub
       ? card('machines', null, '机器在线', `设备在根组织 ${root.name} 管理`)
@@ -271,13 +274,13 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
   const filesRefused = input.filesRefused === true;
   const spaces = filesRefused ? null : spaceRows(detail, summary.name);
   const filesFailed = !filesRefused && detail.spaces !== null && detail.filesStatus === 'error';
-  const invite: InviteModel | null = org.owner ? (input.inviteOffered ? 'owner' : null) : 'owner-only';
+  const invite: InviteModel | null = org.owner ? (input.inviteOffered && !rosterIssue && !listError ? 'owner' : null) : 'owner-only';
   const tabs: OrgTab[] = ['overview'];
-  if (detail.people !== null) tabs.push('members');
+  if (!input.membersRefused && (people !== null || rosterIssue)) tabs.push('members');
   tabs.push('sub-orgs');
   if (machines !== null) tabs.push('machines');
   if (spaces !== null || filesFailed) tabs.push('files');
-  if (invite !== null) tabs.push('invites');
+  if (invite !== null || (org.owner && input.inviteOffered)) tabs.push('invites');
   const tab = input.requestedTab !== undefined && tabs.includes(input.requestedTab) ? input.requestedTab : 'overview';
   return {
     status: 'ready',
@@ -286,7 +289,11 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
     tabs,
     tab,
     stats,
-    people: detail.people?.map(person => ({ ...personRow(person), chatPending: snapshot.status === 'loading' })) ?? null,
+    people: people?.map(person => ({
+      ...personRow(person),
+      ...(rosterIssue && !person.isMe ? { target: undefined } : {}),
+      chatPending: snapshot.status === 'loading',
+    })) ?? null,
     agents: directory?.map(agentRow) ?? null,
     subOrgs: subOrgRows(snapshot, children),
     machines,
