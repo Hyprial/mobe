@@ -60,7 +60,9 @@ def test_pair_jobs_need_single_preparation_and_one_terminal_report():
     assert "name" not in jobs["devices"]
     assert jobs["devices"]["strategy"]["matrix"]["role"] == ["A", "B"]
     assert jobs["devices"]["strategy"]["fail-fast"] == "false"
-    assert set(jobs["aggregate"]["needs"]) == {"devices", "managed", "acceptance"}
+    assert set(jobs["aggregate"]["needs"]) == {
+        "devices", "managed-macos", "managed-linux", "acceptance"
+    }
     assert "always()" in jobs["aggregate"]["if"]
     assert "secrets." not in path.read_text()
 

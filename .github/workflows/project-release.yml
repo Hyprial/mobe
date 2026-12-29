@@ -246,13 +246,13 @@ jobs:
       - name: Register a disposable identity only for an enabled desktop test
         id: lab
         run: uv run --no-project --python .venv/bin/python python -m scripts.ci.project_release.device_jobs register
-      - if: steps.lab.outputs.active == 'true' && matrix.role == 'A'
+      - if: steps.lab.outputs.active == 'true' && env.PAIR_ROLE == 'A'
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: sidecar/mobe-tailcat/go.mod
           cache: false
       - name: Build the isolated test relay on its owning host
-        if: steps.lab.outputs.active == 'true' && matrix.role == 'A'
+        if: steps.lab.outputs.active == 'true' && env.PAIR_ROLE == 'A'
         working-directory: sidecar/mobe-tailcat
         run: |
           set -euo pipefail
@@ -262,7 +262,7 @@ jobs:
         if: steps.lab.outputs.active == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: lab-public-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.role }}
+          name: lab-public-${{ github.run_id }}-${{ github.run_attempt }}-${{ env.PAIR_ROLE }}
           path: ${{ runner.temp }}/lab-identity/identity.pem
           if-no-files-found: error
           retention-days: 1
@@ -280,29 +280,37 @@ jobs:
         if: always() && steps.device.outputs.receipt == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: device-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.role }}
+          name: device-${{ github.run_id }}-${{ github.run_attempt }}-${{ env.PAIR_ROLE }}
           path: ${{ runner.temp }}/product-release/receipt.json
           if-no-files-found: error
           retention-days: 1
 
-  managed:
-    name: managed (${{ matrix.role }})
+  managed-macos:
+    name: managed (A)
     needs: acceptance
-    if: >-
+    if: &managed-condition >-
       github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' && !cancelled() &&
       github.event_name == 'workflow_dispatch' && inputs.managed_pair &&
       vars.MOBE_PRODUCT_MANAGED_PAIR == 'enabled' && needs.acceptance.result == 'success' &&
       needs.acceptance.outputs.plan != ''
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {role: A, runner: product-pair-macos}
-          - {role: B, runner: product-pair-linux}
-    runs-on: ${{ matrix.runner }}
+    runs-on: product-pair-macos
     timeout-minutes: 110
     env:
-      PAIR_ROLE: ${{ matrix.role }}
+      PAIR_ROLE: A
+      PAIR_PLAN_DIGEST: ${{ needs.acceptance.outputs.digest }}
+      MOBE_NETWORK_ISOLATED: '1'
+      MOBE_SERVICE_AUTOINSTALL: '0'
+      MOBE_DAEMON_AUTOSTART: '0'
+    steps: *pair-steps
+
+  managed-linux:
+    name: managed (B)
+    needs: acceptance
+    if: *managed-condition
+    runs-on: product-pair-linux
+    timeout-minutes: 110
+    env:
+      PAIR_ROLE: B
       PAIR_PLAN_DIGEST: ${{ needs.acceptance.outputs.digest }}
       MOBE_NETWORK_ISOLATED: '1'
       MOBE_SERVICE_AUTOINSTALL: '0'
@@ -310,13 +318,16 @@ jobs:
     steps: *pair-steps
 
   aggregate:
-    needs: [acceptance, devices, managed]
+    needs: [acceptance, devices, managed-macos, managed-linux]
     if: always() && github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' && needs.acceptance.outputs.plan != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       PAIR_PLAN_DIGEST: ${{ needs.acceptance.outputs.digest }}
-      PAIR_JOBS_RESULT: ${{ inputs.managed_pair && needs.managed.result || needs.devices.result }}
+      PAIR_JOBS_RESULT: >-
+        ${{ inputs.managed_pair &&
+        (needs.managed-macos.result == 'success' && needs.managed-linux.result == 'success' && 'success' || 'failure') ||
+        needs.devices.result }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

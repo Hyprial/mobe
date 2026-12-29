@@ -5,6 +5,7 @@ import sys
 import pytest
 import yaml
 
+from scripts.ci import architecture_review_workflows
 from scripts.ci.project_release import (
     catalog,
     device_jobs,
@@ -24,6 +25,12 @@ def workflow():
     )
 
 
+def test_workflow_can_pass_required_name_and_permission_checks():
+    path = ".github/workflows/project-release.yml"
+    text = (catalog.ROOT / path).read_text()
+    assert not architecture_review_workflows.problems(path, path, None, text)
+
+
 def test_manual_lane_does_not_reroute_the_daily_matrix():
     flow = workflow()
     request = flow["on"]["workflow_dispatch"]["inputs"]["managed_pair"]
@@ -32,21 +39,25 @@ def test_manual_lane_does_not_reroute_the_daily_matrix():
     assert set(flow["on"]) == {"schedule", "workflow_dispatch"}
     assert jobs["devices"]["runs-on"] == "macos-15"
     assert "!inputs.managed_pair" in jobs["devices"]["if"]
-    assert jobs["managed"]["runs-on"] == "${{ matrix.runner }}"
-    assert jobs["managed"]["strategy"]["matrix"]["include"] == [
-        {"role": "A", "runner": "product-pair-macos"},
-        {"role": "B", "runner": "product-pair-linux"},
-    ]
-    for name in ("managed", "pair-admission", "pair-build"):
+    for role, osname in [("A", "macos"), ("B", "linux")]:
+        job = jobs[f"managed-{osname}"]
+        assert job["name"] == f"managed ({role})"
+        assert job["runs-on"] == f"product-pair-{osname}"
+        assert job["env"]["PAIR_ROLE"] == role
+        assert "vars.MOBE_PRODUCT_MANAGED_PAIR == 'enabled'" in job["if"]
+        assert job["steps"] == jobs["devices"]["steps"]
+        assert job["needs"] == "acceptance"
+        assert f"managed-{osname}" in jobs["aggregate"]["needs"]
+        assert (
+            f"needs.managed-{osname}.result"
+            in jobs["aggregate"]["env"]["PAIR_JOBS_RESULT"]
+        )
+    for name in ("managed-macos", "managed-linux", "pair-admission", "pair-build"):
         condition = jobs[name]["if"]
         assert "github.event_name == 'workflow_dispatch'" in condition
         assert "inputs.managed_pair" in condition
         assert "github.ref == 'refs/heads/dev'" in condition
         assert "github.repository == 'Hyprial/mobe'" in condition
-    assert "vars.MOBE_PRODUCT_MANAGED_PAIR == 'enabled'" in jobs["managed"]["if"]
-    assert jobs["managed"]["steps"] == jobs["devices"]["steps"]
-    assert "managed" in jobs["aggregate"]["needs"]
-    assert "needs.managed.result" in jobs["aggregate"]["env"]["PAIR_JOBS_RESULT"]
     assert "needs.devices.result" in jobs["aggregate"]["env"]["PAIR_JOBS_RESULT"]
     assert jobs["pair-build"]["uses"] == "./.github/workflows/wheel-build.yml"
     assert "!inputs.manifest" in jobs["pair-build"]["if"]
@@ -79,7 +90,10 @@ def test_reserved_labels_only_on_the_opt_in_job():
                 used := reserved.intersection(job_runner_labels(job))
             ):
                 found[path.name, name] = used
-    assert found == {("project-release.yml", "managed"): reserved}
+    assert found == {
+        ("project-release.yml", "managed-macos"): {"product-pair-macos"},
+        ("project-release.yml", "managed-linux"): {"product-pair-linux"},
+    }
 
 
 @pytest.mark.parametrize("step", ["fetch", "install", "register", "wait", "run"])
