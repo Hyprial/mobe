@@ -93,7 +93,7 @@
           {"id": "F05.02", "name": "加入后继续工作", "test": null},
           {"id": "F05.03", "name": "切换组织", "test": "contract/e2e/product/workspace/switch.py"},
           {"id": "F05.04", "name": "删除组织", "test": "gui/tests/acceptance/product/org-delete.mjs"},
-          {"id": "F05.07", "name": "切换组织后检查来源", "test": null}
+          {"id": "F05.07", "name": "切换组织后检查来源", "test": "contract/e2e/product/workspace/direct.py"}
         ]},
         {"section": "发出与接受邀请", "cases": [
           {"id": "F06.01", "name": "复制并私发组织邀请", "test": null},
