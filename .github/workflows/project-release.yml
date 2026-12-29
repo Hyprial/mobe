@@ -90,15 +90,6 @@ jobs:
           uv run --no-project --python 3.12 python -m scripts.ci.project_release install
           npm --prefix gui ci --no-audit --no-fund
           test -x "$MOBE_BROWSER_EXECUTABLE"
-      - name: Prepare the loopback model gateway for Agent settings
-        if: inputs.suite == '3179' || inputs.suite == 'all' || github.event_name == 'schedule'
-        run: |
-          set -euo pipefail
-          dest="$RUNNER_TEMP/product-release/tools/bin"
-          mkdir -p "$dest"
-          curl -fsSL --retry 3 https://github.com/yetone/magpie-releases/releases/download/v0.1.7042/magpie-cli-darwin-arm64 -o "$dest/magpie.download"
-          printf '%s  %s\n' 521b52a921af043535179706e18e7948761d855a56e2d2bed8c2491a2bc41fbd "$dest/magpie.download" | shasum -a 256 -c -
-          install -m 700 "$dest/magpie.download" "$dest/magpie"
       - name: Keep the tested diagnostic wheel for same-byte reproduction
         if: steps.plan.outputs.build == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

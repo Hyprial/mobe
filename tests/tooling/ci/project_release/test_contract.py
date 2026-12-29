@@ -49,18 +49,6 @@ def test_two_account_suites_prepare_one_relay_and_pi_even_with_prebuilt_packages
         assert "github.event_name == 'schedule'" in step["if"]
 
 
-def test_agent_gateway_is_verified_before_install_and_scoped_to_agent_or_full_runs():
-    workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
-    steps = workflow["jobs"]["acceptance"]["steps"]
-    [gateway] = [step for step in steps if "magpie.download" in step.get("run", "")]
-    [run] = [step for step in steps if "scripts.ci.project_release run" in step.get("run", "")]
-    assert steps.index(gateway) < steps.index(run)
-    assert gateway["if"] == "inputs.suite == '3179' || inputs.suite == 'all' || github.event_name == 'schedule'"
-    script = gateway["run"]
-    assert "set -euo pipefail" in script
-    assert script.index("curl -fsSL") < script.index("shasum -a 256 -c -") < script.index("install -m 700")
-
-
 def test_inventory_keeps_every_requirement_in_its_assigned_module():
     catalog = json.loads(INVENTORY.read_text())
     assert catalog["requirements"] == 3114 and catalog["decisions"] == 3139
