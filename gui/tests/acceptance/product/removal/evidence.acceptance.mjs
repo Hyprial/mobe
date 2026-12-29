@@ -70,9 +70,9 @@ test('unverified roster rows need explicit removal and confirmation in both orig
   assert.equal(decide(revoked), 'BLOCKED');
   assert.equal(evidence.organizationDecision(observed, false), 'BLOCKED');
   assert.equal(evidence.organizationDecision(observed, true), 'PASS');
-  assert.equal(decide({ ...revoked, members: [] }), 'PASS');
-  assert.equal(decide({ refusal: 'ORG_ACTION_NOT_AUTHORIZED' }), 'PASS');
-  assert.equal(decide(revoked, [active]), 'FAIL');
+  assert.equal(decide({ ...revoked, members: [] }), 'BLOCKED');
+  assert.equal(decide({ refusal: 'ORG_ACTION_NOT_AUTHORIZED' }), 'BLOCKED');
+  assert.equal(decide(revoked, [active]), 'BLOCKED');
   assert.equal(decide({ members: [{ ...members[0], uidRef: 'verified' }] }), 'FAIL');
   assert.equal(decide({ ...revoked, members: [members[0], { ...members[1], uidRef: 'verified' }] }), 'FAIL');
   for (const reply of [{ members }, { members: [] }, { refusal: 'SERVICE_UNAVAILABLE' },
@@ -83,6 +83,62 @@ test('unverified roster rows need explicit removal and confirmation in both orig
   }
   assert.equal(decide(revoked, null), 'BLOCKED');
   assert.equal(decide(revoked, [{ ...active, org: 'other', state: 'removed' }]), 'BLOCKED');
+});
+
+test('an active directory is compatible with explicit revocation, never proof of it', () => {
+  const lab = { org: group.org, spaceId: 'a', peers: [actor] };
+  const row = { org: group.org, spaceId: 'a', state: 'active', role: 'member' };
+  const cached = { user: seat.account, space_id: 'a' };
+  const revoked = { members: [cached], identityError: 'MEMBER_REVOKED' };
+  const decide = (orgs, reply = revoked, windows = true) =>
+    evidence.organizationDecision(evidence.organizationSignals(lab, orgs, reply), windows);
+  for (const orgs of [[], [row], [{ ...row, state: 'legacy-active' }], [{ ...row, role: null }]]) {
+    for (const reply of [revoked, { ...revoked, members: [] }, { refusal: 'MEMBER_REVOKED' }]) {
+      assert.equal(decide(orgs, reply), 'PASS');
+      assert.equal(decide(orgs, reply, false), 'BLOCKED');
+    }
+    for (const reply of [{ members: [] }, { members: [cached] }, { refusal: 'ORG_ACTION_NOT_AUTHORIZED' },
+      { refusal: 'PERMISSION_DENIED' }, { refusal: 'MEMBER_UNKNOWN' }, { ...revoked, identityError: 'MEMBER_CONFLICT' }]) {
+      assert.equal(decide(orgs, reply), 'BLOCKED');
+    }
+    assert.equal(decide(orgs, { ...revoked, members: [{ ...cached, uidRef: 'u.ou_aaaaaaaaaaaaaaaa' }] }), 'FAIL');
+  }
+  for (const orgs of [[row, row], [row, { ...row, spaceId: 'b' }], [{ ...row, org: 'other' }], [{ ...row, spaceId: null }]]) {
+    assert.equal(decide(orgs), 'BLOCKED');
+  }
+});
+
+test('the roster read belongs to the foregrounded document, session generation and directory', () => {
+  const origin = 'https://isolated.invalid';
+  const session = { view: 'window', generation: 'first' };
+  const matches = (change = {}, headers = {}) => evidence.originalRosterRead({
+    url: () => origin + '/daemon/request/orgfs.members', method: () => 'POST', postDataJSON: () => ({ spaceId: 'a' }),
+    headers: () => ({ 'x-mobe-view': session.view, 'x-mobe-generation': session.generation, ...headers }), ...change,
+  }, { origin, session }, 'a');
+  assert.equal(matches(), true);
+  for (const change of [{ url: () => 'https://other.invalid/daemon/request/orgfs.members' },
+    { method: () => 'GET' }, { postDataJSON: () => ({ spaceId: 'b' }) }]) assert.equal(matches(change), false);
+  assert.equal(matches({}, { 'x-mobe-view': 'another' }), false);
+  assert.equal(matches({}, { 'x-mobe-generation': 'next' }), false);
+});
+
+test('a focus-triggered roster response must be a dispatched refusal with no usable identities', () => {
+  const lab = { org: group.org, spaceId: 'a', peers: [actor] };
+  const cached = { user: seat.account, space_id: 'a' };
+  const result = { members: [cached], identityError: 'MEMBER_REVOKED' };
+  const body = { ok: true, method: 'orgfs.members', dispatch: 'dispatched', result };
+  const check = change => evidence.rosterDenial(lab, { ...body, ...change });
+  assert.equal(check({}), 'MEMBER_REVOKED');
+  for (const change of [{ dispatch: 'unknown' }, { method: 'org.list' }, { ok: false }, { result: null },
+    { result: { members: [] } }, { result: { ...result, identityError: 'AUTHORITY_UNREACHABLE' } },
+    { result: { ...result, members: [{ ...cached, space_id: 'other' }] } },
+    { result: { ...result, members: [{ ...cached, uidRef: 'u.ou_aaaaaaaaaaaaaaaa' }] } }]) {
+    assert.equal(check(change), null);
+  }
+  const refusal = { method: 'orgfs.members', ok: false, dispatch: 'dispatched', code: 'MEMBER_REVOKED' };
+  assert.equal(evidence.rosterDenial(lab, refusal), 'MEMBER_REVOKED');
+  assert.equal(evidence.rosterDenial(lab, { ...refusal, code: 'PERMISSION_DENIED' }), null);
+  assert.equal(evidence.rosterDenial(lab, { ...refusal, result }), null);
 });
 
 test('a still-listed organization of unknown state cannot prove lost access', () => {
@@ -126,9 +182,9 @@ test('only the original ready desktop and its current session identify the remov
 });
 
 test('both old windows must be live and stale content or write access remains a failure', () => {
-  const clean = { ready: true, current: true, removed: true, oldRoster: false, oldGroup: false, oldMessage: false, writeEntry: false };
+  const clean = { ready: true, focused: true, current: true, removed: true, oldRoster: false, oldGroup: false, oldMessage: false, writeEntry: false };
   assert.equal(evidence.windowDecision(clean, clean), 'PASS');
-  for (const key of ['current', 'removed']) {
+  for (const key of ['focused', 'current', 'removed']) {
     assert.equal(evidence.windowDecision(clean, { ...clean, [key]: false }), 'BLOCKED');
     assert.equal(evidence.windowDecision({ ...clean, [key]: undefined }, clean), 'BLOCKED');
   }
@@ -141,6 +197,27 @@ test('both old windows must be live and stale content or write access remains a 
     assert.equal(evidence.windowDecision(missing, stale), 'FAIL');
     assert.equal(evidence.windowDecision(clean, { ...clean, [key]: undefined }), 'BLOCKED');
   }
+});
+
+test('foreground checks run separately and an unavailable window cannot hide a leak in the other one', async () => {
+  const order = [];
+  let resolve;
+  const pending = new Promise(done => { resolve = done; });
+  const unavailable = new Error('unavailable');
+  const run = evidence.observeWindows(async () => {
+    order.push('chat');
+    await pending;
+    throw unavailable;
+  }, async () => {
+    order.push('roster');
+    return { oldRoster: true };
+  });
+  assert.deepEqual(order, ['chat']);
+  resolve();
+  const { reports, error } = await run;
+  assert.deepEqual(order, ['chat', 'roster']);
+  assert.equal(error, unavailable);
+  assert.equal(evidence.windowDecision(...reports), 'FAIL');
 });
 
 test('only explicit withdrawal of an unexpired invitation proves the old link is unusable', () => {

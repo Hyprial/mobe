@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { assertRoster } from '../roster/observations.mjs';
+import { assertRoster, targetsRoster } from '../roster/observations.mjs';
 
 export function isOriginalSeat(items, group, actor) {
   const row = items?.[0];
@@ -37,11 +37,12 @@ export function organizationSignals(lab, orgs, reply) {
   const refused = !!reply && Object.hasOwn(reply, 'refusal');
   const validRows = Array.isArray(rows) && rows.every(row => row?.space_id === lab.spaceId &&
     lab.peers.some(peer => row.user === 'user:' + peer.account)) && new Set(rows.map(row => row.user)).size === rows.length;
-  const revoked = ['MEMBER_REVOKED', 'ORG_ACTION_NOT_AUTHORIZED'];
+  const active = scoped.some(row => row.state === 'active' || row.state === 'legacy-active');
+  const exact = scoped.length === 1 && scoped[0].org === lab.org && scoped[0].spaceId === lab.spaceId;
   return {
-    active: scoped.some(row => row.state === 'active' || row.state === 'legacy-active'),
-    scopeConfirmed: known && scoped.length === 0,
-    reportedRevoked: refused ? revoked.includes(reply.refusal) && !Object.hasOwn(reply, 'members')
+    active,
+    scopeConfirmed: known && (scoped.length === 0 || (exact && active)),
+    reportedRevoked: refused ? reply.refusal === 'MEMBER_REVOKED' && !Object.hasOwn(reply, 'members')
       && !Object.hasOwn(reply, 'identityError') : reply?.identityError === 'MEMBER_REVOKED',
     unverifiedRows: validRows && rows.length > 0 && rows.every(row => !Object.hasOwn(row, 'uidRef')),
     verifiedIdentity: validRows && rows.some(row => Object.hasOwn(row, 'uidRef')),
@@ -51,9 +52,26 @@ export function organizationSignals(lab, orgs, reply) {
 }
 
 export function organizationDecision(signals, windowsConfirmed) {
-  if (signals.verifiedIdentity || (signals.active && signals.reportedRevoked)) return 'FAIL';
-  if (!signals.scopeConfirmed || !signals.reportedRevoked) return 'BLOCKED';
-  return (signals.unverifiedRows && windowsConfirmed === true) || signals.emptyRoster || signals.refused ? 'PASS' : 'BLOCKED';
+  if (signals.verifiedIdentity) return 'FAIL';
+  if (windowsConfirmed !== true || !signals.scopeConfirmed || !signals.reportedRevoked) return 'BLOCKED';
+  return signals.unverifiedRows || signals.emptyRoster || signals.refused ? 'PASS' : 'BLOCKED';
+}
+
+export function originalRosterRead(request, { origin, session }, spaceId) {
+  const endpoint = new URL('/daemon/request/orgfs.members', origin).href;
+  if (!session.view || !session.generation || !targetsRoster(request, endpoint, spaceId)) return false;
+  const headers = request.headers();
+  return headers['x-mobe-view'] === session.view && headers['x-mobe-generation'] === session.generation;
+}
+
+export function rosterDenial(lab, body) {
+  if (body?.method !== 'orgfs.members' || body.dispatch !== 'dispatched') return null;
+  if (body.ok === false && !Object.hasOwn(body, 'result')) {
+    return ['MEMBER_REVOKED', 'ORG_ACTION_NOT_AUTHORIZED'].includes(body.code) ? body.code : null;
+  }
+  if (body.ok !== true || !body.result || Object.hasOwn(body.result, 'refusal')) return null;
+  const observed = organizationSignals(lab, [], body.result);
+  return observed.reportedRevoked && (observed.emptyRoster || observed.unverifiedRows) ? 'MEMBER_REVOKED' : null;
 }
 
 export function groupSignals(lab, entries) {
@@ -72,10 +90,25 @@ export function currentMemberSession(target, session, status) {
     session.principal.node === target.device && status?.ok === true && status.current === true;
 }
 
+export async function observeWindows(chat, roster) {
+  const reports = [];
+  let error;
+  for (const inspect of [chat, roster]) {
+    try {
+      reports.push(await inspect());
+    } catch (failure) {
+      reports.push({ ready: false });
+      error ??= failure;
+    }
+  }
+  return { reports, error };
+}
+
 export function windowDecision(...windows) {
   const leaks = ['oldRoster', 'oldGroup', 'oldMessage', 'writeEntry'];
   if (windows.some(report => leaks.some(key => report?.[key] === true))) return 'FAIL';
-  return windows.length === 2 && windows.every(report => report?.ready === true && report.current === true && report.removed === true &&
+  return windows.length === 2 && windows.every(report => report?.ready === true && report.focused === true &&
+    report.current === true && report.removed === true &&
     leaks.every(key => report[key] === false)) ? 'PASS' : 'BLOCKED';
 }
 
