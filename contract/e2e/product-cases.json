@@ -102,7 +102,7 @@
           {"id": "F06.04", "name": "更换过期邀请", "test": "contract/e2e/product/identity.py"},
           {"id": "F06.05", "name": "换设备重新打开邀请", "test": null},
           {"id": "F06.06", "name": "核实加入结果", "test": "contract/e2e/product/verify_join/receipt.py"},
-          {"id": "F06.08", "name": "作废并重发组织邀请", "test": null}
+          {"id": "F06.08", "name": "作废并重发组织邀请", "test": "contract/e2e/product/reissue/verify.py"}
         ]},
         {"section": "通讯录、角色与成员权限", "cases": [
           {"id": "F07.01", "name": "查找同名联系人", "test": "contract/e2e/product/identity.py"},
