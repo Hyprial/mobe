@@ -14,6 +14,7 @@ import pytest
     ("receipts", ("G10", "G24")),
     ("departure", ("G26", "G27", "G28")),
     ("offline", ("G29", "G30", "G31", "G32")),
+    ("rejoin", ("G33",)),
 ])
 def test_registered_suite(monkeypatch, name, codes):
     root = Path(__file__).resolve().parents[4] / "contract/e2e"
