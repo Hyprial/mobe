@@ -173,11 +173,11 @@ def test_verified_install_and_rerun(sandbox, system, arch, tag, track):
         assert "0.0.1+gabcdef0" in result.stdout
         assert result.stdout.rstrip("\n").endswith(NEXT_STEP_HINT)
     args = Path(env["RECORD"]).read_text().splitlines()
-    once = ["cache", "dir", "cache", "dir", "tool", "install", "--force", name,
-            "tool", "install", "--force", "--offline", name, "tool", "dir"]
+    once = ["tool", "dir", "cache", "dir", "cache", "dir", "tool", "install", "--force", name,
+            "tool", "install", "--force", "--offline", name]
     assert [Path(arg).name for arg in args] == once * 2
     directory = Path(env["TMPDIR"])
-    temporary_wheel = PurePosixPath(args[7]).relative_to(shell_root(directory))
+    temporary_wheel = PurePosixPath(args[9]).relative_to(shell_root(directory))
     assert not (directory / temporary_wheel).exists(), "temporary wheel must be removed"
     receipt = json.loads((Path(env["HOME"]) / ".config/mobe/install.json").read_text())
     assert receipt["schema"] == 1

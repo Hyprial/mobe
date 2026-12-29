@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -179,6 +180,42 @@ def installation_lock(environ: Mapping[str, str] | None = None) -> Iterator[None
         yield
 
 
+def require_recovered_install(environ: Mapping[str, str] | None = None) -> None:
+    """Only a completed recovery may release the receipt for editing."""
+    try:
+        receipt_path(environ).with_name(".recovery-pending").lstat()
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise OSError("Cannot verify installation recovery.") from error
+    raise OSError("Run the original mobe command to recover the installation, then retry.")
+
+
+def require_idle_install() -> None:
+    """Check under the publication lock, before changing either tool directory."""
+    require_recovered_install()
+    users = receipt_path().with_name(".recovery-users")
+    try:
+        info = users.lstat()
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise OSError("Cannot verify installation recovery.") from error
+    try:
+        if not stat.S_ISDIR(info.st_mode) or users.is_junction():
+            raise OSError("Unexpected recovery directory")
+        for path in users.iterdir():
+            entry = path.lstat()
+            if (
+                not re.fullmatch(r"[a-f0-9]{32}\.lock", path.name)
+                or not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1
+                or ProcessFileLock(path).probe() != "free"
+            ):
+                raise OSError("Recovery in progress")
+    except OSError as error:
+        raise OSError("Exit the recovering mobe command before retrying the upgrade.") from error
+
+
 def write_receipt_track(
     track: str, environ: Mapping[str, str] | None = None
 ) -> InstallReceipt:
@@ -187,6 +224,7 @@ def write_receipt_track(
     if track not in TRACKS:
         raise ValueError(f"updateTrack must be one of {', '.join(TRACKS)}; got {track!r}")
     with installation_lock(environ):
+        require_recovered_install(environ)
         return _write_receipt_track(track, environ)
 
 

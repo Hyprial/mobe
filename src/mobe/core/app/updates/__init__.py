@@ -78,6 +78,8 @@ from .receipt import (  # noqa: F401
     TRACKS,
     read_install_receipt,
     receipt_path,
+    require_idle_install,
+    require_recovered_install,
     write_install_receipt,
     write_receipt_track,
 )
@@ -178,6 +180,12 @@ class UpdateSettings:
         else:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Specify one supported track or boolean enabled.")
         with self._lock:
+            retry = "Open the original mobe command to finish recovery, then retry selecting the track."
+            if field == "track":
+                try:
+                    require_recovered_install()
+                except OSError as error:
+                    raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, retry) from error
             if self.read()["installKind"] != INSTALL_KIND_SCRIPT:
                 raise DaemonRequestError(
                     ipc_errors.UNSUPPORTED_CAPABILITY,
@@ -190,7 +198,7 @@ class UpdateSettings:
                     write_receipt_track(value)
             except (OSError, ValueError, RecursionError) as error:
                 raise DaemonRequestError(
-                    ipc_errors.SERVICE_UNAVAILABLE, "Could not save update settings."
+                    ipc_errors.SERVICE_UNAVAILABLE, retry if field == "track" else "Could not save update settings."
                 ) from error
             saved = self.read()
             if saved["installKind"] != INSTALL_KIND_SCRIPT or saved[field] != value:

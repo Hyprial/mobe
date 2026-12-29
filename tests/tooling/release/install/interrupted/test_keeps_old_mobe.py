@@ -279,6 +279,15 @@ def test_a_broken_download_leaves_the_old_mobe_working(installed: dict[str, str]
     assert _says(installed) == f"mobe {NEW}"
 
 
+def test_standalone_installers_embed_the_same_recovery_program():
+    posix = (ROOT / "install.sh").read_text(encoding="utf-8")
+    windows = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    script = posix.split("<<'MOBE_PUBLISH'\n", 1)[1].split("\nMOBE_PUBLISH", 1)[0]
+    assert script == windows.split("$program = @'\n", 1)[1].split("\n'@", 1)[0]
+    assert script.isascii()
+    compile(script, "publish.py", "exec")
+
+
 def test_powershell_downloads_first_and_then_replaces_offline() -> None:
     lines = [line.strip() for line in (ROOT / "install.ps1").read_text(encoding="utf-8").splitlines()]
     private = lines.index("$env:UV_TOOL_DIR = Join-Path $fetchStage 'tools'")
@@ -525,6 +534,44 @@ def test_first_recovery_refuses_upgrade_without_preventing_a_later_retry(install
     assert _says(offline) == f"mobe {OLD}"
     assert _install(installed).returncode == 0
     assert _says(installed) == f"mobe {NEW}"
+
+
+@pytest.mark.parametrize("variable", ["MOBE_HOME", "HARNESS_STATE_DIR"])
+def test_user_data_nested_inside_a_tool_blocks_publication(installed, variable):
+    live = Path(installed["UV_TOOL_DIR"]) / "mobe"
+    data = live / "my-data"
+    data.mkdir()
+    (data / "keep").write_bytes(b"local-history")
+    receipt = _receipt(installed)
+    result = _install(installed | {variable: str(data)})
+    assert result.returncode != 0
+    assert (data / "keep").read_bytes() == b"local-history"
+    assert _receipt(installed) == receipt
+    assert _says(installed) == f"mobe {OLD}"
+
+
+def test_missing_live_directory_with_a_receipt_cannot_become_a_first_install(installed, tmp_path):
+    live = Path(installed["UV_TOOL_DIR"]) / "mobe"
+    receipt = _receipt(installed)
+    live.rename(tmp_path / "held")
+    result = _install(installed)
+    assert result.returncode != 0 and not live.exists()
+    assert _receipt(installed) == receipt
+    assert (tmp_path / "held" / "uv-receipt.toml").is_file()
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows locks a byte range at the current offset")
+def test_recovery_locks_start_at_zero_even_if_not_empty(installed):
+    receipt = _receipt(installed)
+    lock = Path(installed["XDG_CONFIG_HOME"]) / "mobe/.upgrade.lock"
+    lock.write_bytes(b"not-empty")
+    import msvcrt
+
+    with lock.open("r+b") as owner:
+        msvcrt.locking(owner.fileno(), msvcrt.LK_NBLCK, 1)
+        assert _install(installed).returncode != 0
+    assert _receipt(installed) == receipt
+    assert _says(installed) == f"mobe {OLD}"
 
 
 def test_live_recovery_user_prevents_an_installer_switch(installed):
