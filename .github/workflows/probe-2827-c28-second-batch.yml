@@ -1,0 +1,603 @@
+name: Probe 2827 C28 second batch
+
+on:
+  push:
+    branches:
+      - probe/verify-2827-c28-second-batch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-2827-c28-second-batch-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.11.7"
+  PYTHON_VERSION: "3.12"
+  RUST_VERSION: "1.93.1"
+  NO_COLOR: "1"
+  MOBE_CI_PROFILE: "1"
+  EXPECTED_REF: "refs/heads/probe/verify-2827-c28-second-batch"
+  EXPECTED_PARENT: "add6a6ce9c09ffe5109d40d215bf82e5b9b86b5c"
+  EXPECTED_PARENT_TREE: "ed16274ca1697b37c1aa3cac0fc46e89c6615e29"
+  EXPECTED_WORKFLOW: ".github/workflows/probe-2827-c28-second-batch.yml"
+
+jobs:
+  verify-c28-second-batch:
+    name: Verify C28 second batch
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: Verify probe identity and parent tree
+        id: identity
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/probe-meta" "${RUNNER_TEMP}/probe-results"
+          uv run --no-project --python "${PYTHON_VERSION}" python -I - <<'PY'
+          import json, os, pathlib, subprocess
+
+          event_path = pathlib.Path(os.environ["GITHUB_EVENT_PATH"])
+          event = json.loads(event_path.read_text(encoding="utf-8"))
+          expected_ref = os.environ["EXPECTED_REF"]
+          expected_parent = os.environ["EXPECTED_PARENT"]
+          expected_parent_tree = os.environ["EXPECTED_PARENT_TREE"]
+          expected_workflow = os.environ["EXPECTED_WORKFLOW"]
+          github_sha = os.environ["GITHUB_SHA"]
+
+          assert os.environ["GITHUB_EVENT_NAME"] == "push"
+          assert os.environ["GITHUB_REF"] == expected_ref
+          assert os.environ["GITHUB_RUN_ATTEMPT"] == "1"
+          assert event.get("ref") == expected_ref
+          assert event.get("created") is True
+          assert event.get("deleted") is False
+          assert event.get("before") == "0" * 40
+          assert event.get("after") == github_sha
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+
+          head = git("rev-parse", "HEAD")
+          assert head == github_sha
+          parents = git("rev-parse", "HEAD^@").splitlines()
+          assert parents == [expected_parent], f"Unexpected parents: {parents}"
+          parent_tree = git("rev-parse", "HEAD^^{tree}")
+          assert parent_tree == expected_parent_tree
+          head_tree = git("rev-parse", "HEAD^{tree}")
+          delta = git("diff", "--name-status", "HEAD^", "HEAD").splitlines()
+          assert delta == [f"A\t{expected_workflow}"], f"Unexpected delta: {delta}"
+
+          unchanged_targets = ["src", "tests", "pyproject.toml", "uv.lock", "crates", "crates/Cargo.toml", "crates/Cargo.lock"]
+          for target in unchanged_targets:
+              assert git("rev-parse", f"HEAD:{target}") == git("rev-parse", f"HEAD^:{target}"), target
+
+          payload = {
+              "identity_verified": True,
+              "run_id": os.environ.get("GITHUB_RUN_ID"),
+              "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+              "event_name": os.environ.get("GITHUB_EVENT_NAME"),
+              "ref": expected_ref,
+              "before": event.get("before"),
+              "head_sha": head,
+              "head_tree": head_tree,
+              "parent_sha": expected_parent,
+              "parent_tree": parent_tree,
+              "delta": delta,
+              "unchanged_targets_verified": unchanged_targets,
+          }
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-meta" / "identity.json"
+          out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          print("IDENTITY_OK", head, parent_tree)
+          PY
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+      - name: Install and verify pinned Pi SDK versions
+        id: pi_sdk
+        run: |
+          set -euo pipefail
+          npm install -g --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0
+          pi_current="$(pi --version)"
+          test "${pi_current}" = "1.11.0"
+          npm install -g --prefix "${RUNNER_TEMP}/pi-minimum" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@0.99.0
+          pi_minimum="$("${RUNNER_TEMP}/pi-minimum/bin/pi" --version)"
+          test "${pi_minimum}" = "0.99.0"
+          echo "MOBE_TEST_PI_MINIMUM_PREFIX=${RUNNER_TEMP}/pi-minimum" >> "${GITHUB_ENV}"
+          echo "MOBE_REQUIRE_PI_SDK=1" >> "${GITHUB_ENV}"
+          PI_CURRENT="${pi_current}" PI_MINIMUM="${pi_minimum}" uv run --no-project --python "${PYTHON_VERSION}" python -I - <<'PY'
+          import json, os, pathlib
+          payload = {
+              "pi_current_version": os.environ["PI_CURRENT"],
+              "pi_minimum_version": os.environ["PI_MINIMUM"],
+              "verified": os.environ["PI_CURRENT"] == "1.11.0" and os.environ["PI_MINIMUM"] == "0.99.0",
+          }
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-meta" / "pi.json"
+          out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          PY
+      - name: Install the locked environment
+        id: python_env
+        run: |
+          set -euo pipefail
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+          uv run --locked --no-sync --with libcst==1.9.0 python -c 'import libcst'
+      - name: Build and stage the native engine
+        id: native_engine
+        run: |
+          set -euo pipefail
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh
+          abi="$(uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)')"
+          test -n "${abi}"
+          NATIVE_ABI="${abi}" uv run --no-project --python "${PYTHON_VERSION}" python -I - <<'PY'
+          import json, os, pathlib
+          payload = {"engine_abi_version": os.environ["NATIVE_ABI"]}
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-meta" / "native.json"
+          out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          PY
+      - name: Run focused C28 second-batch pytest modules
+        id: run_pytest
+        run: |
+          set -euo pipefail
+          export MOBE_BIN="${PWD}/.venv/bin/mobe"
+          test -x "${MOBE_BIN}"
+          mkdir -p "${RUNNER_TEMP}/probe-results"
+          set +e
+          uv run --locked --no-sync --with libcst==1.9.0 pytest -q \
+            -m "not gui_acceptance" \
+            -p no:cacheprovider \
+            --basetemp="${RUNNER_TEMP}/pytest-tmp" \
+            --junitxml="${RUNNER_TEMP}/probe-results/probe-c28-second-batch.xml" \
+            tests/daemon/cells/reconcile/startup/test_start_defaults.py \
+            tests/daemon/cells/reconcile/startup/test_interactive_turn_drain.py \
+            tests/daemon/cells/reconcile/startup/test_startup_adopt.py \
+            tests/daemon/cells/reconcile/test_diff.py \
+            tests/daemon/cells/reconcile/test_empty_degraded.py \
+            tests/daemon/harnesses/interactive/claude_connector/test_codex_production.py \
+            tests/daemon/terminals/stop_path/test_member_stop_confirmation.py \
+            tests/daemon/application/actors/model_configuration/resume/test_resume_refusal.py \
+            tests/daemon/routing/presence/program_end/test_model_chosen_for_an_old_agent.py \
+            tests/daemon/harnesses/interactive/claude_connector/test_production.py \
+            tests/daemon/harnesses/actors/replacement/test_failed_replacement.py \
+            tests/daemon/harnesses/actors/replacement/test_overlapping_starts.py \
+            tests/daemon/harnesses/actors/replacement/test_stuck_process_exit.py \
+            tests/daemon/ipc/contracts/agent/inventory/unfinished/test_undo_not_saved.py \
+            tests/daemon/lifecycle/failed/test_close_keeps_persistence.py \
+            tests/daemon/lifecycle/failed/test_lifecycle_failed_remove.py \
+            tests/daemon/routing/presence/test_persona_network_presence.py
+          rc=$?
+          set -e
+          PYTEST_RC="${rc}" uv run --no-project --python "${PYTHON_VERSION}" python -I - <<'PY'
+          import json, os, pathlib
+          payload = {"executed": True, "exit_code": int(os.environ["PYTEST_RC"])}
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-meta" / "pytest_rc.json"
+          out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          PY
+      - name: Build probe-result.json and verify fixed artifact members
+        if: always()
+        id: summarize
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/probe-results"
+          uv run --no-project --python "${PYTHON_VERSION}" python -I - <<'PY'
+          import hashlib, json, os, pathlib, stat, xml.etree.ElementTree as ET
+          from collections import Counter, defaultdict
+
+          runner_temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          meta_dir = runner_temp / "probe-meta"
+          res_dir = runner_temp / "probe-results"
+          xml_path = res_dir / "probe-c28-second-batch.xml"
+          out_json = res_dir / "probe-result.json"
+          allowed = {"probe-c28-second-batch.xml", "probe-result.json"}
+
+          res_st = os.lstat(res_dir)
+          assert not stat.S_ISLNK(res_st.st_mode) and stat.S_ISDIR(res_st.st_mode), "probe-results must be a real directory"
+          actual_before = sorted(p.name for p in res_dir.iterdir())
+          unexpected_before = [name for name in actual_before if name not in allowed]
+          assert not unexpected_before, f"Unexpected artifact members before summary: {unexpected_before}"
+
+          def check_fixed_regular(path):
+              try:
+                  st = os.lstat(path)
+              except FileNotFoundError:
+                  return False
+              assert not stat.S_ISLNK(st.st_mode) and stat.S_ISREG(st.st_mode), f"Non-regular or symlink fixed member: {path.name}"
+              return True
+
+          xml_present = check_fixed_regular(xml_path)
+          check_fixed_regular(out_json)
+          targets = {
+              'B2-P1': [
+                  ('tests.daemon.cells.reconcile.startup.test_interactive_turn_drain', 'test_config_drift_waits_for_a_program_that_reported_nothing'),
+                  ('tests.daemon.cells.reconcile.startup.test_interactive_turn_drain', 'test_config_drift_waits_until_the_program_is_done[blocked]'),
+                  ('tests.daemon.cells.reconcile.startup.test_interactive_turn_drain', 'test_config_drift_waits_until_the_program_is_done[working]'),
+                  ('tests.daemon.cells.reconcile.startup.test_interactive_turn_drain', 'test_terminal_loss_releases_drift_but_missing_observation_does_not'),
+                  ('tests.daemon.cells.reconcile.startup.test_start_defaults', 'test_changed_settings_wait_while_hc_has_reported_nothing[claude]'),
+                  ('tests.daemon.cells.reconcile.startup.test_start_defaults', 'test_changed_settings_wait_while_hc_has_reported_nothing[codex]'),
+                  ('tests.daemon.cells.reconcile.startup.test_start_defaults', 'test_changed_settings_wait_while_hc_has_reported_nothing[pi]'),
+                  ('tests.daemon.cells.reconcile.startup.test_startup_adopt', 'test_declared_failed_member_stays_down_whatever_the_revision'),
+              ],
+              'B2-P2': [
+                  ('tests.daemon.harnesses.interactive.claude_connector.test_codex_production', 'test_an_ended_program_keeps_its_row_until_the_session_is_stored'),
+                  ('tests.daemon.terminals.stop_path.test_member_stop_confirmation', 'test_member_process_liveness_after_stop_refusal_keeps_state_and_does_not_swallow_runtime_error'),
+                  ('tests.daemon.terminals.stop_path.test_member_stop_confirmation', 'test_member_process_stop_preserves_tracking_and_dir_when_ended_only_refused'),
+              ],
+              'B2-P3': [
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_after_a_model_change_a_stop_leads_to_a_new_conversation[claude-asked for by its id]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_after_a_model_change_a_stop_leads_to_a_new_conversation[claude-stored as stopped]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_after_a_model_change_a_stop_leads_to_a_new_conversation[codex-asked for by its id]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_after_a_model_change_a_stop_leads_to_a_new_conversation[codex-stored as stopped]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_after_a_model_change_a_stop_leads_to_a_new_conversation[pi-asked for by its id]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_after_a_model_change_a_stop_leads_to_a_new_conversation[pi-stored as stopped]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_after_a_model_change_the_old_model_brings_the_conversation_back[claude-asked for by its id]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_after_a_model_change_the_old_model_brings_the_conversation_back[claude-stored as stopped]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_after_a_model_change_the_old_model_brings_the_conversation_back[codex-asked for by its id]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_after_a_model_change_the_old_model_brings_the_conversation_back[codex-stored as stopped]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_after_a_model_change_the_old_model_brings_the_conversation_back[pi-asked for by its id]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_after_a_model_change_the_old_model_brings_the_conversation_back[pi-stored as stopped]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_another_conversation_beside_a_good_one_leads_to_the_good_one[claude]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_another_conversation_beside_a_good_one_leads_to_the_good_one[codex]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_another_conversation_beside_a_good_one_leads_to_the_good_one[pi]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_another_conversation_beside_one_that_cannot_continue_needs_a_stop[claude]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_another_conversation_beside_one_that_cannot_continue_needs_a_stop[codex]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_another_conversation_beside_one_that_cannot_continue_needs_a_stop[pi]'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_the_commands_name_a_member_whose_name_has_a_space'),
+              ],
+              'B2-P4': [
+                  ('tests.daemon.routing.presence.program_end.test_model_chosen_for_an_old_agent', 'test_a_model_for_another_program_brings_the_message_to_that_program_once[codex-pi]'),
+                  ('tests.daemon.routing.presence.program_end.test_model_chosen_for_an_old_agent', 'test_a_model_for_another_program_brings_the_message_to_that_program_once[pi-codex]'),
+                  ('tests.daemon.routing.presence.program_end.test_model_chosen_for_an_old_agent', 'test_a_process_that_outlives_its_terminal_is_not_called_ended'),
+                  ('tests.daemon.routing.presence.program_end.test_model_chosen_for_an_old_agent', 'test_a_program_that_needs_a_moment_to_end_is_waited_for'),
+                  ('tests.daemon.routing.presence.program_end.test_model_chosen_for_an_old_agent', 'test_a_save_that_is_refused_after_the_old_program_ended_can_be_repeated'),
+                  ('tests.daemon.routing.presence.program_end.test_model_chosen_for_an_old_agent', 'test_nothing_changes_while_the_old_program_may_still_run[it cannot be stopped]'),
+                  ('tests.daemon.routing.presence.program_end.test_model_chosen_for_an_old_agent', 'test_nothing_changes_while_the_old_program_may_still_run[nobody can tell]'),
+                  ('tests.daemon.routing.presence.program_end.test_model_chosen_for_an_old_agent', 'test_the_old_program_ends_before_the_model_is_saved'),
+                  ('tests.daemon.routing.presence.program_end.test_model_chosen_for_an_old_agent', 'test_the_waiting_message_starts_a_new_conversation_once[codex-background]'),
+                  ('tests.daemon.routing.presence.program_end.test_model_chosen_for_an_old_agent', 'test_the_waiting_message_starts_a_new_conversation_once[codex-terminal]'),
+                  ('tests.daemon.routing.presence.program_end.test_model_chosen_for_an_old_agent', 'test_the_waiting_message_starts_a_new_conversation_once[pi-background]'),
+                  ('tests.daemon.routing.presence.program_end.test_model_chosen_for_an_old_agent', 'test_the_waiting_message_starts_a_new_conversation_once[pi-terminal]'),
+                  ('tests.daemon.routing.presence.program_end.test_model_chosen_for_an_old_agent', 'test_without_a_message_the_choice_starts_nothing_and_keeps_the_record'),
+              ],
+              'B2-P5': [
+                  ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_fresh_adopt_then_fenced_exit'),
+              ],
+              'B2-P6': [
+                  ('tests.daemon.harnesses.actors.replacement.test_failed_replacement', 'test_a_start_refused_before_the_stop_keeps_the_old_process[bad-arguments-managed]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_failed_replacement', 'test_a_start_refused_before_the_stop_keeps_the_old_process[missing-cwd-managed]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_failed_replacement', 'test_no_second_process_while_the_old_one_does_not_stop[managed]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_failed_replacement', 'test_the_kept_process_is_stopped_on_request[delete-managed]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_failed_replacement', 'test_the_kept_process_is_stopped_on_request[stop-managed]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_failed_replacement', 'test_the_kept_process_still_saves_its_session_in_its_own_row'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_a_job_that_ends_after_the_operation_deadline_still_decides[still-running]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_a_job_that_ends_after_the_operation_deadline_still_decides[stopped-late]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_a_reused_pid_means_that_the_old_process_has_ended[managed]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_a_slow_managed_start_keeps_waiting_for_its_only_job[still-running]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_a_slow_managed_start_keeps_waiting_for_its_only_job[stopped-late]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_a_start_that_was_never_admitted_keeps_the_old_process[managed]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_a_start_the_io_port_refuses_is_undone_at_once[managed-no-timer-mailbox-free]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_a_start_the_io_port_refuses_is_undone_at_once[managed-no-timer-mailbox-full]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_a_start_the_io_port_refuses_is_undone_at_once[managed-with-timer-mailbox-free]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_a_start_the_io_port_refuses_is_undone_at_once[managed-with-timer-mailbox-full]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_ending_a_replacement_that_is_being_saved_never_loses_the_running_process[agent-stopped]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_ending_a_replacement_that_is_being_saved_never_loses_the_running_process[start-ended]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_starting_the_running_configuration_clears_the_old_error[managed]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_stop_and_delete_work_while_a_replacement_is_open[delete-launching-managed]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_stop_and_delete_work_while_a_replacement_is_open[delete-refused-second-managed]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_stop_and_delete_work_while_a_replacement_is_open[delete-stopping-managed]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_stop_and_delete_work_while_a_replacement_is_open[stop-launching-managed]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_stop_and_delete_work_while_a_replacement_is_open[stop-refused-second-managed]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_overlapping_starts', 'test_stop_and_delete_work_while_a_replacement_is_open[stop-stopping-managed]'),
+                  ('tests.daemon.harnesses.actors.replacement.test_stuck_process_exit', 'test_agent_start_is_admitted_soon_after_the_stuck_process_ends'),
+                  ('tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved', 'test_a_failed_save_that_answers_no_request_ends_quietly[failed_ensure-HarnessMemberOwnerConflict]'),
+                  ('tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved', 'test_a_failed_save_that_answers_no_request_ends_quietly[failed_ensure-OSError]'),
+                  ('tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved', 'test_a_failed_save_that_answers_no_request_ends_quietly[failed_ensure-StoppedHarnessSuperseded]'),
+                  ('tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved', 'test_a_failed_save_that_answers_no_request_ends_quietly[mark_failed-HarnessMemberOwnerConflict]'),
+                  ('tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved', 'test_a_failed_save_that_answers_no_request_ends_quietly[mark_failed-OSError]'),
+                  ('tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved', 'test_a_failed_save_that_answers_no_request_ends_quietly[mark_failed-StoppedHarnessSuperseded]'),
+                  ('tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved', 'test_a_failed_save_that_answers_no_request_ends_quietly[restore_mark_failed-HarnessMemberOwnerConflict]'),
+                  ('tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved', 'test_a_failed_save_that_answers_no_request_ends_quietly[restore_mark_failed-OSError]'),
+                  ('tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved', 'test_a_failed_save_that_answers_no_request_ends_quietly[restore_mark_failed-StoppedHarnessSuperseded]'),
+                  ('tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved', 'test_other_agents_start_and_stop_and_the_undo_is_saved_later[database-locked]'),
+                  ('tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved', 'test_other_agents_start_and_stop_and_the_undo_is_saved_later[disk-full]'),
+                  ('tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved', 'test_other_agents_start_and_stop_and_the_undo_is_saved_later[owner-conflict]'),
+                  ('tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved', 'test_other_agents_start_and_stop_and_the_undo_is_saved_later[superseded]'),
+                  ('tests.daemon.lifecycle.failed.test_close_keeps_persistence', 'test_close_runtime_tears_down_persistence_when_actor_cannot_admit'),
+                  ('tests.daemon.lifecycle.failed.test_close_keeps_persistence', 'test_close_runtime_timeout_before_first_persistence_submit_allows_retry'),
+                  ('tests.daemon.lifecycle.failed.test_close_keeps_persistence', 'test_close_runtime_timeout_during_first_of_two_receipts_allows_retry'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_close_settles_failed_removal_on_actor_not_calling_thread'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_close_settles_failed_removal_when_projection_lags_deadline'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_deadline_control_can_overtake_unadmitted_remove'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_duplicate_terminal_keeps_original_error_and_new_token'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_failed_removal_store_error_does_not_claim_settlement'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_failed_remove_does_not_spawn_replacement[E]'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_failed_remove_does_not_spawn_replacement[H]'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_failed_remove_is_absent_before_and_after_restart[E]'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_failed_remove_is_absent_before_and_after_restart[H]'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_failed_remove_returns_bounded_truthful_error[E]'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_failed_remove_returns_bounded_truthful_error[H]'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_failure_budget_covers_only_the_operation_under_test'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_failure_settlement_explicitly_deletes_reappeared_same_token_row'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_late_io_cannot_complete_new_same_name_record'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_mailbox_overload_retries_control_without_waiting_for_stop'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_manager_journals_success_that_wins_deadline_race'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_permanent_mailbox_overload_is_bounded_and_does_not_fake_settlement'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_remove_rig_installs_failure_budget_only_after_setup'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_stale_removal_failure_preserves_external_replacement_token'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_success_wins_before_deadline_control'),
+                  ('tests.daemon.lifecycle.failed.test_lifecycle_failed_remove', 'test_unadmitted_stale_control_has_no_delete_provenance'),
+                  ('tests.daemon.routing.presence.test_persona_network_presence', 'test_restore_withdraws_only_the_failed_members_own_route[absent]'),
+                  ('tests.daemon.routing.presence.test_persona_network_presence', 'test_restore_withdraws_only_the_failed_members_own_route[claimed-by-other]'),
+                  ('tests.daemon.routing.presence.test_persona_network_presence', 'test_restore_withdraws_only_the_failed_members_own_route[different-parent]'),
+                  ('tests.daemon.routing.presence.test_persona_network_presence', 'test_restore_withdraws_only_the_failed_members_own_route[drop-refused]'),
+                  ('tests.daemon.routing.presence.test_persona_network_presence', 'test_restore_withdraws_only_the_failed_members_own_route[failed]'),
+                  ('tests.daemon.routing.presence.test_persona_network_presence', 'test_restore_withdraws_only_the_failed_members_own_route[preexisting]'),
+                  ('tests.daemon.routing.presence.test_persona_network_presence', 'test_restore_withdraws_only_the_failed_members_own_route[replacement]'),
+                  ('tests.daemon.routing.presence.test_persona_network_presence', 'test_restore_withdraws_only_the_failed_members_own_route[retrying]'),
+                  ('tests.daemon.routing.presence.test_persona_network_presence', 'test_restore_withdraws_only_the_failed_members_own_route[status-unavailable]'),
+                  ('tests.daemon.routing.presence.test_persona_network_presence', 'test_restore_withdraws_only_the_failed_members_own_route[still-starting]'),
+                  ('tests.daemon.routing.presence.test_persona_network_presence', 'test_restore_withdraws_only_the_failed_members_own_route[unchanged]'),
+                  ('tests.daemon.routing.presence.test_persona_network_presence', 'test_restore_withdraws_only_the_failed_members_own_route[wrong-runtime]'),
+              ],
+              'new_7_counterexamples': [
+                  ('tests.daemon.cells.reconcile.test_diff', 'test_binding_pending_defers_only_affected_member_and_reconciles_sibling'),
+                  ('tests.daemon.cells.reconcile.test_diff', 'test_binding_resume_mismatch_waits_for_carrier_turn_before_stopping'),
+                  ('tests.daemon.cells.reconcile.test_diff', 'test_binding_resume_mismatch_after_managed_work_waits_for_carrier_before_stopping'),
+                  ('tests.daemon.terminals.stop_path.test_member_stop_confirmation', 'test_settle_end_defers_while_same_token_receipt_is_in_flight'),
+                  ('tests.daemon.terminals.stop_path.test_member_stop_confirmation', 'test_settle_end_retries_shelve_on_absent_after_terminal_removal_when_persistence_fails'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_stale_running_with_explicit_model_still_pins_and_refuses_resume'),
+                  ('tests.daemon.application.actors.model_configuration.resume.test_resume_refusal', 'test_truly_running_member_with_different_harness_refuses_already_running'),
+              ],
+          }
+          c27_10_covered = [
+              ("tests.daemon.cells.reconcile.startup.test_interactive_turn_drain", "test_config_drift_waits_for_a_program_that_reported_nothing"),
+              ("tests.daemon.cells.reconcile.startup.test_interactive_turn_drain", "test_config_drift_waits_until_the_program_is_done[blocked]"),
+              ("tests.daemon.cells.reconcile.startup.test_interactive_turn_drain", "test_config_drift_waits_until_the_program_is_done[working]"),
+              ("tests.daemon.cells.reconcile.startup.test_interactive_turn_drain", "test_terminal_loss_releases_drift_but_missing_observation_does_not"),
+              ("tests.daemon.cells.reconcile.startup.test_start_defaults", "test_changed_settings_wait_while_hc_has_reported_nothing[claude]"),
+              ("tests.daemon.cells.reconcile.startup.test_start_defaults", "test_changed_settings_wait_while_hc_has_reported_nothing[codex]"),
+              ("tests.daemon.cells.reconcile.startup.test_start_defaults", "test_changed_settings_wait_while_hc_has_reported_nothing[pi]"),
+              ("tests.daemon.cells.reconcile.startup.test_startup_adopt", "test_declared_failed_member_stays_down_whatever_the_revision"),
+              ("tests.daemon.harnesses.interactive.claude_connector.test_codex_production", "test_an_ended_program_keeps_its_row_until_the_session_is_stored"),
+              ("tests.daemon.harnesses.interactive.claude_connector.test_production", "test_fresh_adopt_then_fenced_exit"),
+          ]
+          c27_1_uncovered = [
+              ("tests.daemon.cells.reconcile.startup.test_startup_adopt", "test_document_kind_change_replaces_the_restored_harness"),
+          ]
+          extra_preexisting_c26_reds = [
+              ("tests.daemon.cells.reconcile.startup.test_startup_adopt", "test_document_kind_change_replaces_the_restored_harness"),
+              ("tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved", "test_a_deletion_does_not_trip_over_an_undo_that_is_being_saved[between-tries]"),
+              ("tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved", "test_a_killed_daemon_leaves_the_agent_startable[already-ended]"),
+              ("tests.daemon.ipc.contracts.agent.inventory.unfinished.test_undo_not_saved", "test_a_killed_daemon_leaves_the_agent_startable[still-open]"),
+          ]
+
+          def read_json(name):
+              p = meta_dir / name
+              return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
+
+          identity = read_json("identity.json")
+          pi_meta = read_json("pi.json")
+          native_meta = read_json("native.json")
+          pytest_meta = read_json("pytest_rc.json")
+
+          xml_bytes = xml_path.read_bytes() if xml_present else b""
+          xml_nonempty = len(xml_bytes) > 0
+          xml_sha256 = hashlib.sha256(xml_bytes).hexdigest() if xml_nonempty else None
+          xml_valid = False
+          suite_metrics = None
+          target_groups = {}
+          c27_intersection = {}
+          extra_preexisting_status = []
+          non_passing_nodes = []
+          all_119_passed = False
+          all_7_new_passed = False
+          all_126_targets_passed = False
+
+          if xml_nonempty:
+              try:
+                  root = ET.fromstring(xml_bytes)
+                  suites = [root] if root.tag == "testsuite" else list(root.findall("testsuite"))
+                  if suites:
+                      xml_valid = True
+              except ET.ParseError:
+                  suites = []
+
+          def eval_group(pairs, outcomes):
+              counts = Counter()
+              details = []
+              group_ok = True
+              for cn, nm in pairs:
+                  states = outcomes.get((cn, nm))
+                  if not states:
+                      status = "missing"
+                  elif len(states) > 1:
+                      status = "duplicate"
+                  else:
+                      status = states[0]
+                  counts[status] += 1
+                  if status != "passed":
+                      group_ok = False
+                  details.append({"classname": cn, "name": nm, "status": status})
+              return group_ok, {
+                  "expected_count": len(pairs),
+                  "counts": dict(counts),
+                  "non_passed": [d for d in details if d["status"] != "passed"],
+              }
+
+          if xml_valid:
+              suite_tests_attr = sum(int(s.attrib.get("tests", 0)) for s in suites)
+              tc_elements = 0
+              fail_elements = 0
+              err_elements = 0
+              skip_elements = 0
+              outcomes = defaultdict(list)
+              for s in suites:
+                  for tc in s.findall("testcase"):
+                      tc_elements += 1
+                      key = (tc.attrib.get("classname", ""), tc.attrib.get("name", ""))
+                      fs = tc.findall("failure")
+                      es = tc.findall("error")
+                      sk = tc.findall("skipped")
+                      fail_elements += len(fs)
+                      err_elements += len(es)
+                      skip_elements += len(sk)
+                      if fs and es:
+                          outcomes[key].append("failure+error")
+                      elif fs:
+                          outcomes[key].append("failed")
+                      elif es:
+                          outcomes[key].append("error")
+                      elif sk:
+                          outcomes[key].append("skipped")
+                      else:
+                          outcomes[key].append("passed")
+
+              suite_metrics = {
+                  "suite_tests_attr": suite_tests_attr,
+                  "xml_testcase_elements": tc_elements,
+                  "unique_seen_nodes": len(outcomes),
+                  "fail_elements": fail_elements,
+                  "error_elements": err_elements,
+                  "skipped_elements": skip_elements,
+              }
+
+              for key, states in sorted(outcomes.items()):
+                  if any(st != "passed" for st in states) or len(states) > 1:
+                      non_passing_nodes.append({"classname": key[0], "name": key[1], "states": states})
+
+              ok_119 = True
+              ok_7 = True
+              for group_name, pairs in targets.items():
+                  g_ok, summary = eval_group(pairs, outcomes)
+                  target_groups[group_name] = summary
+                  if group_name == "new_7_counterexamples":
+                      ok_7 = g_ok
+                  else:
+                      if not g_ok:
+                          ok_119 = False
+              all_119_passed = ok_119
+              all_7_new_passed = ok_7
+              all_126_targets_passed = ok_119 and ok_7
+
+              _, cov_summary = eval_group(c27_10_covered, outcomes)
+              _, uncov_summary = eval_group(c27_1_uncovered, outcomes)
+              c27_intersection = {
+                  "covered_10_of_11": cov_summary,
+                  "uncovered_1_of_11": uncov_summary,
+              }
+              for cn, nm in extra_preexisting_c26_reds:
+                  states = outcomes.get((cn, nm))
+                  st = "missing" if not states else ("duplicate" if len(states) > 1 else states[0])
+                  extra_preexisting_status.append({"classname": cn, "name": nm, "status": st})
+          else:
+              for group_name, pairs in targets.items():
+                  target_groups[group_name] = {
+                      "expected_count": len(pairs),
+                      "counts": {"unavailable": len(pairs)},
+                      "non_passed": [{"classname": cn, "name": nm, "status": "unavailable"} for cn, nm in pairs],
+                  }
+              c27_intersection = {
+                  "covered_10_of_11": {"expected_count": 10, "counts": {"unavailable": 10}},
+                  "uncovered_1_of_11": {"expected_count": 1, "counts": {"unavailable": 1}},
+              }
+              extra_preexisting_status = [
+                  {"classname": cn, "name": nm, "status": "unavailable"}
+                  for cn, nm in extra_preexisting_c26_reds
+              ]
+
+          result = {
+              "run_id": os.environ.get("GITHUB_RUN_ID"),
+              "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+              "ref": os.environ.get("GITHUB_REF"),
+              "head_sha": os.environ.get("GITHUB_SHA"),
+              "expected_parent": os.environ.get("EXPECTED_PARENT"),
+              "expected_parent_tree": os.environ.get("EXPECTED_PARENT_TREE"),
+              "identity": identity,
+              "pi_sdk": pi_meta,
+              "native_engine": native_meta,
+              "pytest": pytest_meta if pytest_meta is not None else {"executed": False, "exit_code": None},
+              "junit": {
+                  "member": "probe-c28-second-batch.xml",
+                  "present": xml_present,
+                  "nonempty": xml_nonempty,
+                  "valid_xml": xml_valid,
+                  "size_bytes": len(xml_bytes),
+                  "sha256": xml_sha256,
+                  "metrics": suite_metrics,
+              },
+              "targets": target_groups,
+              "c27_11_remaining_intersection": c27_intersection,
+              "extra_preexisting_c26_reds_in_17_modules": extra_preexisting_status,
+              "all_119_existing_targets_passed": all_119_passed,
+              "all_7_new_counterexamples_passed": all_7_new_passed,
+              "all_126_targets_passed": all_126_targets_passed,
+              "non_passing_nodes_across_17_modules": non_passing_nodes,
+          }
+
+          assert xml_present and xml_nonempty and xml_valid, (
+              f"Refusing incomplete or invalid JUnit artifact: "
+              f"present={xml_present} nonempty={xml_nonempty} valid={xml_valid}"
+          )
+
+          serialized = json.dumps(result, indent=2, ensure_ascii=True) + "\n"
+          assert isinstance(json.loads(serialized), dict)
+          out_json.write_text(serialized, encoding="utf-8")
+
+          assert check_fixed_regular(out_json) and check_fixed_regular(xml_path)
+          actual = sorted(p.name for p in res_dir.iterdir())
+          assert actual == sorted(allowed), (
+              f"Expected exact fixed 2-member artifact {sorted(allowed)}, got {actual}"
+          )
+          print(
+              "SUMMARY_READY",
+              "members=", actual,
+              "all_119_passed=", all_119_passed,
+              "all_7_new_passed=", all_7_new_passed,
+              "all_126_passed=", all_126_targets_passed,
+          )
+          PY
+      - name: Upload probe JUnit and summary artifact
+        if: always() && steps.summarize.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: probe-2827-c28-second-batch-junit
+          path: |
+            ${{ runner.temp }}/probe-results/probe-result.json
+            ${{ runner.temp }}/probe-results/probe-c28-second-batch.xml
+          if-no-files-found: error
+          include-hidden-files: false
+          retention-days: 14
+      - name: Enforce honest exit status
+        if: always() && steps.summarize.outcome == 'success'
+        run: |
+          set -euo pipefail
+          uv run --no-project --python "${PYTHON_VERSION}" python -I - <<'PY'
+          import json, os, pathlib, sys
+
+          p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-results" / "probe-result.json"
+          if not p.is_file():
+              print("MISSING probe-result.json", file=sys.stderr)
+              sys.exit(1)
+          d = json.loads(p.read_text(encoding="utf-8"))
+          ident_ok = bool((d.get("identity") or {}).get("identity_verified"))
+          pi_ok = bool((d.get("pi_sdk") or {}).get("verified"))
+          native_ok = bool((d.get("native_engine") or {}).get("engine_abi_version"))
+          executed = bool((d.get("pytest") or {}).get("executed"))
+          rc = (d.get("pytest") or {}).get("exit_code")
+          junit = d.get("junit") or {}
+          xml_ok = bool(junit.get("present") and junit.get("nonempty") and junit.get("valid_xml"))
+          targets_ok = bool(d.get("all_126_targets_passed"))
+          print(f"EXIT_CHECK ident={ident_ok} pi={pi_ok} native={native_ok} executed={executed} rc={rc} xml={xml_ok} targets126={targets_ok}")
+          if not (ident_ok and pi_ok and native_ok and executed and xml_ok):
+              sys.exit(rc if isinstance(rc, int) and rc != 0 else 1)
+          if rc != 0:
+              sys.exit(rc)
+          if not targets_ok:
+              sys.exit(1)
+          PY
