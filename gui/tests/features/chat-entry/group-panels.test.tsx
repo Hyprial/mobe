@@ -402,6 +402,63 @@ function groupDirectory(verified: () => boolean, authorityDevice = true, initial
 
 describe('organization members on existing root groups', () => {
   it.each([
+    ['dialog', 'changed'], ['dialog', 'missing'],
+    ['submit', 'changed'], ['submit', 'missing'],
+    ['queue', 'changed'], ['queue', 'missing'],
+    ['receipt', 'changed'], ['receipt', 'missing'],
+    ['interleaved', 'changed'], ['interleaved', 'missing'],
+  ])('stops before a different or unverified identity on the same account and the rest of the queue (%s, %s)', async (stage, change) => {
+    const queued = stage === 'queue' || stage === 'receipt' || stage === 'interleaved';
+    const people: NonNullable<OrgDetail['people']>[number][] = [{
+      id: 'user:alice', account: 'alice', displayName: 'Alice', isMe: false, source: 'orgfs', role: 'member',
+      sync: 'synced', chatTargetId: 'user:u.ou_cccccccccccccccc', machineIds: [], agentIds: [],
+    }];
+    const replace = () => {
+      people[0] = { ...people[0], chatTargetId: change === 'changed' ? 'user:u.ou_dddddddddddddddd' : undefined };
+    };
+    const { source } = groupDirectory(() => true, true, false, true, people);
+    let refresh!: () => Promise<unknown>;
+    const directory: OrgDomainSource = {
+      ...source,
+      createGateway(store) {
+        const gateway = source.createGateway(store);
+        refresh = () => gateway.loadOrgDetail('group-desk');
+        return gateway;
+      },
+    };
+    const members = [...BASE_MEMBERS];
+    const addMember = vi.fn(async ({ member: reference }: AddParams) => {
+      if (reference === 'org/group-desk/user:bob') {
+        members.push(member('user:bob', 'user', '小鲍'));
+        replace();
+        if (stage === 'receipt' || stage === 'interleaved') await refresh();
+      }
+      return { conversationId: GROUP_ID, members: [...members], entryId: 'added' };
+    });
+    const caps = capabilities({ addMember, getGroup: async () => detail([...members]) });
+    render(<OrgDomainProvider source={directory}><GroupHarness caps={caps} /></OrgDomainProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    const choice = (name: string) => screen.getByRole('checkbox', { name });
+    await waitFor(() => expect(choice('Alice')).toBeEnabled());
+    if (queued) fireEvent.click(choice('小鲍'));
+    const rest = stage === 'interleaved' ? ['Writer', 'Alice'] : ['Alice', 'Writer'];
+    for (const name of rest) fireEvent.click(choice(name));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    const submit = await screen.findByRole('button', { name: '确认添加' });
+    if (!queued) replace();
+    if (stage === 'dialog') {
+      await act(async () => { await refresh(); });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    }
+    await act(async () => { fireEvent.click(submit); });
+    expect(addMember.mock.calls.map(([params]) => params.member)).toEqual(queued ? ['org/group-desk/user:bob'] : []);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+    expect(choice('Writer')).not.toBeChecked();
+  });
+
+  it.each([
     { name: 'Alice', accounts: ['alice-east', 'alice-west'] },
     { name: '联系人 · e1bb', accounts: ['u.00000000-0000-4000-8000-00000001e1bb', 'u.00000000-0000-4000-8000-00000002e1bb'] },
   ])('distinguishes two people named $name through filtering, selection and confirmation', async ({ name, accounts }) => {
@@ -474,6 +531,7 @@ describe('organization members on existing root groups', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
     expect(await screen.findByText('4 位成员')).toBeTruthy();
     expect(addMember.mock.calls.map(([params]) => params.member)).toEqual(['org/group-desk/user:bob']);
+    expect(reads.mock.calls).toEqual([['group-desk'], ['group-desk']]);
   });
 
   it('explains missing verification and reloads without granting admission or replaying a selection', async () => {
