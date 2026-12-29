@@ -2,7 +2,7 @@ import type { RecapDraft } from './composer-draft';
 
 type Address = readonly ['group', string] | readonly ['direct', string, string];
 type Vault = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-type Draft = { text: string; recap?: RecapDraft };
+type Draft = { text: string; recap?: RecapDraft; proof?: string };
 
 const KEY = 'mobe.chat.drafts.v1';
 const LIMIT = 256 * 1024;
@@ -25,13 +25,19 @@ export class TabDrafts {
   private records = new Map<string, Draft>();
   private allowed = new Set<string>();
   private pending = new Map<string, symbol>();
-  private admissions = new Map<string, { key: string; readable: boolean }>();
+  private admissions = new Map<string, { key: string; readable: boolean; account?: string }>();
+  private account?: string;
+  private roots = new Map<string, string>();
   private resumed = new Set<(group: string) => void>();
   private active = true;
+  private contexts = new Map<string, string>();
+  private editing = new Map<string, string | undefined>();
+  private checks = new Set<() => void>();
   private removals = new Set<(address?: Address) => void>();
   notice?: string;
 
-  constructor(private storage: Vault, private scope: string, resume: boolean) {
+  constructor(private storage: Vault, private scope: string, resume: boolean, readonly verifyOnResume = false,
+    private authorizeOwner?: (owner: string) => boolean) {
     try {
       const raw = storage.getItem(KEY);
       if (raw === null) return;
@@ -43,7 +49,12 @@ export class TabDrafts {
       for (const item of parsed.items) {
         if (!Array.isArray(item) || !validAddress(item[0])) continue;
         const record = draft(item[1]?.text, item[1]?.recap);
-        if (record) this.records.set(JSON.stringify(item[0]), record);
+        if (!record) continue;
+        if (verifyOnResume) {
+          if (typeof item[1].proof !== 'string' || !item[1].proof) continue;
+          record.proof = item[1].proof;
+        }
+        this.records.set(JSON.stringify(item[0]), record);
       }
       this.flush();
     } catch {
@@ -51,6 +62,24 @@ export class TabDrafts {
       this.records.clear();
       this.erase();
     }
+  }
+
+  get localOwner() {
+    return this.account;
+  }
+
+  get identified() {
+    return this.active && (!this.authorizeOwner || !!this.account);
+  }
+
+  confirmOwner(owner: string | undefined): void {
+    if (!this.active || !this.verifyOnResume || owner === this.account) return;
+    if (!owner || (this.authorizeOwner && !this.authorizeOwner(owner))) {
+      this.retire(true);
+      return;
+    }
+    this.account = owner;
+    this.checks.forEach(notify => notify());
   }
 
   onDiscard(listener: (address?: Address) => void): void {
@@ -61,27 +90,106 @@ export class TabDrafts {
     if (this.active) this.resumed.add(listener);
   }
 
-  groupAccess(group: string, key: string | undefined, readable: boolean): void {
+  linkGroup(conversation: string, root: string, local?: string): void {
+    if (!this.active || !this.verifyOnResume || !root || !conversation) return;
+    if (conversation !== root) {
+      const previous = this.roots.get(conversation);
+      this.roots.set(conversation, root);
+      if ((previous && previous !== root) || !this.allowed.has(JSON.stringify(['group', root]))) {
+        this.setGroupAccess(conversation, undefined, false);
+        return;
+      }
+    }
+    if (local) this.setGroupAccess(conversation, local, true);
+    else if (conversation !== root) {
+      const grant = this.admissions.get(JSON.stringify(['group', root]));
+      if (grant) this.setGroupAccess(conversation, grant.key, grant.readable, grant.account);
+    }
+  }
+
+  groupAccess(group: string, key: string | undefined, readable: boolean, account?: string): void {
+    this.setGroupAccess(group, key, readable, account);
+    for (const [conversation, root] of this.roots) {
+      if (root === group) this.setGroupAccess(conversation, key, readable, account);
+    }
+  }
+
+  private setGroupAccess(group: string, key: string | undefined, readable: boolean, account?: string): void {
     if (!this.active) return;
     const address = ['group', group] as const;
     const id = JSON.stringify(address);
     const old = this.admissions.get(id);
-    if (old && old.key === key && old.readable === readable) return;
+    if (old && old.key === key && old.readable === readable && old.account === account) return;
     if (!key && !old && !this.allowed.has(id) && !this.records.has(id)) return;
-    if (key) this.admissions.set(id, { key, readable });
+    if (key) this.admissions.set(id, { key, readable, account });
     else this.admissions.delete(id);
-    const revoked = !key || (old ? old.key !== key : !readable);
+    const revoked = !key || (old ? old.key !== key || old.account !== account : !readable);
     const cached = this.records.has(id);
-    if (revoked) this.records.delete(id);
+    if (revoked) {
+      this.records.delete(id);
+      this.editing.delete(id);
+      this.contexts.delete(id);
+    }
     if (!key) this.allowed.delete(id);
     if (revoked || (!readable && old?.readable)) {
       this.pending.delete(id);
       this.removals.forEach(notify => notify(address));
     }
     if (cached && (revoked || old)) this.flush();
-    if (!revoked && readable && old?.readable === false && cached && this.allowed.has(id)) {
+    if (this.verifyOnResume && readable) this.checkProof(address);
+    this.checks.forEach(notify => notify());
+    if (!revoked && readable && (old?.readable === false || this.verifyOnResume) && cached && this.allowed.has(id)) {
       this.resumed.forEach(notify => notify(group));
     }
+  }
+
+  confirmConversation(address: Address, organization: string, documentId: string): void {
+    if (!this.identified || !this.verifyOnResume || !validAddress(address)) return;
+    const id = JSON.stringify(address);
+    if (!this.allowed.has(id) || !organization || !documentId) return;
+    const context = JSON.stringify([this.account, organization, documentId]);
+    if (this.contexts.get(id) === context) return;
+    this.contexts.set(id, context);
+    this.checkProof(address);
+    this.checks.forEach(notify => notify());
+  }
+
+  watchVerification = (notify: () => void) => {
+    this.checks.add(notify);
+    return () => { this.checks.delete(notify); };
+  };
+
+  verified(address: Address, organization: string, documentId: string): boolean {
+    const id = JSON.stringify(address);
+    return this.active && this.allowed.has(id) && this.contexts.get(id) === JSON.stringify([this.account, organization, documentId])
+      && !!this.proof(address);
+  }
+
+  keepEdit(address: Address, text?: string, recap?: RecapDraft): void {
+    if (this.editing.has(JSON.stringify(address)) && this.proof(address)) this.save(address, text ?? '', recap);
+  }
+
+  private proof(address: Address): string | undefined {
+    const id = JSON.stringify(address);
+    const context = this.contexts.get(id);
+    if (!context || !this.identified) return;
+    if (address[0] === 'direct') return context;
+    const membership = this.admissions.get(id);
+    if (membership?.readable && (!this.verifyOnResume || !membership.account || membership.account === this.account)) {
+      return JSON.stringify([context, membership.key]);
+    }
+  }
+
+  private checkProof(address: Address) {
+    const id = JSON.stringify(address);
+    const prior = this.records.get(id)?.proof ?? this.editing.get(id);
+    const proof = this.proof(address);
+    if (!prior || !proof || prior === proof) return;
+    this.editing.delete(id);
+    this.records.delete(id);
+    this.pending.delete(id);
+    this.flush();
+    this.removals.forEach(notify => notify(address));
   }
 
   private hidden(id: string): boolean {
@@ -99,9 +207,15 @@ export class TabDrafts {
       ...sessions.map(s => JSON.stringify(['direct', s.peer, s.conversationId])),
       ...groups.map(g => JSON.stringify(['group', g.conversationId])),
     ]);
+    for (const [topic, root] of this.roots) {
+      if (!this.allowed.has(JSON.stringify(['group', root]))) this.setGroupAccess(topic, undefined, false);
+      if (!this.allowed.has(JSON.stringify(['group', topic]))) this.roots.delete(topic);
+    }
     let changed = false;
     for (const id of previous) {
       if (this.allowed.has(id)) continue;
+      this.contexts.delete(id);
+      this.editing.delete(id);
       const grant = this.admissions.get(id);
       if (grant) grant.readable = false;
       this.removals.forEach(notify => notify(JSON.parse(id)));
@@ -113,19 +227,31 @@ export class TabDrafts {
       changed = true;
     }
     if (changed) this.flush();
+    this.checks.forEach(notify => notify());
   }
 
   read(address: Address): Draft | undefined {
     const id = JSON.stringify(address);
-    return this.allowed.has(id) && !this.hidden(id) ? this.records.get(id) : undefined;
+    const record = this.records.get(id);
+    if (this.verifyOnResume && (!record?.proof || record.proof !== this.proof(address))) return;
+    return this.allowed.has(id) && !this.hidden(id) ? record : undefined;
   }
 
   save(address: Address, text: string, recap?: RecapDraft): void {
     const id = JSON.stringify(address);
     if (!this.active || !this.allowed.has(id) || this.hidden(id) || !validAddress(address)) return;
     this.pending.delete(id);
+    const previous = this.records.get(id)?.proof;
     this.records.delete(id);
     const record = draft(text, recap);
+    if (this.verifyOnResume && record) {
+      record.proof = this.proof(address);
+      if (!record.proof) {
+        if (!this.editing.has(id)) this.editing.set(id, previous);
+        return this.flush();
+      }
+    }
+    this.editing.delete(id);
     if (record) this.records.set(id, record);
     else if (text || recap?.tags) this.notice = WARNING;
     this.flush();
@@ -143,6 +269,7 @@ export class TabDrafts {
     return (status: string) => {
       if (!record || this.pending.get(id) !== token) return;
       this.pending.delete(id);
+      if (this.verifyOnResume && record.proof !== this.proof(address)) return;
       if (status === 'refused' || status === 'not-started') this.save(address, record.text, record.recap);
     };
   }
@@ -154,6 +281,12 @@ export class TabDrafts {
     this.pending.clear();
     this.allowed.clear();
     this.admissions.clear();
+    this.account = undefined;
+    this.roots.clear();
+    this.contexts.clear();
+    this.editing.clear();
+    this.checks.forEach(notify => notify());
+    this.checks.clear();
     this.resumed.clear();
     if (clear) {
       this.erase();

@@ -110,7 +110,7 @@ async function renderApp(): Promise<void> {
           bridge={mobileBridge}
           macRemote={!!remote}
           brandMark={brandMark}
-          renderConnected={({ hostKey, connection, capabilities, chatDrafts, initialPage, onPageChange }) => (
+          renderConnected={({ hostKey, connection, capabilities, chatDrafts, initialPage, onPageChange, initialRoute, onRouteChange }) => (
             <App
               key={hostKey}
               backend={{ status: 'connected', connection }}
@@ -118,6 +118,8 @@ async function renderApp(): Promise<void> {
               chatDrafts={chatDrafts}
               initialPage={initialPage}
               onPageChange={onPageChange}
+              initialRoute={initialRoute}
+              onRouteChange={onRouteChange}
             />
           )}
         />

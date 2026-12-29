@@ -56,6 +56,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, type Dispatch, type ReactNode } from 'react';
 import { accessRefusal } from '../../client';
+import { localUserAddress } from '../../lib/user-address';
 import { Button, Dialog, IconButton, type MenuItem } from '../../components/primitives';
 import { NotificationsProvider, unavailableNotice } from '../../components/notifications';
 import { ObjectOrgPillContext, ShellLayoutContext } from '../../components/shell';
@@ -135,11 +136,13 @@ function AccountAndDomain(props: AppShellProps) {
     : accountStatus.status === 'unauthenticated' || account.logoutState?.status === 'logged-out' ? null : undefined;
   useLayoutEffect(() => {
     const drafts = capabilities.chatDrafts;
-    if (drafts && (sessionIdentity === null || (sessionIdentity && sessionIdentity !== drafts.owner))) {
+    if (drafts?.store.verifyOnResume && sessionIdentity !== null) {
+      drafts.store.confirmOwner(methodAccess?.('onboarding.status').available ? localUserAddress(sessionIdentity) : undefined);
+    } else if (drafts && (sessionIdentity === null || (sessionIdentity && sessionIdentity !== drafts.owner))) {
       drafts.store.retire(true);
     }
     if (sessionIdentity !== undefined) dispatch({ type: 'session-identity', identity: sessionIdentity });
-  }, [sessionIdentity, dispatch, capabilities.chatDrafts]);
+  }, [sessionIdentity, dispatch, capabilities.chatDrafts, methodAccess]);
   const orgSource = capabilities.orgSource ?? UNWIRED_SOURCE;
   const body = (
     <ShellBody

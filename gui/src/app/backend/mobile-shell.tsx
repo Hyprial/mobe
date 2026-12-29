@@ -33,6 +33,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -49,9 +50,10 @@ import { Button, LoadingState } from '../../components/primitives';
 import { browserQrCamera, type QrCamera } from '../../components/qr';
 import type { PairedAccount } from '../../features/account';
 import { createHostLinkStore, type HostLinkActions, type HostLinkPort } from '../../features/settings';
-import type { GuiPage } from '../../state/gui-view-model';
+import type { GuiPage, GuiRoute } from '../../state/routes';
 import { ThemeProvider } from '../theme';
-import { createBackendConnection } from './connection';
+import { createBackendConnection, superviseStream } from './connection';
+import { PhoneSession } from './phone-session';
 import { lostBinding, MacRemoteSession, validRemoteSnapshot } from './mac-remote-session';
 import { pairingOutcome, usePhonePairingWait } from './phone-pairing-wait';
 import { MacPairingLink, MobileScanPairing, defaultInstallationName, type ScannedPairing } from './mobile-pairing';
@@ -206,6 +208,8 @@ export interface MobileConnectedRenderProps {
   readonly connection: ManagedBackendConnection;
   readonly capabilities: MobileCapabilitiesProjection;
   readonly initialPage: GuiPage;
+  readonly initialRoute?: GuiRoute;
+  readonly onRouteChange?: (route: GuiRoute) => void;
   readonly onPageChange: (page: GuiPage) => void;
 }
 
@@ -477,6 +481,7 @@ export function MobileShellRoot({
   macRemote = false,
 }: MobileShellRootProps) {
   const remote = useMemo(() => macRemote ? new MacRemoteSession() : undefined, [bridge, macRemote]);
+  const phone = useMemo(() => macRemote ? undefined : new PhoneSession(), [bridge, macRemote]);
   const qrCamera = useMemo(() => camera ?? browserQrCamera(), [camera]);
   const [snapshot, setState] = useState<MobileShellState | null>(null);
   const state = remote && remote.current !== snapshot ? null : snapshot;
@@ -537,7 +542,7 @@ export function MobileShellRoot({
         failClosed();
         return false;
       }
-      const next = normalizeShellState(rawNext);
+      const next = phone && rawNext.status === 'disconnected' ? { ...rawNext } : normalizeShellState(rawNext);
       if (remote) {
         if (!expected && next.status === 'connected' && JSON.stringify(next) === JSON.stringify(remote.current)) return true;
         const result = remote.accept(next, expected);
@@ -547,6 +552,7 @@ export function MobileShellRoot({
         }
         if (result === 'reset') lastPageRef.current = 'chat';
       }
+      phone?.accept(next);
       if (remote || next.status !== 'connected') retireActiveConnection();
       setState(next);
       if (next.status === 'pairing_pending') setShowPairingForm(false);
@@ -555,16 +561,19 @@ export function MobileShellRoot({
         setSelectedHost(prev => next.hosts.some(host => host.targetHost === prev) ? prev : next.hosts[0].targetHost);
       }
       return true;
-    }, [failClosed, remote, retireActiveConnection, togglePairingPage],
+    }, [failClosed, phone, remote, retireActiveConnection, togglePairingPage],
   );
 
   const refreshState = useCallback(async (wake = false) => {
     if (wake && !remote?.canWake()) return;
-    const ticket = remote?.begin(!wake);
-    if (remote && !ticket) return;
+    const ticket = remote?.begin(!wake) ?? phone?.begin();
+    if (!ticket) return;
     try {
-      const next = await bridge.shellState();
-      if (ticket && !ticket.current()) return;
+      const request = bridge.shellState();
+      if (phone?.current?.status === 'disconnected') phone.refreshing = request;
+      const next = await request;
+      if (!ticket.current()) return;
+      if (phone?.current?.status === 'disconnected' && next.status === 'connected') return;
       if (!applyShellState(next)) return;
       if (wake && remote?.canReconnect(next)) {
         setBusy(true);
@@ -585,17 +594,19 @@ export function MobileShellRoot({
       if (remote) failClosed();
       else setFormError(normalizeBridgeError(error));
     } finally {
-      ticket?.finish();
+      if (phone && ticket.current()) phone.refreshing = undefined;
+      ticket.finish();
     }
-  }, [applyShellState, bridge, failClosed, remote]);
+  }, [applyShellState, bridge, failClosed, phone, remote]);
 
   useEffect(() => {
     void refreshState();
     return () => {
       remote?.leave();
+      phone?.leave();
       retireActiveConnection();
     };
-  }, [refreshState, remote, retireActiveConnection]);
+  }, [phone, refreshState, remote, retireActiveConnection]);
 
   useEffect(() => {
     const onHide = () => {
@@ -675,6 +686,13 @@ export function MobileShellRoot({
         descriptor,
         onRetire: error => {
           if (remote && remote.current !== state) return;
+          if (phone) {
+            if (phone.current !== state || activeConnectionRef.current !== connection) return;
+            const offline = { status: 'disconnected', targetHost, hosts: state.hosts, error } as const;
+            phone.accept(offline);
+            setState(offline);
+            void refreshState();
+          }
           if (remote) {
             remote.retire(error);
             setState(null);
@@ -684,7 +702,7 @@ export function MobileShellRoot({
           connection.retire();
         },
         onRefreshState: () => {
-          if (!remote || remote.current === state) void refreshState();
+          if ((phone?.current === state || remote?.current === state) && activeConnectionRef.current === connection) void refreshState();
         },
         isMethodAvailable: (method, params) => connection.methodAccess(method, params).available,
         closePriorStreams: closeActiveStreams,
@@ -712,9 +730,9 @@ export function MobileShellRoot({
       connection,
       capabilities,
     };
-  }, [bridge, closeActiveStreams, hostLink, macRemote, refreshState, remote, state]);
+  }, [bridge, closeActiveStreams, hostLink, macRemote, phone, refreshState, remote, state]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = activeConnectionRef.current;
     const next = connectedBinding?.connection ?? null;
     if (previous && previous !== next) {
@@ -800,10 +818,15 @@ export function MobileShellRoot({
     }
   };
 
-  const handleConnectOrSwitch = async (targetHost: string, isSwitch: boolean) => {
+  const handleConnectOrSwitch = useCallback(async (targetHost: string, isSwitch: boolean, automatic = false) => {
     if (remote && (isSwitch || !state?.hosts.some(host => host.targetHost === targetHost && host.paired))) return;
-    const ticket = remote?.begin();
-    if (remote && !ticket) return;
+    if (phone?.refreshing && state?.status === 'disconnected') {
+      await phone.refreshing.catch(() => {});
+      if (phone.current?.status !== 'disconnected' || phone.current.targetHost !== state.targetHost) return;
+    }
+    if (automatic && (phone?.retry?.target !== targetHost || document.visibilityState === 'hidden')) return;
+    const ticket = remote?.begin() ?? phone?.begin();
+    if (!ticket) return;
     const label = state?.hosts.find((host) => host.targetHost === targetHost)?.label || targetHost;
     setBusy(true);
     setPendingNotice(isSwitch ? `正在切换到 ${label}…` : `正在连接 ${label}…`);
@@ -811,11 +834,28 @@ export function MobileShellRoot({
     retireActiveConnection();
     try {
       const next = isSwitch ? await bridge.switchHost(targetHost) : await bridge.connectHost(targetHost);
-      if (!ticket || ticket.current()) applyShellState(next, false, targetHost);
+      if (!ticket.current()) return;
+      if (phone && next.status === 'connected' && (next.targetHost !== targetHost || (automatic && !phone.matches(next)))) {
+        applyShellState({ status: 'unpaired', hosts: next.hosts });
+        togglePairingPage(true);
+        setFormError({ code: 'PAIRING_REQUIRED', dispatch: 'not-dispatched', message: '电脑或账号已变化，请重新核对配对。' });
+        await bridge.disconnectHost().catch(() => {});
+        return;
+      }
+      if (next.status === 'disconnected') phone?.backoff();
+      applyShellState(next, false, targetHost);
     } catch (error) {
       if (!ticket || ticket.current()) {
         const failure = normalizeBridgeError(error);
         if (lostBinding(failure)) remote?.stop(true);
+        if (phone) {
+          if (lostBinding(failure)) {
+            applyShellState({ status: 'disconnected', targetHost, hosts: state?.hosts ?? [], error: failure });
+            return;
+          }
+          phone.backoff();
+          ticket.finish();
+        }
         setFormError(failure);
         setBusy(false);
         setPendingNotice(null);
@@ -828,13 +868,75 @@ export function MobileShellRoot({
       }
       ticket?.finish();
     }
-  };
+  }, [applyShellState, bridge, phone, refreshState, remote, retireActiveConnection, state, togglePairingPage]);
+
+  useLayoutEffect(() => {
+    if (!phone || busy || showPairingForm || phone.current !== state) return;
+    const connection = connectedBinding?.connection;
+    let reading: Promise<boolean> | undefined;
+    const check = () => {
+      const current = () => activeConnectionRef.current === connection && phone.current === state;
+      if (!connection || state?.status !== 'connected' || !current() || document.visibilityState === 'hidden') {
+        return Promise.resolve(false);
+      }
+      if (!reading) {
+        const unavailable = (error: MobileBridgeError) => {
+          if (current() && state.bindingScope) {
+            applyShellState({ status: 'disconnected', targetHost: state.targetHost, hosts: state.hosts, error });
+          }
+          return false;
+        };
+        reading = connection.client.daemon.status({}).then(async status => {
+          if (!current() || typeof status.running !== 'boolean') return false;
+          if (!status.running) return unavailable({
+            code: 'HOST_BRIDGE_TRANSPORT_ERROR', dispatch: 'not-dispatched', message: '未能核实电脑状态，请重新连接。',
+          });
+          const latest = await bridge.shellState();
+          if (!current()) return false;
+          if (latest.status === 'connected') {
+            const legacy = !state.bindingScope && !latest.bindingScope && latest.targetHost === state.targetHost
+              && latest.descriptor.ownerScope === state.descriptor.ownerScope;
+            if (!legacy && !phone.matches(latest)) {
+              applyShellState({ status: 'unpaired', hosts: latest.hosts });
+              return false;
+            }
+            if (latest.descriptor.generation === connection.descriptor.generation) return true;
+          }
+          applyShellState(latest);
+          return false;
+        }).catch(error => unavailable(normalizeBridgeError(error))).finally(() => { reading = undefined; });
+      }
+      return reading;
+    };
+    const wake = () => {
+      if (document.visibilityState === 'hidden' || phone.current !== state) return;
+      const retry = phone.retry;
+      if (retry) void handleConnectOrSwitch(retry.target, false, true);
+      else if (connection) void check();
+    };
+    const retry = phone.retry;
+    const timer = retry ? globalThis.setTimeout(wake, retry.delay) : undefined;
+    const stop = connection && superviseStream(connection, check);
+    globalThis.addEventListener('pageshow', wake);
+    document.addEventListener('visibilitychange', wake);
+    return () => {
+      stop?.();
+      globalThis.clearTimeout(timer);
+      globalThis.removeEventListener('pageshow', wake);
+      document.removeEventListener('visibilitychange', wake);
+    };
+  }, [applyShellState, bridge, busy, connectedBinding, handleConnectOrSwitch, phone, showPairingForm, state]);
 
   const handleDisconnect = async () => {
     if (remote && (remote.current !== state || state?.status !== 'connected')) return;
     remote?.leave();
     remote?.stop(false);
-    const ticket = remote?.begin();
+    phone?.leave();
+    if (phone) {
+      setState({ status: 'unpaired', hosts: state?.hosts ?? [] });
+      togglePairingPage(true);
+    }
+    const ticket = remote?.begin() ?? phone?.begin();
     setBusy(true);
     setPendingNotice('正在断开连接…');
     setFormError(null);
@@ -842,8 +944,13 @@ export function MobileShellRoot({
     try {
       const next = await bridge.disconnectHost();
       if (ticket && !ticket.current()) return;
-      if (remote && next.status === 'connected') failClosed();
-      else applyShellState(next);
+      if (next.status === 'connected') {
+        if (remote) failClosed();
+        else setFormError({ code: 'DISCONNECT_UNKNOWN', dispatch: 'unknown', message: '未能核实断开状态，请重新连接后检查。' });
+        return;
+      }
+      applyShellState(next, !!phone);
+      if (phone) togglePairingPage(true);
     } catch (error) {
       if (ticket && !ticket.current()) return;
       if (remote) failClosed();
@@ -921,7 +1028,9 @@ export function MobileShellRoot({
             hostKey: connectedBinding.hostKey,
             connection: connectedBinding.connection,
             capabilities: connectedBinding.capabilities,
-            chatDrafts: remote?.drafts,
+            chatDrafts: remote?.drafts ?? phone?.drafts,
+            initialRoute: phone?.route,
+            onRouteChange: route => phone?.remember(state, route),
             initialPage: lastPageRef.current,
             onPageChange: rememberPage,
           })}
@@ -972,13 +1081,15 @@ export function MobileShellRoot({
     const mismatch = state.versionMismatch ?? state.error.versionMismatch;
     const targetRecord = state.hosts.find((host) => host.targetHost === state.targetHost);
     return (
-      <main className="app app-first-run bootstrap-page">
+      <main className="app app-first-run bootstrap-page mobile-shell__offline">
         <section className="bootstrap-card mobile-shell__card" data-page="mobile-disconnected">
           {brandMark && <img className="bootstrap-card__mark" src={brandMark} alt="mobe" />}
           <h1 className="bootstrap-card__title">
             {mismatch ? '协议主版本不兼容' : '尚未连接到目标电脑'}
           </h1>
           <p className="bootstrap-card__body" role="alert">
+            {phone && targetRecord && <span>电脑 <bdi>{targetRecord.label || targetRecord.targetHost}</bdi>
+              {phone.ownerName && <> · 账号 <bdi>{phone.ownerName}</bdi></>}<br /></span>}
             {remote && <>远程电脑 <bdi>{state.targetHost ?? targetRecord?.targetHost}</bdi> · </>}
             {mismatch ? (remote && mismatch.upgradeSide === 'mobile' ? '请升级 Mac 应用。' : versionUpgradeHint(mismatch))
               : remote ? (state.error.code === 'DISCONNECTED' ? '连接已断开。' : '连接中断，请重新连接。') : state.error.message}
