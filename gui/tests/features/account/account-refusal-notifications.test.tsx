@@ -354,7 +354,7 @@ describe('toasts follow the signed-in session', () => {
     const { harness, user } = await raised();
     harness.signOut();
     await user.click(screen.getByRole('button', { name: '刷新账号状态' }));
-    await screen.findByRole('button', { name: '登录 mobe' });
+    await screen.findByRole('button', { name: '立即加入' });
     expect(document.querySelector('.toast-host')).toBeNull();
   });
 
