@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { CONNECTED_READY, OWNER } from '../../support/home.mjs';
 import { bar, button, desktop, product } from '../journey.mjs';
-import { assertLocked, management, outage } from './session.mjs';
+import { assertLocked, management, outage, rosterTab } from './session.mjs';
 
 await product('F08.05', async ({ check, block }) => {
   await desktop({ options: { registryDouble: true } }, async session => {
@@ -27,6 +27,13 @@ await product('F08.05', async ({ check, block }) => {
       await outageTest.observed();
     });
     if (!started) return;
+    await check('outcome', async () => {
+      const tab = rosterTab(page);
+      if (await tab.isVisible() && await tab.isEnabled() && await tab.getAttribute('aria-selected') !== 'true') {
+        await tab.click();
+        await view.locator('[data-org-section="roster"]').waitFor();
+      }
+    });
     await check('outcome', async () => {
       await view.getByText(/(?:名册|成员名单|成员列表).*(?:不可|无法|未能|失败|未确认)|(?:无法|未能|失败).*(?:名册|成员名单|成员列表)/)
         .first().waitFor();
