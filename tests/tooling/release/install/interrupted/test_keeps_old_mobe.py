@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 from threading import Event, Thread
+import time
 import zipfile
 
 import pytest
@@ -135,6 +136,14 @@ class _Site:
             f"    if os.environ.get('FAIL_LIVE') == sys.prefix and mobedep.VERSION == {NEW!r}:\n"
             "        open(os.environ['PROBED'], 'w').close()\n"
             "        sys.exit(1)\n"
+            "    if sys.argv[1:] == ['hold']:\n"
+            "        from importlib import reload\n"
+            "        open(os.environ['ENTERED'], 'x').close()\n"
+            "        deadline = time.monotonic() + 140\n"
+            "        while not os.path.exists(os.environ['RESUME']):\n"
+            "            if time.monotonic() >= deadline:\n                sys.exit(3)\n"
+            "            time.sleep(0.05)\n"
+            "        reload(mobedep)\n"
             "    if sys.argv[1:] == ['daemon', 'status', '--json']:\n"
             "        sys.stdin.read()\n        answer = os.environ.get('TEST_DAEMON_STATUS', '')\n"
             "        print(answer, flush=True)\n        time.sleep(60 if answer == 'hang' else 0)\n"
@@ -441,6 +450,57 @@ def _interrupt_installation(installed, tmp_path, point):
     assert marker.exists(), result.stderr
     assert result.returncode != 0
     return receipt
+
+
+def test_live_recovery_user_prevents_an_installer_switch(installed):
+    receipt = _receipt(installed)
+    directory = Path(installed["XDG_CONFIG_HOME"]) / "mobe/.recovery-users"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    with (directory / ("0" * 32 + ".lock")).open("a+b") as held:
+        if WINDOWS:
+            import msvcrt
+
+            msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+        result = _install(installed)
+    assert result.returncode != 0
+    assert _receipt(installed) == receipt
+    assert _says(installed) == f"mobe {OLD}"
+    assert _install(installed).returncode == 0
+    assert _says(installed) == f"mobe {NEW}"
+
+
+def test_recovery_command_keeps_its_environment_during_a_competing_install(installed, tmp_path):
+    original = (Path(installed["UV_TOOL_DIR"]) / "mobe").stat()
+    receipt = _interrupt_installation(installed, tmp_path, "checked")
+    entered, resume = tmp_path / "entered", tmp_path / "resume"
+    public = Path(installed["UV_TOOL_BIN_DIR"]) / ("mobe.exe" if WINDOWS else "mobe")
+    offline = installed | {
+        "UV_OFFLINE": "1", "MOBE_DL_BASE": "http://127.0.0.1:1",
+        "ENTERED": str(entered), "RESUME": str(resume),
+    }
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        reader = workers.submit(
+            subprocess.run, [str(public), "hold"], env=offline, capture_output=True, text=True, timeout=170,
+        )
+        try:
+            deadline = time.monotonic() + 30
+            while not reader.done() and not entered.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert entered.exists()
+            assert _install(installed).returncode != 0
+            assert _receipt(installed) == receipt
+            assert os.path.samestat(original, (Path(installed["UV_TOOL_DIR"]) / "mobe").stat())
+        finally:
+            resume.touch()
+        result = reader.result(timeout=20)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == f"mobe {OLD}"
+    assert _install(installed).returncode == 0
+    assert _says(installed) == f"mobe {NEW}"
 
 
 def test_installer_recovers_even_when_the_index_cannot_be_reached(installed, tmp_path):
