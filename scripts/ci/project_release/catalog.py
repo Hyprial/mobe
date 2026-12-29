@@ -6,6 +6,8 @@ required assertion. Product scripts never supply executable shell fragments.
 
 The scope fingerprint pins the reviewed module, ID and disposition in #3139
 comment 8151393280. Adapter registrations can change without changing scope.
+Paired operations in #3176, #3181 and #3182 need evidence from two independent
+jobs in addition to their ordinary adapter. Mobile checks still require iOS.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ PATHS = re.compile(
     r"(?:contract/e2e/product/[a-z0-9_/-]+\.py|gui/tests/acceptance/product/[a-z0-9_/-]+\.mjs)"
 )
 DEFAULT_CHECKS = ("action", "outcome", "recovery")
+PAIRED = frozenset({"F06.05", "F26.04", "F27.02", "F30.06", "F30.08"})
 APPROVED_SCOPE = "526ffeac5dd7787f3dc2f0f47d4b6f22697ab7636214da401ea9bbb1dadcf6ba"
 
 
@@ -46,6 +49,7 @@ class Case:
     test: str | None
     checks: tuple[str, ...]
     scope: str = "full"
+    pair_test: str | None = None
 
 
 def approved_scope(cases: list[Case]) -> bool:
@@ -87,6 +91,12 @@ def load(suite: str, path: Path = SOURCE) -> list[Case]:
         raise ValueError("unexpected product inventory")
     sizes = {}
     cases = {}
+    paired = doc.get("paired")
+    if not isinstance(paired, dict) or set(paired) != PAIRED:
+        raise ValueError("missing or unexpected paired operation")
+    pair_paths = [path for path in paired.values() if registered(path)]
+    if len(pair_paths) != len(set(pair_paths)):
+        raise ValueError("each paired operation needs a separate adapter")
 
     def add(issue: int, row: dict, tier: str) -> None:
         code = row["id"]
@@ -106,7 +116,13 @@ def load(suite: str, path: Path = SOURCE) -> list[Case]:
             raise ValueError("invalid assertion list")
         if tier != "deferred":
             registered(row["test"])
-        cases[code] = Case(issue, code, row["name"], row["test"], checks, tier)
+        if row["test"] in pair_paths or code in paired and tier == "deferred":
+            raise ValueError(
+                "paired adapter overlaps an ordinary test or deferred case"
+            )
+        cases[code] = Case(
+            issue, code, row["name"], row["test"], checks, tier, paired.get(code)
+        )
 
     for group in doc["groups"]:
         issue = group["issue"]

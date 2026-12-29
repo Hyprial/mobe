@@ -8,6 +8,7 @@ import pytest
 
 from scripts.ci.project_release import __main__ as cli
 from scripts.ci.project_release import catalog, execute, report
+from tests.tooling.ci.project_release.devices.samples import receipts, with_adapters
 
 
 def test_release_scope_by_module():
@@ -110,7 +111,10 @@ def test_full_run_writes_auditable_scope_and_fails_on_missing_evidence(
     }
     cli.save(folder / "identity.json", info)
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
-    cases = [replace(c, test="adapter.py") for c in catalog.load("all")]
+    cases = with_adapters([replace(c, test="adapter.py") for c in catalog.load("all")])
+    info["controller"] = sha
+    cli.save(folder / "identity.json", info)
+    devices = receipts(cases, info)
     monkeypatch.setattr(catalog, "load", lambda suite: cases)
     requested = []
 
@@ -124,7 +128,7 @@ def test_full_run_writes_auditable_scope_and_fails_on_missing_evidence(
     monkeypatch.setattr(execute, "run_file", run_file)
     cli.run(tmp_path)
     assert len(requested) == 184 and "team" in requested
-    assert cli.summarize(tmp_path) == 0
+    assert cli.summarize(tmp_path, devices=devices) == 0
     data = cli.read(folder / "verdict.json")
     assert len(data["cases"]) == 184 and data["cases"]["F27.08"]["scope"] == "partial"
     assert len(data["deferred"]) == 56 and "F24.05" in data["deferred"]
@@ -139,13 +143,17 @@ def test_full_run_writes_auditable_scope_and_fails_on_missing_evidence(
     results = cli.read(folder / "results.json")
     for key in ["F27.08", "team"]:
         without = {k: v for k, v in results.items() if k != key}
-        missing = report.evaluate(cases, without, info, True)
+        missing = report.evaluate(cases, without, info, True, devices=devices)
         assert missing["verdict"] == "BLOCKED" and missing["e2e"] == "BLOCKED"
         assert missing["cases"][key]["status"] == "NOT_RUN"
         assert (
-            report.evaluate([c for c in cases if c.code != key], without, info, True)[
-                "verdict"
-            ]
+            report.evaluate(
+                [c for c in cases if c.code != key],
+                without,
+                info,
+                True,
+                devices=devices,
+            )["verdict"]
             == "BLOCKED"
         )
     swapped = [
@@ -157,4 +165,7 @@ def test_full_run_writes_auditable_scope_and_fails_on_missing_evidence(
         for c in cases
     ]
     results["F24.05"] = results.pop("F27.08")
-    assert report.evaluate(swapped, results, info, True)["verdict"] == "BLOCKED"
+    assert (
+        report.evaluate(swapped, results, info, True, devices=devices)["verdict"]
+        == "BLOCKED"
+    )
