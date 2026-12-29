@@ -170,6 +170,61 @@ def test_changing_the_track_rewrites_only_the_track(tmp_path: Path) -> None:
     assert written["extra"] == {"kept": True}
 
 
+def test_every_track_save_advances_the_generation_without_changing_the_schema(tmp_path):
+    env = _env(tmp_path)
+    record = {"schema": 1, "install": _install(), "extra": {"kept": True}}
+    path = _write(tmp_path, record)
+    generation = path.with_name(".track-generation")
+    seen = set()
+    for track in ("nightly", "nightly", "stable", "nightly"):
+        updated = updates.write_receipt_track(track, env)
+        assert updated.record == {**record, "install": {**record["install"], "track": track}}
+        value = generation.read_bytes()
+        assert value and value not in seen
+        seen.add(value)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_receipt_snapshot_expires_after_a_round_trip_track_change(tmp_path, legacy):
+    env = _env(tmp_path)
+    path = _write(tmp_path, {"schema": 1, "install": _install()})
+    if not legacy:
+        updates.write_receipt_track("nightly", env)
+    snapshot = updates.read_install_receipt(env)
+    before = path.read_bytes()
+    assert snapshot is not None and snapshot == updates.read_install_receipt(env)
+    for track in ("stable", "nightly"):
+        if legacy:
+            replacement = path.with_name("old-writer")
+            replacement.write_bytes(before.replace(b"nightly", track.encode()))
+            os.replace(replacement, path)
+            assert not path.with_name(".track-generation").exists()
+        else:
+            updates.write_receipt_track(track, env)
+    assert path.read_bytes() == before
+    assert snapshot != updates.read_install_receipt(env)
+
+
+def test_invalid_generation_cannot_validate_a_snapshot_but_allows_a_fresh_save(tmp_path):
+    env = _env(tmp_path)
+    path = _write(tmp_path, {"schema": 1, "install": _install()})
+    path.with_name(".track-generation").write_bytes(b"corrupt")
+    snapshot = updates.read_install_receipt(env)
+    assert snapshot is not None and snapshot != updates.read_install_receipt(env)
+    saved = updates.write_receipt_track("stable", env)
+    assert saved == updates.read_install_receipt(env)
+
+
+def test_generation_failure_prevents_an_untracked_track_change(tmp_path):
+    env = _env(tmp_path)
+    path = _write(tmp_path, {"schema": 1, "install": _install()})
+    before = path.read_bytes()
+    path.with_name(".track-generation").mkdir()
+    with pytest.raises(OSError):
+        updates.write_receipt_track("stable", env)
+    assert path.read_bytes() == before
+
+
 def test_changing_the_track_needs_a_receipt_and_a_known_track(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no installer receipt"):
         updates.write_receipt_track("stable", _env(tmp_path))

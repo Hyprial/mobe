@@ -68,6 +68,7 @@ class _Site:
         self.mode = "ok"
         self.down = directory / "down"
         self.over = Event()
+        self.pause_at = "/wheel/stable/SHA256SUMS"
         self.requested = Event()
         self.download = Event()
         self.download.set()
@@ -99,7 +100,7 @@ class _Site:
                     self.wfile.flush()
 
             def do_GET(self) -> None:
-                if self.path == "/wheel/stable/SHA256SUMS":
+                if self.path == site.pause_at:
                     site.requested.set()
                     if not site.download.wait(30):
                         self._answer(503)
@@ -402,6 +403,52 @@ def test_track_confirmed_during_download_discards_the_old_candidate(installed, s
     assert _receipt(installed) == confirmed
     assert os.path.samestat(original, (Path(installed["UV_TOOL_DIR"]) / "mobe").stat())
     assert _says(installed) == f"mobe {OLD}"
+
+
+@pytest.mark.parametrize("phase", ["manifest", "packages", "legacy", "generation"])
+def test_round_trip_track_edit_invalidates_the_waiting_installer(installed, site, phase):
+    original = (Path(installed["UV_TOOL_DIR"]) / "mobe").stat()
+    if phase == "legacy":
+        path = updates.receipt_path(installed)
+        raw = json.loads(_receipt(installed))
+        raw["install"]["track"] = "nightly"
+        path.write_bytes(json.dumps(raw, separators=(",", ":")).encode())
+        assert not path.with_name(".track-generation").exists()
+    else:
+        assert updates.write_receipt_track("nightly", installed).track == "nightly"
+    before = _receipt(installed)
+    if phase == "packages":
+        site.pause_at = f"/files/mobedep-{NEW}-py3-none-any.whl"
+    site.requested.clear()
+    site.download.clear()
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        installer = workers.submit(_install, installed | {"UV_HTTP_TIMEOUT": "45"})
+        try:
+            assert site.requested.wait(35)
+            path = updates.receipt_path(installed)
+            if phase == "legacy":
+                for track in ("stable", "nightly"):
+                    saved = path.with_name("old-writer")
+                    saved.write_bytes(before.replace(b'"track":"nightly"', f'"track":"{track}"'.encode()))
+                    os.replace(saved, path)
+                    assert json.loads(_receipt(installed))["install"]["track"] == track
+            elif phase == "generation":
+                path.with_name(".track-generation").write_text(json.dumps("a" * 32) + "\n", encoding="utf-8")
+            else:
+                assert updates.write_receipt_track("stable", installed).track == "stable"
+                assert updates.write_receipt_track("nightly", installed).track == "nightly"
+            assert _receipt(installed) == before
+        finally:
+            site.download.set()
+        result = installer.result(timeout=90)
+    assert result.returncode != 0
+    assert _said(result, "Installation changed during download")
+    assert _receipt(installed) == before
+    assert os.path.samestat(original, (Path(installed["UV_TOOL_DIR"]) / "mobe").stat())
+    assert _says(installed) == f"mobe {OLD}"
+    retry = _install(installed)
+    assert retry.returncode == 0, retry.stderr
+    assert _says(installed) == f"mobe {NEW}"
 
 
 def test_live_version_command_outlives_its_probe_helper(installed, tmp_path):

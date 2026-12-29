@@ -17,21 +17,23 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import stat
 import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeGuard
 
-from mobe.kernel import ProcessFileLock
+from mobe.kernel import ProcessFileLock, atomic_json_write, fsync_directory
 
 TRACKS = ("stable", "nightly", "internal")
 
 
 RECEIPT_FILENAME = "install.json"
+_TRACK_GENERATION = ".track-generation"
 _MAX_RECEIPT_BYTES = 64 * 1024
 _MAX_FIELD_CHARS = 1024
 _WHEEL_FIELD = re.compile(r"[a-zA-Z0-9.!+_-]{1,1024}")
@@ -60,6 +62,25 @@ class InstallReceipt:
     installed_version: str
     record: dict[str, Any]
     tool_dir: str | None = None
+    _revision: tuple[object, int, int, int, int] | None = field(default=None, repr=False)
+
+
+def _read_generation(path: Path) -> object:
+    """Missing means legacy. An unreadable generation must never validate a previous snapshot."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return object()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 128:
+        return object()
+    try:
+        with path.open("rb") as stream:
+            value = json.loads(stream.read(129))
+    except (OSError, ValueError):
+        return object()
+    return value if isinstance(value, str) and re.fullmatch(r"[a-f0-9]{32}", value) else object()
 
 
 def receipt_path(environ: Mapping[str, str] | None = None) -> Path:
@@ -78,6 +99,7 @@ def read_install_receipt(
     path = receipt_path(environ)
     try:
         with path.open("rb") as stream:
+            info = os.fstat(stream.fileno())
             raw = stream.read(_MAX_RECEIPT_BYTES + 1)
         if len(raw) > _MAX_RECEIPT_BYTES:
             return None
@@ -111,6 +133,10 @@ def read_install_receipt(
         installed_version=version,
         record=record,
         tool_dir=tool_dir,
+        _revision=(
+            _read_generation(path.with_name(_TRACK_GENERATION)),
+            info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns,
+        ),
     )
 
 
@@ -239,6 +265,8 @@ def _write_receipt_track(track: str, environ: Mapping[str, str] | None) -> Insta
     install = dict(record["install"])
     install["track"] = track
     record["install"] = install
+    atomic_json_write(receipt.path.with_name(_TRACK_GENERATION), secrets.token_hex(16))
+    fsync_directory(receipt.path.parent, require_directory_capability=True)
     _replace_atomically(receipt.path, record)
     updated = read_install_receipt(environ)
     assert updated is not None

@@ -558,20 +558,40 @@ def separate_data(live, config, public):
     require(not live.parent.is_symlink() and not live.parent.is_junction())
 
 
+def track_generation(config):
+    path = config / ".track-generation"
+    if not present(path):
+        return None
+    info = owned(path)
+    require(info.st_nlink == 1 and info.st_size <= 128)
+    with path.open("rb") as stream:
+        value = json.loads(stream.read(129))
+    require(isinstance(value, str) and re.fullmatch(r"[a-f0-9]{32}", value))
+    return value
+
+
+def receipt_snapshot(config):
+    path = config / "install.json"
+    owned(path)
+    with path.open("rb") as stream:
+        info = os.fstat(stream.fileno())
+        raw = stream.read(65537)
+    revision = [track_generation(config), info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns]
+    return raw, revision
+
+
 def existing(live, config):
     owned(live.parent, True)
     owned(live, True)
     owned(config, True)
-    path = config / "install.json"
-    owned(path)
-    raw = path.read_bytes()
+    raw, revision = receipt_snapshot(config)
     info = parse(raw)
     require(Path(info.get("tool_dir", live.parent)) == live.parent)
     public = entry(live)
     owned(public.parent, True)
     separate_data(live, config, public)
     backup = original(public, live)
-    return raw, public, backup
+    return raw, public, backup, revision
 
 
 def digest(data):
@@ -592,9 +612,9 @@ def prepare(live, config, snapshot=False):
     with locked(config / ".upgrade.lock"):
         require(not present(config / ".recovery-pending"))
         check_users(config)
-        raw, public, backup = existing(live, config)
+        raw, public, backup, revision = existing(live, config)
         state = dict(live=str(live), config=str(config), public=str(public),
-                     first=identity(live), old=digest(raw), original=digest(backup))
+                     first=identity(live), old=digest(raw), original=digest(backup), revision=revision)
         before = Path(__file__).with_name("before-download")
         if snapshot:
             check_tool(live, parse(raw)["installed_version"])
@@ -968,7 +988,8 @@ def publish(stage, proposed):
         pending = config / ".recovery-pending"
         require(not present(pending) and not present(config / ".recovery-delegate"))
         check_users(config)
-        raw, original_public, previous = existing(live, config)
+        raw, original_public, previous, revision = existing(live, config)
+        require(revision == state["revision"], "Installation changed during download. Check your update track and retry.")
         require(state["first"] == identity(live) and state["second"] == identity(staged))
         require(original_public == public and digest(previous) == state["original"] and digest(raw) == state["old"])
         guard_writers(live)
@@ -976,7 +997,7 @@ def publish(stage, proposed):
         put(pending, encode(state))
         try:
             protect_entry(state)
-            require(identity(live) == state["first"] and (config / "install.json").read_bytes() == raw)
+            require(identity(live) == state["first"] and receipt_snapshot(config) == (raw, revision))
             if WIN:
                 live.rename(backup)
                 staged.rename(live)
@@ -984,7 +1005,7 @@ def publish(stage, proposed):
                 exchange(live, staged)
             recheck(state)
             require(identity(live) == state["second"] and protected(state))
-            require((config / "install.json").read_bytes() == raw)
+            require(receipt_snapshot(config) == (raw, revision))
             publish_receipt(state)
         except BaseException:
             decide(state)
