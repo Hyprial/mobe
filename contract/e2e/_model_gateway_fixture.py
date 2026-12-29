@@ -527,6 +527,11 @@ class IsolatedMagpie:
         return [row["id"] for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str)] if isinstance(rows, list) else []
 
     def chat(self, model: str, prompt: str, timeout: float = 30) -> tuple[int, str | None]:
+        status, text, _ = self.chat_detail(model, prompt, timeout)
+        return status, text
+
+    def chat_detail(self, model: str, prompt: str, timeout: float = 30) -> tuple[int, str | None, Any]:
+        """Preserve the structured refusal for callers that need to distinguish a missing model from an outage."""
         self.require_safe()
         try:
             status, data = _request(
@@ -534,13 +539,16 @@ class IsolatedMagpie:
                 {"model": model, "messages": [{"role": "user", "content": prompt}]}, timeout=timeout,
             )
         except (OSError, http.client.HTTPException):
-            return 0, None
-        choices = _json(data).get("choices") if status == 200 else None
+            return 0, None, None
+        payload = _json(data)
+        if status != 200:
+            return status, None, payload.get("error")
+        choices = payload.get("choices")
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-            return status, None
+            return status, None, None
         message = choices[0].get("message")
         content = message.get("content") if isinstance(message, dict) else None
-        return status, content if isinstance(content, str) else None
+        return status, content if isinstance(content, str) else None, None
 
     def providers(self, token: str) -> dict[str, dict[str, Any]]:
         status, data = _request(self.port, "GET", "/v1/magpie/admin/providers", token=token)

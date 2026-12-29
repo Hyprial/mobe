@@ -33,6 +33,27 @@ export async function posted(session, text, replyTo) {
   return rows[0].messageId;
 }
 
+export async function commentScope(target, note, visit) {
+  const { owner, member, conversationId, blockId, org } = target;
+  if (!owner || !member || owner === member || !conversationId || !blockId || !org || !note) return null;
+  let origin;
+  let failed = false;
+  for (const [who, enter] of [[owner, true], [member, false], [owner, false]]) {
+    let read;
+    try {
+      read = await visit(who, enter);
+    } catch (error) {
+      if (failed) return false;
+      throw error;
+    }
+    if (!read || read.who !== who || !read.origin || (origin && read.origin !== origin) ||
+        read.org !== org || read.conversationId !== conversationId || read.blockId !== blockId) return failed ? false : null;
+    origin ??= read.origin;
+    if (read.value !== (who === owner ? note : '') || read.leaked !== false || read.writes !== 0) failed = true;
+  }
+  return !failed;
+}
+
 export async function submit(card, text) {
   assert.equal(await input(card).inputValue(), text);
   await send(card).click();

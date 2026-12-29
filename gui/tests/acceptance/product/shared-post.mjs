@@ -4,14 +4,15 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { PYTHON, REPO_ROOT } from '../support/home.mjs';
 
-export async function sharedPost({ quotes = false, draft = false } = {}) {
+export async function sharedPost({ quotes = false, draft = false, comment = false } = {}) {
   const env = Object.fromEntries([
     'HOME', 'TMPDIR', 'LANG', 'PATH', 'MOBE_BIN', 'MOBE_PRODUCT_PACKAGES', 'MOBE_BROWSER_EXECUTABLE',
     'MOBE_NETWORK_ISOLATED', 'MOBE_DAEMON_AUTOSTART', 'MOBE_SERVICE_AUTOINSTALL', 'PYTHONDONTWRITEBYTECODE',
   ].filter(key => process.env[key]).map(key => [key, process.env[key]]));
   try {
     const script = join(REPO_ROOT, 'contract/e2e/product/shared_feed.py');
-    const args = draft ? [script, '--draft'] : quotes ? [script, '--quotes'] : [script];
+    const mode = draft ? '--draft' : quotes ? '--quotes' : comment ? '--comment' : null;
+    const args = mode ? [script, mode] : [script];
     const { stdout } = await promisify(execFile)(PYTHON, args, {
       cwd: REPO_ROOT, env, timeout: 540_000, maxBuffer: 1_000_000,
     });
