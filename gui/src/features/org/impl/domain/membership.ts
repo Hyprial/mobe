@@ -12,6 +12,11 @@ export function needsMembershipCheck(snapshot: OrgDomainSnapshot): boolean {
     (snapshot.orgs.length === 0 || snapshot.orgs.some(org => membershipNotice(org) !== null));
 }
 
+export function sameMembershipSnapshot(before: OrgDomainSnapshot, current: OrgDomainSnapshot, orgId: string): boolean {
+  return before.status === current.status && before.orgs === current.orgs && before.leftOrgs === current.leftOrgs
+    && before.details[orgId] === current.details[orgId];
+}
+
 export function resolveRequestOrg(snapshot: OrgDomainSnapshot, receipt: OrgSummary): OrgSummary | null {
   if (!receipt.spaceId || snapshot.leftOrgs?.includes(receipt.id)) return null;
   const error = snapshot.details[receipt.id]?.identityError;

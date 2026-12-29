@@ -49,6 +49,7 @@ export const ORG_ACTION_SUBJECTS: Readonly<Record<OrgGatewayMethod, string>> = {
   configureAuthorities: '管理授权设备',
   setRequestPolicy: '接受申请',
   refresh: '刷新',
+  verifyMembership: '切换组织',
   loadOrgDetail: '组织详情',
   previewRemoveMember: '移除成员',
   removeMember: '确认移除',
