@@ -28,7 +28,8 @@ def test_product_tests_are_daily_or_explicit_and_read_only():
     assert set(workflow["on"]) == {"schedule", "workflow_dispatch"}
     assert workflow["on"]["schedule"] == [{"cron": "0 0 * * *"}]
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
-    assert set(inputs) == {"sha", "suite", "manifest"}
+    assert set(inputs) == {"sha", "suite", "manifest", "managed_pair"}
+    assert inputs["managed_pair"]["default"] == "false"
     assert inputs["suite"]["default"] == "all"
     assert inputs["suite"]["options"] == ["all", *map(str, range(3175, 3183))]
     assert workflow["permissions"] == {"contents": "read", "actions": "read"}
