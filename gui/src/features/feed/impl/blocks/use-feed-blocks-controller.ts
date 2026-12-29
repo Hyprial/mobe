@@ -22,7 +22,7 @@ import {
   feedAvatarKeys,
   toCardViewModel,
   toRelatedItem,
-  toReplyItem,
+  replyItems,
   type FeedActions,
   type FeedItem,
   type FeedRelatedEvent,
@@ -639,7 +639,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
         avatars,
         pending: pending.get(blockKey) ?? NO_PENDING,
         targeted: targetedBlockKey === blockKey,
-        replies: reply.repliesFor(item, (reply.threads.get(blockKey)?.replies ?? []).map((entry) => toReplyItem(entry, avatars))),
+        replies: reply.repliesFor(item, replyItems(reply.threads.get(blockKey)?.replies ?? [], avatars)),
       });
     }),
     related: list === 'related' ? state.related.map((event) => toRelatedItem(event, nowMs, avatars)) : [],

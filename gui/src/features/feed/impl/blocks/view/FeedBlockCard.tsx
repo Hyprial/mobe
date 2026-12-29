@@ -9,10 +9,11 @@
 import { useCallback, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import { Avatar } from '../../../../../components/avatar';
 import { WithdrawPostButton } from '../../../../../components/WithdrawPostButton';
-import { Button, Icon, cx } from '../../../../../components/primitives';
+import { Button, Icon, cx, type MenuItem } from '../../../../../components/primitives';
 import { FEED_COPY } from '../feed-blocks-outcomes';
 import type { FeedActions, FeedCardViewModel } from '../feed-blocks-view-model';
 import { useFullVisibility } from '../../model/read-dwell';
+import { FeedMenu } from './FeedMenu';
 import { FeedBlockReplies } from './FeedBlockReplies';
 
 export interface FeedBlockCardProps {
@@ -64,13 +65,26 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
     actions.onOpenBlock?.(card.blockKey);
   };
 
+  const cardMenu = (withdraw?: () => void) => {
+    const items: MenuItem[] = [];
+    if (actions.onToggleSave) {
+      items.push({
+        id: 'save', icon: 'bookmark', label: card.saved ? '取消收藏' : '收藏',
+        onSelect: () => actions.onToggleSave?.(card.blockKey),
+      });
+    }
+    if (withdraw) items.push({ id: 'withdraw', label: '下架', tone: 'danger', onSelect: withdraw });
+    if (!items.length) return null;
+    return <FeedMenu key={card.blockKey} label="动态菜单" items={items}
+      bookmark={{ saved: actions.onToggleSave ? card.saved : undefined, pending: card.pending.save || card.pending.unpublish }} />;
+  };
+
   const hasActions = Boolean(
     actions.onToggleReplies
     || actions.onShare
     || actions.onToggleLike
     || actions.onToggleSave
-    || canUnpublish
-    || canOpenSource,
+    || canUnpublish,
   );
 
   return (
@@ -143,6 +157,13 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
             </div>
           </div>
           {card.unread ? <span className="feed-unread-dot" aria-label="未读动态" /> : null}
+          {canOpenSource ? (
+            <Button variant="ghost" size="sm" className="feed-card__locate"
+              aria-label={`在对话中查看：${card.message}`}
+              onClick={stopAnd(() => actions.onOpenSource?.(card.blockKey))}>
+              <Icon name="arrow-right" />
+            </Button>
+          ) : null}
         </div>
 
         <p className="feed-card__summary">
@@ -225,37 +246,10 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
               </Button>
             ) : null}
 
-            {actions.onToggleSave ? (
-              <Button
-                variant="ghost"
-                size="compact"
-                className={cx('feed-card__action', card.saved && 'is-active')}
-                aria-pressed={card.saved}
-                disabled={card.pending.save}
-                onClick={stopAnd(() => actions.onToggleSave?.(card.blockKey))}
-              >
-                <Icon name="bookmark" size="sm" active={card.saved} />
-                <span className="ui-visually-hidden">收藏</span>
-              </Button>
-            ) : null}
-
             {canUnpublish ? (
-              <WithdrawPostButton key={card.blockKey} compact className="feed-card__action"
+              <WithdrawPostButton key={card.blockKey} renderTrigger={cardMenu}
                 busy={card.pending.unpublish} onConfirm={() => actions.onUnpublish?.(card.blockKey)} />
-            ) : null}
-
-            {canOpenSource ? (
-              <Button
-                variant="ghost"
-                size="compact"
-                className="feed-card__action feed-card__action--source"
-                aria-label={`在对话中查看：${card.message}`}
-                onClick={stopAnd(() => actions.onOpenSource?.(card.blockKey))}
-              >
-                <span>查看对话</span>
-                <Icon name="caret-right" size="sm" />
-              </Button>
-            ) : null}
+            ) : cardMenu()}
           </div>
         ) : null}
       </div>

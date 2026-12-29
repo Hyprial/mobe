@@ -265,10 +265,29 @@
   color: var(--ui-positive-ink);
 }
 
-.chat-message--highlight .chat-message__bubble,
-.chat-message--highlight .chat-recap {
+.chat-message--highlight :is(.chat-message__bubble, .chat-recap) {
+  position: relative;
+}
+
+.chat-message--highlight :is(.chat-message__bubble, .chat-recap)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
   background: var(--ui-highlight);
-  transition: background var(--ui-motion-locate) var(--ui-ease-default);
+  opacity: 0.45;
+}
+
+@keyframes chat-locate {
+  0%, 100% { opacity: 0; }
+  40%, 60% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-message--highlight :is(.chat-message__bubble, .chat-recap)::after {
+    animation: chat-locate var(--ui-motion-locate) var(--ui-ease-standard) 2 both;
+  }
 }
 
 .chat-recap {

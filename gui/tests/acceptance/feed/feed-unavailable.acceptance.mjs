@@ -219,9 +219,10 @@ async function runLiveGroupRecapAndFeedFlow(page, origin, fixture) {
   assert.equal(likePayload.result.liked, true);
   assert.equal(likePayload.result.likeCount, 1);
 
+  await card.getByRole('button', { name: '动态菜单' }).click();
   const [saveResp] = await Promise.all([
     page.waitForResponse(r => r.url() === `${origin}/daemon/request/feed.blocks.save.set`),
-    card.getByRole('button', { name: /^收藏/ }).click(),
+    card.getByRole('menuitem', { name: '收藏', exact: true }).click(),
   ]);
   const savePayload = await saveResp.json();
   assert.equal(savePayload.ok, true, JSON.stringify(savePayload));
@@ -271,7 +272,8 @@ async function runLiveGroupRecapAndFeedFlow(page, origin, fixture) {
   assert.equal(resolvePayload.result.blockId, blockId);
   await feedPage(page).locator(`[data-block-key="${blockKey}"].feed-card--target`).waitFor();
 
-  await card.getByRole('button', { name: '下架', exact: true }).click();
+  await card.getByRole('button', { name: '动态菜单', exact: true }).click();
+  await card.getByRole('menuitem', { name: '下架', exact: true }).click();
   const [unpubResp] = await Promise.all([
     page.waitForResponse(r => r.url() === `${origin}/daemon/request/feed.blocks.publish`),
     page.getByRole('dialog').getByRole('button', { name: '确认下架', exact: true }).click(),
