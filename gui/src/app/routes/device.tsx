@@ -29,6 +29,7 @@
  *   surface. Settings no longer lists Agent model bindings, so this module builds no Agent port.
  */
 import { useState, type ReactNode } from 'react';
+import { readableName } from '../../lib/user-address';
 import { Button, Dialog, Icon, ListRow } from '../../components/primitives';
 import { useNotifyUnavailable } from '../../components/notifications';
 import { ShellPage } from '../../components/shell';
@@ -299,7 +300,7 @@ function phonePairing(ctx: Ctx): MobilePairingApi | undefined {
 
 function PairingIdentity({ ctx }: { readonly ctx: Ctx }) {
   const { account } = useAccountSettings(ctx.capabilities.account).snapshot;
-  const name = account.status === 'authenticated' ? account.username || account.owner : null;
+  const name = account.status === 'authenticated' ? readableName(account.username) ?? readableName(account.owner) : null;
   const computer = useDeviceLabel(ctx.ports?.device);
   return <p dir="auto">{`电脑「${computer || '本机'}」 · 账号「${name || '暂无法核对'}」`}</p>;
 }

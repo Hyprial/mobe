@@ -16,10 +16,17 @@ import { connectContractMock } from '../../src/dev/contract-mock';
 import { createHostLinkStore } from '../../src/features/settings';
 import { renderWithNotifications } from '../support/notify-harness';
 
-async function mountApp(refused?: string) {
+async function mountApp(refused?: string, opaque?: string) {
   const { connection } = await connectContractMock({ scenario: 'success', cases: {
     'user.device.list': 'three-devices', 'mobile.pair.status': 'no-phones', 'mobile.pair.create': 'created',
   } });
+  if (opaque) {
+    const { onboarding } = connection.client;
+    const status = onboarding.status.bind(onboarding);
+    vi.spyOn(onboarding, 'status').mockImplementation(async params => ({
+      ...await status(params), owner: opaque, username: null,
+    }));
+  }
   const { pair } = connection.client.mobile;
   const create = pair.create.bind(pair);
   vi.spyOn(pair, 'create').mockImplementationOnce(async (params) => {
@@ -57,6 +64,16 @@ describe('连接手机 in the devices popover', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '连接手机' })).toBeNull());
     expect(trigger).toHaveFocus();
+  });
+
+  it('does not display the internal account id when no readable name is available', async () => {
+    const user = userEvent.setup();
+    const id = 'user:u.ou_0123456789abcdef';
+    await user.click(await mountApp(undefined, id));
+    await user.click(await screen.findByRole('button', { name: '连接手机' }));
+    const dialog = await screen.findByRole('dialog', { name: '连接手机' });
+    expect(await within(dialog).findByText('电脑「studio」 · 账号「暂无法核对」')).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent(id);
   });
 
   it('is absent when the catalog refuses the pairing methods', async () => {
