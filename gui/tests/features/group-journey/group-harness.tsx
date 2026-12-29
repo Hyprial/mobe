@@ -1,3 +1,4 @@
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { vi } from 'vitest';
 import type { GuiCapabilities } from '../../../src/app/capabilities';
 import {
@@ -64,4 +65,18 @@ export function GroupPanelHarness({
     notify: toast,
   });
   return <GroupPanel {...view} />;
+}
+
+export function searchMember(value: string) {
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
+}
+
+export async function choosePerson(name: RegExp) {
+  await waitFor(() => expect(screen.getByRole('switch', { name })).toBeEnabled());
+  fireEvent.click(screen.getByRole('switch', { name }));
+}
+
+export function submitGroup() {
+  fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '周末协作' } });
+  fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
 }

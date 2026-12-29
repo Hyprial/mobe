@@ -146,7 +146,12 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   }, [controller, id, groupOrg, actor, generation, detail?.self, canAdd, canRemove]);
   const memberView = useRef<symbol | null>(null);
   const activeRequest = useRef<MemberRequest | null>(null);
-  useLayoutEffect(() => { activeRequest.current = request; }, [request]);
+  const { currentSnapshot, subscribeSnapshot } = org;
+  const sameSeats = useCallback((seeds: readonly GroupCandidateSeed[]) => {
+    const snapshot = currentSnapshot();
+    return seeds.every(seed => seed.kind !== 'user'
+      || (seed.seat && verifiedSeat(snapshot, groupOrg, actor, seed.id) === seed.seat));
+  }, [currentSnapshot, groupOrg, actor]);
   useLayoutEffect(() => {
     memberView.current = Symbol();
     setChecking(false);
@@ -350,12 +355,21 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       ? candidateRows.filter(row => row.id === seed.id) : []);
     return view === 'add' && targets.length === request.seeds.length ? { kind: 'add', targets } : null;
   }, [request, operationOpen, panelMembers, members, candidateRows, eligible, view]);
-  useLayoutEffect(() => {
-    if (!request || confirm) return;
+  const invalidateRequest = useCallback((stale: MemberRequest) => {
+    activeRequest.current = null;
     setRequest(null);
-    if (request.kind === 'add') setSelected([]);
+    if (stale.kind === 'add') setSelected([]);
     if (controller) void controller.loadMembers(id, { background: true });
-  }, [request, confirm, controller, id]);
+  }, [controller, id]);
+  useLayoutEffect(() => {
+    activeRequest.current = request;
+    if (!request) return;
+    if (!confirm) return invalidateRequest(request);
+    if (request.kind !== 'add' || !request.seeds.some(seed => seed.kind === 'user')) return;
+    return subscribeSnapshot(() => {
+      if (activeRequest.current === request && !sameSeats(request.seeds)) invalidateRequest(request);
+    });
+  }, [request, confirm, invalidateRequest, subscribeSnapshot, sameSeats]);
 
   const leaveAdd = (next: 'members' | 'edit' | 'manage') => {
     memberView.current = null;
@@ -371,11 +385,17 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       const current = await controller.loadMembers(id, { background: true });
       return memberView.current === scope && canManageRoot(current, id) && current?.self === detail?.self ? current : null;
     };
-    const sameSeats = (pending: readonly GroupCandidateSeed[]) => {
-      const snapshot = org.currentSnapshot();
-      return pending.every(seed => seed.kind !== 'user'
-        || (seed.seat && verifiedSeat(snapshot, groupOrg, actor, seed.id) === seed.seat));
+    let pending = request.kind === 'add' ? request.seeds : [];
+    let invalid = false;
+    const stillValid = () => {
+      if (invalid || memberView.current !== scope) return false;
+      if (!sameSeats(pending)) {
+        invalid = true;
+        setSelected([]);
+      }
+      return !invalid;
     };
+    const unsubscribe = pending.some(seed => seed.kind === 'user') ? subscribeSnapshot(stillValid) : undefined;
     const refreshRoster = async () => {
       if (!groupOrg) return false;
       const prior = org.currentSnapshot().details[groupOrg];
@@ -392,25 +412,26 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
         return;
       }
       for (const [index, seed] of request.seeds.entries()) {
-        const pending = request.seeds.slice(index);
-        const ready = sameSeats(pending) && (seed.kind !== 'user' || await refreshRoster());
+        pending = request.seeds.slice(index);
+        const ready = stillValid() && (seed.kind !== 'user' || await refreshRoster());
         const current = ready ? await readCurrent() : null;
         const candidate = eligibleNow.current.get(seed.id);
         const reference = seed.reference ?? seed.id;
-        if (!current || !sameCandidate(seed, candidate) || !sameSeats(pending)
+        if (!current || !sameCandidate(seed, candidate) || !stillValid()
           || current.members.some(row => row.memberId === seed.id || row.address === reference)) {
           if (memberView.current === scope) setSelected([]);
           return;
         }
         setAttempted({ id: seed.id, seed });
         const result = await controller.addMember(id, reference, { id: seed.id, name: seed.name });
-        if (memberView.current !== scope || !result) return;
+        if (memberView.current !== scope || !result || invalid) return;
         setSelected(current => current.filter(row => row !== seed.id));
       }
       setAttempted(null);
       setAddQuery('');
       leaveAdd('manage');
     } finally {
+      unsubscribe?.();
       if (memberView.current === scope) setChecking(false);
     }
   };

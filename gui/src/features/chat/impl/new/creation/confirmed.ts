@@ -61,7 +61,18 @@ export function originalCreation(controller: GroupAdminController | null, state:
 }
 
 export function verifiedSeat(snapshot: OrgDomainSnapshot, orgId: string | null, actor: string | undefined, id: string) {
-  if (!orgId || !actor || snapshot.status !== 'ready') return;
+  if (snapshot.status !== 'ready') return;
+  return rosterSeat(snapshot, orgId, actor, id);
+}
+
+export function matchesRoster(
+  snapshot: OrgDomainSnapshot, orgId: string | null, actor: string | undefined, people: readonly GroupCandidateSeed[],
+) {
+  return people.every(row => row.seat && rosterSeat(snapshot, orgId, actor, row.id) === row.seat);
+}
+
+function rosterSeat(snapshot: OrgDomainSnapshot, orgId: string | null, actor: string | undefined, id: string) {
+  if (!orgId || !actor) return;
   const org = snapshot.orgs?.find(row => row.id === orgId);
   if (org?.role !== 'owner' || !org.authorityDevice || org.lifecycle !== 'active') return;
   const people = snapshot.details[orgId]?.people ?? [];

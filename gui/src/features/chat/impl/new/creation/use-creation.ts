@@ -7,7 +7,7 @@ import { clearGroupDraft } from '../group-draft';
 import { validateGroupCreate, type GroupCandidateSeed } from '../new-view-model';
 import {
   addToCreatedGroup, agentsAvailable, creationFor, originalCreation, rememberCreation, sameRoot,
-  sameSelection, selectionLabel, unfinished, verifiedSeat, type ConfirmedGroup,
+  matchesRoster, sameSelection, selectionLabel, unfinished, type ConfirmedGroup,
 } from './confirmed';
 
 interface CreationInput {
@@ -89,8 +89,10 @@ export function useCreation(input: CreationInput) {
     if (!controller || !records || active.current || unconfirmed || records.read(scope)) return;
     const run = start(plan);
     const people = plan.selected.filter(row => row.kind === 'user');
-    const current = () => run.valid() && people.every(row => row.seat
-      && verifiedSeat(org.currentSnapshot(), orgId, actor, row.id) === row.seat);
+    const current = () => {
+      const snapshot = org.currentSnapshot();
+      return run.valid() && (!people.length || (snapshot.status === 'ready' && matchesRoster(snapshot, orgId, actor, people)));
+    };
     const refresh = async (beforeCreate = false) => {
       if (!orgId || !current()) return false;
       const prior = org.currentSnapshot();
@@ -114,6 +116,13 @@ export function useCreation(input: CreationInput) {
       if (replay) setVerification(text);
       else notify({ tone: 'warning', text });
     };
+    const unsubscribe = people.length ? org.subscribeSnapshot(() => {
+      const snapshot = org.currentSnapshot();
+      const loading = run.operation.refreshing && snapshot.status === 'loading';
+      if ((!loading && snapshot.status !== 'ready') || !matchesRoster(snapshot, orgId, actor, people)) {
+        run.operation.invalid = true;
+      }
+    }) : undefined;
     try {
       if (replay) {
         try {
@@ -163,6 +172,7 @@ export function useCreation(input: CreationInput) {
       }
       if (run.live()) input.finish(root.conversationId);
     } finally {
+      unsubscribe?.();
       run.end();
     }
   }

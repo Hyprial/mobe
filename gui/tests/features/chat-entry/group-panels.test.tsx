@@ -401,6 +401,85 @@ function groupDirectory(verified: () => boolean, authorityDevice = true, initial
 }
 
 describe('organization members on existing root groups', () => {
+  it.each(['dialog', 'read', 'receipt', 'unknown', 'batched'])('does not revive an invalidated queue after the identity returns (%s)', async stage => {
+    const { source } = groupDirectory(() => true, true, true);
+    const missing = groupDirectory(() => false, true, true).source.initial;
+    let publish!: (verified: boolean) => void;
+    const directory: OrgDomainSource = {
+      ...source,
+      createGateway(store) {
+        publish = verified => store.update(() => verified ? source.initial : missing);
+        return source.createGateway(store);
+      },
+    };
+    let release!: () => void;
+    const paused = new Promise<void>(resolve => { release = resolve; });
+    let holdRead = false;
+    const members = [...BASE_MEMBERS];
+    const getGroup = vi.fn(async () => {
+      if (holdRead) await paused;
+      return detail([...members]);
+    });
+    const addMember = vi.fn(async (params: AddParams) => {
+      if (params.member === RESEARCH_ID) {
+        await paused;
+        if (stage === 'unknown') {
+          throw new TransportError('network', 'DAEMON_UNAVAILABLE', 'dropped', { ...DIAGNOSTICS, method: 'conversations.members.add' });
+        }
+        members.push(member(RESEARCH_ID, 'agent', 'Research'));
+      }
+      return { conversationId: GROUP_ID, members: [...members], entryId: 'added' };
+    });
+    const caps = capabilities({ addMember, getGroup });
+    render(<OrgDomainProvider source={directory}><GroupHarness caps={caps} /></OrgDomainProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    const choice = (name: string) => screen.getByRole('checkbox', { name });
+    await waitFor(() => expect(choice('小鲍')).toBeEnabled());
+    for (const name of ['Research', 'Writer', '小鲍']) fireEvent.click(choice(name));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    const submit = screen.getByRole('button', { name: '确认添加' });
+    if (stage === 'dialog') {
+      act(() => { publish(false); publish(true); });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await act(async () => { release(); fireEvent.click(submit); });
+      expect(addMember).not.toHaveBeenCalled();
+      for (const name of ['Research', 'Writer', '小鲍']) expect(choice(name)).not.toBeChecked();
+      expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+      return;
+    }
+    holdRead = stage === 'read';
+    const before = getGroup.mock.calls.length;
+    fireEvent.click(submit);
+    if (holdRead) await waitFor(() => expect(getGroup).toHaveBeenCalledTimes(before + 1));
+    else await waitFor(() => expect(addMember).toHaveBeenCalledTimes(1));
+    if (stage === 'batched') {
+      act(() => { publish(false); publish(true); });
+    } else {
+      act(() => publish(false));
+      expect(choice('小鲍')).toBeDisabled();
+      act(() => publish(true));
+    }
+    await act(async () => { release(); });
+    if (stage === 'unknown') {
+      const reads = getGroup.mock.calls.length;
+      fireEvent.click(await screen.findByRole('button', { name: '核实结果' }));
+      await waitFor(() => expect(getGroup).toHaveBeenCalledTimes(reads + 1));
+      expect(screen.getByText('结果未知。')).toBeVisible();
+    }
+    expect(addMember.mock.calls.map(([params]) => params.member)).toEqual(holdRead ? [] : [RESEARCH_ID]);
+    expect(choice('小鲍')).not.toBeChecked();
+    expect(choice('Writer')).not.toBeChecked();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+    if (stage === 'receipt') {
+      expect(screen.getByText('4 位成员')).toBeVisible();
+      fireEvent.click(choice('小鲍'));
+      fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认添加' })); });
+      expect(addMember.mock.calls.map(([params]) => params.member)).toEqual([RESEARCH_ID, 'org/group-desk/user:bob']);
+    }
+  });
+
   it.each([
     ['dialog', 'changed'], ['dialog', 'missing'],
     ['submit', 'changed'], ['submit', 'missing'],
