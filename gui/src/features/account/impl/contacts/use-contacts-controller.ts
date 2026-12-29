@@ -138,7 +138,7 @@ export function useContactsController(
     : !directory.hasCompletedRead ? 'loading'
       : directory.retrying || directory.error !== undefined ? 'error' : 'ready';
   const { snapshot, currentSnapshot, gateway } = useOrgDomain();
-  const viewed = useViewedOrgDetail(shell, undefined);
+  const viewed = useViewedOrgDetail(shell, undefined, 'contacts');
   const { viewedId } = viewed;
   const openMemberChat = useMemberChat(shell, viewed, access.chat);
   const agentTargets = useAgentTargets(access.chat ? sources.chatTargets : undefined, viewedId, access.owner);

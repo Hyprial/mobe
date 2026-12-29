@@ -73,7 +73,7 @@ export interface ViewedOrgDetail {
 export function useViewedOrgDetail(
   shell: Pick<OrgEntryShell, 'currentOrgId'>,
   routeOrgId: string | undefined,
-  tab?: OrgTab | OrgManageTab,
+  tab?: OrgTab | OrgManageTab | 'contacts',
 ): ViewedOrgDetail {
   const { snapshot, gateway } = useOrgDomain();
   const viewedId = routeOrgId ?? resolveViewedOrgId(shell.currentOrgId, snapshot);
@@ -93,9 +93,11 @@ export function useViewedOrgDetail(
   useEffect(() => {
     if (visit.current?.scope === scope && visit.current.tab === tab) return;
     if (listed && loaded && snapshot.status === 'loading') return;
+    const firstListing = visit.current?.scope.gateway === gateway && !visit.current.scope.listed;
     visit.current = { scope, tab };
     if (!listed || !loaded || viewedId === null || snapshot.status !== 'ready') return;
-    if (tab === 'overview' || tab === 'members' || tab === 'machines' || tab === 'roster') {
+    if (tab === 'overview' || tab === 'members' || tab === 'machines' || tab === 'roster'
+      || (tab === 'contacts' && !firstListing)) {
       void gateway.refresh(viewedId);
     }
   }, [gateway, listed, loaded, scope, snapshot.status, tab, viewedId]);
