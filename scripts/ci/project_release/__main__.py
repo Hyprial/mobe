@@ -18,7 +18,7 @@ import subprocess
 from urllib.error import URLError
 import zipfile
 
-from . import catalog, execute, packages, report, source
+from . import catalog, execute, fixtures, packages, report, source
 
 
 def save(path: Path, data: dict) -> None:
@@ -61,14 +61,20 @@ def plan(work: Path) -> None:
                 "Daily package pointer unavailable. Only diagnostic results are possible."
             )
     go = ""
-    if refs:
-        info.update(packages.acquire(work, info, refs))
-    else:
-        mod = source.git("show", f"{info['sha']}:sidecar/mobe-tailcat/go.mod")
+    if not refs or suite in {"3178", "3179"}:
+        path = "sidecar/mobe-tailcat/go.mod"
+        mod = (
+            (catalog.ROOT / path).read_text(encoding="utf-8")
+            if refs
+            else source.git("show", f"{info['sha']}:{path}")
+        )
         match = re.search(r"^go ([0-9]+[.][0-9]+(?:[.][0-9]+)?)$", mod, re.MULTILINE)
         if not match:
             raise ValueError("missing target Go version")
         go = match[1]
+    if refs:
+        info.update(packages.acquire(work, info, refs))
+    else:
         source.git(
             "worktree",
             "add",
@@ -101,6 +107,7 @@ def install(work: Path) -> None:
         json.dumps(batch, sort_keys=True).encode()
     ).hexdigest()
     save(state, info)
+    fixtures.prepare(work, info["suite"])
 
 
 def run(work: Path) -> None:
@@ -124,7 +131,7 @@ def status_code(data: dict) -> int:
     return int(data["verdict"] != "READY_FOR_MANUAL_TEST")
 
 
-def summarize(work: Path) -> int:
+def summarize(work: Path, *, devices: dict | None = None) -> int:
     folder = work / "report"
     folder.mkdir(parents=True, exist_ok=True)
     state, evidence, done = (
@@ -141,7 +148,11 @@ def summarize(work: Path) -> int:
         and info.get("catalog") == catalog.digest(catalog.SOURCE)
     )
     data = report.evaluate(
-        cases, read(evidence) if evidence.exists() else {}, info, finished
+        cases,
+        read(evidence) if evidence.exists() else {},
+        info,
+        finished,
+        devices=devices,
     )
     report.write(data, folder, Path(os.environ["GITHUB_STEP_SUMMARY"]))
     if info.get("suite") == "all":

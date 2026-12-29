@@ -37,7 +37,7 @@ def take(device: Device, reader: str) -> list[str]:
 
     waiting = device.talk.updates(reader)
     if waiting:
-        device.talk.done(reader, waiting[-1].position, operation=waiting[-1].position)
+        device.talk.done(reader, [each.position for each in waiting], operation=waiting[-1].position)
     return texts(waiting)
 
 
@@ -110,7 +110,7 @@ def test_what_a_crash_left_unrecorded_is_told_after_the_restart(devices, monkeyp
     assert told == [name]
 
 
-def test_an_old_index_repeats_only_what_was_not_replied_to(devices) -> None:
+def test_an_old_index_repeats_nothing_the_file_says_is_handled(devices) -> None:
     import shutil
 
     mac, _ = devices
@@ -126,10 +126,10 @@ def test_an_old_index_repeats_only_what_was_not_replied_to(devices) -> None:
     mac._close()
     shutil.copy(mac.path / "backup", mac.path / "mac.sqlite3")
     mac._start()
-    assert take(mac, BOB) == ["only read"]
+    assert take(mac, BOB) == []
 
 
-def test_a_lost_index_repeats_what_was_done_without_a_reply_and_misses_nothing(devices) -> None:
+def test_a_lost_index_repeats_nothing_that_is_done_and_misses_nothing(devices) -> None:
     mac, _ = devices
     replied = mac.talk.send(ANN, BOB, "replied to", operation="1")
     mac.talk.send(BOB, ANN, "answer", operation="1", reply_to=replied.id)
@@ -138,7 +138,7 @@ def test_a_lost_index_repeats_what_was_done_without_a_reply_and_misses_nothing(d
     mac.talk.send(ANN, BOB, "not read yet", operation="3")
     assert texts(mac.talk.updates(BOB)) == ["not read yet"]
     mac.lose_index()
-    assert take(mac, BOB) == ["only read", "not read yet"]
+    assert take(mac, BOB) == ["not read yet"]
     assert take(mac, BOB) == []
 
 
