@@ -37,6 +37,9 @@ from _org_network_membership_probes import TAILCAT, daemon_request, join_via_org
 from _signin_stand_in import Server, write_certificates
 from _tailcat_isolation import require_tailcat_forwarding_isolation
 
+from product.group_guard import check_outsider, register_outsider
+from product.group_reopen import check_reopen_window
+
 ISSUER = runpy.run_path(str(Path(support) / "run-with-signin-stand-in.py"))
 SCRIPT = REPO_ROOT / "gui/tests/acceptance/product/group-members.mjs"
 TITLE = "协作群"
@@ -83,10 +86,11 @@ def join_member(member, address):
     raise RequestPortError(code or "JOIN_FAILED", "fixture failed")
 
 
-def provision(root, stack):
+def provision(root, stack, *, issuer=None):
     binary, lab = sidecars(root)
     ca, certificate, key = write_certificates(root)
-    issuer = ISSUER["stand_in"]()
+    if issuer is None:
+        issuer = ISSUER["stand_in"]()
     stack.enter_context(Server(issuer, certificate, key, stack.enter_context(open(os.devnull, "w"))))
     file = root / "accounts.json"
     ISSUER["write_accounts"](file, issuer)
@@ -287,7 +291,7 @@ def check_duplicates(data, *, replay):
         await_result(lambda: group.roster(who), lambda rows: rows == group.expected(True))
 
 
-def check_membership(data, results):
+def check_membership(data, results, outsider=None):
     group = Group(data, create_group(data, "权限核对"))
     group.add()
     tests = [
@@ -300,6 +304,10 @@ def check_membership(data, results):
             continue
         try:
             group.refuse_change(who, operation, expected, **params)
+            if code == "G09":
+                if not outsider:
+                    continue
+                check_outsider(group, outsider)
         except AssertionError:
             mark(results, code, part, False)
         else:
@@ -344,7 +352,16 @@ def check_rejoin(group, markers):
     assert [marker for marker in group.history(0) if marker in markers] == markers
 
 
-def check_history(data, results):
+def verify_reopened_window(root, group, kind, markers, results):
+    targets = [{"group": group.key, "title": "资格核对" + kind, "markers": markers[:3]}]
+    status = check_reopen_window(root, group.nodes[1], targets, org=group.org)
+    print("F29.02", kind, "reopened window", status)
+    if status == "FAIL":
+        mark(results, "F29.02", "outcome", False)
+    return status
+
+
+def check_history(root, data, results):
     histories = []
     reopened = 0
     for kind in ("remove", "leave"):
@@ -363,7 +380,13 @@ def check_history(data, results):
             mark(results, "F29.02", "reopen", False)
             continue
         mark(results, "F29.02", kind, True)
-        reopened += 1
+        status = "PASS"
+        if root is not None and "F29.02" in results:
+            status = verify_reopened_window(root, group, kind, markers, results)
+        if status == "FAIL":
+            mark(results, "F29.02", "reopen", False)
+        if status == "PASS":
+            reopened += 1
         try:
             check_rejoin(group, markers)
         except (TimeoutError, AssertionError, RequestPortError):
@@ -419,7 +442,7 @@ def readback(group, report, results):
     mark(results, "G25", "outcome", unchanged)
 
 
-def exercise(root, data, results):
+def exercise(root, data, results, *, outsider=None):
     regular = {key: parts for key, parts in results.items() if key != "G04"}
     if set(regular) - {"G22", "F29.02", "G23"}:
         group = Group(data, create_group(data, TITLE))
@@ -440,7 +463,7 @@ def exercise(root, data, results):
             mark(results, "G07", "outcome", False)
     if {"G09", "G23"} & results.keys():
         try:
-            check_membership(data, results)
+            check_membership(data, results, outsider)
         except (TimeoutError, RequestPortError, AssertionError) as error:
             print("permission fixture unavailable", type(error).__name__)
     if "G04" in results:
@@ -460,7 +483,7 @@ def exercise(root, data, results):
         except (subprocess.SubprocessError, OSError, json.JSONDecodeError, RequestPortError, AssertionError) as error:
             print("same-name agent fixture unavailable", type(error).__name__)
     if {"G22", "F29.02"} & results.keys():
-        histories = check_history(data, results)
+        histories = check_history(root, data, results)
         if len(histories) == 2:
             for part in ("action", "outcome", "rejoin"):
                 mark(results, "G22", part, True)
@@ -478,17 +501,21 @@ def exercise(root, data, results):
             mark(results, "F29.02", "recovery", True)
 
 
-def main():
+def run_suite(check):
     job = json.loads(os.environ["MOBE_PRODUCT_REQUEST"])
     results = {code: dict.fromkeys(parts, "BLOCKED") for code, parts in job["cases"].items()}
     with tempfile.TemporaryDirectory(prefix="gm-", dir=short_temp_root()) as temp, ExitStack() as stack:
         root = Path(temp)
-        data = provision(root, stack)
-        exercise(root, data, results)
+        if "G09" in results:
+            issuer = ISSUER["stand_in"]()
+            outsider = register_outsider(issuer)
+            check(root, provision(root, stack, issuer=issuer), results, outsider=outsider)
+        else:
+            check(root, provision(root, stack), results)
     output = {key: job[key] for key in ("token", "sha", "batch")}
     with Path(os.environ["MOBE_PRODUCT_RESULTS"]).open("x", encoding="utf8") as stream:
         json.dump({**output, "results": results}, stream)
 
 
 if __name__ == "__main__":
-    main()
+    run_suite(exercise)
