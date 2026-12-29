@@ -142,6 +142,7 @@ jobs:
     timeout-minutes: 110
     env:
       PAIR_ROLE: ${{ matrix.role }}
+      MOBE_PRODUCT_LAB_ENDPOINT: ${{ vars.MOBE_PRODUCT_LAB_ENDPOINT }}
       PAIR_PLAN_DIGEST: ${{ needs.acceptance.outputs.digest }}
       MOBE_NETWORK_ISOLATED: '1'
       MOBE_SERVICE_AUTOINSTALL: '0'
@@ -175,13 +176,41 @@ jobs:
           uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs install
           npm --prefix gui ci --no-audit --no-fund
           test -x "$MOBE_BROWSER_EXECUTABLE"
+      - name: Register a disposable identity only for an enabled desktop test
+        id: lab
+        run: uv run --no-project --python .venv/bin/python python -m scripts.ci.project_release.device_jobs register
+      - if: steps.lab.outputs.active == 'true' && matrix.role == 'A'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - name: Build the isolated test relay on its owning host
+        if: steps.lab.outputs.active == 'true' && matrix.role == 'A'
+        working-directory: sidecar/mobe-tailcat
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/product-release/test-tools"
+          go build -mod=readonly -trimpath -o "$RUNNER_TEMP/product-release/test-tools/mobe-tailcat-labrelay" ./cmd/mobe-tailcat-labrelay
+      - name: Publish public lab identity
+        if: steps.lab.outputs.active == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: lab-public-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.role }}
+          path: ${{ runner.temp }}/lab-identity/identity.pem
+          if-no-files-found: error
+          retention-days: 1
       - name: Wait for both installations in this attempt
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs wait
       - name: Execute only this device role without workflow credentials
-        run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs run
+        id: device
+        run: uv run --no-project --python .venv/bin/python python -m scripts.ci.project_release.device_jobs run
+      - name: Remove the ephemeral key even if setup stopped early
+        if: always() && steps.lab.outcome != 'skipped'
+        run: rm -f "$RUNNER_TEMP/lab-identity/key.pem"
       - name: Retain only validated per-role evidence
+        if: always() && steps.device.outputs.receipt == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: device-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.role }}

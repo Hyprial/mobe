@@ -15,6 +15,8 @@ import stat
 
 from .catalog import unique
 
+TWO_GROUPS = frozenset({"F26.04", "F27.02"})
+
 
 def private(path: Path, kind: int) -> os.stat_result:
     info = path.lstat()
@@ -53,7 +55,7 @@ def locate(work: Path, pair: dict, code: str) -> Path:
     if not re.fullmatch("[a-f0-9]{24}", ident):
         raise ValueError("invalid device directory id")
     org, groups = scope["org"], scope["groups"]
-    two_groups = code in ("F26.04", "F27.02")
+    two_groups = code in TWO_GROUPS
     if (
         not isinstance(org, str)
         or not org.strip()
