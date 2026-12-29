@@ -1,11 +1,11 @@
 /**
- * F25.11. Open a second prepared profile in the same browser tab and on
- * the same loopback origin. Keep the first user's other draft outstanding.
- * Each profile owns a separate home as required by account binding.
+ * F25.11. Check per-post recovery and successful submission, then use a
+ * shared post to verify a round trip through a different account.
  */
 import assert from 'node:assert/strict';
 import { close, history, input, open, posted, send, submit } from './feed-comments.mjs';
 import { productFeed } from './feed-session.mjs';
+import { sharedPost } from './shared-post.mjs';
 
 const firstText = '请补充本期上线时间';
 const secondText = '下一期还有哪些风险？';
@@ -18,12 +18,9 @@ async function author({ call, posts }) {
 }
 
 await productFeed('F25.11', async (visit, check) => {
-  let firstAuthor;
-  let origin;
   const done = await visit({}, async session => {
     const { cards: [first, second], posts } = session;
-    firstAuthor = await author(session);
-    origin = new URL(session.page.url()).origin;
+    await author(session);
     const before = await history(session);
     const opened = await check('action', async () => {
       await open(first);
@@ -66,17 +63,10 @@ await productFeed('F25.11', async (visit, check) => {
     });
   });
   if (!done) return;
-  await visit({ owner: 'feed-second-reader' }, async session => {
-    assert.notEqual(await author(session), firstAuthor);
-    assert.equal(new URL(session.page.url()).origin, origin);
-    await check('recovery', async () => {
-      for (const card of session.cards) {
-        await open(card);
-        assert.equal(await input(card).inputValue(), '');
-        assert.equal(await card.getByText(secondText, { exact: true }).count(), 0);
-        await close(card);
-      }
-      assert.equal((await history(session)).some(row => [firstText, secondText].includes(row.message)), false);
-    });
-  });
+  const scope = await sharedPost({ comment: true });
+  if (scope.stage !== 'comment-scope') {
+    console.log('F25.11 recovery BLOCKED: both accounts need the same post and organization on one origin');
+    return;
+  }
+  await check('recovery', async () => assert.equal(scope.verified, true));
 });

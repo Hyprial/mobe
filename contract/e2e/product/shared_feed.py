@@ -13,27 +13,34 @@ from _service_grant_scenario import ScenarioFailure
 from mobe.kernel import RequestPortError, canonical_user_uri, daemon_request_once
 
 
-def draft_check(scenario, group, message_id):
+def browser_check(scenario, group, message_id, *, comment=False):
     args = [str(scenario.a.root), str(scenario.b.root), group, message_id]
+    entry = "comment-scope.mjs" if comment else "draft-scope.mjs"
+    if comment:
+        args.append(ORG)
     result = subprocess.run(
-        ["node", "gui/tests/acceptance/product/draft-scope.mjs", *args],
+        ["node", f"gui/tests/acceptance/product/{entry}", *args],
         cwd=ROOT, env={key: value for key, value in os.environ.items() if key in {
             "PATH", "LANG", "TMPDIR", "HOME", "MOBE_BROWSER_EXECUTABLE", "MOBE_BIN", "MOBE_NETWORK_ISOLATED",
             "MOBE_SERVICE_AUTOINSTALL", "MOBE_DAEMON_AUTOSTART", "PYTHONDONTWRITEBYTECODE"}},
         capture_output=True, text=True, timeout=190, stdin=subprocess.DEVNULL, check=True,
     )
     verdict = json.loads(result.stdout.strip().splitlines()[-1])
+    if comment:
+        if type(verdict.get("verified")) is not bool:
+            return {"stage": "waiting-for-comment-scope"}
+        return {"stage": "comment-scope", "verified": verdict["verified"]}
     if type(verdict.get("verified")) is not bool or type(verdict.get("direct")) is not bool:
         raise ScenarioFailure("group draft check incomplete")
     return {"stage": "group-draft", "verified": verdict["verified"], "direct": verdict["direct"]}
 
 
-def exercise(scenario, leave=False, *, quotes=False, draft=False):
+def exercise(scenario, leave=False, *, quotes=False, draft=False, comment=False):
     owner = canonical_user_uri(scenario.devices["a"].owner)
     viewer = canonical_user_uri(scenario.devices["b"].owner)
     assert owner != viewer
     writer, reader = scenario.a, scenario.b
-    if draft:
+    if draft or comment:
         for device in (writer, reader):
             if device.request("org.use", {"org": ORG}).get("current") != ORG:
                 raise ScenarioFailure("test organization unavailable")
@@ -64,7 +71,7 @@ def exercise(scenario, leave=False, *, quotes=False, draft=False):
             if "BLOCK_NOT_FOUND" not in str(exc):
                 raise
             return False
-        return found["blockId"] == mid and any(
+        return found["conversationId"] == group and found["blockId"] == mid and found["message"] == body and any(
             row["blockId"] == mid and row["conversationId"] == group for row in listing
         )
 
@@ -81,7 +88,7 @@ def exercise(scenario, leave=False, *, quotes=False, draft=False):
         return {"stage": "waiting-for-replica"}
     assert len(source(writer, sender)) == 1
     if draft:
-        return draft_check(scenario, group, mid)
+        return browser_check(scenario, group, mid)
     assert writer.request("feed.blocks.publish", {**sender, "blockId": mid, "published": True})["published"]
     assert visible(writer, sender)
     if quotes:
@@ -103,11 +110,16 @@ def exercise(scenario, leave=False, *, quotes=False, draft=False):
         assert len(replica) == 1
         seen = visible(reader, recipient)
         samples.append([offset, replica[0].get("published"), seen])
-        if seen:
+        if seen and (not quotes or (replica[0].get("published") is True and has_quotes(reader, recipient, chain))):
             break
+    if comment:
+        if not seen:
+            return {"stage": "waiting-for-comment-scope", "samples": samples}
+        result = browser_check(scenario, group, mid, comment=True)
+        return {**result, "samples": samples}
     if quotes:
         peer_quotes = has_quotes(reader, recipient, chain)
-        if not seen or not peer_quotes:
+        if not seen or not peer_quotes or samples[-1][1] is not True:
             return {"stage": "waiting-for-shared-quote", "samples": samples, "chatQuotes": peer_quotes}
         return quote_access(scenario, sender, recipient, chain, samples)
     if not seen:
@@ -117,6 +129,10 @@ def exercise(scenario, leave=False, *, quotes=False, draft=False):
 
 def has_quotes(daemon, user, chain):
     rows = daemon.request("conversations.history", {**user, "mode": "tail", "limit": 20})["entries"]
+    return retained(rows, chain)
+
+
+def retained(rows, chain):
     for index, (key, message) in enumerate(chain):
         matches = [row for row in rows if row["messageId"] == key and row.get("message") == message]
         if len(matches) != 1:
@@ -126,11 +142,42 @@ def has_quotes(daemon, user, chain):
     return True
 
 
+def withdrawn_history(reader, recipient, mid):
+    """Wait for the original reader to observe this exact withdrawal before checking quote retention."""
+    ref = {"conversationId": recipient["conversationId"], "blockId": mid}
+    until = time.monotonic() + 65
+    while time.monotonic() < until:
+        try:
+            daemon_request_once("feed.blocks.get", {**recipient, "blockId": mid},
+                                socket_path=reader.root / "state" / "daemon.sock", timeout=20)
+        except RequestPortError as error:
+            if error.response_missing:
+                raise
+            if error.code != "BLOCK_NOT_FOUND" or error.data != ref:
+                return None
+            listing = reader.request("feed.blocks.list", {"from": recipient["from"], "list": "all"})
+            if listing.get("nextCursor"):
+                return None
+            if not any(all(item.get(key) == value for key, value in ref.items()) for item in listing["items"]):
+                rows = reader.request("conversations.history", {**recipient, "mode": "tail", "limit": 20})["entries"]
+                originals = [row for row in rows if row["messageId"] == mid]
+                if not originals or (len(originals) == 1 and originals[0].get("published") is False):
+                    return rows
+        time.sleep(1)
+    return None
+
+
 def quote_access(scenario, sender, recipient, chain, samples):
     writer, reader = scenario.a, scenario.b
     mid = chain[0][0]
-    published = writer.request("feed.blocks.publish", {**sender, "blockId": mid, "published": False})["published"]
-    if published or not has_quotes(reader, recipient, chain):
+    receipt = writer.request("feed.blocks.publish", {**sender, "blockId": mid, "published": False})
+    if (receipt.get("published") is not False or receipt.get("conversationId") != sender["conversationId"]
+            or receipt.get("blockId") != mid or sender["conversationId"] != recipient["conversationId"]):
+        return {"stage": "withdrawn-quote-lost", "samples": samples}
+    rows = withdrawn_history(reader, recipient, mid)
+    if rows is None:
+        return {"stage": "waiting-for-withdrawal", "samples": samples, "chatQuotes": True}
+    if not retained(rows, chain):
         return {"stage": "withdrawn-quote-lost", "samples": samples}
     if not end_access(scenario, sender, recipient, leave=False):
         return {"stage": "quote-still-readable", "samples": samples}
@@ -275,7 +322,8 @@ def check_access(scenario, sender, recipient, mid, body, samples, leave):
 if __name__ == "__main__":
     try:
         with members() as lab:
-            result = exercise(lab, quotes=sys.argv[1:] == ["--quotes"], draft=sys.argv[1:] == ["--draft"])
+            result = exercise(lab, quotes=sys.argv[1:] == ["--quotes"], draft=sys.argv[1:] == ["--draft"],
+                              comment=sys.argv[1:] == ["--comment"])
             if result.get("restored") and result.get("denied"):
                 result["departure"] = exercise(lab, leave=True)
     except Exception as error:

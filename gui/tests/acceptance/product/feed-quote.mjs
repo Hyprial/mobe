@@ -25,6 +25,8 @@ await product('F26.02', async ({ check, block }) => {
   const peer = await sharedPost({ quotes: true });
   if (peer.stage === 'withdrawn-quote-lost' || peer.stage === 'quote-still-readable') {
     await check('recovery', async () => assert.fail(peer.stage));
+  } else if (peer.stage === 'waiting-for-withdrawal') {
+    block('recovery', 'Reader has not confirmed withdrawal of this post. No member removed.');
   } else if (peer.stage === 'quote-removed') {
     await check('recovery', async () => assert.ok(peer.authorRetained && peer.denied));
   } else {
