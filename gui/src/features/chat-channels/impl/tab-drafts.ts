@@ -2,7 +2,7 @@ import type { RecapDraft } from './composer-draft';
 
 type Address = readonly ['group', string] | readonly ['direct', string, string];
 type Vault = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-type Draft = { text: string; recap?: RecapDraft; proof?: string };
+type Draft = { text: string; recap?: RecapDraft; proof?: string; root?: string };
 
 const KEY = 'mobe.chat.drafts.v1';
 const LIMIT = 256 * 1024;
@@ -54,6 +54,10 @@ export class TabDrafts {
         if (verifyOnResume) {
           if (typeof item[1].proof !== 'string' || !item[1].proof) continue;
           record.proof = item[1].proof;
+          const root = item[1].root;
+          if (item[0][0] === 'group' && validAddress(['group', root]) && root !== item[0][1]) {
+            record.root = root;
+          }
         }
         this.records.set(JSON.stringify(item[0]), record);
       }
@@ -106,6 +110,30 @@ export class TabDrafts {
       const grant = this.admissions.get(JSON.stringify(['group', root]));
       if (grant) this.setGroupAccess(conversation, grant.key, grant.readable, grant.account);
     }
+  }
+
+  discardGroup(group: string, related?: ReadonlySet<string>): void {
+    if (!this.active) return;
+    const ids = new Set(related);
+    ids.add(group);
+    const root = this.roots.get(group) ?? this.records.get(JSON.stringify(['group', group]))?.root;
+    if (root) ids.add(root);
+    for (const [topic, parent] of this.roots) if (ids.has(parent)) ids.add(topic);
+    for (const [key, record] of this.records) {
+      if (record.root && ids.has(record.root)) ids.add(JSON.parse(key)[1]);
+    }
+    for (const conversation of ids) {
+      const id = JSON.stringify(['group', conversation]);
+      this.roots.delete(conversation);
+      this.admissions.delete(id);
+      this.records.delete(id);
+      this.editing.delete(id);
+      this.contexts.delete(id);
+      this.pending.delete(id);
+    }
+    this.flush();
+    for (const id of ids) this.removals.forEach(notify => notify(['group', id]));
+    this.checks.forEach(notify => notify());
   }
 
   groupAccess(group: string, key: string | undefined, readable: boolean, account?: string): void {
@@ -248,6 +276,7 @@ export class TabDrafts {
     this.records.delete(id);
     const record = draft(text, recap);
     if (this.verifyOnResume && record) {
+      if (address[0] === 'group') record.root = this.roots.get(address[1]);
       record.proof = this.proof(address);
       if (!record.proof) {
         if (!this.editing.has(id)) this.editing.set(id, previous);
