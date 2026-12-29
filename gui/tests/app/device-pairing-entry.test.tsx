@@ -51,6 +51,7 @@ describe('连接手机 in the devices popover', () => {
     expect(entry).toHaveFocus();
     await user.keyboard('{Enter}');
     const dialog = await screen.findByRole('dialog', { name: '连接手机' });
+    expect(await within(dialog).findByText(/电脑「studio」 · 账号「(?!暂无法核对).+」/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: '配对手机' }));
     expect(await within(dialog).findByRole('img', { name: /二维码/ })).toBeInTheDocument();
     await user.keyboard('{Escape}');
