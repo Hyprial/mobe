@@ -75,7 +75,7 @@
           {"id": "F02.01", "name": "注册并验证邮箱", "test": null},
           {"id": "F02.02", "name": "在浏览器登录后直接进入 mobe", "test": null},
           {"id": "F02.03", "name": "恢复等待中的登录", "test": "contract/e2e/product/login_retry.py"},
-          {"id": "F02.04", "name": "首次登录后恢复组织", "test": null},
+          {"id": "F02.04", "name": "首次登录后恢复组织", "test": "contract/e2e/product/login_home/runner.py"},
           {"id": "F02.06", "name": "取消网页登录后重试", "test": "contract/e2e/product/login_retry.py"}
         ]},
         {"section": "个人资料、会话与账号", "cases": [
