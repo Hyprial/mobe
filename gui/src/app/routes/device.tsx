@@ -29,6 +29,7 @@
  *   surface. Settings no longer lists Agent model bindings, so this module builds no Agent port.
  */
 import { useState, type ReactNode } from 'react';
+import { readableName } from '../../lib/user-address';
 import { Button, Dialog, Icon, ListRow } from '../../components/primitives';
 import { useNotifyUnavailable } from '../../components/notifications';
 import { ShellPage } from '../../components/shell';
@@ -180,6 +181,7 @@ function DeviceOverview({ ctx, ports, route }: { readonly ctx: Ctx; readonly por
       <DevicePageView model={model} actions={actions}
         daemonProxy={ports.daemonProxy}
         mobilePairing={ctx.capabilities.hostLink ? undefined : ports.mobilePairing}
+        pairingIdentity={<PairingIdentity ctx={ctx} />}
         onRestartDeclined={!ctx.canCall('daemon.restart') ? () => unavailable('重启服务') : undefined}
         onRemove={() => unavailable('移除设备')} />
     </ShellPage>
@@ -296,9 +298,16 @@ function phonePairing(ctx: Ctx): MobilePairingApi | undefined {
   return ctx.capabilities.hostLink === undefined ? ctx.ports?.mobilePairing : undefined;
 }
 
+function PairingIdentity({ ctx }: { readonly ctx: Ctx }) {
+  const { account } = useAccountSettings(ctx.capabilities.account).snapshot;
+  const name = account.status === 'authenticated' ? readableName(account.username) ?? readableName(account.owner) : null;
+  const computer = useDeviceLabel(ctx.ports?.device);
+  return <p dir="auto">{`电脑「${computer || '本机'}」 · 账号「${name || '暂无法核对'}」`}</p>;
+}
+
 function MobilePairingRoute({ ctx }: { readonly ctx: Ctx }) {
   const api = phonePairing(ctx);
-  return api ? <MobilePairingDialog open api={api} onClose={ctx.shell.closePopover} /> : null;
+  return api ? <MobilePairingDialog open api={api} identity={<PairingIdentity ctx={ctx} />} onClose={ctx.shell.closePopover} /> : null;
 }
 
 function DevicesPopoverRoute({ ctx, ports }: { readonly ctx: Ctx; readonly ports: DevicePorts }) {

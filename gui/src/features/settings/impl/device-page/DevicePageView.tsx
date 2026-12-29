@@ -9,7 +9,7 @@
  * - 连接手机 (#1478) opens the phone pairing dialog, also only on the current device and only when the
  *   mobile.pair methods are admitted (the `mobilePairing` port exists).
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button, ConfirmDialog, EmptyState, ErrorState, Icon, ListRow, LoadingState, Notice } from '../../../../components/primitives';
 import type { DaemonProxyApi } from '../api/daemon-proxy-api';
 import type { MobilePairingApi } from '../api/mobile-pairing-api';
@@ -22,6 +22,7 @@ export interface DevicePageViewProps {
   readonly onRemove?: () => void;
   readonly daemonProxy?: DaemonProxyApi;
   readonly mobilePairing?: MobilePairingApi;
+  readonly pairingIdentity?: ReactNode;
   readonly model: DevicePageViewModel;
   readonly actions: DevicePageActions;
 }
@@ -109,7 +110,7 @@ function SectionsBlock({ model, actions }: DevicePageViewProps) {
   );
 }
 
-export function DevicePageView({ model, actions, onRestartDeclined, onRemove, daemonProxy, mobilePairing }: DevicePageViewProps) {
+export function DevicePageView({ model, actions, onRestartDeclined, onRemove, daemonProxy, mobilePairing, pairingIdentity }: DevicePageViewProps) {
   const [proxyOpen, setProxyOpen] = useState(false);
   const [phonesOpen, setPhonesOpen] = useState(false);
 
@@ -164,7 +165,7 @@ export function DevicePageView({ model, actions, onRestartDeclined, onRemove, da
               </li>
             </ul>
           </section>
-          <MobilePairingDialog open={phonesOpen} onClose={() => setPhonesOpen(false)} api={mobilePairing} />
+          <MobilePairingDialog identity={pairingIdentity} open={phonesOpen} onClose={() => setPhonesOpen(false)} api={mobilePairing} />
         </>
       ) : null}
       {model.scope === 'current' && (onRemove || onRestartDeclined) && (

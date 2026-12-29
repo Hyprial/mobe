@@ -8,6 +8,7 @@
  * - The intro code is shown only inside 「手机无法扫码？」 for the manual fallback; keys, targetHost and bindingId are
  *   never shown.
  */
+import type { ReactNode } from 'react';
 import { Button, Dialog, ListRow, Notice, type DialogAction } from '../../../../components/primitives';
 import { QrCode } from '../../../../components/qr';
 import type { MobilePairingApi, MobilePairingSession, MobilePhone } from '../api/mobile-pairing-api';
@@ -98,6 +99,9 @@ function Overview({ model, actions }: { model: MobilePairingModel; actions: Mobi
       {model.allowedName !== null && confirmedPending ? (
         <Notice tone="info" role="status">{`已允许「${phoneName(model.allowedName)}」，等待手机完成连接…`}</Notice>
       ) : null}
+      {model.rejectedName !== null && (
+        <Notice tone="info" role="status">{`已拒绝「${phoneName(model.rejectedName)}」的配对请求。原二维码和短码已失效。`}</Notice>
+      )}
       {waiting && model.canConfirm ? (
         <Notice tone="warning" role="status" action={{ label: '查看', onClick: actions.onReviewWaiting }}>
           {`「${phoneName(waiting.installationName)}」正在请求连接这台电脑`}
@@ -108,7 +112,9 @@ function Overview({ model, actions }: { model: MobilePairingModel; actions: Mobi
       ) : (
         <div className="mobile-pairing__start">
           <p>在电脑上生成配对二维码，用手机上的 mobe App 扫码，再回到这里允许这台手机。二维码 5 分钟内有效。</p>
-          <Button variant="primary" onClick={actions.onCreate} loading={model.busy}>配对手机</Button>
+          <Button variant="primary" onClick={actions.onCreate} loading={model.busy}>
+            {model.rejectedName === null ? '配对手机' : '重新生成'}
+          </Button>
         </div>
       )}
       {model.error ? <Notice tone="danger" role="alert">{model.error}</Notice> : null}
@@ -122,21 +128,25 @@ export interface MobilePairingDialogProps {
   readonly api: MobilePairingApi | undefined;
   readonly onClose: () => void;
   readonly now?: () => number;
+  readonly identity?: ReactNode;
 }
 
-export function MobilePairingDialog({ open, api, onClose, now }: MobilePairingDialogProps) {
+export function MobilePairingDialog({ open, api, onClose, now, identity }: MobilePairingDialogProps) {
   const { model, actions } = useMobilePairingController(api, open, now);
   const stage = model.stage;
   if (stage.kind === 'allow') {
     const name = phoneName(stage.phone.installationName);
     const left = Math.max(0, stage.phone.expiresAtMs - (now ?? Date.now)());
     const buttons: DialogAction[] = [
+      ...(model.canReject ? [{ label: '拒绝', onClick: actions.onReject, variant: 'danger' as const, disabled: model.busy }] : []),
       { label: '稍后决定', onClick: actions.onDecline, variant: 'secondary', disabled: model.busy },
       { label: '允许', onClick: actions.onAllow, variant: 'primary', loading: model.busy },
     ];
     return (
-      <Dialog open={open} title="允许手机连接？" onClose={onClose} actions={buttons} className="mobile-pairing-dialog">
+      <Dialog key={stage.phone.pairingId ?? stage.phone.clientPublic} open={open} title="允许手机连接？" onClose={onClose} actions={buttons} className="mobile-pairing-dialog">
+        {identity}
         <p>{`允许「${name}」连接这台电脑？`}</p>
+        {!model.canReject && <p className="mobile-pairing__muted">当前版本暂不支持拒绝。选择「稍后决定」后，请求到期才会失效。</p>}
         <p className="mobile-pairing__muted">{`允许后，这台手机可以查看和发送你在这台电脑上的对话。请求在 ${formatCountdown(left)} 后过期。`}</p>
         {model.error ? <Notice tone="danger" role="alert">{model.error}</Notice> : null}
       </Dialog>
@@ -157,6 +167,7 @@ export function MobilePairingDialog({ open, api, onClose, now }: MobilePairingDi
   return (
     <Dialog open={open} title="连接手机" onClose={onClose} className="mobile-pairing-dialog"
       actions={[{ label: '完成', onClick: onClose, variant: 'secondary' }]}>
+      {identity}
       <Overview model={model} actions={actions} />
     </Dialog>
   );
