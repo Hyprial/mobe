@@ -1,5 +1,6 @@
 export { createBackendConnection } from './connection';
 export { watchBrowserSession } from './session-watch';
+export { readMacRemoteBridge } from './mac-remote-session';
 export {
   BrowserBootstrapError,
   canResumeSession,

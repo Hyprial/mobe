@@ -48,6 +48,7 @@ import {
   MobileShellRoot,
   connectBrowserBackend,
   getMobileShellBridge,
+  readMacRemoteBridge,
   watchBrowserSession,
   type BrowserBackendBootstrap,
   type BackendTransition,
@@ -93,19 +94,28 @@ async function renderApp(): Promise<void> {
     return;
   }
 
-  const mobileBridge = getMobileShellBridge();
+  const remote = readMacRemoteBridge();
+  if (remote === null) {
+    createRoot(root).render(<main className="app app-first-run bootstrap-page" role="alert">
+      远程连接初始化失败，请关闭此窗口后重新打开。
+    </main>);
+    return;
+  }
+  const mobileBridge = remote ?? getMobileShellBridge();
   if (mobileBridge) {
     const application = createRoot(root);
     application.render(
       <StrictMode>
         <MobileShellRoot
           bridge={mobileBridge}
+          macRemote={!!remote}
           brandMark={brandMark}
-          renderConnected={({ hostKey, connection, capabilities, initialPage, onPageChange }) => (
+          renderConnected={({ hostKey, connection, capabilities, chatDrafts, initialPage, onPageChange }) => (
             <App
               key={hostKey}
               backend={{ status: 'connected', connection }}
               capabilities={capabilities}
+              chatDrafts={chatDrafts}
               initialPage={initialPage}
               onPageChange={onPageChange}
             />
