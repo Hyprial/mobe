@@ -14,6 +14,7 @@ from base64 import urlsafe_b64encode
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import os
 from pathlib import Path
 import platform
@@ -25,6 +26,8 @@ import time
 import zipfile
 
 import pytest
+
+import mobe.core.app.updates as updates
 
 ROOT = Path(__file__).resolve().parents[5]
 OLD, NEW = "0.5.6.1", "0.5.6.2"
@@ -450,6 +453,48 @@ def _interrupt_installation(installed, tmp_path, point):
     assert marker.exists(), result.stderr
     assert result.returncode != 0
     return receipt
+
+
+@pytest.mark.parametrize("point", ["protected", "published"])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_track_requested_before_offline_recovery(installed, tmp_path, point, legacy):
+    _interrupt_installation(installed, tmp_path, point)
+    path = updates.receipt_path(installed)
+    current = path.read_bytes()
+    saved = json.loads(current)
+    expected = OLD if point == "protected" else NEW
+    assert saved["install"]["installed_version"] == expected
+    assert saved["install"]["track"] == "stable"
+    if legacy:
+        saved["install"]["track"] = "nightly"
+        current = json.dumps(saved, indent=2, sort_keys=True).encode()
+        with (tmp_path / "confirmed.json").open("xb") as output:
+            output.write(current)
+        os.replace(tmp_path / "confirmed.json", path)
+    else:
+        with pytest.raises(OSError, match="(?i)recover"):
+            updates.write_receipt_track("nightly", installed)
+    assert path.read_bytes() == current
+    offline = installed | {"UV_OFFLINE": "1", "MOBE_DL_BASE": "http://127.0.0.1:1"}
+    assert _says(offline) == f"mobe {expected}"
+    assert path.read_bytes() == current
+    if not legacy:
+        assert updates.write_receipt_track("nightly", installed).track == "nightly"
+    assert _says(offline) == f"mobe {expected}"
+    assert json.loads(path.read_bytes())["install"] == {**saved["install"], "track": "nightly"}
+
+
+def test_recovery_cannot_treat_another_digest_as_a_track_edit(installed, tmp_path):
+    _interrupt_installation(installed, tmp_path, "switched")
+    path = updates.receipt_path(installed)
+    changed = json.loads(path.read_bytes())
+    changed["install"].update(track="nightly", wheel_sha256="ab" * 32)
+    invalid = json.dumps(changed, sort_keys=True).encode()
+    path.write_bytes(invalid)
+    public = Path(installed["UV_TOOL_BIN_DIR"]) / ("mobe.exe" if WINDOWS else "mobe")
+    result = subprocess.run([str(public)], env=installed, timeout=30, capture_output=True)
+    assert result.returncode != 0
+    assert path.read_bytes() == invalid
 
 
 def test_live_recovery_user_prevents_an_installer_switch(installed):

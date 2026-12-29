@@ -179,6 +179,37 @@ def test_changing_the_track_needs_a_receipt_and_a_known_track(tmp_path: Path) ->
     assert updates.read_install_receipt(_env(tmp_path)).track == "nightly"  # type: ignore[union-attr]
 
 
+@pytest.mark.parametrize("pending", ["file", "directory", "before-lock"])
+def test_pending_recovery_prevents_track_commit(tmp_path, monkeypatch, pending):
+    env = _env(tmp_path)
+    path = _write(tmp_path, {"schema": 1, "install": _install(), "extra": {"kept": True}})
+    expected = path.read_bytes()
+    marker = path.with_name(".recovery-pending")
+    if pending == "directory":
+        marker.mkdir()
+    elif pending == "file":
+        marker.write_text("damaged", encoding="utf-8")
+    else:
+        acquire = ProcessFileLock.acquire
+
+        def begin(lock, *args, **kwargs):
+            if lock.path == path.with_name(".upgrade.lock"):
+                marker.touch()
+            acquire(lock, *args, **kwargs)
+
+        monkeypatch.setattr(ProcessFileLock, "acquire", begin)
+    with pytest.raises(OSError, match="(?i)recover"):
+        updates.write_receipt_track("stable", env)
+    assert path.read_bytes() == expected
+    if pending == "before-lock":
+        monkeypatch.setattr(ProcessFileLock, "acquire", acquire)
+    if marker.is_dir():
+        marker.rmdir()
+    else:
+        marker.unlink()
+    assert updates.write_receipt_track("stable", env).track == "stable"
+
+
 def _prepare_upgrade(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Path, SimpleNamespace]:
