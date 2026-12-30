@@ -317,6 +317,9 @@ class _RestoreMixin(_RestoreRoundMixin):
 
         merged: list[HarnessLaunchSpec] = []
         for spec in specs:
+            if spec.harness == "external":
+                merged.append(spec)
+                continue
             args, _agent, _stored = self._effective_harness_args(
                 spec.name,
                 spec.harness,
@@ -710,6 +713,7 @@ class _RestoreMixin(_RestoreRoundMixin):
         """
 
         from mobe.core.app.application.model_binding.cleanup import recover_destroyed
+        from mobe.core.app.terminals.members import interrupted_connector, launch_resource_token
 
         recover_destroyed(self)
         state = self.desired_state.load()
@@ -724,6 +728,7 @@ class _RestoreMixin(_RestoreRoundMixin):
             spec
             for spec in state.harnesses
             if spec.status == "running"
+            and (spec.harness != "external" or not interrupted_connector(self, launch_resource_token(state, spec)))
             and ((spec.pinned_owner or self.owner) != self.owner or self.agents.find_destroy_plan(spec.name) is None)
         )
         self._readiness_expected = frozenset(map(_restore_key, targets))
@@ -801,6 +806,10 @@ class _RestoreMixin(_RestoreRoundMixin):
             return
         self._restore_done.set()
         self._announce_ready()
+        if expired := getattr(self, "_expired_connector_stops", ()):
+            from mobe.core.app.application.actors.communications.operator.recovery import verify_expired_stops
+
+            self._restore_worker("connector-stops", lambda: verify_expired_stops(self, expired))
         self._restore_in_background(destroy_plans)
 
     def _announce_ready(self) -> None:

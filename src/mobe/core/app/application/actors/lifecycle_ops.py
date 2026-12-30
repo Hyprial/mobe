@@ -46,7 +46,7 @@ from mobe.core.edge.adapters.transport.transport import (
     KeySpace,
 )
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
-from mobe.kernel import DECLARED_HARNESSES, HarnessLaunchSpec
+from mobe.kernel import DECLARED_HARNESSES, MEMBER_HARNESSES, HarnessLaunchSpec
 from mobe.core.app.composition.cells import (
     nudge_member_reconcile,
     seed_launch_policy,
@@ -250,9 +250,11 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             registration_factory=register_route,
             agent_identity=AgentIdentityProjectionView(self._agent_session_domains),
         )
+        from .communications.operator.recovery import interrupted_resumes
+
         manager = LifecycleCoordinator(
             self.state_db,
-            LifecyclePorts(agent_port, harness_port, route_port),
+            LifecyclePorts(agent_port, harness_port, route_port, interrupted_resumes(self)),
             router,
             event_sink=self._lifecycle_thread_event,
             live_resource=self._harness_resource_is_live,
@@ -272,7 +274,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         self._agent_session_domains.cells.attach_coordinator(manager)
 
     def _lifecycle_spec(self, spec: HarnessLaunchSpec) -> LifecycleSpec:
-        if spec.harness not in DECLARED_HARNESSES:
+        if spec.harness not in MEMBER_HARNESSES:
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT,
                 "agent lifecycle requires a declared worker harness; "
@@ -602,6 +604,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         # The IPC key stays "provider" so new CLIs and old daemons can
         # mix in either direction; locally it names a harness.
         harness = _required_string(params.get("provider"), "provider")
+        if harness == "external":
+            raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Use agent.start for an approved connection")
         if is_adapter_provider(harness):
             raise DaemonRequestError(
                 ipc_errors.USE_ADAPTER_COMMAND,
@@ -633,6 +637,9 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 registered = self.agents.current(name)
             except AgentError as error:
                 raise DaemonRequestError(error.code, str(error)) from error
+        from .communications.operator import require_unreserved
+
+        require_unreserved(self, registered, params.get("member") or name)
         refuse_before_first_start(registered)
         refuse_foreign_owner_launch(registered, self.owner)
         spec = HarnessLaunchSpec.from_json({**params, "provider": harness, "name": name}, "provider")
@@ -846,15 +853,6 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         ) is not None and spec.session_ref is None:
             shown.add(spec.name)
         return (NEW_CONVERSATION_NOTE,) if spec.name in shown else ()
-
-    def _startup_warnings(self, spec: HarnessLaunchSpec) -> list[str]:
-        """What the program of this member reported when it started."""
-        return [
-            warning
-            for row in (self._harnesses.status() if self._harnesses is not None else ())
-            if row.get("runtime") == spec.harness and matches_member(row, spec.name, spec.member)
-            for warning in row.get("warnings", ())
-        ]
 
     def _observe_start_readiness(self, harness: str, name: str, *, member: str | None = None) -> bool:
         """Wait for readiness or a refusal, whichever the actor reports first.
