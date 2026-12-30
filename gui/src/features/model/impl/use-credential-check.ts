@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ProviderRequestError, type ProviderAccountsApi, type ProviderCredential, type ProviderEntry } from './provider-accounts-api';
+import type { UserProviderCatalogResult } from '../../../client/generated/types';
 import { gatewayRecovery } from './provider-copy';
 
 interface Check extends ProviderCredential {
@@ -7,9 +8,24 @@ interface Check extends ProviderCredential {
   readonly text: string;
 }
 
+type Catalog = UserProviderCatalogResult | null | undefined;
+
+function capabilityFor(catalog: Catalog, provider: string) {
+  const rows = catalog?.capabilities.filter(row => row.provider === provider);
+  return rows?.length === 1 ? rows[0] : undefined;
+}
+
+function permissions(capability: ReturnType<typeof capabilityFor>, target: ProviderCredential) {
+  const rows = target.kind === 'key'
+    ? capability?.keys.filter(key => key.keyId === target.id)
+    : capability?.accounts.filter(account => account.accountId === target.id);
+  return rows?.length === 1 ? rows[0] : undefined;
+}
+
 async function describeCredential(
   entries: readonly ProviderEntry[], provider: string, target: ProviderCredential,
-  api: ProviderAccountsApi, signal: AbortSignal, invalidate: () => void, previous: readonly ProviderEntry[],
+  api: ProviderAccountsApi, signal: AbortSignal, invalidate: (parent?: boolean) => void,
+  previous: readonly ProviderEntry[], currentCatalog: Catalog,
 ) {
   const providers = entries.filter(row => row.provider === provider);
   const missing = '找不到此账号，请刷新列表。';
@@ -18,6 +34,8 @@ async function describeCredential(
     invalidate();
     return message;
   };
+  const old = previous.find(entry => entry.provider === provider);
+  if (providers.length !== 1 || old?.enabled !== providers[0].enabled) invalidate(true);
   if (!providers.length) return stale(missing);
   if (providers.length !== 1 || !target.id) return stale(ambiguous);
   const row = providers[0];
@@ -26,13 +44,23 @@ async function describeCredential(
     : row.accounts.filter(account => account.accountId === target.id);
   if (!matches.length) return stale(missing);
   if (matches.length !== 1) return stale(ambiguous);
-  const old = previous.find(entry => entry.provider === provider);
   const wasEnabled = target.kind === 'key' ? old?.keys.find(key => key.keyId === target.id)?.enabled
     : old?.accounts.find(account => account.accountId === target.id)?.enabled;
-  if (old?.enabled !== row.enabled || wasEnabled !== matches[0].enabled) invalidate();
-  const catalog = await api.catalog?.(signal);
-  const capabilities = catalog?.capabilities.filter(entry => entry.provider === provider);
-  const capability = capabilities?.length === 1 ? capabilities[0] : undefined;
+  if (wasEnabled !== matches[0].enabled) invalidate();
+  let catalog: Catalog;
+  try {
+    catalog = await api.catalog?.(signal);
+  } catch (error) {
+    invalidate(true);
+    throw error;
+  }
+  const before = capabilityFor(currentCatalog, provider);
+  const capability = capabilityFor(catalog, provider);
+  if (before?.canSetEnabled !== capability?.canSetEnabled) invalidate(true);
+  const original = permissions(before, target);
+  const fresh = permissions(capability, target);
+  if (api.catalog && (!fresh || fresh.canSetEnabled !== original?.canSetEnabled ||
+    fresh.canRemove !== original?.canRemove)) invalidate();
   if (row.enabled !== true) {
     return row.enabled === false && capability?.canSetEnabled
       ? '服务商已停用，请先启用服务商。' : stale('无法确认服务商状态，请刷新列表。');
@@ -67,15 +95,19 @@ function identity(provider: string, target: ProviderCredential) {
   return JSON.stringify([provider, target.kind, target.id]);
 }
 
-export function useCredentialCheck(api: ProviderAccountsApi, entries: readonly ProviderEntry[], expanded: ReadonlySet<string>, blocked: boolean) {
+export function useCredentialCheck(api: ProviderAccountsApi, entries: readonly ProviderEntry[], currentCatalog: Catalog, expanded: ReadonlySet<string>, blocked: boolean) {
   const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
-  useLayoutEffect(() => { setInvalid(new Set()); }, [api, entries]);
+  const [invalidProviders, setInvalidProviders] = useState<ReadonlySet<string>>(new Set());
+  useLayoutEffect(() => {
+    setInvalid(new Set());
+    setInvalidProviders(new Set());
+  }, [api, entries, currentCatalog]);
   const active = useRef<AbortController | null>(null);
   const [result, setResult] = useState<Check | null>(null);
   useLayoutEffect(() => {
     setResult(null);
     return () => { active.current?.abort(); };
-  }, [api, entries, expanded, blocked]);
+  }, [api, entries, currentCatalog, expanded, blocked]);
 
   async function check(provider: string, target: ProviderCredential) {
     active.current?.abort();
@@ -88,10 +120,12 @@ export function useCredentialCheck(api: ProviderAccountsApi, entries: readonly P
     try {
       const rows = await api.list(controller.signal);
       if (controller.signal.aborted) return;
-      const invalidate = () => {
-        if (!controller.signal.aborted) setInvalid(current => new Set(current).add(identity(provider, target)));
+      const invalidate = (parent = false) => {
+        if (controller.signal.aborted) return;
+        if (parent) setInvalidProviders(current => new Set(current).add(provider));
+        else setInvalid(current => new Set(current).add(identity(provider, target)));
       };
-      publish(await describeCredential(rows, provider, target, api, controller.signal, invalidate, entries));
+      publish(await describeCredential(rows, provider, target, api, controller.signal, invalidate, entries, currentCatalog));
     } catch (error) {
       publish(checkFailure(error));
     }
@@ -99,7 +133,9 @@ export function useCredentialCheck(api: ProviderAccountsApi, entries: readonly P
 
   return {
     check: blocked ? undefined : check,
-    stale: (provider: string, target: ProviderCredential) => invalid.has(identity(provider, target)),
+    providerStale: (provider: string) => invalidProviders.has(provider),
+    stale: (provider: string, target: ProviderCredential) =>
+      invalidProviders.has(provider) || invalid.has(identity(provider, target)),
     status(provider: string, target: ProviderCredential) {
       return result?.provider === provider && result.kind === target.kind && result.id === target.id
         ? result.text : undefined;

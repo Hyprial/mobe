@@ -761,7 +761,7 @@ export function useProviderKeysController(
     };
   }, [api, currentCatalog, dialog, entries, expanded, gateway, isSwitchBusy, outcomeUnknown, recovery, refreshing, subscription.login]);
 
-  const credentialCheck = useCredentialCheck(api, entries, expanded,
+  const credentialCheck = useCredentialCheck(api, entries, currentCatalog, expanded,
     refreshing || gateway !== 'running' || isSwitchBusy || outcomeUnknown || dialog !== null);
   const actions = useMemo<ProviderKeysActions>(() => ({
     credentialCheck,

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { verifyBinding } from './support/agents.mjs';
 import { verifyConnection } from './support/credential-result.mjs';
 import { waitFor } from '../support/home.mjs';
 import { fixtureFor, receipt, run, Unavailable } from './support/runtime.mjs';
@@ -7,10 +8,13 @@ const { fixture } = fixtureFor('3179', ['user.provider.list', 'user.provider.cat
 const provider = 'mobe-e2e-local';
 
 await run({
-  'F16.04': ({ step, probe }) => fixture('main', async ({ views: [{ page, calls }], control }) => {
+  'F16.04': ({ step, probe }) => fixture('profile', async ({ views: [{ page, calls }], control }) => {
+    const binding = await control('binding');
     const before = await control('access');
     const target = before.find(row => row.provider === provider);
+    assert.equal(target.enabled, true);
     assert.equal(target.keys.length, 1);
+    assert.ok(target.keys[0].keyId);
     assert.equal(target.keys[0].enabled, true);
     await page.locator('.app-sidebar').getByRole('button', { name: /^设备(?:：|$)/ }).click();
     const here = page.getByRole('list', { name: '设备列表' }).getByRole('listitem')
@@ -38,9 +42,16 @@ await run({
       assert.deepEqual(params, { connectOnly: true });
       const matches = result.providers.filter(entry => entry.provider === provider);
       assert.equal(matches.length, 1);
-      assert.equal(matches[0].keys.filter(key => key.keyId === target.keys[0].keyId).length, 1);
+      assert.equal(matches[0].enabled, true);
+      const selected = matches[0].keys.filter(key => key.keyId === target.keys[0].keyId);
+      assert.equal(selected.length, 1);
+      assert.equal(selected[0].enabled, true);
       const catalog = await receipt(calls, 'user.provider.catalog', since);
       assert.deepEqual(catalog.params, { includeDirectory: true, connectOnly: true });
+      const capabilities = catalog.result.capabilities.filter(entry => entry.provider === provider);
+      assert.equal(capabilities.length, 1);
+      assert.equal(capabilities[0].keys.filter(key => key.keyId === selected[0].keyId).length, 1);
+      assert.equal(catalog.result.directory.providers.filter(entry => entry.provider === provider).length, 1);
       assert.deepEqual(calls.slice(since).map(call => call.method), ['user.provider.list', 'user.provider.catalog']);
     };
     const confirm = async () => {
@@ -54,6 +65,7 @@ await run({
     await step('read-only', async () => {
       assert.deepEqual(writes, []);
       assert.deepEqual(await control('access'), before);
+      verifyBinding(binding, await control('binding'), binding.agentId);
     });
   }),
 });

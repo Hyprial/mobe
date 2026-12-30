@@ -62,7 +62,8 @@ export function ProviderDirectoryRow({
   const keys = row.credentials.filter((item) => item.kind === 'key');
   const capability = catalog?.capabilities.find(item => item.provider === row.provider);
   const providerUnknown = !row.enabled && capability?.canSetEnabled === false && capability?.canImportKey === true;
-  const switchDisabled = writeBlocked || switchBusy || capability?.canSetEnabled === false;
+  const stale = actions.credentialCheck?.providerStale(row.provider);
+  const switchDisabled = stale || writeBlocked || switchBusy || capability?.canSetEnabled === false;
   const hasRemovePort = Boolean(actions.onAskRemove && model.canRemove);
   const canSwitchProvider = canSwitchTarget(catalog, Boolean(onSetEnabled), row.provider);
   const canAddAccount = catalogAllows(
@@ -112,7 +113,7 @@ export function ProviderDirectoryRow({
   };
 
   const detail = row.detail;
-  const toggle = (
+  const toggle = stale ? <span>请刷新列表</span> : (
     <Switch
       hideLabel
       label={`切换 ${row.provider} 启用状态`}
@@ -226,15 +227,15 @@ export function ProviderDirectoryRow({
                 masked ? undefined : detail.host || row.provider,
                 detail.models ? `${detail.models.filter((item) => item.on).length} 个模型` : '模型数量未知',
               ].filter(Boolean).join(' · ') : row.summary}</span>
-              {!detail && <span className={`model-status-pill model-status-pill--${row.enabled ? 'positive' : 'neutral'}`}>
+              {!detail && <span className={`model-status-pill model-status-pill--${stale ? 'warning' : row.enabled ? 'positive' : 'neutral'}`}>
                 <span className="model-status-pill__dot" aria-hidden="true" />
-                {row.enabled ? '已启用' : providerUnknown ? '状态未知' : '已停用'}
+                {stale ? '列表已失效' : row.enabled ? '已启用' : providerUnknown ? '状态未知' : '已停用'}
               </span>}
             </span>
           </span>
           {selected !== undefined ? null : detail ? (
             <span className="provider-directory__status">
-              {providerUnknown ? '状态未知' : !row.enabled ? '已停用' : detail.subscription ? `${row.accountCount} 个账号`
+              {stale ? '列表已失效' : providerUnknown ? '状态未知' : !row.enabled ? '已停用' : detail.subscription ? `${row.accountCount} 个账号`
                 : detail.hasKey ? `${row.keyCount} 把密钥` : detail.keyOptional ? '无需密钥'
                   : detail.ready === false ? '未就绪' : '状态未知'}
             </span>
