@@ -64,6 +64,17 @@ export async function unreadPreview(root, ids) {
   if (!entries || root.querySelectorAll(item).length !== rows.length || root.querySelectorAll(unseen).length !== rows.length) return false;
   const inside = (point, bounds) => point.left >= bounds.left - 0.5 && point.right <= bounds.right + 0.5 &&
     point.top >= bounds.top - 0.5 && point.bottom <= bounds.bottom + 0.5;
+  const layer = root.closest('.app-popover') ?? root;
+  const outsideScrollWindow = (row, rect) => {
+    let top = 0, bottom = root.ownerDocument.defaultView.innerHeight;
+    for (let el = row.parentElement; layer.contains(el); el = el.parentElement) {
+      if (el.scrollHeight <= el.clientHeight || !/^(auto|scroll)$/.test(getComputedStyle(el).overflowY)) continue;
+      const start = el.getBoundingClientRect().top + el.clientTop;
+      top = Math.max(top, start);
+      bottom = Math.min(bottom, start + el.clientHeight);
+    }
+    return rect.top < top - 0.5 || rect.bottom > bottom + 0.5;
+  };
   let confirmed = false;
   for (const [row, { dot, id }] of markers) {
     if (!root.contains(row) || row.dataset.notificationId !== id || dot.closest(item) !== row ||
@@ -72,7 +83,8 @@ export async function unreadPreview(root, ids) {
     const marker = entries.get(dot);
     const rect = marker.boundingClientRect;
     if (rect.width <= 0 || rect.height <= 0 || !inside(rect, frame.boundingClientRect)) return false;
-    if (!frame.isIntersecting || !inside(rect, frame.intersectionRect)) continue;
+    if (outsideScrollWindow(row, rect)) continue;
+    if (!frame.isIntersecting || !inside(rect, frame.intersectionRect)) return false;
     if (!marker.isIntersecting || marker.intersectionRatio < 0.5) return false;
     const x = (rect.left + rect.right) / 2;
     const y = (rect.top + rect.bottom) / 2;

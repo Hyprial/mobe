@@ -65,6 +65,7 @@ function arrange({ scroller = 'layer', initial = 0, separate = false } = {}) {
   one.getBoundingClientRect = () => box(18, row.getBoundingClientRect().top + 10, 8, 8);
   two.getBoundingClientRect = () => box(18, second.getBoundingClientRect().top + 10, 8, 8);
   const clipped = new Set();
+  const cropped = new Map();
   let disconnected = false;
   vi.stubGlobal('IntersectionObserver', class {
     targets = new Set();
@@ -74,7 +75,7 @@ function arrange({ scroller = 'layer', initial = 0, separate = false } = {}) {
         const inView = !clipped.has(target);
         return {
           target, isIntersecting: inView, intersectionRatio: Number(inView),
-          boundingClientRect: bounds, intersectionRect: inView ? bounds : box(0, 0, 0, 0),
+          boundingClientRect: bounds, intersectionRect: inView ? (cropped.get(target) ?? bounds) : box(0, 0, 0, 0),
         };
       })));
     }
@@ -89,7 +90,7 @@ function arrange({ scroller = 'layer', initial = 0, separate = false } = {}) {
   } });
   const control = observeScroll(row);
   return {
-    ...nodes, host, row, control, clipped, second, one, two, box, disconnected: () => disconnected,
+    ...nodes, host, row, control, clipped, second, one, two, box, cropped, disconnected: () => disconnected,
     roll: (delta = 490, trusted = true) => wheel?.({ isTrusted: trusted, deltaY: delta }),
     listening: () => !!wheel,
     options,
@@ -217,7 +218,8 @@ for (const change of ['next row', 'outside row', 'clipped', 'overlaid', 'borrowe
 }
 
 test('a normal off-screen row retains its own dot and the visible row must still show one', async () => {
-  const { root, row, one, two, clipped, disconnected } = arrange();
+  const { root, host, row, one, two, clipped, disconnected } = arrange();
+  host.scrollTop = 82;
   clipped.add(row);
   clipped.add(one);
   assert.equal(await unreadPreview(root, ['A', 'B']), true);
@@ -231,3 +233,27 @@ test('an unavailable visibility observation cannot confirm the displayed preview
   vi.stubGlobal('IntersectionObserver', undefined);
   assert.equal(await unreadPreview(root, ['A', 'B']), false);
 });
+
+for (const scroller of ['layer', 'root', 'list']) {
+  test(scroller + ' cannot exempt a visible row whose clip hides its own dot', async () => {
+    const { root, row, one, box, clipped, cropped } = arrange({ scroller });
+    clipped.add(one);
+    const { left, top, width, height } = row.getBoundingClientRect();
+    cropped.set(row, box(left + 24, top, width - 24, height));
+    assert.equal(await unreadPreview(root, ['A', 'B']), false);
+    clipped.delete(one);
+    cropped.set(row, box(left + 2, top, width - 2, height));
+    assert.equal(await unreadPreview(root, ['A', 'B']), true);
+  });
+
+  test(scroller + ' distinguishes a fully clipped row from a row above the scroll window', async () => {
+    const { root, host, row, one, clipped } = arrange({ scroller });
+    clipped.add(row);
+    clipped.add(one);
+    assert.equal(await unreadPreview(root, ['A', 'B']), false);
+    host.scrollTop = 82;
+    assert.equal(await unreadPreview(root, ['A', 'B']), true);
+    host.scrollTop = 0;
+    assert.equal(await unreadPreview(root, ['A', 'B']), false);
+  });
+}
