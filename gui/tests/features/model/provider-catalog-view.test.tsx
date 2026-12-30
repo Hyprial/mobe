@@ -17,6 +17,7 @@ import type {
   UserProviderListResult,
   UserProviderSetEnabledParams,
 } from '../../../src/client/generated/types';
+import { DomainError } from '../../../src/client';
 import { contractExamples } from '../../../src/dev/contract-mock/index.ts';
 import {
   ProviderKeysView,
@@ -173,6 +174,88 @@ describe('catalog add flow', () => {
     expect(key).toHaveValue('');
   });
 
+  type Pi = NonNullable<ProviderKeysActions['pi']>;
+  function openPi(inspect: NonNullable<Pi['tools']>['inspect'], models: Pi['models']) {
+    const catalog = contractCatalog('directory');
+    const actions = makeActions({ pi: { tools: { inspect }, models } });
+    renderView(makeModel({
+      catalog, providers: toProviderRows(ACCEPTED_LIST, new Set(['example']), catalog.directory),
+    }), actions);
+    const dialog = within(screen.getByRole('dialog', { name: 'Example API' }));
+    const toggle = dialog.getByRole('button', { name: '项目 · Pi' });
+    fireEvent.click(toggle);
+    return { dialog, actions, toggle };
+  }
+
+  const installedPi = { tool: 'pi', state: 'installed', compatibility: 'supported', version: '1.0.0' };
+  const modelMethod = 'user.provider.models';
+  function readError(reason?: string, dispatch: 'not-dispatched' | 'unknown' | 'dispatched' = 'not-dispatched',
+    method = modelMethod) {
+    return new DomainError(reason ? 'SERVICE_UNAVAILABLE' : 'INVALID_ARGUMENT', 'PRIVATE-ERROR', { reason }, {
+      dispatch, status: reason ? 503 : 400, method: modelMethod, requestId: 'read-models', catalogDigest: null,
+      attempts: 1, startedAt: 0, durationMs: 1,
+    }, method);
+  }
+
+  it.each([{ state: 'failed' }, { state: 'installed', compatibility: 'unknown' }])(
+    'F16.10 #3455 retries an inconclusive Pi probe without reading or authorizing %j', async row => {
+      const inspect = vi.fn().mockResolvedValueOnce({ tool: 'pi', ...row }).mockResolvedValue(installedPi);
+      const models = vi.fn().mockResolvedValue({ models: [] });
+      const { dialog, actions } = openPi(inspect, models);
+      expect(await dialog.findByText(/暂时无法确认本机 Pi/)).toBeVisible();
+      expect(dialog.queryByRole('button', { name: '查看安装指引' })).toBeNull();
+      expect(dialog.queryByRole('button', { name: '授权 Pi 使用此供应商' })).toBeNull();
+      expect(actions.onOpenAdd).not.toHaveBeenCalled();
+      expect(models).not.toHaveBeenCalled();
+      fireEvent.click(dialog.getByRole('button', { name: '检查连接' }));
+      expect(await dialog.findByText('网关可读。')).toBeVisible();
+      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(models).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    ['gateway-offline', '模型网关没有运行'], ['gateway-identity', '网关的身份核对失败'],
+  ])('F16.10 #3455 distinguishes %s without permission fallback', async (reason, copy) => {
+    const models = vi.fn().mockRejectedValue(readError(reason));
+    const { dialog } = openPi(vi.fn().mockResolvedValue(installedPi), models);
+    expect(await dialog.findByText(new RegExp(copy))).toBeVisible();
+    expect(dialog.queryByText(/PRIVATE-ERROR/)).toBeNull();
+    expect(dialog.queryByRole('button', { name: '允许并读取模型' })).toBeNull();
+    expect(models).toHaveBeenCalledOnce();
+  });
+
+  it.each([readError(undefined, 'unknown'), readError(undefined, 'dispatched'),
+    readError(undefined, 'not-dispatched', 'user.provider.list')])(
+    'F16.10 #3455 refuses to relax a model read with an unrelated or uncertain receipt %#', async error => {
+      const models = vi.fn().mockRejectedValue(error);
+      const { dialog } = openPi(vi.fn().mockResolvedValue(installedPi), models);
+      expect(await dialog.findByText(/请求被拒绝/)).toBeVisible();
+      expect(dialog.queryByRole('button', { name: '允许并读取模型' })).toBeNull();
+      expect(models).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('F16.10 #3455 cancels a refused model read and permits just one explicit retry before reopening', async () => {
+    const models = vi.fn().mockRejectedValueOnce(readError()).mockRejectedValueOnce(readError())
+      .mockResolvedValue({ models: [] });
+    const { dialog, toggle } = openPi(vi.fn().mockResolvedValue(installedPi), models);
+    expect(await dialog.findByText(/后台未接受这次读取参数/)).toBeVisible();
+    const allow = { name: '允许并读取模型' };
+    const cancelled = dialog.getByRole('button', allow);
+    fireEvent.click(toggle);
+    fireEvent.click(cancelled);
+    expect(models).toHaveBeenCalledOnce();
+    fireEvent.click(toggle);
+    fireEvent.click(await dialog.findByRole('button', allow));
+    expect(await dialog.findByText('网关可读。')).toBeVisible();
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(await dialog.findByText('网关可读。')).toBeVisible();
+    const read = { harness: 'pi', connectOnly: true };
+    expect(models.mock.calls.map(([params]) => params)).toEqual([read, read, { harness: 'pi' }, read]);
+  });
+
   it('F16.10 #3455 opens Pi installation for this provider and only lists its visible models after recheck', async () => {
     const catalog = contractCatalog('directory');
     const inspect = vi.fn().mockResolvedValueOnce({ tool: 'pi', state: 'missing', automatic: false })
@@ -205,7 +288,7 @@ describe('catalog add flow', () => {
 
   it('F16.10 #3455 clears a previous Pi result when the gateway cannot be rechecked', async () => {
     const catalog = contractCatalog('directory');
-    const inspect = vi.fn().mockResolvedValue({ tool: 'pi', state: 'installed', service: 'on-demand' });
+    const inspect = vi.fn().mockResolvedValue({ ...installedPi, service: 'on-demand' });
     const models = vi.fn().mockResolvedValueOnce({ models: [
       { kind: 'model', id: 'example/topic', provider: 'example', name: 'Topic' },
     ], partial: true }).mockRejectedValue(new Error('PRIVATE-UPSTREAM'));
