@@ -18,6 +18,24 @@ describe('LoginRequiredPage welcoming transition (F01 / B01)', () => {
     expect(screen.getByRole('button', { name: '去登录' })).toBeEnabled();
   });
 
+  it('clears the invitation and its error when starting over', async () => {
+    const user = userEvent.setup();
+    const onInvite = vi.fn();
+    render(<LoginRequiredPage page="chat" confirmed onLogin={vi.fn()} onRefresh={vi.fn()} onInvite={onInvite} />);
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    const start = () => user.click(screen.getByRole('button', { name: '立即加入' }));
+    await start();
+    await user.type(screen.getByLabelText('邀请码或邀请链接'), 'invalid');
+    await user.click(screen.getByRole('button', { name: '登录后加入组织' }));
+    expect(screen.getByText('请输入账号核验邀请链接。')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '重新开始' }));
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    await start();
+    expect(screen.getByLabelText('邀请码或邀请链接')).toHaveValue('');
+    expect(screen.queryByText('请输入账号核验邀请链接。')).toBeNull();
+    expect(onInvite).not.toHaveBeenCalled();
+  });
+
   it('shows the mobe welcome hero and transitions to setup progress on 立即加入, with 重新开始 back to welcome', async () => {
     const user = userEvent.setup();
     const onLogin = vi.fn();
