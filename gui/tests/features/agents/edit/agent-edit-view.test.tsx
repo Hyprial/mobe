@@ -171,15 +171,17 @@ describe('AgentEditView', () => {
     expect(screen.queryByRole('button', { name: '检查并发布' })).toBeNull();
     expect(screen.queryByRole('button', { name: '删除 Agent' })).toBeNull();
     expect(screen.queryByRole('button', { name: '＋ 添加 harness' })).toBeNull();
+    expect(screen.queryByText(/不能直接复用其他 Agent 的 harness/)).toBeNull();
     expect(screen.queryByRole('button', { name: '＋ 添加平台接入' })).toBeNull();
   });
 
-  it('explains the automatic Agent row before creating a named entry', () => {
+  it('F16.09 #3458 explains which parts of a harness can be reused before creation', () => {
     const draft = draftFromCell({ ...cell(), members: [{ ref: 'helper', role: 'harness' }], params: {} });
     const view = model({ mode: { kind: 'create' }, base: null, agentId: null, draft, tab: 'members' });
     inShell(<AgentEditView model={view} actions={actions()} />);
     expect(screen.getByText(/创建后会列出默认 harness.*无需再为默认 harness 选模型/)).toBeInTheDocument();
     expect(screen.getByText('默认 harness')).toBeInTheDocument();
+    expect(screen.getByText(/可以使用本机已安装的工具和已接入的模型账号/)).toHaveTextContent('不能直接复用其他 Agent 的 harness 配置或会话');
     expect(screen.queryByLabelText('入口成员')).toBeNull();
   });
 
@@ -232,6 +234,7 @@ describe('AgentEditView', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: '＋ 添加 harness' })).toBeNull();
+    expect(screen.queryByText(/不能直接复用其他 Agent 的 harness/)).toBeNull();
     const dialog = screen.getByRole('dialog', { name: 'lead · harness' });
     expect(within(dialog).queryByRole('button', { name: '移除成员' })).toBeNull();
     expect(within(dialog).getByText('Claude Code')).toBeInTheDocument();
