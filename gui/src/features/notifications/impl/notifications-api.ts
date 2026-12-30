@@ -25,7 +25,7 @@ export type NotificationsOutcome<T> =
 
 export interface NotificationsPort {
   readonly list: (params: NotificationsListParams) => Promise<NotificationsOutcome<NotificationsListResult>>;
-  readonly seen: (throughSeq: number) => Promise<NotificationsOutcome<NotificationsSeenResult>>;
+  readonly seen: (params: { readonly throughSeq?: number; readonly eventId?: string }) => Promise<NotificationsOutcome<NotificationsSeenResult>>;
   readonly status: () => Promise<NotificationsOutcome<NotificationsStatusResult>>;
 }
 
@@ -58,7 +58,7 @@ export function createNotificationsPortFromClient(
 
   return {
     list: (params) => call('notifications.list', params, (api) => api.list(params)),
-    seen: (throughSeq) => call('notifications.seen', { throughSeq }, (api) => api.seen({ throughSeq })),
+    seen: (params) => call('notifications.seen', params, (api) => api.seen(params)),
     status: () => call('notifications.status', {}, (api) => api.status({})),
   };
 }

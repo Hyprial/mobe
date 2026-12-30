@@ -47,6 +47,7 @@ from ..onboarding.schemas import DEVICE_ID
 OWNER = "daemon.notifications"
 KINDS = ["platform-reauth", "device-offline", "org-member-joined"]
 SEQ = {"type": "integer", "minimum": 1}
+EVENT_ID = {"type": "string", "minLength": 1}
 
 TARGET = {
     "oneOf": [
@@ -93,7 +94,16 @@ LIST_SPEC = _spec(
     obj("cursor", "limit", cursor=CURSOR, limit=LIMIT),
     page("items", NOTIFICATION),
 )
-SEEN_SPEC = _spec("notifications.seen", obj(throughSeq=SEQ), UNSEEN, mutates=True)
+SEEN_SPEC = _spec(
+    "notifications.seen",
+    {"type": "object", "properties": {"throughSeq": SEQ, "eventId": EVENT_ID},
+     "additionalProperties": False,
+     "oneOf": [
+         {"type": "object", "required": ["throughSeq"], "not": {"type": "object", "required": ["eventId"]}},
+         {"type": "object", "required": ["eventId"], "not": {"type": "object", "required": ["throughSeq"]}},
+     ]},
+    UNSEEN, mutates=True,
+)
 STATUS_SPEC = _spec("notifications.status", obj(), UNSEEN)
 
 SPECS = (LIST_SPEC, SEEN_SPEC, STATUS_SPEC)

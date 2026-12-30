@@ -42,18 +42,18 @@ describe('notifications adapter and store', () => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
   });
 
-  it('loads, marks seen through the highest seq and takes the answered count', async () => {
+  it('marks only the selected notification and takes the answered count', async () => {
     const { connection, calls } = await connectFeedMock({ scenario: 'success', cases: { 'notifications.list': 'three-kinds', 'notifications.seen': 'see-all' } });
     const port = createNotificationsPortFromClient(connection.client, { access: connection.methodAccess });
     const store = notificationsStoreFor(port);
     await store.load();
     expect(store.get().status).toBe('ready');
     expect(store.get().items).toHaveLength(THREE.length);
-    await store.markSeen();
-    const highest = Math.max(...THREE.map((item) => item.seq));
-    expect(calls.find((call) => call.method === 'notifications.seen')?.params).toEqual({ throughSeq: highest });
+    await store.markSeen(THREE[0].id);
+    expect(calls.find((call) => call.method === 'notifications.seen')?.params).toEqual({ eventId: THREE[0].id });
     expect(store.get().unseenCount).toBe(0);
-    expect(store.get().items.every((item) => !item.unseen)).toBe(true);
+    expect(store.get().items[0].unseen).toBe(false);
+    expect(store.get().items.slice(1).some((item) => item.unseen)).toBe(true);
   });
 
   it('refuses a method missing from the catalog without dispatch', async () => {
@@ -89,7 +89,7 @@ describe('notifications adapter and store', () => {
     const store = notificationsStoreFor(port);
     await store.load();
     const poll = store.refreshStatus();
-    await store.markSeen();
+    await store.markSeen(THREE[0].id);
     expect(store.get().unseenCount).toBe(0);
     release();
     await poll;
