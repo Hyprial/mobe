@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { launchBrowser } from '../support/browser.mjs';
 import { delay, PYTHON, REPO_ROOT, run as execute, waitFor } from '../support/home.mjs';
+import { grantPair } from './service-proof.mjs';
 import { bar, button, inBrowser } from './journey.mjs';
 
 const [owner, recipient] = process.argv.slice(2);
@@ -50,12 +51,9 @@ async function proof(provider, viewer) {
   page.setDefaultTimeout(18000);
   other.setDefaultTimeout(18000);
   const before = await list();
-  assert.equal(before.length, 2);
-  const shared = before.filter(entry => entry.service?.name === 'team-grant');
-  const retained = before.filter(entry => entry.service?.name === 'direct-grant');
-  assert.equal(shared.length, 1);
-  assert.equal(retained.length, 1);
-  assert.notEqual(shared[0].grantId, retained[0].grantId);
+  const pair = grantPair(before, JSON.parse(process.env.MOBE_TEST_GRANT_IDS), facts);
+  if (!pair) return;
+  const { shared, retained } = pair;
   if (!await run('action', async () => {
     await waitFor(async () => {
       if (await original.first().isVisible()) return true;
@@ -109,7 +107,7 @@ async function proof(provider, viewer) {
     assert.equal(response.status(), 200);
     const { ok, result } = await response.json();
     assert.ok(ok && result?.revoked === true);
-    assert.equal(result.grantId, shared[0].grantId);
+    assert.equal(result.grantId, shared.grantId);
     assert.equal(count('service.revoke'), attempts + 1);
     await waitFor(async () => (await list()).length === 1, 'authoritative removal', 10000);
     assert.deepEqual(await list(), retained);

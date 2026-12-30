@@ -1,5 +1,34 @@
 import { expect, test } from 'vitest';
-import { canExercise, matchesAuthorization, matchesSetup, stoppedOnly } from './platform-proof.mjs';
+import { canExercise, matchesAuthorization, matchesSetup, stoppedOnly, readPermissions } from './platform-proof.mjs';
+
+const required = ['message-send', 'receive-p2p', 'receive-group-mention'];
+const observed = { adapter: 'created-app', appId: 'app', state: 'authorized', capabilities: required, missingCapabilities: [] };
+const list = ['im:message', 'im:message.group_at_msg:readonly'];
+const after = { granted: true, accepted: 1, scopeReads: 1, tenantScopes: list };
+
+for (const name of ['created-app', 'existing-app']) {
+  const proof = (record, before, receipt) => readPermissions(record, name, 'app', before, receipt);
+  const status = { ...observed, adapter: name };
+  test(name + ' requires a fresh permission read after approval with both tenant scopes', () => {
+    expect(proof(status, 0, after)).toBe(true);
+    expect(proof(status, 1, after)).toBe(false);
+    expect(proof(status, 0, { ...after, scopeReads: 0 })).toBe(false);
+  });
+  for (const [scenario, wrong] of Object.entries({
+    'missing permission': { tenantScopes: list.slice(0, 1) },
+    'extra permission': { tenantScopes: [...list, 'im:message.group_msg'] },
+    'duplicate permission': { tenantScopes: [list[0], list[0]] },
+    'no query': { tenantScopes: [] }, 'no decision': { accepted: 0 },
+  })) {
+    test(name + ' rejects ' + scenario, () => expect(proof(status, 0, { ...after, ...wrong })).toBe(false));
+  }
+  test(name + ' must see the capabilities returned by the daemon', () => {
+    for (const change of [{ state: 'unknown' }, { appId: 'wrong' }, { adapter: 'other' }, { missingCapabilities: ['receive-p2p'] },
+      { capabilities: [] }, { capabilities: required.slice(0, 2) }, { capabilities: undefined }]) {
+      expect(proof({ ...status, ...change }, 0, after)).toBe(false);
+    }
+  });
+}
 
 const row = { name: 'new', provider: 'lark', configured: true, desired: false, processRunning: false, online: false };
 const connected = { adapter: 'new', provider: 'lark', operationId: 'one', kind: 'add', status: 'succeeded',

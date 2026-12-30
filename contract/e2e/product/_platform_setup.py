@@ -16,6 +16,8 @@ class SetupService(FakeLark):
         self._lock = Lock()
         self.choice = "pending"
         self.granted = False
+        self.scope_reads = 0
+        self.tenant_scopes = []
         self.started = self.polled = self.accepted = self.refused = 0
 
     def choose(self, choice):
@@ -28,7 +30,8 @@ class SetupService(FakeLark):
     def snapshot(self):
         with self._lock:
             return {"started": self.started, "polled": self.polled, "accepted": self.accepted,
-                    "refused": self.refused, "granted": self.granted}
+                    "refused": self.refused, "granted": self.granted,
+                    "scopeReads": self.scope_reads, "tenantScopes": list(self.tenant_scopes)}
 
     def registration(self, method, result):
         with self._lock:
@@ -46,15 +49,22 @@ class SetupService(FakeLark):
                 return {"error": "authorization_pending"}
             self.accepted += 1
             self.granted = True
+            self.scope_reads = 0
+            self.tenant_scopes = []
             return {"client_id": FAKE_APP_ID, "client_secret": FAKE_APP_SECRET}
 
     def respond(self, method, path, query, body, content_type=""):
         status, value = super().respond(method, path, query, body, content_type)
-        if path == "/open-apis/application/v6/scopes" and self.snapshot()["granted"]:
-            value["data"]["scopes"] = [
-                {"scope_name": key, "scope_type": "tenant", "grant_status": 1}
-                for key in ("im:message", "im:message.group_at_msg:readonly")
-            ]
+        if method == "GET" and path == "/open-apis/application/v6/scopes" and status == 200 and value.get("code") == 0:
+            with self._lock:
+                if self.granted:
+                    value["data"]["scopes"] = [
+                        {"scope_name": key, "scope_type": "tenant", "grant_status": 1}
+                        for key in ("im:message", "im:message.group_at_msg:readonly")
+                    ]
+                    self.tenant_scopes = [s["scope_name"] for s in value["data"]["scopes"]
+                                          if s["scope_type"] == "tenant" and s["grant_status"] == 1]
+                    self.scope_reads += 1
         return status, value
 
 

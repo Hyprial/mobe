@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { agents } from './agent-setup.mjs';
 import { loopback } from './channel-fixture.mjs';
 import { bar, button } from './journey.mjs';
-import { matchesAuthorization, matchesSetup, stoppedOnly } from './platform-proof.mjs';
+import { matchesAuthorization, matchesSetup, stoppedOnly, readPermissions } from './platform-proof.mjs';
 
 async function openPlatform(page) {
   await button(bar(page), /^设备(?:：|$)/).click();
@@ -111,6 +111,8 @@ async function exercise(session, emit, app, existing, check) {
       assert.equal(count('adapter.authorization.begin'), 2);
     }
     await row.getByText('已授权', { exact: true }).waitFor();
+    const before = await idle();
+    assert.equal(before.accepted, 1);
     const verified = await status();
     assert.equal(verified.adapter, name);
     assert.equal(verified.appId, app.id);
@@ -121,6 +123,9 @@ async function exercise(session, emit, app, existing, check) {
     assert.equal(result.accepted, 1);
     assert.equal((await rows()).length, 1);
     assert.equal(result.granted, true);
+    assert.ok(readPermissions(verified, name, app.id, before.scopeReads, result));
+    console.log('approved scopes read back', existing ? 'existing' : 'created',
+      result.tenantScopes.length, result.scopeReads > before.scopeReads);
     assert.ok(stoppedOnly(await rows(), name, result));
     console.log('platform status confirmed, not started, no delivery', existing ? 'existing' : 'created');
   });
