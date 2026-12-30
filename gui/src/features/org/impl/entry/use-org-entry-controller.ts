@@ -579,7 +579,8 @@ export function useOrgDialog(
         if (alive.current && round.current === id) setProgress({ kind: 'running', step });
       });
       if (joining && (round.current !== id || !alive.current)) return;
-      if (kind === 'verified' && result.kind === 'ok') {
+      if (joining && result.kind === 'ok'
+        && (kind === 'verified' || !resolveRequestOrg(currentDomain.current.currentSnapshot(), result.value))) {
         setInviteReceipt(result.value);
         setProgress(null);
         return;
@@ -764,7 +765,7 @@ export function useOrgDialog(
     try {
       if (joined) {
         setOutcome(null);
-        const result = await domain.labelled(label).refresh(joined.id);
+        const result = await domain.labelled(label).refresh(joined.id, { receipt: joined });
         if (alive.current && round.current === id && result.kind === 'failed') {
           setOutcome({ tone: 'error', text: '读取组织名称失败，请稍后重试。' });
         }

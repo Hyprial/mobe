@@ -544,10 +544,10 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         listReadGeneration = undefined;
       }
 
-      function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean }): Promise<OrgResult> {
-        if (!options?.checkEmpty) {
+      function refresh(orgId: string | null, options?: Parameters<OrgGateway['refresh']>[1]): Promise<OrgResult> {
+        if (!options?.checkEmpty || options.receipt) {
           membershipRead = undefined;
-          return readList(orgId, false, options?.listOnly);
+          return readList(orgId, false, options?.listOnly, options?.receipt);
         }
         if (membershipRead) return membershipRead;
         const pending = readList(orgId, true).finally(() => {
@@ -628,7 +628,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
           const listed = new Set(orgs.map((org) => org.id));
           const currentOrgId = rows.find((row) => row.current === true)?.org ?? orgs[0]?.id ?? null;
-          const blocked = receipt && (leftOrgs.includes(receipt.id) || !listedRequestOrg(orgs, receipt));
+          const blocked = receipt && (orgId !== receipt.id || leftOrgs.includes(receipt.id) || !listedRequestOrg(orgs, receipt));
           const target = listOnly || blocked ? null : orgId ?? currentOrgId;
           let accepted: DetailRead | null = null;
           if (listReadGeneration === generation && target !== null && listed.has(target)) {
@@ -929,7 +929,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           try {
             const outcome = await api.confirmJoin(preview);
             for (const step of outcome.steps) onStep(step);
-            await refresh(null);
+            await refresh(outcome.org.id, { receipt: outcome.org });
             const listed = listedOrg(outcome.org);
             if (listed.spaceId === preview.spaceId) {
               return { kind: 'ok', value: { ...listed, name: preview.name } };
@@ -954,8 +954,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             invalidateMembershipCheck();
             const outcome = await api.join(link);
             for (const step of outcome.steps) onStep(step);
-            await refresh(outcome.org.id);
-            return { kind: 'ok', value: listedOrg(outcome.org) };
+            await refresh(outcome.org.id, { receipt: outcome.org });
+            return { kind: 'ok', value: listedRequestOrg(store.get().orgs, outcome.org) ?? outcome.org };
           } catch (error) {
             const code = errorCode(error);
             if (unknownOutcome(error) || code === 'ORG_ACTOR_TIMEOUT' || code === 'MEMBERSHIP_SIDECAR_TIMEOUT') {
