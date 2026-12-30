@@ -7,7 +7,9 @@ from typing import Any
 
 import pytest
 
-from mobe.core.domain.messaging.interface import block_path, read_blocks
+from mobe.core.app.application.messaging.direct_users.peer import Route
+from mobe.core.app.application.messaging.inbox_surface.groups.remote import seats
+from mobe.core.domain.messaging.interface import block_path, read_blocks, update_blocks
 from mobe.kernel import ipc_errors
 from tests.daemon.conversations.document.document_support import caller, cell_of, record_daemon
 from tests.daemon.conversations.group_messages.group_message_support import (
@@ -27,6 +29,113 @@ def _space_of(booted: Any) -> str:
     space = placement.write_space(placement.authority())
     assert space is not None
     return space
+
+
+def _admit(booted, group, patch):
+    org = "group-support"
+    space = booted.fs.create_space(org).space_id
+    local = dict(uid=booted.app.trusted_owner_uid(), owner=booted.app.owner, deviceId=booted.app.node_id, addedAt="1")
+    peer = dict(uid="u." + "g" * 26, owner="guest", deviceId="node-b", addedAt="2")
+    view = dict(spaceId=space, tailnetId="net", authorityDeviceId=booted.app.node_id)
+    route = Route(org, view, local, peer)
+    patch.setattr(seats, "routes_for", lambda app: [route])
+    patch.setattr(seats, "local_rosters", lambda app: [(org, view, local, [local, peer])])
+    handle(booted, "conversations.members.add", conversationId=group,
+           member=f"org/{org}/user:guest", idempotencyKey="admit")
+    return route
+
+
+@pytest.mark.parametrize("entry", ["immediate", "list", "chat", "recover"])
+def test_first_publication_in_admitted_group(golden_daemon, monkeypatch, entry):
+    booted = group_daemon(golden_daemon, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
+    group = make_group(booted)
+    route = _admit(booted, group, monkeypatch)
+    booted.advance()
+    original = send(booted, group, "First post", key="first-recap", kind="recap", tags=["first"])
+    target = dict(conversationId=group, blockId=original["messageId"])
+    assert handle(booted, "feed.blocks.publish", **target, published=True)["published"]
+
+    if entry == "chat":
+        chat = handle(booted, "conversations.history", conversationId=group)
+        post, = (row for row in chat["entries"] if row.get("published"))
+        target = dict(conversationId=post["conversationId"], blockId=post["messageId"])
+    if entry == "recover":
+        page = handle(booted, "feed.blocks.recover", BOUND_TARGET, org=route.org)
+        assert page["state"] == "unpaired"
+        assert len(page["items"]) == 1
+        item = page["items"][0]
+    elif entry == "list":
+        page = handle(booted, "feed.blocks.list", org=route.org)
+        assert page["total"] == len(page["items"]) == 1
+        item = page["items"][0]
+    else:
+        item = handle(booted, "feed.blocks.get", org=route.org, **target)["item"]
+    assert (item["org"], item["conversationId"], item["blockId"]) == (route.org, group, original["messageId"])
+    assert item["message"] == "First post" and item["tags"] == ["first"]
+    assert item["unread"]
+
+
+def _publish(booted, cid, text):
+    mid = send(booted, cid, text, key=text, kind="recap")["messageId"]
+    target = dict(conversationId=cid, blockId=mid)
+    assert handle(booted, "feed.blocks.publish", **target, published=True)["published"]
+    return target
+
+
+@pytest.mark.parametrize("child", [False, True])
+def test_read_only_posts_with_proven_origin(golden_daemon, monkeypatch, child):
+    booted = group_daemon(golden_daemon, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
+    group = make_group(booted)
+    cid = group
+    if child:
+        cid = handle(booted, "conversations.group.create", groupId=group, title="topic",
+                     idempotencyKey="topic")["conversationId"]
+    earlier = _publish(booted, cid, "personal")
+    private = make_group(booted, key="other")
+    _publish(booted, private, "elsewhere")
+    route = _admit(booted, group, monkeypatch)
+    target = _publish(booted, cid, "now")
+    booted.fs.create_space("group-elsewhere")
+
+    for org in (route.org, "group-elsewhere"):
+        expected = [target["blockId"]] if org == route.org else []
+        for method in ("feed.blocks.list", "feed.blocks.recover"):
+            rows = handle(booted, method, BOUND_TARGET, org=org)["items"]
+            assert [row["blockId"] for row in rows] == expected
+        assert refused(booted, "feed.blocks.get", org=org, **earlier).code == ipc_errors.BLOCK_NOT_FOUND
+    assert refused(booted, "feed.blocks.get", org="group-elsewhere", **target).code == ipc_errors.BLOCK_NOT_FOUND
+    assert handle(booted, "feed.blocks.get", "alpha", org=route.org, **target)["item"]["message"] == "now"
+    handle(booted, "conversations.members.remove", conversationId=group,
+           memberId=booted.agent_id("alpha"), idempotencyKey="remove")
+    assert refused(booted, "feed.blocks.get", "alpha", org=route.org, **target).code == ipc_errors.CONVERSATION_NOT_MEMBER
+    assert handle(booted, "feed.blocks.list", "alpha", org=route.org)["items"] == []
+    handle(booted, "feed.blocks.publish", **target, published=False)
+    assert refused(booted, "feed.blocks.get", org=route.org, **target).code == ipc_errors.BLOCK_NOT_FOUND
+    assert handle(booted, "feed.blocks.list", org=route.org)["items"] == []
+
+
+@pytest.mark.parametrize("change", ["tailnetId", "spaceId", "authorityDeviceId", "seat", "conflict"])
+def test_recheck_pinned_origin_on_each_view(golden_daemon, monkeypatch, change):
+    booted = group_daemon(golden_daemon, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
+    group = make_group(booted)
+    route = _admit(booted, group, monkeypatch)
+    target = _publish(booted, group, "release")
+    assert handle(booted, "feed.blocks.get", org=route.org, **target)["item"]["message"] == "release"
+
+    if change == "seat":
+        monkeypatch.setattr(seats, "local_rosters", lambda app: [])
+    elif change == "conflict":
+        other = booted.fs.create_space("group-elsewhere").space_id
+        update_blocks(booted.fs, other, group, lambda rows: rows.update(marker="1"))
+        assert handle(booted, "feed.blocks.list", org="group-elsewhere")["items"] == []
+    else:
+        route.view[change] = "different"
+    assert handle(booted, "feed.blocks.recover", BOUND_TARGET, org=route.org)["items"] == []
+    assert handle(booted, "feed.blocks.list", org=route.org)["items"] == []
+    assert refused(booted, "feed.blocks.get", org=route.org, **target).code == ipc_errors.BLOCK_NOT_FOUND
 
 
 def test_real_local_orgfs_feed_blocks_end_to_end_via_app_handle(
