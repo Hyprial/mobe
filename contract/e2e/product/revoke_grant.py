@@ -9,7 +9,8 @@ from uuid import uuid4
 
 from _local_members import ORG, ROOT, Unavailable, members
 from _service_grant_fixture import probe_echo
-from _service_grant_scenario import wait
+from _service_grant_runtime import ScenarioFailure
+from _service_grant_scenario import DuplicateReceivedGrant, InvalidGrantReceipt, wait
 
 
 def available(lab, device, grant_id):
@@ -45,6 +46,13 @@ def window(lab, ports, grant_ids):
 
 
 def run(lab, steps):
+    try:
+        check_grants(lab, steps)
+    except (InvalidGrantReceipt, DuplicateReceivedGrant):
+        steps["action"] = "FAIL"
+
+
+def check_grants(lab, steps):
     lab.phase_expose(keep_recipient_mapping=True)
     common = lab._grant("@members", "team-grant", credential=False)["grant"].get("grantId")
     if not isinstance(common, str) or not common.strip():
@@ -81,16 +89,15 @@ def run(lab, steps):
     def grants():
         return lab.a.command("org", "service", "grants", "--org", ORG, "--json")["granted"]
 
-    def exact_direct():
-        record, = (r for r in grants() if r.get("grantId") == direct)
-        assert record["effective"] is True
-        return record
+    def active_grant(rows, grant_id):
+        matched = [row for row in rows if row.get("grantId") == grant_id]
+        if len(matched) != 1 or matched[0].get("effective") is not True:
+            raise InvalidGrantReceipt("expected exactly one active grant with the issued ID")
+        return matched[0]
 
-    try:
-        retained = exact_direct()
-    except (ValueError, AssertionError):
-        steps["action"] = "FAIL"
-        return
+    issued = grants()
+    active_grant(issued, common)
+    retained = active_grant(issued, direct)
     observations = window(lab, [port, carol, original], [common, direct])
     print("desktop steps", observations, flush=True)
     steps.update(observations)
@@ -106,12 +113,17 @@ def run(lab, steps):
         previous = probe_echo(original, uuid4().hex.encode())
         print("revoked original named connection", previous, flush=True)
         assert previous in {"closed", "connect-refused"}
-        assert exact_direct() == retained
+        assert active_grant(grants(), direct) == retained
         last = available(lab, lab.c, direct)
         for field in ("org", "grantId", "grantor", "recipient", "service", "expiresAtMs", "effective"):
             assert last.get(field) == first.get(field)
         assert lab.a.command("org", "service", "revoke", direct, "--org", ORG, "--json")["revoked"]
         compare("none", "closed", "closed")
+    except (InvalidGrantReceipt, DuplicateReceivedGrant):
+        steps["outcome"] = "FAIL"
+    except ScenarioFailure:
+        if steps["outcome"] != "FAIL":
+            steps["outcome"] = "BLOCKED"
     except AssertionError:
         steps["outcome"] = "FAIL"
     print("iPhone requires the paired device from F20.07")
