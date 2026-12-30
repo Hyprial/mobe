@@ -1,5 +1,6 @@
 /** F25.06. Two possible parent comments, a cancelled reply and a deliberate reselection. */
 import assert from 'node:assert/strict';
+import { verifyReader } from './shared-post.mjs';
 import { button, product } from './journey.mjs';
 import { input, open, posted, submit } from './feed-comments.mjs';
 import { answer, commentCount, followUp, quoted, replies, room } from './post-room.mjs';
@@ -36,6 +37,6 @@ await product('F25.06', async ({ check, block }) => {
       await quoted(page, id, parent, answer, followUp);
       assert.ok(child > first && first === second);
     });
-    block('recovery', 'No unreadable parent established across accounts');
   });
+  await verifyReader('reply', check, block);
 });
