@@ -65,7 +65,9 @@ export function observeSecret(secret) {
     found ||= Array.from(fields()).some(field => field.value.includes(secret));
   };
   const inspect = () => {
-    found ||= document.body.innerHTML.includes(secret);
+    const body = document.body;
+    found ||= body.innerHTML.includes(secret) || body.textContent.includes(secret) ||
+      Boolean(body.innerText?.includes(secret));
     scan();
   };
   const observer = new MutationObserver(inspect);

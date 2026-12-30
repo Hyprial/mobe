@@ -54,6 +54,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
     assert.equal(await guard.evaluate(watch => watch.exposed()), false);
     for (const key of ['adapter.start', 'agent.start', 'agent.cell.update']) assert.equal(count(key), 0);
   };
+  let view;
   page.on('request', listen);
   try {
     const info = await panel(page);
@@ -82,7 +83,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       if (mode === 'unavailable') await refusal.first().waitFor();
       if (mode === 'available') await empty.first().waitFor();
       await delay(180);
-      const view = {
+      view = {
         settingsLink: await button(info, '运行设置').isVisible() && await button(info, '运行设置').isEnabled(),
         stale, unavailable: await refusal.count(), empty: await empty.count(),
         selected: await tab(info, '资料库').getAttribute('aria-selected') === 'true',
@@ -93,10 +94,8 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       };
       await safe();
       assert.equal(count(method), reads.length);
-      const verdict = libraryResult(mode, fixture.agent, reads, view);
-      console.log('F18.02 proof library=' + (mode ?? 'unknown') + ' reads=' + reads.length + ' status=' + verdict.toLowerCase());
-      if (verdict === 'BLOCKED') block('recovery', 'Missing catalog, fresh hint or original library read');
-      else assert.equal(verdict, 'PASS');
+      if (mode === 'available' && !reads.length) block('recovery', 'No library read for the displayed page');
+      assert.notEqual(libraryResult(mode, fixture.agent, reads, view), 'FAIL');
     });
     await check('outcome', async () => {
       await tab(info, '设置').click();
@@ -118,8 +117,19 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
     });
   } finally {
     page.off('request', listen);
-    await guard.evaluate(watch => watch.stop());
-    await guard.dispose();
+    try {
+      if (view) await check('recovery', async () => {
+        assert.equal(count(method), reads.length);
+        await safe();
+        const verdict = libraryResult(mode, fixture.agent, reads, view);
+        console.log('F18.02 proof library=' + (mode ?? 'unknown') + ' reads=' + reads.length + ' status=' + verdict.toLowerCase());
+        if (verdict === 'BLOCKED') block('recovery', 'Missing catalog, fresh hint or original library read');
+        else assert.equal(verdict, 'PASS');
+      });
+    } finally {
+      await guard.evaluate(watch => watch.stop());
+      await guard.dispose();
+    }
   }
 }
 

@@ -130,3 +130,18 @@ test('a confirmed wrong result takes precedence over an incomplete request', () 
     assert.equal(libraryResult('available', agent, reads, empty), 'FAIL');
   }
 });
+
+test('adjacent inline fragments exposing a value remain a failure after removal', async () => {
+  const guard = observeSecret('private-example');
+  const node = document.createElement('div');
+  try {
+    node.innerHTML = '<span>private-</span><span>example</span>';
+    document.body.append(node);
+    for (let i = 0; i < 3; i += 1) await new Promise(resolve => requestAnimationFrame(resolve));
+    node.remove();
+    assert.equal(guard.exposed(), true);
+  } finally {
+    node.remove();
+    guard.stop();
+  }
+});
