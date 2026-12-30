@@ -135,6 +135,60 @@ def test_agent_create_rejects_missing_fenced_agent_before_mutation(app):
     assert app.agents.get("missing-fenced-agent") is None
 
 
+def test_agent_create_rejects_expected_identity_and_cwd_drift(app):
+    agent = app.agents.create("fenced-create-drift")
+    for expected in (
+        {"uri": "agent:stale", "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+        {"uri": agent.uri, "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+    ):
+        response = app.handle(
+            "agent.create",
+            {
+                "name": agent.actor,
+                "existing": "reuse",
+                "harness": "claude",
+                "expectedAgent": expected,
+                "expectedCwd": "/stale/path" if expected["uri"] == agent.uri else agent.cwd,
+            },
+        )
+        assert response["error"]["code"] == "AGENT_VERSION_CONFLICT"
+
+
+def test_agent_create_rejects_expected_stopped_drift(app):
+    from mobe.kernel import HarnessLaunchSpec
+
+    agent = app.agents.create("fenced-create-running")
+    app.desired_state.upsert_harness(HarnessLaunchSpec("claude", agent.actor, True, status="running"))
+    response = app.handle(
+        "agent.create",
+        {
+            "name": agent.actor,
+            "existing": "reuse",
+            "harness": "claude",
+            "expectedAgent": {"uri": agent.uri, "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+            "expectedCwd": agent.cwd,
+            "expectedStopped": True,
+        },
+    )
+    assert response["error"]["code"] == "AGENT_ALREADY_RUNNING"
+
+
+def test_agent_create_compare_and_swap_conflict_is_reported(app, monkeypatch):
+    agent = app.agents.create("fenced-create-cas")
+    monkeypatch.setattr(app.agents, "compare_and_swap", lambda _expected, _replacement: False)
+    response = app.handle(
+        "agent.create",
+        {
+            "name": agent.actor,
+            "existing": "reuse",
+            "harness": "claude",
+            "expectedAgent": {"uri": agent.uri, "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+            "expectedCwd": agent.cwd,
+        },
+    )
+    assert response["error"]["code"] == "AGENT_VERSION_CONFLICT"
+
+
 @pytest.mark.parametrize('harness', ['pi', 'claude'])
 def test_member_start_creates_and_routes_the_agent_identity(app, pinned_binary, lifecycle_host, tmp_path, harness):
     from contextlib import ExitStack
