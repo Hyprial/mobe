@@ -75,7 +75,6 @@ export interface AddPreset {
 }
 
 export interface ProviderKeysActions {
-  readonly pi?: Pick<ProviderAccountsApi, 'tools' | 'models'>;
   readonly onRefresh: () => void;
   readonly onToggle: (provider: string) => void;
   readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
@@ -91,6 +90,7 @@ export interface ProviderKeysActions {
   readonly onCopyCode: () => void;
   readonly onAskRemove?: (provider: string, credential: ProviderCredential) => void;
   readonly onConfirmRemove?: () => void;
+  readonly pi?: Pick<ProviderAccountsApi, 'tools' | 'models'>;
   readonly onCloseDialog: () => void;
 }
 
@@ -761,7 +761,6 @@ export function useProviderKeysController(
   }, [api, currentCatalog, dialog, entries, expanded, gateway, isSwitchBusy, outcomeUnknown, recovery, refreshing, subscription.login]);
 
   const actions = useMemo<ProviderKeysActions>(() => ({
-    pi: api.tools ? api : undefined,
     onRefresh: () => {
       if (recovery && refreshingRef.current) return;
       void refresh();
@@ -772,6 +771,7 @@ export function useProviderKeysController(
     ...(api.setEnabled ? { onSetEnabled: setEnabled } : {}),
     ...(api.update ? { onUpdate: updateProvider } : {}),
     ...(api.importKey || api.beginLogin ? { onOpenAdd: openAdd } : {}),
+    pi: api.tools ? api : undefined,
     onChangeAdd: changeAdd,
     ...(api.importKey ? { onSubmitKey: submitKey } : {}),
     ...(api.beginLogin ? { onBeginLogin: beginLogin } : {}),
