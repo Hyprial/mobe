@@ -48,10 +48,7 @@ export function useNotificationsController(input: NotificationsControllerInput):
     if (!port) return undefined;
     const store = notificationsStoreFor(port);
     let open = true;
-    void store.load().then((loaded) => {
-      if (open && loaded && mode === 'popover') return store.markSeen();
-      return undefined;
-    });
+    void store.load();
     return () => { open = false; };
   }, [port, mode]);
 
@@ -87,6 +84,7 @@ export function useNotificationsController(input: NotificationsControllerInput):
     onOpenItem: (id) => {
       const route = routes.get(id);
       if (!route) return;
+      void store.markSeen(id);
       navigate(route);
       if (mode === 'popover') closePopover();
     },

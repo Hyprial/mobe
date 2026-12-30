@@ -69087,6 +69087,13 @@
                     "throughSeq": 3
                   }
                 },
+                "see-one": {
+                  "description": "opening one notification marks only that event",
+                  "summary": "see-one",
+                  "value": {
+                    "eventId": "notification-0002"
+                  }
+                },
                 "see-some": {
                   "description": "a mark at seq 2 leaves the newest unseen",
                   "summary": "see-some",
@@ -69103,17 +69110,47 @@
                   },
                   {
                     "throughSeq": 2
+                  },
+                  {
+                    "eventId": "notification-0002"
+                  }
+                ],
+                "oneOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "eventId"
+                      ],
+                      "type": "object"
+                    },
+                    "required": [
+                      "throughSeq"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "throughSeq"
+                      ],
+                      "type": "object"
+                    },
+                    "required": [
+                      "eventId"
+                    ],
+                    "type": "object"
                   }
                 ],
                 "properties": {
+                  "eventId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "throughSeq": {
                     "minimum": 1,
                     "type": "integer"
                   }
                 },
-                "required": [
-                  "throughSeq"
-                ],
                 "type": "object"
               }
             }
@@ -69129,6 +69166,9 @@
                   "examples": [
                     {
                       "unseenCount": 0
+                    },
+                    {
+                      "unseenCount": 1
                     },
                     {
                       "unseenCount": 1
@@ -69253,6 +69293,17 @@
             "name": "see-some",
             "params": {
               "throughSeq": 2
+            },
+            "result": {
+              "unseenCount": 1
+            }
+          },
+          {
+            "description": "opening one notification marks only that event",
+            "kind": "success",
+            "name": "see-one",
+            "params": {
+              "eventId": "notification-0002"
             },
             "result": {
               "unseenCount": 1
@@ -181120,15 +181171,42 @@
       "owner": "daemon.notifications",
       "paramsSchema": {
         "additionalProperties": false,
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "eventId"
+              ],
+              "type": "object"
+            },
+            "required": [
+              "throughSeq"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "throughSeq"
+              ],
+              "type": "object"
+            },
+            "required": [
+              "eventId"
+            ],
+            "type": "object"
+          }
+        ],
         "properties": {
+          "eventId": {
+            "minLength": 1,
+            "type": "string"
+          },
           "throughSeq": {
             "minimum": 1,
             "type": "integer"
           }
         },
-        "required": [
-          "throughSeq"
-        ],
         "type": "object"
       },
       "resultSchema": {
@@ -181167,6 +181245,17 @@
           "name": "see-some",
           "params": {
             "throughSeq": 2
+          },
+          "result": {
+            "unseenCount": 1
+          }
+        },
+        {
+          "description": "opening one notification marks only that event",
+          "kind": "success",
+          "name": "see-one",
+          "params": {
+            "eventId": "notification-0002"
           },
           "result": {
             "unseenCount": 1

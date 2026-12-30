@@ -35,7 +35,7 @@ export interface NotificationsStore {
   readonly subscribe: (listener: () => void) => () => void;
   readonly load: () => Promise<boolean>;
   readonly loadMore: () => Promise<NotificationsOutcome<unknown> | null>;
-  readonly markSeen: () => Promise<void>;
+  readonly markSeen: (eventId: string) => Promise<void>;
   readonly refreshStatus: () => Promise<void>;
   readonly watchBadge: () => () => void;
 }
@@ -53,10 +53,6 @@ const stores = new WeakMap<NotificationsPort, NotificationsStore>();
 
 function hidden(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'hidden';
-}
-
-function highestSeq(items: readonly NoticeItem[]): number {
-  return items.reduce((max, item) => Math.max(max, item.seq), 0);
 }
 
 function createStore(port: NotificationsPort): NotificationsStore {
@@ -113,11 +109,11 @@ function createStore(port: NotificationsPort): NotificationsStore {
     return outcome;
   };
 
-  const markSeen = async () => {
+  const markSeen = async (eventId: string) => {
     if (state.status !== 'ready') return;
-    const throughSeq = highestSeq(state.items);
-    if (throughSeq < 1 || !state.items.some((item) => item.unseen)) return;
-    const outcome = await port.seen(throughSeq);
+    const item = state.items.find((candidate) => candidate.id === eventId);
+    if (!item?.unseen) return;
+    const outcome = await port.seen({ eventId });
     if (outcome.status !== 'ok') {
       await refreshStatus();
       return;
@@ -125,7 +121,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     statusGeneration += 1;
     set({
       unseenCount: outcome.value.unseenCount,
-      items: state.items.map((item) => (item.seq <= throughSeq && item.unseen ? { ...item, unseen: false } : item)),
+      items: state.items.map((candidate) => (candidate.id === eventId ? { ...candidate, unseen: false } : candidate)),
     });
   };
 

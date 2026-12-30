@@ -115,8 +115,11 @@ class _NotificationsMixin:
                 if method == "notifications.list":
                     return _page(db, params)
                 if method == "notifications.seen":
-                    through = min(params["throughSeq"], 2**63 - 1)
-                    db.execute("UPDATE joins SET seen = 1 WHERE seen = 0 AND seq <= ?", (through,))
+                    if "eventId" in params:
+                        db.execute("UPDATE joins SET seen = 1 WHERE seen = 0 AND event = ?", (params["eventId"],))
+                    else:
+                        through = min(params["throughSeq"], 2**63 - 1)
+                        db.execute("UPDATE joins SET seen = 1 WHERE seen = 0 AND seq <= ?", (through,))
                 return {"unseenCount": db.execute("SELECT count(*) FROM joins WHERE seen = 0").fetchone()[0]}
         except (sqlite3.Error, OSError) as error:
             raise ipc_errors.DaemonUnavailableError("notification storage unavailable") from error
