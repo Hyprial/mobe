@@ -717,7 +717,13 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       } catch (error) {
         const failure = toAgentRequestError(error);
         const restoreError = restoreErrorOf(failure);
-        const text = await unknownMessage(restoreError ? `会话恢复失败：${restoreError}。` : startFailureMessage(failure).text);
+        const text = await unknownMessage(
+          restoreError
+            ? `会话恢复失败：${restoreError}。原目录仍需核对。`
+            : failure.dispatch === 'unknown'
+              ? '启动结果待核实。'
+              : `新目录 ${selected} 已保留，但启动失败：${startFailureMessage(failure).text}`,
+        );
         if (failure.dispatch === 'unknown' || restoreError !== null) patch({ publish: { state: 'unknown', message: text }, review: true });
         else {
           patch({ publish: IDLE, review: true });
@@ -742,11 +748,16 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       if (!after || afterResult?.cell === null || (after.cwd ?? '').trim() !== selected || after.startupFailure || sessionLost) {
         const reason = after?.startupFailure?.message ?? (sessionLost ? '已有会话未能保留' : afterResult?.cell === null ? 'cell 回读未确认' : '工作目录回读未确认');
         const runtime = after ? runStateOf(after) ?? '状态未确认' : '状态未确认';
+        const message = sessionLost
+          ? `会话恢复失败，原目录仍需核对。${reason}当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。`
+          : after?.startupFailure
+            ? `新目录 ${after.cwd ?? selected} 已保留，但启动失败：${reason}当前运行状态：${runtime}，实际目录：${after.cwd ?? '未知'}。`
+            : `启动结果待核实。当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。`;
         patch({
           runState: runtime,
           observedCwd: after?.cwd ?? null,
           observedCell: afterResult?.cell ?? null,
-          publish: { state: 'unknown', message: `启动已受理，但${reason}。当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。` },
+          publish: { state: 'unknown', message },
           review: true,
         });
         return;
@@ -756,8 +767,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       patch({ publish: IDLE, review: false, editor: null, responsibilityError: null });
       shell.toast('工作目录已保存，Agent 已受理启动。');
       shell.navigate(current.chatAfterStart?.(after.uri) ?? { page: 'chat', targetUri: after.uri });
-    } catch {
-      patch({ publish: { state: 'unknown', message: '启动结果未知，请刷新核对工作目录和运行状态。' } });
+    } catch (error) {
+      patch({ publish: { state: 'unknown', message: `启动结果未知，请刷新核对工作目录和运行状态。${String(error)}` } });
     } finally {
       publishing.current = false;
     }
@@ -784,7 +795,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
             runState: runtime,
             observedCwd: observed.cwd ?? null,
             observedCell: cell?.cell ?? null,
-            publish: { state: 'unknown', message: `启动结果仍未确认。当前运行状态：${runtime}。` },
+            publish: { state: 'unknown', message: `启动结果待核实。当前保留目录：${observed.cwd ?? '未知'}，运行状态：${runtime}。` },
             review: true,
           });
         } else {
@@ -792,7 +803,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
             runState: runtime,
             observedCwd: observed?.cwd ?? null,
             observedCell: cell?.cell ?? null,
-            publish: { state: 'unknown', message: `启动结果仍未确认，目录回读为 ${(observed?.cwd ?? '未知')}。当前运行状态：${runtime}。` },
+            publish: { state: 'unknown', message: `启动结果待核实。目录回读为 ${observed?.cwd ?? '未知'}，当前目录：${observed?.cwd ?? '未知'}，运行状态：${runtime}。` },
             review: true,
           });
         }
