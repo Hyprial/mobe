@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
+import { beforeOpen, checkPosted, checkQuotePreview, readConfirmed, receivedPage } from './support/conversation-checks.mjs';
 import { checkJourneys } from './support/registration.mjs';
 import { evaluate, Unavailable } from './support/runtime.mjs';
 import { reselectAndCheck, verifyReply, verifyQuestion, verifyPlainText } from './support/replies.mjs';
@@ -41,6 +42,86 @@ const cases = {
     'membership-history'
   ]
 };
+
+describe('conversation acceptance evidence', () => {
+  const info = { group: 'g.a', uidA: 'a', uidB: 'b', bodyB: 'hello' };
+  const quote = { messageId: 'q', from: 'agent', excerpt: 'first\nsecond' };
+  const expected = { text: '@Code 倒序', mentions: ['agent'], quote };
+  const params = { conversationId: info.group, message: expected.text, mentions: expected.mentions, replyTo: 'q' };
+  const result = { conversationId: info.group, actingPrincipal: 'user:b', messageId: 'm' };
+  const row = { ...params, messageId: 'm', from: 'user:b', replyTo: quote };
+
+  it('rejects a shared extra prefix on either side of a group reply', () => {
+    checkPosted(info, expected, { params, result }, row);
+    const message = '@Code ' + expected.text;
+    expect(() => checkPosted(info, expected, { params: { ...params, message }, result }, { ...row, message })).toThrow();
+  });
+
+  it('binds the group receipt and the peer author, target and excerpt', () => {
+    for (const change of [{ conversationId: 'g.other' }, { from: 'user:a' }, { messageId: 'stale' },
+      { replyTo: { ...quote, from: 'other' } }, { replyTo: { ...quote, excerpt: 'other' } }]) {
+      expect(() => checkPosted(info, expected, { params, result }, { ...row, ...change })).toThrow();
+    }
+    expect(() => checkPosted(info, expected, { params, result: { ...result, conversationId: 'g.other' } }, row)).toThrow();
+  });
+
+  it('does not allow a residual quote after cancellation', () => {
+    const plain = { text: 'hello', mentions: [] };
+    const sent = { params: { conversationId: info.group, message: plain.text }, result };
+    const back = { ...row, message: plain.text, replyTo: undefined, mentions: [] };
+    checkPosted(info, plain, sent, back);
+    expect(() => checkPosted(info, plain, sent, { ...back, replyTo: { excerpt: 'stale' } })).toThrow();
+  });
+
+  it('matches the quote inside the sent row and requires its removal on cancel', () => {
+    const preview = { id: 'q', name: 'Code', excerpt: quote.excerpt };
+    checkQuotePreview([preview], quote, 'Code');
+    checkQuotePreview([]);
+    for (const change of [{ id: 'old' }, { name: 'other' }, { excerpt: 'other' }]) {
+      expect(() => checkQuotePreview([{ ...preview, ...change }], quote, 'Code')).toThrow();
+    }
+    expect(() => checkQuotePreview([preview])).toThrow();
+  });
+
+  const head = { conversationId: 'c.local', legacyConversationId: 'shared', peer: 'user:b' };
+  const page = { ...head, ok: true, entries: [{ kind: 'message', messageId: 'm', message: info.bodyB,
+    from: 'user:b', to: 'user:a', conversationId: 'shared' }] };
+  const receive = (legacy, document) => receivedPage(info, 'A', [
+    { method: 'conversations.list', answer: { ok: true, result: { conversations: [head] } } },
+    { method: 'conversations.history', params: { conversationId: document }, answer: { ok: true, result: page } },
+  ], { messageId: 'm', conversationId: legacy });
+
+  it('checks the original conversation on the private receipt', () => {
+    expect(receive('shared', 'c.local')).toBe(page);
+    expect(() => receive('another', 'c.local')).toThrow();
+  });
+
+  it('checks the local history request separately from the legacy ID', () => {
+    expect(() => receive('shared', 'c.wrong')).toThrow();
+  });
+
+  const mark = () => ({ method: 'conversations.read.mark', params: { conversationId: info.group, throughMessageId: 'm' } });
+  const answer = { ok: true, result: { conversationId: info.group, lastReadMessageId: 'm', unreadCount: 0 } };
+
+  it('rejects a pending mark before opening even when it completes later', () => {
+    const call = mark();
+    expect(() => beforeOpen([call], info.group, 'm')).toThrow();
+    call.answer = answer;
+    expect(readConfirmed([call], info.group, 'm', 1)).toBe(false);
+  });
+
+  it('requires a new matching confirmation for the opened group', () => {
+    const calls = [mark()];
+    calls[0].params.conversationId = 'g.other';
+    const since = beforeOpen(calls, info.group, 'm');
+    calls.push(mark());
+    expect(readConfirmed(calls, info.group, 'm', since)).toBe(false);
+    calls[1].answer = answer;
+    expect(readConfirmed(calls, info.group, 'm', since)).toBe(true);
+    calls[1].answer = { ok: true, result: { ...answer.result, conversationId: 'g.other' } };
+    expect(() => readConfirmed(calls, info.group, 'm', since)).toThrow();
+  });
+});
 
 describe('conversation journeys', () => {
   checkJourneys(cases);

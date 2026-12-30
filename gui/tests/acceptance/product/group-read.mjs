@@ -3,6 +3,7 @@ import { openContacts, recentConversation } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import { bubble, group, submit, token } from './support/chat.mjs';
 import { fixture } from './support/fixture-3178.mjs';
+import { beforeOpen, readConfirmed } from './support/conversation-checks.mjs';
 import { run } from './support/runtime.mjs';
 
 await run({
@@ -11,22 +12,19 @@ await run({
     const row = recentConversation(page, info.group).first();
     const count = row.locator('.ui-list-row__badge');
     const writes = () => calls.filter(c => ['message.send', 'conversations.post'].includes(c.method));
-    const mark = id => calls.some(c => c.method === 'conversations.read.mark' &&
-      c.params.conversationId === info.group && c.params.throughMessageId === id &&
-      c.answer?.ok && c.answer.result.lastReadMessageId === id);
     const incoming = await step('action', async () => {
       await group(owner, info);
       await group(member, info);
       await openContacts(page);
       const { result } = await submit(owner, token(), 'conversations.post');
       await waitFor(async () => await count.isVisible() && (await count.innerText()).trim() === '1', 'one unread');
-      assert.equal(mark(result.messageId), false);
       return result.messageId;
     });
     await step('visible', async () => {
+      const since = beforeOpen(calls, info.group, incoming);
       await group(member, info);
       await bubble(page, incoming).waitFor();
-      await waitFor(() => mark(incoming), 'read through visible message');
+      await waitFor(() => readConfirmed(calls, info.group, incoming, since), 'read through visible message');
       await count.waitFor({ state: 'hidden' });
     });
     await step('independent', async () => {

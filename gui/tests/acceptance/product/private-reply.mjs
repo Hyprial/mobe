@@ -1,26 +1,24 @@
 import assert from 'node:assert/strict';
-import { acceptedId, historyId } from '../../../scripts/user-dm-acceptance.mjs';
+import { acceptedId } from '../../../scripts/user-dm-acceptance.mjs';
 import { chatPage } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import { bubble, button, group, input, submit, token } from './support/chat.mjs';
 import { fixture } from './support/fixture-3178.mjs';
+import { receivedPage } from './support/conversation-checks.mjs';
 import { run } from './support/runtime.mjs';
 
 const writes = view => view.calls.filter(c => ['message.send', 'conversations.post'].includes(c.method));
 const recent = (page, name) => page.getByRole('navigation', { name: '最近对话' })
   .locator('li[data-conversation-id]').filter({ hasText: name });
 
-async function receive(view, info, side, id) {
+async function receive(view, info, side, receipt) {
   const writer = side === 'A' ? 'B' : 'A';
-  const results = method => view.calls.filter(c => c.method === method && c.answer?.ok).map(c => c.answer.result);
   let document;
   await waitFor(() => {
-    const heads = results('conversations.list').flatMap(r => r.conversations);
-    document = results('conversations.history').find(page =>
-      historyId(info, side, writer, heads, [page], id) === id);
+    document = receivedPage(info, side, view.calls, receipt);
     return document;
   }, 'private message from the selected account', 30_000);
-  const message = bubble(view.page, id);
+  const message = bubble(view.page, receipt.messageId);
   await message.waitFor();
   assert.equal((await message.innerText()).trim(), info['body' + writer]);
   return document;
@@ -53,16 +51,18 @@ await run({
       await chosen.getByRole('button').click();
       await input(page).waitFor();
       const { params, result } = await submit(sender, info.bodyB);
-      return acceptedId(info, 'B', params, result);
+      acceptedId(info, 'B', params, result);
+      return result;
     });
     const history = await step('roundtrip', async () => {
       const row = recent(recipient.page, info.nameB);
       await row.getByRole('button').click({ timeout: 30_000 });
       const incoming = await receive(recipient, info, 'A', first);
       const { params, result } = await submit(recipient, info.bodyA);
-      const reply = acceptedId(info, 'A', params, result);
-      assert.notEqual(first, reply);
-      const back = await receive(sender, info, 'B', reply);
+      acceptedId(info, 'A', params, result);
+      assert.notEqual(first.messageId, result.messageId);
+      assert.equal(result.conversationId, first.conversationId);
+      const back = await receive(sender, info, 'B', result);
       assert.equal(back.legacyConversationId, incoming.legacyConversationId);
       assert.equal(writes(sender).length, 1);
       assert.equal(writes(recipient).length, 1);
