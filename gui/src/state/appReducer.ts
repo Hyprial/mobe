@@ -129,6 +129,7 @@ export function createEmptyState(notice: string | null = null): AppState {
     logoutDialogOpen: false,
     notice,
     notices: [],
+    navigationInstance: 0,
   };
 }
 
@@ -170,6 +171,7 @@ export function createStateFromBaseline(
 function withRoute(state: AppState, route: GuiRoute, shell: Partial<ShellState> = {}): AppState {
   return {
     ...state,
+    navigationInstance: (state.navigationInstance ?? 0) + 1,
     page: route.page,
     route,
     shell: {
@@ -581,7 +583,13 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         && (next === null || (next !== '' && previous !== '' && next !== previous));
       const sessionIdentity = next === '' && previous ? previous : next;
       return changed
-        ? { ...state, sessionIdentity, notices: [], shell: INITIAL_SHELL_STATE }
+        ? {
+          ...state,
+          sessionIdentity,
+          navigationInstance: (state.navigationInstance ?? 0) + 1,
+          notices: [],
+          shell: INITIAL_SHELL_STATE,
+        }
         : { ...state, sessionIdentity };
     }
 

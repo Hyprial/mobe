@@ -5,7 +5,12 @@ import {
   type NoticeItem,
   type NotificationsPort,
 } from '../../../src/features/notifications/impl/notifications-api';
-import { NOTIFICATIONS_POLL_MS, notificationsStoreFor } from '../../../src/features/notifications/impl/notifications-store';
+import {
+  NOTIFICATIONS_POLL_MS,
+  notificationsStoreFor,
+  presentPendingNotification,
+  registerPendingNotification,
+} from '../../../src/features/notifications/impl/notifications-store';
 import { noticeRoute, toNotificationItem } from '../../../src/features/notifications/impl/notifications-view-model';
 import { connectFeedMock } from '../../support/feed/feed-contract-mock';
 
@@ -54,6 +59,19 @@ describe('notifications adapter and store', () => {
     expect(store.get().unseenCount).toBe(0);
     expect(store.get().items[0].unseen).toBe(false);
     expect(store.get().items.slice(1).some((item) => item.unseen)).toBe(true);
+  });
+
+  it('fences delayed target presentation by session and navigation instance', () => {
+    const consumed: string[] = [];
+    registerPendingNotification('account-a', 2, 'org-target', 'event-a', (id) => consumed.push(id));
+    registerPendingNotification('account-a', 3, 'org-target', 'event-b', (id) => consumed.push(id));
+    presentPendingNotification('account-a', 2, 'org-target');
+    presentPendingNotification('account-b', 3, 'org-target');
+    expect(consumed).toEqual([]);
+    presentPendingNotification('account-a', 3, 'org-target');
+    expect(consumed).toEqual(['event-b']);
+    presentPendingNotification('account-a', 3, 'org-target');
+    expect(consumed).toEqual(['event-b']);
   });
 
   it('refuses a method missing from the catalog without dispatch', async () => {

@@ -10,6 +10,8 @@
  * - A refused method or a failure leaves the badge at 0; the list shows its error with 「重试」.
  * - `load` answers whether it produced the current list, so the popover marks seen only what a successful load
  *   showed; `markSeen` also needs a ready list, never stale rows behind an error.
+ * - A target acknowledgement is a one-shot session binding keyed by the confirmed account and monotonic
+ *   navigation instance. A late response, account switch, or different navigation cannot consume it.
  * - Status reads carry a generation and a `seen` answer starts a new one: a poll sent before it and answered after
  *   it would put the old count back on the badge.
  * - `loadMore` answers the outcome of the next page so the controller can say a failure or report a refusal.
@@ -50,9 +52,44 @@ const INITIAL: NotificationsState = {
 };
 
 const stores = new WeakMap<NotificationsPort, NotificationsStore>();
-let pending: { route: string; id: string; present: (id: string) => void } | null = null;
-export function registerPendingNotification(route: string, id: string, present: (id: string) => void): void { pending = { route, id, present }; }
-export function presentPendingNotification(route: string): void { if (pending?.route === route) { const current = pending; pending = null; current.present(current.id); } }
+interface PendingNotification {
+  readonly sessionIdentity: string;
+  readonly navigationInstance: number;
+  readonly route: string;
+  readonly id: string;
+  readonly present: (id: string) => void;
+}
+
+let pending: PendingNotification | null = null;
+
+export function registerPendingNotification(
+  sessionIdentity: string | null | undefined,
+  navigationInstance: number,
+  route: string,
+  id: string,
+  present: (id: string) => void,
+): void {
+  pending = sessionIdentity
+    ? { sessionIdentity, navigationInstance, route, id, present }
+    : null;
+}
+
+export function presentPendingNotification(
+  sessionIdentity: string | null | undefined,
+  navigationInstance: number,
+  route: string,
+): void {
+  if (
+    !pending
+    || !sessionIdentity
+    || pending.sessionIdentity !== sessionIdentity
+    || pending.navigationInstance !== navigationInstance
+    || pending.route !== route
+  ) return;
+  const current = pending;
+  pending = null;
+  current.present(current.id);
+}
 
 function hidden(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'hidden';

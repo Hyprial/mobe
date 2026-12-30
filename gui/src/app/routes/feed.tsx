@@ -87,6 +87,8 @@ function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode
     closePopover: ctx.shell.closePopover,
     notifyUnavailable,
     toast: ctx.shell.toast,
+    sessionIdentity: ctx.state.sessionIdentity,
+    navigationInstance: ctx.state.navigationInstance,
   });
   const actions = port ? connected : {
     onRetry: () => notifyUnavailable('通知'),

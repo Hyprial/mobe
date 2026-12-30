@@ -28,6 +28,8 @@ export interface NotificationsControllerInput {
   readonly closePopover: () => void;
   readonly notifyUnavailable: (subject: string, detail: { readonly source?: string; readonly code?: string }) => void;
   readonly toast: (message: string) => void;
+  readonly sessionIdentity?: string | null;
+  readonly navigationInstance?: number;
   readonly now?: () => number;
 }
 
@@ -83,7 +85,13 @@ export function useNotificationsController(input: NotificationsControllerInput):
     onOpenItem: (id) => {
       const route = routes.get(id);
       if (!route) return;
-      registerPendingNotification(JSON.stringify(route), id, (eventId) => { void store.markSeen(eventId); });
+      registerPendingNotification(
+        input.sessionIdentity,
+        (input.navigationInstance ?? 0) + 1,
+        JSON.stringify(route),
+        id,
+        (eventId) => { void store.markSeen(eventId); },
+      );
       navigate(route);
       if (mode === 'popover') closePopover();
     },

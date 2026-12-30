@@ -102,7 +102,11 @@ function OrgOverviewRoute({ ctx, route }: {
           onOpenSettings={() => ctx.shell.navigate({ page: 'settings' })}
         />
       )}
-      onMembersPresented={() => presentPendingNotification(JSON.stringify({ page: 'org', orgId: route.orgId, tab: 'members' }))}
+      onMembersPresented={() => presentPendingNotification(
+        ctx.state.sessionIdentity,
+        ctx.state.navigationInstance ?? 0,
+        JSON.stringify({ page: 'org', orgId: route.orgId, tab: 'members' }),
+      )}
     />
   );
 }
