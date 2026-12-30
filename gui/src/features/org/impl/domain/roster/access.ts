@@ -67,11 +67,12 @@ export function createRosterAccess(agents: Map<string, readonly OrgAgentRecord[]
     const { detail } = read;
     const prior = refused.get(id);
     if (prior && membershipRevoked(prior.detail) && !restored(id, read, prior, listing)) return prior.detail;
-    const absent = !detail.identityError && missingSeat(detail.people);
-    if (membershipRevoked(detail) || absent || (prior && (detail.identityIssue || !detail.people))) {
+    const seatConflict = detail.seatConflict ?? (detail.identityError || !detail.people
+      ? prior?.detail.seatConflict : Boolean(missingSeat(detail.people)));
+    if (membershipRevoked(detail) || seatConflict || (prior && (detail.identityIssue || !detail.people))) {
       const scope = prior?.scope ?? previous?.rosterScope ?? detail.rosterScope;
       const people = previous?.previousRoster ?? previous?.people;
-      const clean = redacted(detail, Boolean(absent || prior?.detail.seatConflict));
+      const clean = redacted(detail, Boolean(seatConflict));
       refused.set(id, {
         detail: clean, scope,
         spaceId: prior?.spaceId ?? scope?.spaceId ?? listing.orgs?.find(org => org.id === id)?.spaceId,

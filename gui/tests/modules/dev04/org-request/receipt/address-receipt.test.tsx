@@ -12,7 +12,7 @@ const target = { org: key, spaceId: SAMPLE_ORG_ID, name: 'target', state: 'activ
 const otherSpace = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const collision = { ...target, name: 'another-directory', spaceId: otherSpace };
 
-async function mountRequest(withSeat = false) {
+async function mountRequest(withSeat = false, directory: 'ready' | 'missing' | 'offline' = 'ready') {
   const self = { owner: 'user:first', deviceId: 'dev-first' };
   const seat = {
     user: self.owner, uidRef: 'u.ou_aaaaaaaaaaaaaaaa', space_id: SAMPLE_ORG_ID,
@@ -33,10 +33,13 @@ async function mountRequest(withSeat = false) {
       paneStatus: { directory: { available: true }, mappedPeers: { available: false }, sidecar: { available: false } },
       directory: { [key]: [{ ...self, presence: 'online', updatedAt: '1' }] },
     };
-    if (withSeat && method === 'orgfs.spaces') return {
-      spaces: [{ space_id: SAMPLE_ORG_ID, owner: 'user:owner', name: target.name, created_at: '1' }],
-    };
+    if (withSeat && method === 'orgfs.spaces') {
+      if (directory === 'offline') throw new DomainError('SERVICE_UNAVAILABLE', 'offline', null, diagnostics('dispatched', method));
+      if (directory === 'missing') return { spaces: [] };
+      return { spaces: [{ space_id: SAMPLE_ORG_ID, owner: 'user:owner', name: target.name, created_at: '1' }] };
+    }
     if (method === 'orgfs.members') {
+      if (identityError === 'SERVICE_UNAVAILABLE') throw new DomainError(identityError, 'offline', null, diagnostics('dispatched', method));
       if (identityError === 'reject') throw new DomainError('MEMBER_REVOKED', 'revoked', null, diagnostics('dispatched', method));
       if (identityError === 'ORG_ACTION_NOT_AUTHORIZED') throw new DomainError(identityError, 'denied', null, diagnostics('dispatched', method));
       const members = withSeat && !identityError
@@ -174,9 +177,26 @@ describe('organisation address receipts', () => {
     expect(callsFor(port, 'org.request')).toHaveLength(1);
   });
 
-  describe.each([0, 2])('an active listing with %i current self seats', count => {
+  it.each([
+    { directory: 'missing', roster: undefined },
+    { directory: 'offline', roster: undefined },
+    { directory: 'missing', roster: 'AUTHORITY_UNREACHABLE' },
+    { directory: 'offline', roster: 'SERVICE_UNAVAILABLE' },
+  ] as const)('keeps a valid receipt when space metadata is $directory and roster error is $roster', async ({ directory, roster }) => {
+    const { shell, port, submit, respond, resolve } = await mountRequest(true, directory);
+    await submit();
+    respond([target], roster);
+    await resolve();
+    expect(screen.getByText('已加入 target')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+    expect(shell.setCurrentOrgId).toHaveBeenCalledExactlyOnceWith(key);
+    expect(callsFor(port, 'org.request')).toHaveLength(1);
+  });
+
+  const listings = (['ready', 'missing', 'offline'] as const).flatMap(directory => [0, 2].map(count => ({ count, directory })));
+  describe.each(listings)('active listing, $count self seats and $directory space metadata', ({ count, directory }) => {
     it('keeps a fresh receipt unconfirmed and blocks a repeat application', async () => {
-      const { port, shell, submit, respond, resolve, seats, refresh } = await mountRequest(true);
+      const { port, shell, submit, respond, resolve, seats, refresh } = await mountRequest(true, directory);
       await submit();
       respond([target]);
       seats(count);
@@ -201,7 +221,7 @@ describe('organisation address receipts', () => {
     });
 
     it('withdraws a shown success and does not restore it on a later refresh', async () => {
-      const { port, shell, submit, respond, resolve, seats, refresh } = await mountRequest(true);
+      const { port, shell, submit, respond, resolve, seats, refresh } = await mountRequest(true, directory);
       await submit();
       respond([target]);
       await resolve();
@@ -220,7 +240,7 @@ describe('organisation address receipts', () => {
     });
 
     it.each(['完成', '关闭'])('uses the new roster when %s is clicked before the next render', async name => {
-      const { shell, submit, respond, resolve, seats, refresh } = await mountRequest(true);
+      const { shell, submit, respond, resolve, seats, refresh } = await mountRequest(true, directory);
       await submit();
       respond([target]);
       await resolve();
