@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { chatPage, recentConversation } from '../support/browser.mjs';
+import { chatPage, openContacts, recentConversation } from '../support/browser.mjs';
 import { button, group, input, token } from './support/chat.mjs';
 import { fixture } from './support/fixture-3178.mjs';
-import { receipt, run } from './support/runtime.mjs';
+import { waitFor } from '../support/home.mjs';
+import { hasTopic } from './support/recipient-evidence.mjs';
+import { receipt, run, Unavailable } from './support/runtime.mjs';
 
 async function select(page, name) {
   await chatPage(page).getByRole('tab', { name }).click();
@@ -11,7 +13,7 @@ async function select(page, name) {
 }
 
 await run({
-  'F12.01': ({ step }) => fixture('questions', async ({ views: [owner, member], info, control }) => {
+  'F12.01': ({ step, probe }) => fixture('questions', async ({ views: [owner, member], info, control }) => {
     const { page, calls } = member;
     await group(owner, info);
     await group(member, info);
@@ -32,7 +34,11 @@ await run({
       const { result } = await receipt(owner.calls, 'conversations.group.create');
       assert.equal(result.groupId, info.group);
       assert.ok(result.conversationId && result.conversationId !== info.group);
-      await recent.click();
+      await openContacts(page);
+      const start = calls.length;
+      await group(member, info);
+      await waitFor(() => hasTopic(calls.slice(start), { groupId: info.group,
+        conversationId: result.conversationId, title }), 'member topic directory');
       const other = chatPage(page).getByRole('tab', { name: title });
       await other.waitFor({ timeout: 30_000 });
       const next = (await other.innerText()).trim();
@@ -55,6 +61,33 @@ await run({
         await select(owner.page, name);
         assert.equal(await input(owner.page).inputValue(), '');
       }
+      assert.equal(await input(page).inputValue(), secondary);
+    });
+    await probe('account-switch', async () => {
+      const second = await tabName();
+      const change = async (name, uid) => {
+        await page.getByRole('button', { name: '我的账号' }).click();
+        const menu = page.getByRole('menuitem', { name: '切换账号', exact: true });
+        if (!await menu.isVisible() || !await menu.isEnabled()) {
+          await page.keyboard.press('Escape');
+          throw new Unavailable();
+        }
+        await menu.click();
+        const start = calls.length;
+        await page.getByRole('option', { name, exact: true }).click();
+        await waitFor(() => calls.slice(start).some(c => c.method === 'conversations.list' &&
+          c.answer?.ok && c.answer.result.ok && c.answer.result.participant === 'user:' + uid), 'active account');
+        await group(member, info);
+      };
+      await change(info.nameA, info.uidA);
+      for (const name of [first, second]) {
+        await select(page, name);
+        assert.equal(await input(page).inputValue(), '');
+      }
+      await change(info.nameB, info.uidB);
+      await select(page, first);
+      assert.equal(await input(page).inputValue(), primary);
+      await select(page, second);
       assert.equal(await input(page).inputValue(), secondary);
     });
     await step('recovery', async () => {

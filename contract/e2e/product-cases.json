@@ -183,7 +183,7 @@
           {"id": "G38", "name": "从提及通知定位原话", "test": null}
         ]},
         {"section": "消息与输入", "cases": [
-          {"id": "F12.01", "name": "保留编辑中的消息", "test": "gui/tests/acceptance/product/message-drafts.mjs", "also": ["isolation", "no-send"]},
+          {"id": "F12.01", "name": "保留编辑中的消息", "test": "gui/tests/acceptance/product/message-drafts.mjs", "also": ["isolation", "account-switch", "no-send"]},
           {"id": "F12.02", "name": "发送与重试文字", "test": null},
           {"id": "F12.03", "name": "引用原消息", "test": "gui/tests/acceptance/product/quote-reply.mjs", "also": ["target", "cancel", "replace", "manual"]},
           {"id": "F12.04", "name": "区分文字和真正提及", "test": null},

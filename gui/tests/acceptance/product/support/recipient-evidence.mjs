@@ -11,12 +11,14 @@ export function repliesFor(entries, question) {
   return [...replies.values()];
 }
 
-export function verifyRecipients(rows, expected, text, counts) {
+export function verifyRecipients(rows, expected, text, counts, workers) {
   assert.deepEqual(rows.map(row => row.from).sort(), [...expected].sort());
   for (const row of rows) assert.equal(row.message.trim(), text);
-  assert.ok(counts.Code > 0);
-  if (expected.length === 2) assert.ok(counts.Review > 0);
-  else assert.equal(counts.Review, 0);
+  assert.ok(workers.Code && workers.Review && workers.Code !== workers.Review);
+  for (const name of ['Code', 'Review']) {
+    if (expected.includes(workers[name])) assert.ok(counts[name] > 0);
+    else assert.equal(counts[name], 0);
+  }
 }
 
 export function assertCurrentMembership(visible, history, hidden, current) {
@@ -24,4 +26,64 @@ export function assertCurrentMembership(visible, history, hidden, current) {
   for (const id of hidden) {
     assert.ok(id && !visible.includes(id) && !history.includes(id));
   }
+}
+
+export function firstReply(rows, order) {
+  const shown = order.map(id => rows.find(row => row.messageId === id)).filter(Boolean);
+  assert.ok(rows.length && new Set(shown).size === rows.length && shown.length === rows.length);
+  return shown[0];
+}
+
+export function acceptedPost(result, group) {
+  assert.equal(result.ok, true);
+  assert.equal(result.conversationId, group);
+  assert.ok(result.messageId);
+  assert.deepEqual(result.deliveries, [{ target: group, conversationId: group,
+    messageId: result.messageId, accepted: true, queued: false }]);
+}
+
+export function hasTopic(calls, topic) {
+  const call = calls.findLast(c => c.method === 'conversations.group.list' && c.params.groupId === topic.groupId);
+  const result = call?.answer?.result;
+  return call?.answer?.ok === true && result?.ok === true && result.groupId === topic.groupId &&
+    result.conversations.some(row => row.groupId === topic.groupId &&
+      row.conversationId === topic.conversationId && row.title === topic.title);
+}
+
+export function currentPreview(calls, group) {
+  const list = calls.findLast(c => c.method === 'conversations.list' &&
+    !c.params.cursor && (!c.params.kinds || c.params.kinds.includes('group')));
+  const directory = list?.answer?.result;
+  if (!list?.answer?.ok || directory?.ok !== true || directory.recordAvailable === false ||
+      directory.nextCursor !== null || !directory.conversations.some(row =>
+        row.kind === 'group' && row.conversationId === group)) return;
+  const read = calls.findLast(c => c.method === 'conversations.unread.list' &&
+    (!c.params.conversationIds || c.params.conversationIds.includes(group)));
+  if (!read?.answer?.ok) return;
+  return read.answer.result.items.find(row => row.conversationId === group)?.preview;
+}
+
+export function historyReady(calls, group, current) {
+  const reads = calls.filter(c => c.method === 'conversations.history' && c.params.conversationId === group);
+  if (reads.some(c => !c.answer)) return false;
+  let complete = false;
+  let found = false;
+  for (const { params, answer } of reads) {
+    const result = answer.result;
+    const after = params.mode === 'after';
+    if (!after) found = false;
+    const range = after ? complete && !!params.cursor :
+      !params.cursor && (params.mode === undefined || params.mode === 'tail');
+    complete = range && answer.ok === true && result?.ok === true && result.conversationId === group &&
+      result.recordAvailable === true && result.pageCompleteness === 'complete' &&
+      result.mode === params.mode && result.nextCursor === null &&
+      (params.mode === 'tail' ? result.nextOlderCursor === null : result.nextOlderCursor == null) &&
+      Array.isArray(result.entries) && result.entries.every(row => row.conversationId === group);
+    if (complete && result.entries.some(row => row.messageId === current)) found = true;
+  }
+  return complete && found;
+}
+
+export function verifiedEmptySearch(status, query, keyword) {
+  return status === 'empty' && keyword.length > 0 && query === keyword;
 }

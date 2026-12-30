@@ -4,7 +4,7 @@ import { waitFor } from '../support/home.mjs';
 import { bubble, button, group, ids, submit, token } from './support/chat.mjs';
 import { fixture } from './support/fixture-3178.mjs';
 import { entries } from './support/replies.mjs';
-import { assertCurrentMembership } from './support/recipient-evidence.mjs';
+import { assertCurrentMembership, currentPreview, historyReady, verifiedEmptySearch } from './support/recipient-evidence.mjs';
 import { run, Unavailable } from './support/runtime.mjs';
 
 async function search(page, keyword, conversation, expected) {
@@ -16,7 +16,10 @@ async function search(page, keyword, conversation, expected) {
     if (expected) {
       await result.filter({ hasText: keyword }).waitFor();
     } else {
-      await page.getByText('没有匹配的对话', { exact: true }).waitFor();
+      const state = page.locator('[data-chat-search]');
+      await state.getByText('没有匹配的对话', { exact: true }).waitFor();
+      if (await state.getAttribute('data-chat-search') === 'unavailable') throw new Unavailable();
+      assert.ok(verifiedEmptySearch(await state.getAttribute('data-chat-search'), await box.inputValue(), keyword));
       assert.equal(await result.count(), 0);
       assert.equal(await page.locator('[data-search-conversation-id]').filter({ hasText: keyword }).count(), 0);
     }
@@ -64,22 +67,31 @@ await run({
     const outside = await post(token());
     const since = calls.length;
     await join();
-    await recent.waitFor();
-    assert.ok(!(await recent.innerText()).includes(key));
+    await step('preview', async () => {
+      const subtitle = recent.locator('.ui-list-row__subtitle');
+      await waitFor(() => currentPreview(calls.slice(since), info.group) !== undefined, 'rejoined preview');
+      await subtitle.waitFor();
+      const preview = currentPreview(calls.slice(since), info.group);
+      assert.ok(!preview || ![before, old, outside].includes(preview.messageId));
+      assert.ok(!preview?.excerpt.includes(key));
+      const expected = preview?.excerpt.trim() ||
+        (preview?.bodyOmitted ? '这条消息没有保存正文。' : '还没有消息');
+      await subtitle.filter({ hasText: expected }).waitFor();
+      assert.ok(!(await recent.innerText()).includes(key));
+      await search(page, key, info.group, false);
+    });
     const current = await post(fresh);
     await bubble(page, current).waitFor({ timeout: 45_000 });
-    await probe('preview', async () => {
+    await probe('recovery', async () => {
       await recent.filter({ hasText: fresh }).waitFor();
+      await search(page, fresh, info.group, true);
+      await search(page, key, info.group, false);
       assert.ok(!(await recent.innerText()).includes(key));
     });
     await probe('history', async () => {
       const read = () => entries(calls.slice(since), info.group).map(row => row.messageId);
-      await waitFor(() => read().includes(current), 'new membership history');
+      await waitFor(() => historyReady(calls.slice(since), info.group, current), 'new membership history');
       assertCurrentMembership(await ids(page), read(), [before, old, outside], current);
-    });
-    await probe('recovery', async () => {
-      await search(page, fresh, info.group, true);
-      await search(page, key, info.group, false);
     });
     await step('saved', async () => {
       const open = button(page, '已保存');
