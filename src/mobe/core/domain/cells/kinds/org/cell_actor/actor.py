@@ -815,6 +815,13 @@ class OrgCellActor:
         self, agent_id: str, excluded: bool, expected_space_id: str | None, actor: str | None,
         management_check: Callable[[], AbstractContextManager[None]] | None = None,
     ) -> dict[str, Any]:
+        from mobe.core.domain.cells.kinds.org.network.member_agents.exclusions import OrgAgentExclusionSyncError
+
+        def notify() -> None:
+            registrar = getattr(self._app, "_agent_cell_registrar", None)
+            if registrar is not None:
+                registrar.exclusions_changed(agent_id)
+
         def _op() -> dict[str, Any]:
             if not isinstance(agent_id, str) or not is_agent_id_segment(agent_id):
                 raise OrgNetworkError(
@@ -835,12 +842,15 @@ class OrgCellActor:
                         raise OrgNetworkError(ipc_errors.CALLER_NOT_AUTHORIZED, "Organization ownership changed.")
                     return management_check()
 
-                changed = store.include(agent_id, snapshot.space_id, authorize=authorize)
+                try:
+                    changed = store.include(agent_id, snapshot.space_id, authorize=authorize)
+                except OrgAgentExclusionSyncError:
+                    notify()
+                    raise
             else:
                 changed = store.include(agent_id, snapshot.space_id)
-            registrar = getattr(self._app, "_agent_cell_registrar", None)
-            if changed and registrar is not None:
-                registrar.exclusions_changed(agent_id)
+            if changed:
+                notify()
             return {
                 "org": self._org,
                 "spaceId": snapshot.space_id,

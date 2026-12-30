@@ -31761,7 +31761,7 @@
     {
      "code": "CALLER_NOT_AUTHORIZED",
      "dataSchema": null,
-     "description": "The original organization, owner or local Agent no longer matches the confirmation."
+     "description": "The organization selection, original organization, owner or local Agent changed."
     }
    ],
    "httpBinding": {
@@ -31789,11 +31789,16 @@
        "orgId": {
         "minLength": 1,
         "type": "string"
+       },
+       "selectionRevision": {
+        "format": "uuid",
+        "type": "string"
        }
       },
       "required": [
        "orgId",
-       "agentId"
+       "agentId",
+       "selectionRevision"
       ],
       "type": "object"
      },
@@ -67778,7 +67783,11 @@
    "owner": "daemon.org",
    "paramsSchema": {
     "additionalProperties": false,
-    "properties": {},
+    "properties": {
+     "includeSelectionRevision": {
+      "type": "boolean"
+     }
+    },
     "type": "object"
    },
    "resultSchema": {
@@ -67923,6 +67932,10 @@
        "type": "object"
       },
       "type": "array"
+     },
+     "selectionRevision": {
+      "format": "uuid",
+      "type": "string"
      }
     },
     "required": [

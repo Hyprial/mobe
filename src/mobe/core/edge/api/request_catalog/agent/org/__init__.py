@@ -24,7 +24,10 @@ def _spec(action: str, *, listed: bool | None) -> MethodSpec:
     mutates = listed is not None
     params = _object({"name": _TEXT, "org": _TEXT}, "name", "org") if mutates else _object({"name": _TEXT}, "name")
     if listed is True:
-        params["properties"]["management"] = _object({"orgId": _TEXT, "agentId": _AGENT}, "orgId", "agentId")
+        params["properties"]["management"] = _object(
+            {"orgId": _TEXT, "agentId": _AGENT, "selectionRevision": _TEXT},
+            "orgId", "agentId", "selectionRevision",
+        )
     row = _object({**_ORG, "listed": {"type": "boolean"}}, "org", "spaceId", "listed")
     if mutates:
         result = _object(
@@ -53,7 +56,7 @@ def _spec(action: str, *, listed: bool | None) -> MethodSpec:
     if listed is True:
         errors += (MethodError(
             ipc_errors.CALLER_NOT_AUTHORIZED,
-            description="The original organization, owner or local Agent no longer matches the confirmation.",
+            description="The organization selection, original organization, owner or local Agent changed.",
         ),)
     retry = "never" if mutates else "safe"
     return MethodSpec(

@@ -4026,11 +4026,16 @@
               "orgId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "selectionRevision": {
+                "minLength": 1,
+                "type": "string"
               }
             },
             "required": [
               "orgId",
-              "agentId"
+              "agentId",
+              "selectionRevision"
             ],
             "type": "object"
           },
@@ -17622,7 +17627,11 @@
           {},
           {}
         ],
-        "properties": {},
+        "properties": {
+          "includeSelectionRevision": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "selectors": [],

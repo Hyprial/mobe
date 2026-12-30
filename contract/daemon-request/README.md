@@ -149,13 +149,23 @@ and `agent.org.add` take `{name, org}`, where `org` is a display name or a
 shared by several organizations returns `INVALID_ARGUMENT` with the candidate
 space IDs. Clients with a selected organization should send its `spaceId`.
 
-The organization owner's management page sends `agent.org.add` with the exact
-local Agent URI in `name`, the original `spaceId` in `org` and the optional
-`management: {orgId, agentId}` condition. Both identifiers are required in
-that object. The daemon rechecks the original organization, owner, account,
-device and live Agent registration before committing the listing. A changed
-target or lost authority returns `CALLER_NOT_AUTHORIZED`. Refresh the original
-directory before a new confirmation. Personal listing settings omit this
+Before loading candidates, the organization owner's management page requests
+`org.list {includeSelectionRevision: true}`. The response adds an opaque
+`selectionRevision` from the start of the read. A change to the current
+organization invalidates the revision, including a switch away and back.
+The selected directory may belong to another organization. A revision
+confers no authority and is valid only for the current daemon and home.
+
+The page compares the revision again before confirmation. It sends
+`agent.org.add` with the exact local Agent URI in `name`, the original
+`spaceId` in `org` and the optional `management` condition. That object
+requires `orgId`, `agentId` and the original `selectionRevision`. The daemon
+checks the revision, target organization, owner, account, device and live
+Agent registration through the file replacement. A stale revision, changed
+target or lost authority returns `CALLER_NOT_AUTHORIZED`. If directory sync
+fails after replacement, the daemon still schedules a refresh and reports
+`SERVICE_UNAVAILABLE`. Read the original listing to check the result.
+Never automatically repeat the write. Personal listing settings omit the
 condition and retain the existing membership rules.
 
 These requests act only on an Agent in this device's registry and require a

@@ -67,6 +67,10 @@ class OrgAgentExclusionStorageError(OSError):
         self.committed_adoption = committed_adoption
 
 
+class OrgAgentExclusionSyncError(OrgAgentExclusionStorageError):
+    """The replacement is visible but its directory sync was not confirmed."""
+
+
 @dataclass(frozen=True, slots=True)
 class OrgAgentExclusionAdoption:
     """Exact committed delta and undo handle from one locked adoption transaction."""
@@ -812,7 +816,12 @@ class OrgAgentExclusionStore:
                 temp_path = None
             if on_published is not None:
                 on_published()
-            fsync_directory(self._path.parent)
+            try:
+                fsync_directory(self._path.parent)
+            except (PrivateAccessUnsupported, OSError) as error:
+                if authorize is None:
+                    raise
+                raise OrgAgentExclusionSyncError("cannot confirm the saved exclusion settings") from error
         except (PrivateAccessUnsupported, OSError) as error:
             if isinstance(error, OrgAgentExclusionStorageError):
                 raise
