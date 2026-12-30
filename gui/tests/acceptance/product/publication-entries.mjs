@@ -29,13 +29,13 @@ function ordinaryFirstPage(params) {
     params.cursor === undefined && params.tag === undefined && params.conversationId === undefined;
 }
 
-function firstPages(reads) {
+function firstPages(reads, renderedAt = Infinity) {
   const pages = new Set();
   const pending = new Set();
   let scope;
   let root;
   let terminal;
-  let state;
+  let recovery;
   for (const read of reads) {
     if (!read || !['feed.blocks.list', 'feed.blocks.recover'].includes(read.method)) continue;
     const { params } = read;
@@ -64,15 +64,20 @@ function firstPages(reads) {
       if (root === read || (params.ticket !== undefined && params.ticket === root.body?.result?.ticket)) {
         terminal ??= read;
       }
-      state = result?.state;
+      if (read.completedAt === undefined || (read.completedAt <= renderedAt &&
+          (!recovery || read.completedAt > recovery.completedAt))) recovery = read;
     }
   }
-  return { pages, state, terminal, waiting: pending.size > 0 };
+  return { pages, state: recovery?.body?.result?.state, terminal, waiting: pending.size > 0 };
+}
+
+function matchesRecovery(state, notices) {
+  return state !== 'syncing' && notices.local === (state === 'unpaired') && notices.partial === (state === 'partial');
 }
 
 export function confirmsEntry(original, route, reads, notices) {
   if (!original?.user || !original.blockId || !original.conversationId || notices.missing) return false;
-  const ordinary = firstPages(reads);
+  const ordinary = firstPages(reads, notices.renderedAt);
   if (ordinary.invalid || ordinary.waiting || notices.syncing) return false;
   let listed = false;
   let opened = false;
@@ -106,7 +111,7 @@ export function confirmsEntry(original, route, reads, notices) {
       listed = matches.length === 1;
     }
   }
-  if (state === 'syncing' || notices.local !== (state === 'unpaired') || notices.partial !== (state === 'partial')) return false;
+  if (!matchesRecovery(state, notices)) return false;
   return listed || (route !== 'list' && opened);
 }
 
@@ -121,7 +126,8 @@ function firstRender(reads, frames) {
   const { terminal } = firstPages(reads);
   if (!terminal || !reads.every(read => Number.isFinite(read?.completedAt))) return false;
   const frame = frames.find(frame => frame.at >= terminal.completedAt);
-  if (!frame?.matched) return false;
+  const state = terminal.method === 'feed.blocks.recover' ? terminal.body?.result?.state : undefined;
+  if (!frame?.matched || !matchesRecovery(state, frame)) return false;
   return reads.every(read => read === terminal ||
     read.completedAt < terminal.completedAt || read.completedAt > frame.at);
 }
@@ -137,9 +143,11 @@ function watchEntry(button, ref) {
     if (!feed || feed.querySelector('[aria-busy="true"].ui-state')) return;
     if (!records.some(record => feed.contains(record.target) ||
       Array.from(record.addedNodes).some(node => node.contains(feed)))) return;
-    const hint = Array.from(feed.querySelectorAll('.feed-notice__text')).find(visible)?.innerText;
-    if (hint === '正在同步动态…') return;
-    if (!feed.querySelector('.feed-list, .ui-state--neutral') && !['当前仅显示本机动态。', '部分动态尚未同步'].includes(hint)) return;
+    const hints = Array.from(feed.querySelectorAll('.feed-notice__text')).filter(visible).map(el => el.innerText);
+    if (hints.includes('正在同步动态…')) return;
+    const local = hints.includes('当前仅显示本机动态。');
+    const partial = hints.includes('部分动态尚未同步');
+    if (!feed.querySelector('.feed-list, .ui-state--neutral') && !local && !partial) return;
     const shell = feed.closest('.ui-shell-page');
     const matching = Array.from(feed.querySelectorAll('.feed-list [data-block-key]')).filter(el =>
       el.dataset.blockKey === ref.conversationId + '/' + ref.blockId);
@@ -149,7 +157,7 @@ function watchEntry(button, ref) {
       !Array.from(shell.querySelectorAll('.feed-header__actions button')).some(el => el.innerText === '退出筛选') &&
       !feed.querySelector('.feed-card--target') && matching.length === 1 && visible(card) &&
       card.dataset.conversationId === ref.conversationId && card.dataset.blockId === ref.blockId;
-    result.frames.push({ at: performance.timeOrigin + performance.now(), matched });
+    result.frames.push({ at: performance.timeOrigin + performance.now(), matched, local, partial });
   };
   const observer = new MutationObserver(sample);
   const start = () => observer.observe(document.body, { attributes: true, childList: true, characterData: true, subtree: true });
@@ -201,9 +209,11 @@ export async function viewPublication(session, original, route) {
     await waitFor(settled, 'publication recovery completed', 10000);
     await delay(1100);
     await waitFor(settled, 'late publication recovery completed', 5000);
+    let renderedAt;
     if (route === 'list') {
       const frames = await warning.evaluate(({ result }) => result.frames);
-      assert.ok(firstRender(reads, frames), 'ordinary first render must show the original post');
+      assert.ok(firstRender(reads, frames), 'ordinary first render must show the original post and its recovery status');
+      renderedAt = frames.at(-1).at;
     }
     assert.equal(await card.count(), 1);
     assert.ok(await card.isVisible());
@@ -223,6 +233,7 @@ export async function viewPublication(session, original, route) {
     assert.equal(await summary.evaluate(el => el.firstChild.textContent), original.message);
     assert.deepEqual(await summary.locator('.feed-card__tag:visible').allTextContents(), original.tags.map(tag => '#' + tag));
     const notices = {
+      renderedAt,
       syncing: await visible('正在同步动态…') > 0,
       missing: await warning.evaluate(({ result }) => result.seen) ||
         await page.getByText('原动态已不存在或你无权查看。', { exact: true }).filter({ visible: true }).count() > 0,

@@ -228,7 +228,8 @@ async function ordinaryEntry(frames) {
         }),
       });
       if (!paint) return;
-      const notice = state === 'syncing' ? '正在同步动态…' : state === 'unpaired' ? '当前仅显示本机动态。' : '';
+      const notice = state === 'syncing' ? '正在同步动态…' : state === 'unpaired' ? '当前仅显示本机动态。'
+        : state === 'partial' ? '部分动态尚未同步' : '';
       const header = host.querySelector('h1');
       header.textContent = filtered ? '#progress' : '动态';
       const content = cards.map(({ conversationId, blockId }) =>
@@ -351,6 +352,36 @@ test('the response finish, not the poll start, bounds the first render', async (
   assert.ok(await ordinaryEntry([start, poll, other, { ...shown, cards: [] }, retry]) instanceof assert.AssertionError);
   assert.equal(await ordinaryEntry([start, poll, { ...other, cards: [] }, shown]), true);
 });
+
+for (const [originalState, earlierState] of [
+  ['unpaired', 'complete'], ['complete', 'unpaired'], ['partial', 'complete'],
+  ['complete', 'partial'], ['unpaired', 'partial'], ['partial', 'unpaired'],
+]) {
+  const start = { at: 10, state: 'syncing', read: withTicket('syncing', 'first') };
+  const poll = { at: 200, duration: 600, paint: false, read: withTicket(originalState, 'first', { ticket: 'first' }) };
+  const display = { at: 815, state: originalState };
+  const wrong = { ...display, state: earlierState };
+  const label = originalState + ' after ' + earlierState;
+  for (const at of [100, 300]) {
+    test('the original poll determines the hint for ' + label + ' with another request at ' + at, async () => {
+      const other = { at, duration: 410 - at, paint: false, read: withTicket(earlierState, 'other') };
+      const steps = at < poll.at ? [start, other, poll] : [start, poll, other];
+      assert.equal(await ordinaryEntry([...steps, display]), true);
+      assert.ok(await ordinaryEntry([...steps, wrong]) instanceof assert.AssertionError);
+    });
+  }
+  test('a painted refresh cannot fix a wrong first hint for ' + label, async () => {
+    const refresh = { at: 960, state: earlierState, read: withTicket(earlierState, 'refresh') };
+    assert.ok(await ordinaryEntry([start, poll, wrong, refresh]) instanceof assert.AssertionError);
+    assert.equal(await ordinaryEntry([start, poll, display, refresh]), true);
+    assert.ok(await ordinaryEntry([start, poll, display, { ...refresh, state: originalState }]) instanceof assert.AssertionError);
+  });
+  test('a later response without a paint cannot change a displayed hint for ' + label, async () => {
+    const other = { at: 300, duration: 600, paint: false, read: withTicket(earlierState, 'other') };
+    assert.equal(await ordinaryEntry([start, poll, other, display]), true);
+    assert.ok(await ordinaryEntry([start, poll, other, wrong]) instanceof assert.AssertionError);
+  });
+}
 
 test('unknown completion cannot prove which first page was rendered', async () => {
   const other = { at: 20, read: withTicket('complete', 'other', { tag: 'x' }), duration: -1 };
