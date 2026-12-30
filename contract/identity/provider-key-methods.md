@@ -73,6 +73,16 @@ The previous declarations are recorded in `docs/design/provider-key-contract-fre
 Existing grants and saved keys still participate in worker launch. Record and envelope
 formats are in `contract/identity/provider-keys.md`.
 
+### Read the impact of a model account change
+
+`user.provider.impact` is a local-operator read over IPC or HTTP. It only uses the running gateway and an existing verified admin authorization. It never creates or repairs that authorization. Supply a provider and one explicit target. Disable accepts provider scope or key scope with keyId. Logout accepts key scope with keyId or account scope with accountId. The request does not accept connectOnly or a secret.
+
+The result echoes the target and distinguishes change, refusal, lastEnabled and completeness. Only disabling the entire provider can put a currently selectable binding in affected. Key or account changes can only put it in possible. The preview includes the current owner's saved local Agent members. A missing choice or unresolved route makes the result incomplete. An empty incomplete result cannot establish that the change is harmless. Another home and other programs using this gateway are outside this inventory.
+
+impactVersion identifies the snapshot for comparison. This read does not authorize a mutation. For logout and disabling only, pass the exact impactVersion to the matching write. Enabling with a version fails with INVALID_ARGUMENT. A mismatch or a vanished target fails with PREVIEW_STALE before any write. Repeat the preview and obtain new consent. Do not retry without the version. Legacy unversioned calls keep their prior behavior.
+
+The local mutation lock covers comparison, mutation and confirmation using one management session. External gateway writers do not share this lock. A replacement with identical visible configuration may be indistinguishable. A confirmed versioned write returns either unavailable (only newly unselectable member choices) or impactAfter set to unknown if the directory could not be fully checked. SUBMIT_OUTCOME_UNKNOWN means the write itself is uncertain. Do not automatically repeat it. No automatic logout or switch follows a read. A missing authorization or unavailable gateway fails with SERVICE_UNAVAILABLE. An unreadable grant ledger fails with PROVIDER_STORE_UNAVAILABLE.
+
 ## Authority gate (freeze §8.7)
 
 The freeze names the switch `provider_keys.authority`; that is its logical name. It is
@@ -95,3 +105,5 @@ on every use, never cached, and has no environment override and no writer.
 
 On a refused gate, launch reports `AGENT_SECRET_RESOLUTION_FAILED`, and the
 legacy `agent.secret.*` adapter applies its §8.5 mapping.
+
+The paired page catalog follows the page methods under the paired-app decision (#2429). A verified, negotiated paired page acts for its user. Ordinary remote peers do not acquire local operator authority. The legacy phone catalog is unchanged.

@@ -13,6 +13,12 @@ from mobe.core.edge.adapters.provider.magpie.grants import MagpieGrantGateways, 
 from mobe.core.edge.adapters.provider.magpie.interface import MagpieMutationPolicy
 from mobe.core.runtime.agent.desired_state import ServiceGrantOrigin
 from mobe.core.runtime.ports import ModelProviderError
+from mobe.kernel import (
+    link_directory,
+    private_metadata_violation,
+    unlink_directory_link,
+    write_private_file_atomic,
+)
 
 ORIGIN = ServiceGrantOrigin("org-a", "grantor-b", "grant-c")
 PID = provider_id(ORIGIN)
@@ -232,7 +238,7 @@ def test_ownership_is_recorded_before_the_provider_is_saved(tmp_path):
     assert gateways(management, tmp_path).reconcile({ORIGIN: MAPPING}, never_held) == {KEY: "ready"}
     assert management.rows == [owned()]
     assert ledger_rows(ledger) == [list(KEY)]
-    assert ledger.stat().st_mode & 0o777 == 0o600
+    assert private_metadata_violation(ledger, ledger.stat(), mode=0o600) is None
 
 
 def test_ledger_that_cannot_be_opened_applies_nothing(tmp_path):
@@ -571,16 +577,25 @@ def test_policy_uses_one_lazy_snapshot_per_guard_and_refreshes_next_guard(tmp_pa
     assert read.call_count == 4
 
 
-def test_composition_policy_keeps_original_ledger_path_and_rejects_symlink_ledger(tmp_path):
-    external = tmp_path / "external.json"
-    external.write_text(json.dumps({"version": 1, "owned": []}))
-    external.chmod(0o600)
+def test_composition_policy_keeps_original_ledger_path_and_rejects_symlink_ledger(tmp_path, request):
+    external = tmp_path / "outside" / "gateway-ledger.json"
+    external.parent.mkdir(mode=0o700)
+    write_private_file_atomic(external, json.dumps({"version": 1, "owned": []}).encode())
 
     state_dir = tmp_path / "home-a" / "state"
     grants_dir = state_dir / "service-grants"
     grants_dir.mkdir(parents=True, mode=0o700)
     ledger = grants_dir / "gateway-ledger.json"
-    ledger.symlink_to(external)
+    try:
+        ledger.symlink_to(external)
+    except OSError as error:
+        if getattr(error, "winerror", None) != 1314:
+            raise
+        grants_dir.rmdir()
+        link_directory(external.parent, grants_dir)
+        request.addfinalizer(lambda: unlink_directory_link(grants_dir))
+    assert ledger.samefile(external)
+    assert ledger.resolve() != ledger
 
     accounts = composition.build_provider_accounts(state_dir)
     gateways_svc = composition.build_grant_gateways(state_dir)

@@ -14,7 +14,7 @@ from contract_mock.sensitive import SENTINEL, SensitiveMaterialError
 from tests.daemon.ipc.contracts.declared_only.test_declared_only import EXPECTED
 
 PROVIDER_KEY_METHODS = (
-    "user.provider.setEnabled",
+    "user.provider.impact", "user.provider.setEnabled",
     "user.provider.update",
     "user.provider.catalog",
     "user.provider.tools.inspect",

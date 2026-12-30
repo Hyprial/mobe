@@ -583,3 +583,22 @@ def test_real_unreadable_grant_ledger_is_not_an_empty_catalog(tmp_path, monkeypa
         METHOD_REGISTRY.invoke(app, "user.provider.catalog", {}, trusted_message_origin="ipc")
     assert refused.value.code == ipc_errors.PROVIDER_STORE_UNAVAILABLE
     assert refused.value.data == {"reason": "grant-ledger-unreadable"}
+
+
+def test_f16_05_impact_is_read_only_for_local_operator():
+    method = "user.provider.impact"
+    assert method in MIGRATED_METHODS
+    spec = METHOD_REGISTRY.get(method).spec
+    assert not spec.mutates and spec.retry == "safe"
+    assert spec.audience == ("local-operator",)
+    assert spec.http_exposed and "connectOnly" not in spec.params_schema["properties"]
+    params = {"provider": "example", "scope": "provider", "action": "disable"}
+    app = SimpleNamespace(provider_accounts=SimpleNamespace(
+        impact=lambda read, **target: {**target, "affected": read(), "possible": [], "complete": True,
+                                       "change": "write", "lastEnabled": "unknown", "impactVersion": "a" * 64},
+    ), model_impact_members=lambda: [])
+    response = METHOD_REGISTRY.invoke(app, method, params, trusted_message_origin="ipc")
+    assert response["provider"] == "example" and response["affected"] == []
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(app, method, params, trusted_message_origin="remote")
+    assert caught.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED

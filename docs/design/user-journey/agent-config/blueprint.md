@@ -209,14 +209,12 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 - 缺口：AC-G14（mobe 让 GUI 打开指定页面）
 
 ### AC-17 停用或删除账号（旧 M5、M6）
-- mobe：删除 `mobe provider logout <服务商> --key-id <编号> | --account-id <编号> --yes`；停用缺命令
-- 确认：先列出受影响的 Agent
-- daemon：`user.provider.setEnabled`、`user.provider.logout`
-- 错误：最后一把正在使用的 Key 不能停用
-- GUI：账号行开关与删除
-- CLI：同 mobe 的命令
-- 手机：不适用
-- 缺口：AC-G10（启用与停用）、AC-G15（删除前列出受影响的 Agent）
+- mobe：`mobe provider disable|enable <服务商>` 必选 `--key-id <编号>` 或 `--provider-wide`。退出用 `mobe provider logout <服务商>`，指定一把密钥或一个订阅账号。
+- 确认：停用或退出先用 `--dry-run` 列出确定失去选择和可能受影响的本机成员，提示主 Agent 和未核实部分。明确同意后用 `--impact-version <版本> --yes` 提交。启用单独确认。
+- daemon：`user.provider.impact`、`user.provider.setEnabled`、`user.provider.logout`。预览变化拒绝写入，成功后区分新失去的模型与无法复查。
+- GUI：账号行开关与删除。预览确认待 #1886。
+- 手机：遵循有效配对设备与页面同权的裁定。旧版手机不新增方法。
+- 缺口：AC-G10、AC-G15 的 GUI 接入与真实环境复验。
 
 ## 缺口
 

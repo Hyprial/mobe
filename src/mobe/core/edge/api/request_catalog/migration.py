@@ -256,6 +256,7 @@ MIGRATED_METHODS = frozenset(
         'user.provider.tools.operation',
         'user.provider.tools.cancel',
         'user.provider.models',
+        'user.provider.impact',
         'user.provider.list',
         'user.provider.login',
         'user.provider.logout',
