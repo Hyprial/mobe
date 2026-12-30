@@ -28,8 +28,12 @@ export function libraryRequest(agent, params) {
 }
 
 function emptyPage(read) {
-  const data = read.body?.result;
-  return read.status === 200 && read.body?.ok === true &&
+  const { body, requestIdHeader, expectedDigest, digest } = read;
+  const data = body?.result;
+  const requestId = typeof body?.requestId === 'string' && body.requestId.length ? body.requestId : requestIdHeader;
+  return read.status === 200 && body?.schemaVersion === 1 && body.ok === true && body.method === method &&
+    body.dispatch === 'dispatched' && typeof requestId === 'string' && requestId.length > 0 &&
+    (!expectedDigest || expectedDigest === digest) &&
     Array.isArray(data?.items) && data.items.length === 0 && data.nextCursor === null;
 }
 
@@ -48,6 +52,49 @@ export function libraryResult(mode, agent, reads, page, atView = reads) {
   if (page.loading) return !page.empty && atView.some(pending) ? 'BLOCKED' : 'FAIL';
   if (page.empty !== 1 || !page.settingsLink) return 'FAIL';
   return atView.some(read => !pending(read) && emptyPage(read)) && !reads.some(pending) ? 'PASS' : 'BLOCKED';
+}
+
+export function libraryView(info) {
+  const doc = info.ownerDocument;
+  function visible(node) {
+    if (!node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    const bounds = node.getBoundingClientRect();
+    return bounds.width > 0 && bounds.height > 0;
+  }
+  const strings = new Map();
+  function content(node) {
+    if (node.nodeType === 3) return node.textContent;
+    if (!strings.has(node)) {
+      const value = node.nodeType === 1 && visible(node) ? Array.from(node.childNodes, content).join('') : '';
+      strings.set(node, value);
+    }
+    return strings.get(node);
+  }
+  const text = node => content(node).trim().replace(/\s+/g, ' ');
+  const shown = (scope, selector) => Array.from(scope.querySelectorAll(selector)).filter(visible);
+  const panel = shown(info, '*');
+  const matches = label => panel.filter(node => text(node) === label &&
+    !Array.from(node.children).some(child => visible(child) && text(child) === label));
+  const named = (selector, label) => shown(info, selector)
+    .filter(node => (node.getAttribute('aria-label') || text(node)) === label);
+  const selected = label => {
+    const tabs = named('[role="tab"]', label);
+    return tabs.length === 1 && tabs[0].getAttribute('aria-selected') === 'true';
+  };
+  const links = named('button,[role="button"]', '运行设置');
+  const messages = shown(doc, '.toast-host .toast-text');
+  const contains = value => panel.some(node => text(node).includes(value)) ||
+    messages.some(node => text(node).includes(value));
+  return {
+    loading: matches('正在读取资料').length > 0,
+    settingsLink: links.length === 1 && !links[0].matches(':disabled') && !links[0].closest('[aria-disabled="true"]'),
+    unavailable: messages.filter(node => text(node) === '资料库暂不可用。').length,
+    empty: matches('暂无资料，请在运行设置中选择资料库。').length,
+    selected: selected('资料库'), settings: selected('设置'),
+    ready: shown(info, '[role="list"][aria-label="资料库"],ul[aria-label="资料库"],ol[aria-label="资料库"]').length > 0 ||
+      contains('资料库已同步'),
+    error: matches('还没有资料').length > 0 || contains('资料读取失败'),
+  };
 }
 
 export function panelAccess(expected, fields) {

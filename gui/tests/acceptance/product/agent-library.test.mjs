@@ -17,10 +17,10 @@ vi.mock('./agent-setup.mjs', () => ({
 vi.mock('./channel-fixture.mjs', () => ({ binding: { seed: async () => ({ agent: { uri: 'original' } }) }, channel: 'alpha', sentinel: 'synthetic-value' }));
 vi.mock('../support/home.mjs', () => ({ delay: async () => run.tick?.() }));
 
-async function inspect(available, first, later, { missing, loading } = {}) {
+async function inspect(available, first, later, { missing, loading, transition, combined, hidden, disabled } = {}) {
   const name = 'agent.library.list';
   const agent = { agentId: 'original', uri: 'agent:owner:device:original' };
-  const catalog = { methods: [available
+  const catalog = { digest: 'original', methods: [available
     ? { name, state: 'available', callable: true }
     : { name, state: 'unsupported', reason: 'DECLARED_ONLY', callable: false }] };
   const page = new EventEmitter();
@@ -31,18 +31,21 @@ async function inspect(available, first, later, { missing, loading } = {}) {
   let finishRead;
   let ticks = 0;
   run.tick = () => { if (++ticks === 2) finishRead?.(); };
-  const emptyPage = { ok: true, result: { items: [], nextCursor: null } };
+  const emptyPage = { schemaVersion: 1, method: name, requestId: 'first-read', dispatch: 'dispatched', ok: true, result: { items: [], nextCursor: null } };
   const emit = target => {
     count += 1;
+    const headers = () => ({ 'x-mobe-catalog-digest': 'original', ...target.headers });
     page.emit('request', {
+      headers: () => ({ 'x-mobe-catalog-digest': 'original' }),
       method: () => 'POST', frame: () => frame, url: () => root + 'daemon/request/' + name,
       postDataJSON: () => target.params ?? { name: target === 'other' ? target : 'original' },
       response: async () => {
         if (target === 'pending' || target.pending) return new Promise(() => {});
         if (typeof target !== 'string') {
           return {
-            status: () => target.status,
+            status: () => target.status, headers,
             json: async () => {
+              if (target.envelope) return { ...emptyPage, ...target.envelope };
               if (target.slow) {
                 await new Promise(resolve => { finishRead = resolve; });
                 return emptyPage;
@@ -56,7 +59,7 @@ async function inspect(available, first, later, { missing, loading } = {}) {
             },
           };
         }
-        return { status: () => 200, json: async () => emptyPage };
+        return { status: () => 200, headers, json: async () => emptyPage };
       },
     });
   };
@@ -81,8 +84,12 @@ async function inspect(available, first, later, { missing, loading } = {}) {
         later.forEach(emit);
       }
     },
-    count: async () => Number(clicked && !left && (available
-      ? label === (loading ? '正在读取资料' : '暂无资料，请在运行设置中选择资料库。') : label === '.toast-host .toast-text:visible')),
+    count: async () => {
+      const shown = Number(clicked && !left && (available
+        ? label === (loading ? '正在读取资料' : '暂无资料，请在运行设置中选择资料库。') : label === '.toast-host .toast-text:visible'));
+      if (transition && label === '正在读取资料') loading = false;
+      return shown;
+    },
     evaluate: async () => ({ platform: ['alpha'], credentials: ['网关账号'], model: ['library-model-test'] }),
     allInnerTexts: async () => {
       if (label === '.ui-list-row__title:visible') return ['alpha'];
@@ -92,6 +99,37 @@ async function inspect(available, first, later, { missing, loading } = {}) {
   Object.assign(page, {
     page: () => page, url: () => root, mainFrame: () => frame,
     panel: () => { first.forEach(emit); return page; },
+    evaluate: async fn => {
+      assert.ok(clicked && !left);
+      const doc = document.implementation.createHTMLDocument();
+      const info = doc.createElement('aside');
+      doc.body.append(info);
+      const add = (tag, value, attributes = {}, scope = info) => {
+        const node = doc.createElement(tag);
+        node.textContent = value;
+        for (const [key, v] of Object.entries(attributes)) node.setAttribute(key, v);
+        node.checkVisibility = () => !node.hidden;
+        node.getBoundingClientRect = () => ({ width: 65, height: 20 });
+        scope.append(node);
+        return node;
+      };
+      add('button', '资料库', { role: 'tab', 'aria-selected': String(available) });
+      add('button', '设置', { role: 'tab', 'aria-selected': String(!available) });
+      if (available) {
+        if (loading) add('div', '正在读取资料');
+        if (!loading || combined) {
+          const group = add('div', '');
+          add('span', '暂无资料，请在运行设置中选择资料库。', {}, group).hidden = !!hidden;
+          add('button', '运行设置').disabled = !!disabled;
+        }
+      } else {
+        const host = add('div', '', { class: 'toast-host' }, doc.body);
+        add('div', '资料库暂不可用。', { class: 'toast-text' }, host);
+      }
+      const frame = fn(info);
+      if (transition) loading = false;
+      return frame;
+    },
     locator, getByText: locator, getByRole: locator, control: locator,
     evaluateHandle: async () => ({
       evaluate: fn => fn({ exposed: () => false, stop: () => { stopped = true; } }),
@@ -125,11 +163,32 @@ async function inspect(available, first, later, { missing, loading } = {}) {
   return results.recovery;
 }
 
+for (const [label, changes, verdict] of [
+  ['schema', { envelope: { schemaVersion: 2 } }, 'FAIL'],
+  ['method', { envelope: { method: 'agent.list' } }, 'FAIL'],
+  ['dispatch', { envelope: { dispatch: 'not-dispatched' } }, 'FAIL'],
+  ['missing request id', { envelope: { requestId: null } }, 'FAIL'],
+  ['header id', { envelope: { requestId: '' }, headers: { 'x-mobe-request-id': 'fallback' } }, 'PASS'],
+  ['absent digest', { headers: { 'x-mobe-catalog-digest': undefined } }, 'FAIL'],
+  ['digest mismatch', { headers: { 'x-mobe-catalog-digest': 'other' } }, 'FAIL'],
+  ['bad digest while body pending', { headers: { 'x-mobe-catalog-digest': 'other' }, pendingBody: true }, 'FAIL'],
+]) test('F18.02 checks the transport receipt even after leaving the page: ' + label, async () => {
+  const reply = { status: 200, envelope: {}, ...changes };
+  if (reply.pendingBody) delete reply.envelope;
+  assert.equal(await inspect(true, ['original'], [reply]), verdict);
+  assert.equal(await inspect(true, ['original'], [reply], { missing: true }), verdict === 'PASS' ? 'BLOCKED' : verdict);
+  assert.equal(await inspect(true, [reply], []), verdict);
+});
+
 const delayed = { status: 200, onLeave: 'empty' };
 const wrong = { pending: true, params: { name: 'other' } };
 const pending = { status: 200, pendingBody: true };
 
 for (const [label, before, after, state, expected] of [
+  ['loading makes way for empty between samples', ['original'], [], { loading: true, transition: true }, 'PASS'],
+  ['simultaneous empty and loading', ['original'], [], { loading: true, combined: true }, 'FAIL'],
+  ['hidden original empty state', ['original'], [], { hidden: true }, 'FAIL'],
+  ['disabled settings action', ['original'], [], { disabled: true }, 'FAIL'],
   ['a first read can finish on the active page after the placeholder', [{ status: 200, slow: true }], [], {}, 'PASS'],
   ['a completed prefetch is valid', ['original'], [], {}, 'PASS'],
   ['the first response cannot confirm a screen left earlier', [delayed], [], {}, 'BLOCKED'],

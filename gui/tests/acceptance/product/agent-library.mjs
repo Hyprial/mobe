@@ -4,7 +4,7 @@ import { delay } from '../support/home.mjs';
 import { button, product } from './journey.mjs';
 import { agents, edit, panel, tab } from './agent-setup.mjs';
 import { binding, channel, sentinel } from './channel-fixture.mjs';
-import { accessNames, panelAccess, libraryMode, libraryRequest, libraryResult, observeSecret } from './library-evidence.mjs';
+import { accessNames, panelAccess, libraryMode, libraryRequest, libraryResult, libraryView, observeSecret } from './library-evidence.mjs';
 
 const model = 'library-model-test';
 const method = 'agent.library.list';
@@ -27,13 +27,18 @@ async function seed(ipc) {
   return fixture;
 }
 
-async function capture(request) {
+async function capture(request, catalog) {
   const response = await request.response();
   if (!response) return { status: null };
   const status = response.status();
   if (status !== 200) return { status };
+  const expectedDigest = catalog?.digest || request.headers()['x-mobe-catalog-digest'];
+  const headers = response.headers();
+  const digest = headers['x-mobe-catalog-digest'];
+  if (expectedDigest && digest !== expectedDigest) return { status };
   try {
-    return { status, body: await response.json() };
+    const requestIdHeader = headers['x-mobe-request-id'];
+    return { status, body: await response.json(), requestIdHeader, expectedDigest, digest };
   } catch {
     return { status };
   }
@@ -46,7 +51,8 @@ function accessRows(region, title) {
 }
 
 async function inspect({ page, fixture, count, initialSession, ipc }, { check, block }) {
-  const mode = libraryMode(await ipc('daemon.catalog'), (await initialSession)?.catalog);
+  const catalog = (await initialSession)?.catalog;
+  const mode = libraryMode(await ipc('daemon.catalog'), catalog);
   const reads = [];
   const expected = { model, platform: channel };
   const origin = new URL(page.url()).origin;
@@ -64,7 +70,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       return;
     }
     const slot = reads.push({ params, pending: true }) - 1;
-    capture(request).then(
+    capture(request, catalog).then(
       read => { reads[slot] = { params, ...read }; },
       () => { reads[slot] = { params, status: null }; },
     );
@@ -98,32 +104,16 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
     await check('recovery', async () => {
       const stale = await refusal.count() > 0;
       await tab(info, '资料库').click();
-      const empty = info.getByText('暂无资料，请在运行设置中选择资料库。', { exact: true }).filter({ visible: true });
-      const incomplete = info.getByText('还没有资料', { exact: true }).filter({ visible: true });
       if (mode === 'unavailable') await refusal.first().waitFor();
       await delay(180);
-      if (mode === 'available') {
-        const deadline = performance.now() + 8500;
-        try {
-          await empty.first().waitFor({ timeout: 8500 });
-          for (let i = 0; i < 85 && performance.now() < deadline && reads.every(read => read.pending); i += 1) {
-            await delay(100);
-          }
-        } catch (error) {
-          if (error.name !== 'TimeoutError') throw error;
-        }
+      const deadline = performance.now() + 8500;
+      for (let attempt = 0; ; attempt += 1) {
+        atView = reads.slice();
+        view = { ...await info.evaluate(libraryView), stale };
+        if (mode !== 'available' || view.error || view.ready || view.empty && (view.loading || atView.some(read => !read.pending))) break;
+        if (attempt >= 85 || performance.now() >= deadline) break;
+        await delay(100);
       }
-      atView = reads.slice();
-      view = {
-        loading: await info.getByText('正在读取资料', { exact: true }).filter({ visible: true }).count() > 0,
-        settingsLink: await button(info, '运行设置').isVisible() && await button(info, '运行设置').isEnabled(),
-        stale, unavailable: await refusal.count(), empty: await empty.count(),
-        selected: await tab(info, '资料库').getAttribute('aria-selected') === 'true',
-        settings: await tab(info, '设置').getAttribute('aria-selected') === 'true',
-        ready: await info.getByRole('list', { name: '资料库' }).isVisible() ||
-          await page.getByText(/资料库已同步/).first().isVisible(),
-        error: await incomplete.count() > 0 || await page.getByText(/资料读取失败/).filter({ visible: true }).count() > 0,
-      };
       await safe();
       assert.equal(count(method), reads.length);
       assert.notEqual(libraryResult(mode, fixture.agent, reads, view, atView), 'FAIL');

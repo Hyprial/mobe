@@ -8,7 +8,10 @@ const live = { name, state: 'available', callable: true };
 const method = { ...live, name: 'agent.list' };
 const list = (...rows) => ({ methods: [method, ...rows] });
 const agent = { agentId: 'original', uri: 'agent:owner:device:original' };
-const read = { status: 200, params: { name: agent.agentId }, body: { ok: true, result: { items: [], nextCursor: null } } };
+const read = {
+  status: 200, params: { name: agent.agentId }, expectedDigest: 'original', digest: 'original',
+  body: { schemaVersion: 1, method: name, requestId: 'first-read', dispatch: 'dispatched', ok: true, result: { items: [], nextCursor: null } },
+};
 const unavailable = { unavailable: 1, selected: false, settings: true, empty: 0, error: false, ready: false, stale: false };
 const empty = { ...unavailable, selected: true, settings: false, unavailable: 0, empty: 1, settingsLink: true };
 
@@ -59,14 +62,38 @@ test('a stale message cannot confirm this click, and disabled access must issue 
   assert.equal(libraryResult('unavailable', agent, [], empty), 'FAIL');
 });
 
+test('only an applicable catalog digest is required and the request id can come from the response header', () => {
+  const header = { ...read, body: { ...read.body, requestId: null }, requestIdHeader: 'from-header' };
+  assert.equal(libraryResult('available', agent, [header], empty), 'PASS');
+  assert.equal(libraryResult('available', agent, [{ ...header, expectedDigest: null, digest: null }], empty), 'PASS');
+  assert.equal(libraryResult('available', agent, [{ ...header, requestIdHeader: '' }], empty), 'FAIL');
+});
+
+for (const [label, changes] of [
+  ['wrong version', { body: { ...read.body, schemaVersion: '1' } }],
+  ['wrong method', { body: { ...read.body, method: 'agent.list' } }],
+  ['missing identifier', { body: { ...read.body, requestId: '' } }],
+  ['wrong identifier type', { body: { ...read.body, requestId: 1 } }],
+  ['unknown dispatch', { body: { ...read.body, dispatch: 'unknown' } }],
+  ['not dispatched', { body: { ...read.body, dispatch: 'not-dispatched' } }],
+  ['missing digest', { digest: undefined }], ['changed digest', { digest: 'next' }],
+]) test('an invalid receipt overrides earlier success, pending refresh and uncertain capability: ' + label, () => {
+  for (const mode of ['available', null]) {
+    const bad = { ...read, ...changes };
+    for (const reads of [[read, bad], [bad, null], [null, bad]]) {
+      assert.equal(libraryResult(mode, agent, reads, empty, [read]), 'FAIL');
+    }
+  }
+});
+
 for (const [label, changes] of [
   ['wrong agent', { params: { name: 'peer' } }], ['bad limit', { params: { name: agent.agentId, limit: 0 } }],
   ['spoofed filter', { params: { name: agent.agentId, filter: 'empty' } }],
   ['following page', { params: { name: agent.uri, cursor: 'x' } }],
-  ['not successful', { status: 502 }], ['remote refusal', { body: { ok: false } }],
-  ['missing items', { body: { ok: true, result: {} } }],
-  ['not empty', { body: { ok: true, result: { items: [{}], nextCursor: null } } }],
-  ['next page', { body: { ok: true, result: { items: [], nextCursor: 'next' } } }],
+  ['not successful', { status: 502 }], ['remote refusal', { body: { ...read.body, ok: false } }],
+  ['missing items', { body: { ...read.body, result: {} } }],
+  ['not empty', { body: { ...read.body, result: { items: [{}], nextCursor: null } } }],
+  ['next page', { body: { ...read.body, result: { items: [], nextCursor: 'next' } } }],
 ]) test('empty UI needs evidence from the original Agent: ' + label, () => {
   const invalid = { ...read, ...changes };
   for (const reads of [[invalid], [invalid, read], [read, invalid]]) {
