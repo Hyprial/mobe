@@ -128,13 +128,15 @@ class DesiredState:
         resource = _resource_map(self).get(("harness", f"harness:external:{key.member}"))
         if (not stopped or stopped.status != "stopped" or stopped.harness != "external"
                 or stopped.name != command.name or (stopped.member or stopped.name) != key.member
-                or not current or current.name != command.name or resource is None):
+                or (current is not None and current.name != command.name) or resource is None):
             raise StoppedHarnessSuperseded("The connector no longer belongs to this member.")
-        if current == stopped or command.terminal_absent:
+        if current in (None, stopped) or command.terminal_absent:
             operation, _, ordinal = (command.expected_launch_attempt or "").rpartition(":forward:")
             if (not ordinal.isdecimal() or not operation or operation != request.operation_id
                     or request.attempt_token != f"{operation}:compensation:{ordinal}"):
                 raise StoppedHarnessSuperseded("The connector rollback belongs to another attempt.")
+        if current is None:
+            current = replace(stopped, status="running")
         if current == stopped:
             attempt = command.expected_launch_attempt if resource.active else request.attempt_token
             if (not attempt or not command.expected_launch_attempt
@@ -151,7 +153,7 @@ class DesiredState:
         return any(r.domain == "harness" and r.resource_key == f"harness:external:{name}"
                    and CONNECTOR_STOP_ATTEMPT in r.payload for r in self.lifecycle_resources)
 
-    def confirmed_connector_stop(self, stopped, token, forward, inverse, *, running=None) -> Self | None:
+    def confirmed_connector_stop(self, stopped, token, forward, inverse, *, running=None, first=False) -> Self | None:
         """Build a candidate for compare-and-save, contingent on checking hc at this version."""
         key = f"harness:external:{stopped.member or stopped.name}"
         resource = _resource_map(self).get(("harness", key))
@@ -168,6 +170,10 @@ class DesiredState:
                     or not resource.active or resource.payload != running.to_json()):
                 return None
             state = replace(self, harnesses=tuple(stopped if r == running else r for r in self.harnesses))
+        elif first and not any((r.member or r.name) == (stopped.member or stopped.name) for r in self.harnesses):
+            if not resource.active or resource.payload != replace(stopped, status="running").to_json():
+                return None
+            return _with_external_resource(state, "harness", key, False, {})
         elif (stopped not in self.harnesses
               or resource.payload != {**stopped.to_json(), CONNECTOR_STOP_ATTEMPT: forward if resource.active else inverse}):
             return None

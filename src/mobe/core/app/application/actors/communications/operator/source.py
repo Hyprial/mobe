@@ -100,6 +100,10 @@ def current_launch(app, name, *, for_change=False):
            for r in state.lifecycle_receipts):
         raise unavailable()
     if not candidates:
+        if for_change and any(r.domain == "harness" and r.resource_key == f"harness:external:{name}"
+                              and r.active and interrupted_connector(app, r.resource_token)
+                              for r in state.lifecycle_resources):
+            raise unavailable()
         return None, None
     row, = candidates
     token = launch_resource_token(state, row)

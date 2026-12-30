@@ -12,7 +12,7 @@ from mobe.core.app.application.actors.communications.operator.source import curr
 from mobe.core.app.composition import AgentIdentityProjectionView
 from mobe.core.app.lifecycle_manager.vocabulary import LifecycleState, LifecycleStepFailed
 from mobe.core.app.terminals import HcTransportError
-from mobe.kernel import DaemonRequestError
+from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from tests.daemon.application.actors.harness_args_lifecycle import test_restart_keeps_intent as restart
 from tests.daemon.cells.actor.actor_support import wait_until
 from ..rig import status
@@ -26,11 +26,11 @@ from ..test_native import (
     retained as retained,
     supervised as supervised,
 )
-from ..test_switch import release, resume
+from ..test_switch import release, resume, start
 
 
-def interrupted(rig, monkeypatch, home, stage):
-    stopped = confirmed_end(rig)
+def interrupted(rig, monkeypatch, home, stage, *, first=False):
+    stopped = None if first else confirmed_end(rig)
     app = rig.app
     effects = app._lifecycle_manager._effects_engine
     perform = effects._perform
@@ -75,7 +75,10 @@ def interrupted(rig, monkeypatch, home, stage):
         patch.setattr(effects, "_perform", step)
         patch.setattr(rig.supervisor, "stop_member_terminal", removing)
         with pytest.raises(DaemonRequestError) as raised:
-            resume(rig, stopped.connector_version)
+            if first:
+                start(rig)
+            else:
+                resume(rig, stopped.connector_version)
     if errors:
         raise errors[0]
     assert copies, raised.value
@@ -83,7 +86,7 @@ def interrupted(rig, monkeypatch, home, stage):
     return stopped, supervisor
 
 
-def reopen(home, rig, supervisor, monkeypatch, *, failed=None, wait=True):
+def reopen(home, rig, supervisor, monkeypatch, *, failed=None, wait=True, first=False):
     original = restart.application
     operations = []
 
@@ -98,7 +101,7 @@ def reopen(home, rig, supervisor, monkeypatch, *, failed=None, wait=True):
         else:
             assert not journal.pending()
             operation = failed
-        assert journal.load(operation).target.retained_stopped is not None
+        assert (journal.load(operation).target.retained_stopped is None) == first
         operations.append(operation)
         old_actor = restart.HarnessRuntimeActor
 
@@ -197,13 +200,13 @@ def test_restart_does_not_return_a_stop_until_verified(retained, monkeypatch, tm
             close()
 
 
-def expire_rollback(retained, monkeypatch, tmp_path_factory, stage, *, denied=False):
+def expire_rollback(retained, monkeypatch, tmp_path_factory, stage, *, denied=False, first=False, sibling=None):
     home = tmp_path_factory.mktemp("boot")
-    stopped, supervisor = interrupted(retained, monkeypatch, home, stage)
+    stopped, supervisor = interrupted(retained, monkeypatch, home, stage, first=first)
     original = supervisor.rows
     supervisor.core_absent = lambda: False
     supervisor.rows = None
-    app, close, operation = reopen(home, retained, supervisor, monkeypatch)
+    app, close, operation = reopen(home, retained, supervisor, monkeypatch, first=first)
     try:
         engine = app._lifecycle_manager._effects_engine
         refused = Event()
@@ -226,8 +229,11 @@ def expire_rollback(retained, monkeypatch, tmp_path_factory, stage, *, denied=Fa
         if denied:
             assert refused.is_set()
             state = app.desired_state.load()
-            assert not state.connector_stop_pending("foo")
-            assert [r.status for r in state.harnesses if r.name == "foo"] == ["running"]
+            assert state.connector_stop_pending("foo") == (stage == "removing")
+            expected = {"confirmed": ["running"], "removing": ["stopped"]}.get(stage, [])
+            assert [r.status for r in state.harnesses if r.name == "foo"] == expected
+        if sibling is not None:
+            app.desired_state.upsert_harness(sibling)
         saved = tmp_path_factory.mktemp("failed")
         restart._copy_restart_state(app.state_db, saved)
     finally:
@@ -258,12 +264,18 @@ def test_restart_after_compensation_timeout_preserves_failure_but_recovers_stop(
         close()
 
 
-@pytest.mark.parametrize(("fault", "denied"), [
-    (fault, denied) for fault in ("identity", "receipt", "owner", "unknown", "other-launch", "hc-unavailable")
-    for denied in (False, True)
-] + [("launch-input", True), ("session", True)])
-def test_expired_compensation_cannot_clear_an_unverified_stop(retained, monkeypatch, tmp_path_factory, fault, denied):
-    home, _, supervisor, failure = expire_rollback(retained, monkeypatch, tmp_path_factory, "confirmed", denied=denied)
+@pytest.mark.parametrize(("fault", "denied", "first"), [
+    (fault, denied, first)
+    for denied, first in ((False, False), (True, False), (True, True))
+    for fault in ("identity", "receipt", "owner", "unknown", "other-launch", "hc-unavailable", "launch-input", "session")
+    if denied or fault not in ("launch-input", "session")
+])
+def test_expired_compensation_cannot_clear_an_unverified_stop(
+    retained, monkeypatch, tmp_path_factory, fault, denied, first,
+):
+    home, _, supervisor, failure = expire_rollback(
+        retained, monkeypatch, tmp_path_factory, "confirmed", denied=denied, first=first,
+    )
     operation = failure.operation_id
     if fault == "unknown":
         supervisor.rows = None
@@ -302,7 +314,7 @@ def test_expired_compensation_cannot_clear_an_unverified_stop(retained, monkeypa
                 )
             assert mutation.rowcount == 1
     original = supervisor.rows
-    app, close, _ = reopen(home, retained, supervisor, monkeypatch, failed=operation)
+    app, close, _ = reopen(home, retained, supervisor, monkeypatch, failed=operation, first=first)
     try:
         assert app._state_persistence.settled_journal.result(operation) == failure
         assert not app._restore_targets
@@ -416,6 +428,133 @@ def test_restart_after_denied_failure_settlement_keeps_the_timeout_and_checks_th
         close()
 
 
+@pytest.mark.parametrize("denied", [False, True])
+def test_expired_stop_ignores_another_running_member_of_the_agent(
+    retained, monkeypatch, tmp_path_factory, denied,
+):
+    other = HarnessLaunchSpec("claude", "foo", False, member="editor", session_ref="another")
+    home, stopped, supervisor, failure = expire_rollback(
+        retained, monkeypatch, tmp_path_factory, "confirmed", denied=denied, sibling=other,
+    )
+    live = supervisor.rows
+    app, close, operation = reopen(home, retained, supervisor, monkeypatch, failed=failure.operation_id)
+    try:
+        assert app._restore_targets == (other,)
+        assert supervisor.removed == list(live) and not supervisor.rows
+        assert current_launch(app, "foo", for_change=True)[0] == stopped
+        assert [r for r in app.desired_state.load().harnesses if r.member == "editor"] == [other]
+        assert app._state_persistence.settled_journal.result(operation) == failure
+    finally:
+        close()
+
+
+@pytest.mark.parametrize("stage", ["admitted", "launched", "confirmed", "removing"])
+def test_first_launch_cannot_resume_or_claim_removal_before_checking_its_terminal(
+    retained, monkeypatch, tmp_path_factory, stage,
+):
+    home = tmp_path_factory.mktemp("first")
+    _, supervisor = interrupted(retained, monkeypatch, home, stage, first=True)
+    live = supervisor.rows
+    assert len(live) == int(stage != "admitted")
+    checked = Event()
+    supervisor.core_absent = lambda: False
+    supervisor.rows = None
+    snapshot = supervisor.member_roles_snapshot
+
+    def observe(keys):
+        result = snapshot(keys)
+        checked.set()
+        return result
+
+    supervisor.member_roles_snapshot = observe
+    app, close, operation = reopen(home, retained, supervisor, monkeypatch, first=True)
+    journal = app._state_persistence.settled_journal
+    try:
+        assert checked.wait(4), journal.result(operation)
+        app._seed_agent_bindings()
+        app._register_restore_targets()
+        assert not app._restore_targets
+        assert not journal.effect_done(operation, "harness.ensure", "compensation")
+        assert status(SimpleNamespace(app=app))["state"] == "needs-recovery"
+        supervisor.rows = live
+        wait_until(lambda: operation not in journal.pending(), timeout=8)
+        assert journal.state(operation) == LifecycleState.COMPENSATED, journal.result(operation).error
+        assert supervisor.removed == list(live) and not supervisor.rows
+        if stage in ("admitted", "launched"):
+            assert current_launch(app, "foo", for_change=True) == (None, None)
+        else:
+            row, token = current_launch(app, "foo", for_change=True)
+            assert token and row.status == "stopped"
+            assert_stopped_resource(app, row)
+            assert row.connector_version == status(SimpleNamespace(app=app))["version"]
+    finally:
+        supervisor.rows = live if supervisor.rows is None else supervisor.rows
+        close()
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_mismatched_interrupted_launch_does_not_stop_the_terminal(retained, monkeypatch, tmp_path_factory, first):
+    home = tmp_path_factory.mktemp("incorrect-launch")
+    _, supervisor = interrupted(retained, monkeypatch, home, "confirmed", first=first)
+    live = supervisor.rows
+    assert len(live) == 1
+    database = home / "lifecycle-operations.sqlite3"
+    assert database.is_file()
+    with closing(sqlite3.connect(database)) as db, db:
+        changed = db.execute(
+            "UPDATE lifecycle_operations SET request_json=json_set(request_json, '$.target.harness.cwd', 'replaced') "
+            "WHERE state='compensating'"
+        )
+        assert changed.rowcount == 1
+    app, close, operation = reopen(home, retained, supervisor, monkeypatch, first=first)
+    try:
+        app._lifecycle_manager._effects_engine._operation_deadline = 0.15
+        journal = app._state_persistence.settled_journal
+        wait_until(lambda: operation not in journal.pending(), timeout=8)
+        assert not supervisor.removed and supervisor.rows == live
+        assert journal.state(operation) == LifecycleState.FAILED
+        assert status(SimpleNamespace(app=app))["state"] == "needs-recovery"
+    finally:
+        close()
+
+
+@pytest.mark.parametrize("stage", ["admitted", "launched", "confirmed", "removing"])
+@pytest.mark.parametrize("gone", [False, True])
+def test_first_launch_without_a_stop_snapshot_can_be_released_after_timeout(
+    retained, monkeypatch, tmp_path_factory, gone, stage,
+):
+    home, stopped, supervisor, failure = expire_rollback(
+        retained, monkeypatch, tmp_path_factory, stage, denied=True, first=True,
+    )
+    assert stopped is None
+    if gone:
+        supervisor.rows = ()
+    live = supervisor.rows
+    app, close, operation = reopen(home, retained, supervisor, monkeypatch, failed=failure.operation_id, first=True)
+    try:
+        assert not app._restore_targets
+        assert supervisor.removed == list(live) and not supervisor.rows
+        assert app._state_persistence.settled_journal.result(operation) == failure
+        actor = app.agents.require("foo")
+        source = SimpleNamespace(app=app)
+        outcome = status(source)
+        assert "endpoint" not in outcome
+        row, _ = current_launch(app, "foo", for_change=True)
+        if stage in ("admitted", "launched"):
+            assert row is None and outcome["state"] == "needs-recovery"
+        else:
+            assert row.status == outcome["state"] == "stopped" and row.connector_version == outcome["version"]
+            assert_stopped_resource(app, row)
+        app._inbox.member_deliveries = lambda *a, **kw: []
+        app._inbox.expire_member_retries = lambda actor, member: True
+        app.agent_org_listing = lambda params, *, listed: {"orgs": [], "agentId": actor.agent_id}
+        assert release(source, outcome["version"])["state"] == "revoked"
+        assert app.agents.require("foo").uri == actor.uri
+        assert app._state_persistence.settled_journal.result(operation) == failure
+    finally:
+        close()
+
+
 def test_serving_can_answer_before_the_expired_stop_returns(retained, monkeypatch, tmp_path_factory):
     home, stopped, supervisor, failure = expire_rollback(retained, monkeypatch, tmp_path_factory, "confirmed")
     entered, release, expired = Event(), Event(), Event()
@@ -450,15 +589,16 @@ def test_serving_can_answer_before_the_expired_stop_returns(retained, monkeypatc
 
 
 @pytest.mark.parametrize("replaced", [False, True])
+@pytest.mark.parametrize("first", [False, True])
 def test_a_held_launch_survives_one_more_restart_but_not_a_new_resource(
-    retained, monkeypatch, tmp_path_factory, replaced,
+    retained, monkeypatch, tmp_path_factory, replaced, first,
 ):
     home, stopped, supervisor, failure = expire_rollback(
-        retained, monkeypatch, tmp_path_factory, "confirmed", denied=True,
+        retained, monkeypatch, tmp_path_factory, "confirmed", denied=True, first=first,
     )
     live = supervisor.rows
     supervisor.rows = None
-    app, close, operation = reopen(home, retained, supervisor, monkeypatch, failed=failure.operation_id)
+    app, close, operation = reopen(home, retained, supervisor, monkeypatch, failed=failure.operation_id, first=first)
     again = tmp_path_factory.mktemp("next-boot")
     try:
         assert not app._restore_targets and not supervisor.removed
@@ -481,7 +621,7 @@ def test_a_held_launch_survives_one_more_restart_but_not_a_new_resource(
     finally:
         close()
     supervisor.rows = live
-    app, close, operation = reopen(again, retained, supervisor, monkeypatch, failed=operation)
+    app, close, operation = reopen(again, retained, supervisor, monkeypatch, failed=operation, first=first)
     try:
         assert app._state_persistence.settled_journal.result(operation) == failure
         if replaced:
@@ -493,6 +633,9 @@ def test_a_held_launch_survives_one_more_restart_but_not_a_new_resource(
         else:
             assert not app._restore_targets
             assert supervisor.removed == list(live) and not supervisor.rows
+            if first:
+                stopped, _ = current_launch(app, "foo", for_change=True)
+                assert stopped.status == "stopped" and stopped.connector_version == running.connector_version
             assert_stopped_resource(app, stopped)
     finally:
         close()

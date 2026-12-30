@@ -10,7 +10,9 @@ from mobe.core.runtime.ports import RunFacts, TerminalEvidence, external_wire as
 from mobe.kernel import WorkerBinding, hc_core_root, hc_core_socket_path
 
 from ... import HcClient
-from ...members import interrupted_connector, launch_resource_token, member_launch_binding, resumed_terminal_id
+from ...members import (
+    active_launch_operation, interrupted_connector, launch_resource_token, member_launch_binding, resumed_terminal_id,
+)
 from ..process import MemberProcess
 from . import MemberRelay
 from .notices import Prompts
@@ -123,7 +125,7 @@ def start_member(owner, supervisor, key, spec, row, token, channel, agent, diges
     if not wanted() or decision.action not in {"adopt", "relaunch"}:
         raise RuntimeError("No unique active communication terminal")
     if launched:
-        launch_id = resumed_terminal_id(token, digest) if row and row.status == "stopped" else uuid4()
+        launch_id = resumed_terminal_id(token, digest) if active_launch_operation(state, spec, token) else uuid4()
         ref = channel.session_ref
     else:
         observed = next(r for r in snapshot if r.ref == decision.observed_ref)

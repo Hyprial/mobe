@@ -35,6 +35,36 @@ def _stopped(supervisor, agent, token):
     return terminals() == ()
 
 
+def _match_launch(app, operation, resume, original, inverse, desired):
+    """Pin both kinds of recovery to the same actor, member, launch and inverse."""
+    target = resume.target
+    if (resume.kind != LifecycleKind.RESUME or resume.operation_id != operation
+            or target.harness.harness != "external" or not target.harness.connector_version
+            or target.harness.name != target.agent_name or target.harness.member != target.agent_name):
+        return
+    stopped = target.connector_stop()
+    if (stopped.harness != "external" or stopped.status != "stopped" or stopped.name != target.agent_name
+            or (stopped.member or stopped.name) != target.harness.member
+            or stopped.connector_version != target.harness.connector_version):
+        return
+    agent = app.agents.get(target.agent_name)
+    if (not agent or agent.actor != target.agent_name or agent.uri != target.actor or not agent.entity_token
+            or agent.entity_token != target.expected_entity_token or agent.entity_token != resume.observed_entity_token):
+        return
+    owner, _, ordinal = original.attempt_token.rpartition(":forward:")
+    if (owner != operation or not ordinal.isdecimal() or not inverse
+            or inverse.attempt_token != f"{operation}:compensation:{ordinal}"):
+        return
+    running = next((row for row in desired.harnesses
+                    if row.name == target.agent_name and (row.member or row.name) == target.harness.member
+                    and row.harness == "external" and row.status == "running"), None)
+    if running is not None and harness_launch_projection(running) != replace(
+        target.harness, session_ref=target.harness.session_ref or running.session_ref,
+    ):
+        return
+    return agent, stopped, running
+
+
 def _expired_stop(app, journal, operation):
     """A new boot may verify a timed-out stop. Never reopen the failed operation."""
     failure = journal.result(operation)
@@ -44,31 +74,16 @@ def _expired_stop(app, journal, operation):
         return
     resume = journal.load(operation)
     target = resume.target
-    stopped = target.retained_stopped
-    if (resume.kind != LifecycleKind.RESUME or resume.operation_id != operation or not stopped
-            or target.harness.harness != "external" or target.harness.connector_version != stopped.connector_version
-            or target.harness.name != target.agent_name or target.harness.member != target.agent_name
-            or stopped.name != target.agent_name or (stopped.member or stopped.name) != target.agent_name):
-        return
-    agent = app.agents.get(target.agent_name)
-    if (not agent or agent.actor != target.agent_name or agent.uri != target.actor or not agent.entity_token
-            or agent.entity_token != target.expected_entity_token or agent.entity_token != resume.observed_entity_token):
-        return
     original = journal.completed_receipt(operation, "harness.ensure", "forward")
     inverse = journal.effect_receipt(operation, "harness.ensure", "compensation")
-    owner, _, ordinal = original.attempt_token.rpartition(":forward:")
-    if (owner != operation or not ordinal.isdecimal() or not inverse
-            or inverse.attempt_token != f"{operation}:compensation:{ordinal}"):
-        return
     snapshot = app._state_persistence.projection()
-    running = next((row for row in snapshot.desired.harnesses
-                    if row.name == target.agent_name and row.status == "running"), None)
-    if running is not None and harness_launch_projection(running) != replace(
-        target.harness, session_ref=target.harness.session_ref or running.session_ref,
-    ):
+    match = _match_launch(app, operation, resume, original, inverse, snapshot.desired)
+    if match is None:
         return
+    agent, stopped, running = match
     updated = snapshot.desired.confirmed_connector_stop(
-        stopped, original.resource_token, original.attempt_token, inverse.attempt_token, running=running,
+        stopped, original.resource_token, original.attempt_token, inverse.attempt_token,
+        running=running, first=target.retained_stopped is None,
     )
     if updated is None or not _stopped(member_supervisor(app), agent, original.resource_token):
         return
@@ -93,11 +108,11 @@ def verify_expired_stops(app, operations):
 def interrupted_resumes(app):
     """Capture the old generation before the coordinator can admit fresh commands."""
     state = app.desired_state.load()
-    if not any(row.harness == "external" for row in state.harnesses):
-        return None
-    journal = app._state_persistence.settled_journal
     tokens = {r.resource_token for r in state.lifecycle_resources
               if r.domain == "harness" and r.resource_key.startswith("harness:external:")}
+    if not tokens:
+        return None
+    journal = app._state_persistence.settled_journal
     expired = {op: token for op, token in journal.timed_out_harnesses() if token in tokens}
     app._expired_connector_stops = tuple(expired)
     interrupted = {}
@@ -106,30 +121,33 @@ def interrupted_resumes(app):
                 or journal.effect_done(operation, "harness.ensure", "compensation")):
             continue
         try:
-            retained = journal.load(operation).target.retained_stopped
+            resume = journal.load(operation)
         except (KeyError, TypeError, ValueError):
             continue
-        if retained is not None and retained.harness == "external":
-            interrupted[operation] = journal.completed_receipt(operation, "harness.ensure", "forward")
+        if resume.kind == LifecycleKind.RESUME and resume.target.harness.harness == "external":
+            interrupted[operation] = resume, journal.completed_receipt(operation, "harness.ensure", "forward")
     app._interrupted_connector_tokens = frozenset(expired.values()).union(
-        r.resource_token for r in interrupted.values()
+        r.resource_token for _, r in interrupted.values()
     )
     if not interrupted:
         return None
 
     def confirm(request):
-        original = interrupted.get(request.operation_id)
-        if original is None:
+        if request.operation_id not in interrupted:
             return False
+        resume, original = interrupted[request.operation_id]
         command = request.payload
-        agent = app.agents.get(command.name)
-        if (agent is None or agent.actor != command.name or not agent.entity_token
-                or agent.entity_token != request.expected_entity_token
-                or request.expected_resource_token != original.resource_token
-                or command.expected_launch_attempt != original.attempt_token):
-            raise LifecycleStepFailed("Connector launch was superseded")
         try:
-            app.desired_state.load().connector_rollback_source(request)
+            desired = app.desired_state.load()
+            match = _match_launch(app, request.operation_id, resume, original, request, desired)
+            if match is None:
+                raise LifecycleStepUnresolved("Cannot verify the interrupted connector launch")
+            agent, stopped, _ = match
+            if (agent.actor != command.name or agent.entity_token != request.expected_entity_token
+                    or request.expected_resource_token != original.resource_token
+                    or command.expected_launch_attempt != original.attempt_token or command.restore_stopped != stopped):
+                raise LifecycleStepFailed("Connector launch was superseded")
+            desired.connector_rollback_source(request)
         except DesiredStateError as error:
             raise LifecycleStepFailed("Connector resource was superseded") from error
         try:

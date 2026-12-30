@@ -332,7 +332,7 @@ class DesiredStateStore(
                     _check_connector_source(state, resource, current, payload.spec.connector_version,
                                             status="stopped", expected=request.expected_resource_token)
                 if isinstance(payload, RemoveHarnessCommand) and payload.restore_stopped is not None:
-                    if current == payload.restore_stopped and not payload.terminal_absent:
+                    if current in (None, payload.restore_stopped) and not payload.terminal_absent:
                         raise StoppedHarnessSuperseded("Connector termination is unconfirmed.")
                     resource = state.connector_rollback_source(request)
             handover = isinstance(payload, RemoveHarnessCommand) and payload.retire_observed_harness
@@ -374,7 +374,7 @@ class DesiredStateStore(
                     resource.resource_token if handover else request.expected_resource_token,
                     {} if current is None else current.to_json(),
                 )
-                if payload.restore_stopped is not None:
+                if payload.restore_stopped is not None and (harness != "external" or current is not None):
                     snapshot = payload.restore_stopped
                     if (snapshot.name != name or (snapshot.member or snapshot.name) != member
                             or snapshot.harness != harness or snapshot.status != "stopped"):

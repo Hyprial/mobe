@@ -48,6 +48,12 @@ class LifecycleSpec:
     retire_observed_harness: bool = False
     defer_handover: bool = False
 
+    def connector_stop(self) -> HarnessLaunchSpec:
+        """A first launch has no prior session. Use the journaled launch as its stop candidate."""
+        return self.retained_stopped or HarnessLaunchSpec.from_json(
+            {**self.harness.to_payload(), "status": "stopped"}, "lifecycle.connector"
+        )
+
     def __post_init__(self) -> None:
         if self.expected_entity_token is not None and (
             not isinstance(self.expected_entity_token, str)
