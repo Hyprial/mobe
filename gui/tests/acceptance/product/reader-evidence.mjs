@@ -1,5 +1,6 @@
 /** A successful local check cannot establish a different member's access. */
 import assert from 'node:assert/strict';
+import { refusedAs } from './paired-membership.mjs';
 
 function opacity(value) {
   const match = value.match(/^rgba\(.+,\s*([\d.]+)\)$/);
@@ -20,7 +21,8 @@ export function flashCount(animations) {
   return levels.filter((level, i) => level > 0 && levels[i - 1] === 0).length * repeats;
 }
 
-export function observedFlashes({ samples, single, ended, gone }) {
+export function observedFlashes({ samples, single, ended, gone, baseline, after }) {
+  if (after?.length !== 2 || !after.every(surface => surface === null || (baseline && surface === baseline))) return 0;
   if (!single || !ended || !gone || !samples.length) return 0;
   let previous = -1;
   let peak = 0;
@@ -60,6 +62,45 @@ export function oldNoticeEvidence({ unique, visible, disabled, clicked, observed
   if (disabled === true && clicked === false) return 'disabled';
   if (disabled === false && clicked === true && observed === true) return 'opened';
   return null;
+}
+
+export function reloadEntry(state) {
+  if (!state || !['ready', 'empty'].includes(state.status) || state.errors !== 0) return null;
+  if (state.rows === 0) return 'removed';
+  if (state.status !== 'ready' || state.rows !== 1 || state.buttons !== 1 || state.visible !== true) return null;
+  if (state.enabled === false) return 'disabled';
+  return state.enabled === true ? 'open' : null;
+}
+
+export function reloadDirectory(group, params, response) {
+  const result = response?.result;
+  if (!group || !params || params.cursor || (params.kinds && !params.kinds.includes('group')) ||
+      response?.ok !== true || result?.ok !== true || result.recordAvailable === false ||
+      result.nextCursor !== null || !Array.isArray(result.conversations) ||
+      !result.conversations.every(row => typeof row?.conversationId === 'string' && row.conversationId)) return null;
+  return result.conversations.some(row => row.conversationId === group) ? 'listed' : 'absent';
+}
+
+export function reopenedState(history, selected, status) {
+  if (history.includes('exposed')) return 'exposed';
+  if (history.at(-1) === 'denied') return 'denied';
+  return history.at(-1) === 'read' && selected && ['empty', 'ready'].includes(status) ? 'read' : null;
+}
+
+export function reloadRead(group, requested, response, messages = []) {
+  if (!group || requested !== group) return null;
+  if (response?.ok === false && refusedAs(response.error, group, 'removed')) return 'denied';
+  const result = response?.result;
+  if (response?.ok !== true || result?.ok !== true || result.conversationId !== group) return null;
+  if (Array.isArray(result.entries) && result.entries.some(row => messages.some(m =>
+    row?.messageId === m.id || row?.replyTo?.messageId === m.id || row?.message?.includes(m.text)))) return 'exposed';
+  if (result.recordAvailable === false || (result.pageCompleteness !== undefined && result.pageCompleteness !== 'complete') ||
+      !Array.isArray(result.entries) || !result.entries.every(row => row?.conversationId === group)) return null;
+  return 'read';
+}
+
+export function freshNoticeResult([before, after]) {
+  return after.some(({ node, text }) => text && !before.some(old => old.node === node && old.text === text));
 }
 
 export function chatCleared(messages, { rows, highlights, quotes, text }) {

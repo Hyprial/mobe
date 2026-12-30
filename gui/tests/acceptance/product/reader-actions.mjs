@@ -5,7 +5,7 @@ import { chatPage, recentConversation } from '../support/browser.mjs';
 import { CONNECTED_READY, delay, waitFor } from '../support/home.mjs';
 import { input, open, send, submit } from './feed-comments.mjs';
 import { bar, button, postCard } from './journey.mjs';
-import { chatCleared } from './reader-evidence.mjs';
+import { chatCleared, reloadDirectory, reloadEntry, reloadRead, reopenedState } from './reader-evidence.mjs';
 import { admission, history } from './paired-session.mjs';
 import { refusedAs } from './paired-membership.mjs';
 import { openList, quoted, replies } from './post-room.mjs';
@@ -140,6 +140,84 @@ async function originalChat(lab) {
   assert.equal(await recentConversation(chat, conversationId).getAttribute('aria-current'), 'true');
 }
 
+async function entryState(chat, group) {
+  const list = chat.locator('.recents[data-recents]:visible');
+  if (await list.count() !== 1) return null;
+  const target = recentConversation(chat, group);
+  const buttons = await target.count();
+  const visible = buttons === 1 && await target.isVisible();
+  return reloadEntry({
+    status: await list.getAttribute('data-recents'), errors: await list.locator('.recents__error').count(),
+    rows: await list.locator(`[data-conversation-id="${group}"]`).count(), buttons, visible,
+    enabled: visible && await target.isEnabled(),
+  });
+}
+
+async function reopened(chat, group, messages) {
+  const history = [];
+  let completeList = null;
+  let navigated = false;
+  const onNavigation = frame => { if (frame === chat.mainFrame()) navigated = true; };
+  let opening = false;
+  const origin = new URL(chat.url()).origin;
+  function observe(request) {
+    const url = new URL(request.url());
+    if (!navigated || request.method() !== 'POST' || url.origin !== origin) return;
+    const directory = url.pathname.endsWith('/conversations.list');
+    if (!directory && !(opening && url.pathname.endsWith('/conversations.history'))) return;
+    const params = request.postDataJSON();
+    if (!directory && params?.conversationId !== group) return;
+    request.response().then(async response => {
+      if (!response) return;
+      const body = await response.json();
+      if (directory) {
+        const list = response.ok() && reloadDirectory(group, params, body);
+        if (list) completeList = list;
+      } else {
+        const result = reloadRead(group, params.conversationId, body, messages);
+        if (result && (response.ok() || result !== 'read')) history.push(result);
+      }
+    }).catch(() => {});
+  }
+  chat.on('framenavigated', onNavigation);
+  chat.on('request', observe);
+  try {
+    await chat.reload({ waitUntil: 'domcontentloaded' });
+    await chat.locator(CONNECTED_READY).waitFor();
+    const deadline = Date.now() + 8500;
+    let previous = null;
+    while (Date.now() < deadline) {
+      const state = await entryState(chat, group);
+      if (state && previous === state && completeList) {
+        if (state === 'disabled' || (state === 'removed' && completeList === 'absent')) return state;
+        if (state === 'open') {
+          opening = true;
+          await recentConversation(chat, group).click();
+          const selected = recentConversation(chat, group).and(chat.locator('[aria-current="true"]'));
+          const view = chatPage(chat);
+          const end = Date.now() + 8500;
+          while (Date.now() < end) {
+            const status = await view.isVisible() ? await view.getAttribute('data-chat-status') : null;
+            const result = reopenedState(history, await selected.isVisible(), status);
+            if (result) return result;
+            await delay(100);
+          }
+          return null;
+        }
+      }
+      previous = state;
+      await delay(120);
+    }
+    return null;
+  } catch (error) {
+    if (error.name !== 'TimeoutError') throw error;
+    return null;
+  } finally {
+    chat.off('framenavigated', onNavigation);
+    chat.off('request', observe);
+  }
+}
+
 export async function removedChat({ chat, messages, post }, own) {
   for (const [i, message] of messages.entries()) {
     const rows = own.filter(row => row.messageId === message.id);
@@ -161,12 +239,11 @@ export async function removedChat({ chat, messages, post }, own) {
   await waitFor(cleared, 'original group messages and quoted content cleared', 8500);
   await delay(500);
   assert.ok(await cleared());
-  await chat.reload({ waitUntil: 'domcontentloaded' });
-  await chat.locator(CONNECTED_READY).waitFor();
-  const target = recentConversation(chat, post.conversationId);
-  if (await target.isVisible() && await target.isEnabled()) await target.click();
-  await delay(1000);
+  const state = await reopened(chat, post.conversationId, messages);
+  console.log('post-removal group after reload', state ?? 'unconfirmed');
+  assert.notEqual(state, 'exposed');
   assert.ok(await cleared());
+  return state;
 }
 
 export async function beforeRemoval(lab) {

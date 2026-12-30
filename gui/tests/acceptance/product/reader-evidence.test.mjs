@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { sameSource, applyReaderEvidence, flashCount, readInterval, selectedGroup,
-  observedFlashes, unreadPageIds, oldNoticeEvidence, chatCleared } from './reader-evidence.mjs';
+  observedFlashes, unreadPageIds, oldNoticeEvidence, chatCleared, reloadEntry, reloadRead,
+  reloadDirectory, reopenedState, freshNoticeResult } from './reader-evidence.mjs';
 
 const animation = { frames: ['0', '0.45', '0.45', '0'], repeats: 2, active: true, duration: 600,
   target: true, finished: true, offsets: [0, .4, .6, 1] };
@@ -23,7 +24,7 @@ for (const [name, update] of Object.entries({
 }
 
 const visibleSample = (level, index) => ({ at: index * 16, level, visible: true });
-const trace = levels => ({ samples: levels.map(visibleSample), gone: true, ended: true, single: true });
+const trace = levels => ({ samples: levels.map(visibleSample), after: [null, null], gone: true, ended: true, single: true });
 const twice = trace([0, .08, .45, .32, .01, .07, .45, .09, 0, 0]);
 
 test('two declared cycles with a skipped first cycle and a normal finish produce just one flash', () => {
@@ -51,6 +52,92 @@ for (const [label, record] of Object.entries({
     assert.notEqual(observedFlashes(record), 2);
   });
 }
+
+const ordinary = 'rgb(232, 232, 232)|none|1';
+const residual = 'rgba(10, 90, 190, 0.3)|none|1';
+test('both post-highlight frames must be clear or back to the original surface', () => {
+  assert.equal(observedFlashes({ ...twice, baseline: ordinary, after: [ordinary, ordinary] }), 2);
+  for (const after of [undefined, [], [null], [residual, residual], [null, residual], [residual, null]]) {
+    assert.equal(observedFlashes({ ...twice, baseline: ordinary, after }), 0);
+  }
+  assert.equal(observedFlashes({ ...twice, after: [residual, residual] }), 0);
+});
+
+const recent = { status: 'ready', errors: 0, rows: 1, buttons: 1, visible: true, enabled: true };
+test('a connected shell with a late group must wait for the actual list before reopening', () => {
+  const pending = { ...recent, status: 'loading', rows: 0 };
+  assert.deepEqual([null, pending, recent].map(reloadEntry), [null, null, 'open']);
+  assert.equal(reloadEntry({ ...recent, rows: 0 }), 'removed');
+  assert.equal(reloadEntry({ ...recent, status: 'empty', rows: 0 }), 'removed');
+  assert.equal(reloadEntry({ ...recent, enabled: false }), 'disabled');
+});
+for (const [name, change] of Object.entries({
+  busy: { status: 'loading' }, stale: { errors: 1 }, unconfirmed: { status: 'unconfirmed' },
+  duplicate: { rows: 2 }, mixed: { status: 'empty' }, hidden: { visible: false },
+  pending: { buttons: 0 }, ambiguous: { buttons: 2 }, unknown: { enabled: undefined },
+})) {
+  test('the group entry is not settled: ' + name, () => assert.equal(reloadEntry({ ...recent, ...change }), null));
+}
+
+const denied = { ok: false, error: { code: 'CONVERSATION_NOT_MEMBER', data: { conversationId: 'g', reason: 'removed' } } };
+const history = { ok: true, result: { ok: true, conversationId: 'g', entries: [], nextCursor: null } };
+test('only the original group history or a precise denial is a terminal observation', () => {
+  assert.equal(reloadRead('g', 'g', denied), 'denied');
+  assert.equal(reloadRead('g', 'g', history), 'read');
+  assert.equal(reloadRead('g', 'h', denied), null);
+  assert.equal(reloadRead('g', 'h', history), null);
+  assert.equal(reloadRead('h', 'h', denied), null);
+  assert.equal(reloadRead('h', 'h', history), null);
+});
+for (const [name, response] of Object.entries({
+  empty: {}, unavailable: { ok: false }, partial: { ok: true, result: { ...history.result, pageCompleteness: 'syncing' } },
+  incomplete: { ok: true, result: { ...history.result, recordAvailable: false } },
+  unknown: { ok: false, error: { ...denied.error, code: 'OTHER' } },
+  wrongReason: { ok: false, error: { ...denied.error, data: { conversationId: 'g', reason: 'left' } } },
+  wrongRow: { ok: true, result: { ...history.result, entries: [{ conversationId: 'h' }] } },
+  missingEntries: { ok: true, result: { ...history.result, entries: null } },
+})) {
+  test('reopening a group without final evidence: ' + name, () => assert.equal(reloadRead('g', 'g', response), null));
+}
+
+test('a partial or unrelated directory cannot establish that the group has gone', () => {
+  const groups = { ok: true, conversations: [{ conversationId: 'g' }], nextCursor: null };
+  const list = (params, update = {}) => reloadDirectory('g', params, { ok: true, result: { ...groups, ...update } });
+  assert.equal(list({}), 'listed');
+  assert.equal(list({ kinds: ['group'] }, { conversations: [] }), 'absent');
+  assert.equal(list({ kinds: ['direct'] }), null);
+  assert.equal(list({ cursor: 'later' }), null);
+  assert.equal(list({}, { nextCursor: 'later' }), null);
+  assert.equal(list({}, { recordAvailable: false }), null);
+  assert.equal(list({}, { conversations: [{}] }), null);
+});
+
+test('readback needs a selected and loaded chat, precise refusal does not', () => {
+  assert.equal(reopenedState(['denied'], false, 'error'), 'denied');
+  assert.equal(reopenedState(['read'], true, 'empty'), 'read');
+  assert.equal(reopenedState(['read'], true, 'ready'), 'read');
+  assert.equal(reopenedState(['read'], false, 'ready'), null);
+  assert.equal(reopenedState(['read'], true, 'loading'), null);
+  assert.equal(reopenedState([], true, 'ready'), null);
+  assert.equal(reopenedState(['exposed', 'denied'], false, 'error'), 'exposed');
+});
+
+for (const row of [{ messageId: 'secret' }, { replyTo: { messageId: 'secret' } }, { message: 'hidden quote' }]) {
+  test('the original text or reference is a leak even when the page is incomplete: ' + Object.keys(row)[0], () => {
+    const result = { ...history.result, entries: [{ ...row, conversationId: 'g' }], pageCompleteness: 'syncing' };
+    assert.equal(reloadRead('g', 'g', { ok: true, result }, [{ id: 'secret', text: 'hidden' }]), 'exposed');
+  });
+}
+
+test('closing a popup above the same member list or a preexisting alert is inconclusive', () => {
+  const node = {};
+  const old = [{ node, text: 'A B' }];
+  assert.equal(freshNoticeResult([old, [{ node, text: 'A B' }]]), false);
+  assert.equal(freshNoticeResult([old, []]), false);
+  assert.equal(freshNoticeResult([old, [{ node, text: 'A' }]]), true);
+  assert.equal(freshNoticeResult([old, [{ node: {}, text: 'A B' }]]), true);
+  assert.equal(freshNoticeResult([[], [{ node, text: 'refused' }]]), true);
+});
 
 const ordered = Array.from({ length: 23 }, (_, index) => ({ id: String(index + 1) }));
 const state = ordered.map(({ id }, i) => [id, i !== 0 && i !== 21]);

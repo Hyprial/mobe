@@ -1,6 +1,6 @@
 /** Observe actual rendered frames from the initiating click until the highlighted row is clear. */
 export function watchHighlight(control, id) {
-  const trace = { samples: [], single: true, ended: false, gone: false, animations: [] };
+  const trace = { samples: [], single: true, ended: false, gone: false, animations: [], after: [] };
   let selected, effect, layer, frame, timer, finish;
   const done = new Promise(resolve => { finish = resolve; });
 
@@ -29,18 +29,33 @@ export function watchHighlight(control, id) {
       !['none', 'normal'].includes(getComputedStyle(target, pseudoElement).content);
   }
 
+  function surface(target, pseudo) {
+    const style = getComputedStyle(target, pseudo);
+    if (pseudo && (['none', 'normal'].includes(style.content) || style.display === 'none')) return null;
+    if (style.visibility === 'hidden' || Number(style.opacity) === 0 ||
+        (style.backgroundImage === 'none' && style.backgroundColor === 'rgba(0, 0, 0, 0)')) return null;
+    return [style.backgroundColor, style.backgroundImage, style.opacity].join('|');
+  }
+
+  const ordinary = new Map();
   function sample(at) {
     frame = requestAnimationFrame(sample);
     const rows = document.querySelectorAll('.chat-message--highlight');
     if (!rows.length) {
       if (!selected) return;
-      trace.gone = visible(selected) && visible(layer) &&
-        !selected.getAnimations({ subtree: true }).some(animation => inspect(animation, selected));
+      if (!visible(selected) || !visible(layer) || selected.dataset.messageId !== id ||
+          !selected.contains(layer) || selected.getAnimations({ subtree: true }).some(a => inspect(a, selected))) {
+        stop();
+        return;
+      }
+      trace.after.push(surface(layer, effect.effect.pseudoElement));
+      if (trace.after.length < 2) return;
+      trace.gone = true;
       stop();
       return;
     }
     const row = rows[0];
-    if (rows.length !== 1 || row.dataset.messageId !== id || (selected && selected !== row)) {
+    if (trace.after.length || rows.length !== 1 || row.dataset.messageId !== id || (selected && selected !== row)) {
       trace.single = false;
       stop();
       return;
@@ -55,6 +70,7 @@ export function watchHighlight(control, id) {
       selected = row;
       effect = animations[0];
       layer = effect.effect.target;
+      trace.baseline = ordinary.get(layer)?.get(effect.effect.pseudoElement);
       const timing = effect.effect.getTiming();
       const keys = effect.effect.getKeyframes();
       trace.animations.push({
@@ -80,6 +96,10 @@ export function watchHighlight(control, id) {
   }
 
   function start() {
+    for (const node of document.querySelectorAll('.chat-message__bubble, .chat-recap')) {
+      if (node.closest('[data-message-id]')?.dataset.messageId !== id) continue;
+      ordinary.set(node, new Map([null, '::before', '::after'].map(key => [key, surface(node, key)])));
+    }
     clearTimeout(timer);
     timer = setTimeout(stop, 4000);
     frame = requestAnimationFrame(sample);
