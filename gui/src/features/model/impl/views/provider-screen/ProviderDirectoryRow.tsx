@@ -144,6 +144,8 @@ export function ProviderDirectoryRow({
                 canSwitch={false}
                 canRemove={canRemoveChild('account', credential.id)}
                 onSetEnabled={onSetEnabled}
+                onCheck={actions.credentialCheck?.check}
+                checkStatus={actions.credentialCheck?.status(row.provider, credential)}
                 onAskRemove={actions.onAskRemove}
                 onUnavailable={onUnavailable}
               />
@@ -181,6 +183,8 @@ export function ProviderDirectoryRow({
                 canSwitch={canSwitchTarget(catalog, Boolean(onSetEnabled), row.provider, credential.id)}
                 canRemove={canRemoveChild('key', credential.id)}
                 onSetEnabled={onSetEnabled}
+                onCheck={actions.credentialCheck?.check}
+                checkStatus={actions.credentialCheck?.status(row.provider, credential)}
                 onAskRemove={actions.onAskRemove}
                 onUnavailable={onUnavailable}
               />

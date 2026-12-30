@@ -25,6 +25,8 @@ export interface CredentialRowProps {
   readonly canSwitch: boolean;
   readonly canRemove: boolean;
   readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
+  readonly onCheck?: (provider: string, target: ProviderCredential) => void;
+  readonly checkStatus?: string;
   readonly onAskRemove?: (provider: string, credential: ProviderCredential) => void;
   readonly onUnavailable: (subject: string, source: string) => void;
 }
@@ -52,6 +54,8 @@ export function CredentialRow({
   canSwitch,
   canRemove,
   onSetEnabled,
+  onCheck,
+  checkStatus,
   onAskRemove,
   onUnavailable,
 }: CredentialRowProps) {
@@ -101,6 +105,15 @@ export function CredentialRow({
   };
 
   const menuItems: MenuItem[] = [
+    ...(onCheck ? [{
+      id: 'check',
+      label: '检查账号连接',
+      icon: 'arrow-clockwise' as const,
+      onSelect: () => {
+        setMenuOpen(false);
+        onCheck(provider, { kind: credential.kind, id: credential.id });
+      },
+    }] : []),
     {
       id: 'quota',
       label: '查看配额与用量',
@@ -148,6 +161,7 @@ export function CredentialRow({
           <span className="model-status-pill__dot" aria-hidden="true" />
           {status.label}
         </span>
+        {checkStatus && <span className="model-credential__check" role="status">{checkStatus}</span>}
       </div>
       <div className="model-credential__actions">
         <Switch

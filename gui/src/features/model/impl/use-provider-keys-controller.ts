@@ -31,6 +31,7 @@
  *   changes nothing and reads nothing. A connection change also closes the dialog and clears the unknown latch,
  *   catalog snapshot and switch busy flag, which belonged to the old connection (critic-509 M4, 2026-12-09).
  */
+import { useCredentialCheck } from './use-credential-check';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { methodRefusal } from '../../../client';
 import type { UserProviderCatalogResult, UserProviderSetEnabledParams, UserProviderUpdateParams } from '../../../client/generated/types';
@@ -75,6 +76,7 @@ export interface AddPreset {
 }
 
 export interface ProviderKeysActions {
+  readonly credentialCheck?: ReturnType<typeof useCredentialCheck>;
   readonly onRefresh: () => void;
   readonly onToggle: (provider: string) => void;
   readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
@@ -759,7 +761,10 @@ export function useProviderKeysController(
     };
   }, [api, currentCatalog, dialog, entries, expanded, gateway, isSwitchBusy, outcomeUnknown, recovery, refreshing, subscription.login]);
 
+  const credentialCheck = useCredentialCheck(api, expanded,
+    refreshing || gateway !== 'running' || isSwitchBusy || outcomeUnknown || dialog !== null);
   const actions = useMemo<ProviderKeysActions>(() => ({
+    credentialCheck,
     onRefresh: () => {
       if (recovery && refreshingRef.current) return;
       void refresh();
@@ -780,7 +785,7 @@ export function useProviderKeysController(
     onCopyCode: copyCode,
     ...(api.removeCredential ? { onAskRemove: askRemove, onConfirmRemove: confirmRemove } : {}),
     onCloseDialog: closeDialog,
-  }), [api, askRemove, beginLogin, changeAdd, closeDialog, confirmRemove, copyCode, openAdd, recovery, refresh, retryLogin, setEnabled, submitKey, subscription, updateProvider]);
+  }), [api, credentialCheck, askRemove, beginLogin, changeAdd, closeDialog, confirmRemove, copyCode, openAdd, recovery, refresh, retryLogin, setEnabled, submitKey, subscription, updateProvider]);
 
   return { model, actions };
 }

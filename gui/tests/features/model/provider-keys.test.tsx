@@ -506,3 +506,91 @@ describe('ports the catalog does not admit', () => {
     expect(screen.getByRole('button', { name: '添加' })).toBeInTheDocument();
   });
 });
+
+describe('F16.04 检查指定模型账号', () => {
+  const two = { ...openai, keys: [...openai.keys, { keyId: 'key-2', enabled: true }] };
+  async function expand(api: ProviderAccountsApi) {
+    const page = renderWithNotifications(<Page api={api} />);
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    return page;
+  }
+  function check(label = 'Key key-1') {
+    fireEvent.click(screen.getByRole('button', { name: label + ' 操作菜单' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '检查账号连接' }));
+  }
+
+  it('重新只读核对目标，另一把已启用的 Key 不能替代目标', async () => {
+    const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValueOnce([two])
+      .mockResolvedValueOnce([{ ...two, keys: [{ keyId: 'key-1', enabled: false }, two.keys[1]] }])
+      .mockResolvedValueOnce([{ ...two, keys: [two.keys[1]] }]).mockResolvedValue([two]);
+    const api = fakeApi([two], { list });
+    await expand(api);
+    check();
+    expect(await screen.findByText(/这把 Key 已停用/)).toBeInTheDocument();
+    check();
+    expect(await screen.findByText(/找不到此账号/)).toBeInTheDocument();
+    check('Key key-2');
+    expect(await screen.findByText(/尚未核实此账号/)).toBeInTheDocument();
+    expect(screen.queryByText(/找不到此账号|连接成功/)).toBeNull();
+    expect(list).toHaveBeenCalledTimes(4);
+    for (const args of list.mock.calls.slice(1)) expect(args).toEqual([expect.any(AbortSignal)]);
+    expect(api.importKey).not.toHaveBeenCalled();
+  });
+
+  it('切换检查对象即取消旧读取，只呈现最新结果，网关失败可重试', async () => {
+    let finish!: (value: ProviderEntry[]) => void;
+    const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValueOnce([two])
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockRejectedValueOnce(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'unknown', 'user.provider.list', 'gateway-offline'))
+      .mockResolvedValue([two]);
+    await expand(fakeApi([two], { list }));
+    check();
+    check('账号登录 acct-1');
+    expect(list.mock.calls[1][0]?.aborted).toBe(true);
+    expect(await screen.findByText(/网关未运行/)).toBeInTheDocument();
+    finish([]);
+    check('账号登录 acct-1');
+    expect(await screen.findByText(/尚未核实此账号/)).toBeInTheDocument();
+    expect(screen.queryByText(/找不到此账号|网关未运行/)).toBeNull();
+  });
+
+  it('F16.04 重复编号时不推断状态，检查失败不回显敏感内容', async () => {
+    const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValueOnce([two])
+      .mockResolvedValueOnce([{ ...two, keys: [...two.keys, two.keys[0]] }])
+      .mockRejectedValueOnce(new Error('https://unexpected.invalid/secret'));
+    await expand(fakeApi([two], { list }));
+    check();
+    expect(await screen.findByText(/无法唯一识别此账号/)).toBeInTheDocument();
+    check();
+    expect(await screen.findByText(/未能读取账号/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('unexpected.invalid');
+  });
+
+  it('F16.04 服务商目录无启用模型，重查同一 Key 时仍不推断授权', async () => {
+    const catalog = (on: boolean) => ({
+      capabilities: [], choices: [], directory: { presets: [], providers: [
+        { provider: 'openai', name: 'openai', subscription: false, models: [{ id: 'one', name: 'One', on }] },
+      ] },
+    });
+    const read = vi.fn<NonNullable<ProviderAccountsApi['catalog']>>()
+      .mockResolvedValueOnce(catalog(true)).mockResolvedValueOnce(catalog(false)).mockResolvedValue(catalog(true));
+    await expand(fakeApi([two], { catalog: read }));
+    check();
+    expect(await screen.findByText(/服务商目录中没有启用的模型/)).toBeInTheDocument();
+    check();
+    expect(await screen.findByText(/尚未核实此账号/)).toBeInTheDocument();
+    expect(screen.queryByText(/没有启用的模型|连接成功/)).toBeNull();
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('F16.04 网关无权切换且未返回确定状态时不误报停用', async () => {
+    const catalog = async () => ({
+      choices: [], capabilities: [{ provider: 'openai', canImportKey: true, canAddAccount: false,
+        canSetEnabled: true, accounts: [], keys: [{ keyId: 'key-1', canRemove: true, canSetEnabled: false }] }],
+    });
+    await expand(fakeApi([{ ...two, keys: [{ keyId: 'key-1', enabled: false }] }], { catalog }));
+    check();
+    expect(await screen.findByText(/无法确认这把 Key 的状态/)).toBeInTheDocument();
+    expect(screen.queryByText(/这把 Key 已停用/)).toBeNull();
+  });
+});
