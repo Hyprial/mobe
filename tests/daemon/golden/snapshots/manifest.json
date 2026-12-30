@@ -374,6 +374,10 @@
    "covered": false,
    "reason": "Interactive owner authentication was added after G0; the golden harness has no login browser or credential authority."
   },
+  "autoupdate.check": {
+   "covered": false,
+   "reason": "Requires a matching wheel, installer receipt and a controlled update source. Isolated maintenance IPC and HTTP tests cover local admission and loopback manifest checks."
+  },
   "autoupdate.configure": {
    "covered": false,
    "reason": "Requires a matching wheel and installer receipt. Isolated maintenance IPC and HTTP tests exercise operator admission, persistence and readback."

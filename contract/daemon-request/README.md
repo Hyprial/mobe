@@ -366,7 +366,7 @@ Methods under this rule: `user.provider.*`, `agent.model.configure`,
 `agent.model.status`, `agent.model.cancel`, `doctor.model-catalog`,
 `agent.secret.provider-list`, `userKey.*`, `user.device.*` (pairing and
 receiver votes included), `user.profile.*`, `message.member_delivery.retry`,
-`daemon.proxy.*`, `autoupdate.configure`, `config.get`, and every method that
+`daemon.proxy.*`, `autoupdate.check`, `autoupdate.configure`, `config.get`, and every method that
 confirms through the daemon preview protocol (`agent.destroy.preview`,
 `agent.destroy`, `agent.reset.preview`, `agent.reset`,
 `management.adapter.remove.preview`, `management.adapter.remove`). Each
@@ -1009,6 +1009,22 @@ retry and the daily schedule. A `lastRun.code` of `UPGRADE_INTERRUPTED` means
 an upgrade run ended without a result. `autoupdate.trigger` returns the same
 scheduler fields in its `scheduler` object.
 
+An admitted local operator can send `autoupdate.check` with `{}` to fetch the
+platform manifest for the installed track. It returns `currentVersion` from
+the matching installation, the offered `availableVersion`, `track`, and
+`availableDecision` (`upgrade`, `current` or `downgrade`). A downgrade leaves
+the installed version in place. The check reads only the manifest, using
+the current home's daemon proxy policy. It does not download a wheel, save
+settings or trigger a scheduled upgrade. Reading `autoupdate.status` does
+not initiate a check.
+
+Parameters are refused with `INVALID_ARGUMENT`. Developer installations
+return `UNSUPPORTED_CAPABILITY`. An unavailable proxy or manifest, a timeout,
+a concurrent check or a change of installation or track during the check
+returns `SERVICE_UNAVAILABLE` without server addresses or exception details.
+The desktop compares `currentVersion` with the running daemon version before
+displaying an update decision. It asks the user to reopen mobe if they differ.
+
 An admitted local operator can send `autoupdate.configure` once with exactly
 one of `{"enabled": false}` (a boolean for this home) or `{"track": "stable"}`
 (a supported track shared by all homes on this installation). The result
@@ -1020,6 +1036,11 @@ Invalid shapes and unsupported tracks return `INVALID_ARGUMENT`. Developer
 installs reject writes with `UNSUPPORTED_CAPABILITY`. An unavailable store
 returns `SERVICE_UNAVAILABLE`. On `SUBMIT_OUTCOME_UNKNOWN` or a lost response,
 read status before deciding whether to submit another change.
+
+While installer recovery is pending, an otherwise valid track change returns
+`SERVICE_UNAVAILABLE` without saving or queuing the selection. Complete recovery
+from the original local mobe command, then explicitly select the track again.
+The automatic upgrade switch remains a separate per-home setting.
 
 ### Regenerating clients
 

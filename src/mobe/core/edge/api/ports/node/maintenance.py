@@ -2,7 +2,7 @@
 
 Opened by ``config.get`` (#1452) and expanded in #1357 slice 8 (#1414) to
 cover the maintenance and upgrade edge handlers (``autoupdate.status``,
-``autoupdate.trigger``, ``autoupdate.configure``, ``ps``,
+``autoupdate.check``, ``autoupdate.trigger``, ``autoupdate.configure``, ``ps``,
 ``upgrade.steps.status``, ``upgrade.steps.run``) without reading
 ``DaemonApplication`` private members.
 """
@@ -23,6 +23,8 @@ class MaintenancePort(Protocol):
     def config_get(self) -> dict[str, Any]: ...
 
     def autoupdate_status(self) -> Any: ...
+
+    def autoupdate_check(self) -> Any: ...
 
     def autoupdate_trigger(self) -> Any: ...
 
