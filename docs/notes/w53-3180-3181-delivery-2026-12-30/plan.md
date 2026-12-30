@@ -18,7 +18,7 @@
 
 | 容器/节点 | 目标与问题 | 层划分 | 文件边界 | 当前状态 |
 | --- | --- | --- | --- | --- |
-| `intg/w53-3181-feed-product-v2` → #3493 | F24.01、F27.01、F27.07、F27.08，首次发布后三入口原帖与通知单条 `eventId` 契约、真实成员页呈现、A/B 导航隔离 | B2 原帖来源/组织准入校验，A1 通知契约与生成物，A2 真实入口与身份/导航/空间/读权 fence | messaging feed 入口与组织准入、`notifications`、应用路由、成员页回调、契约生成物和定向测试 | Draft，当前头以 PR #3493 为准，包含 `1129a9c75`，评审 PASS，等待 CI 与 product-check |
+| `intg/w53-3181-feed-product-v2` → #3493 | F24.01、F27.01、F27.07、F27.08，首次发布后三入口原帖、默认组织读取与通知单条 `eventId` 契约、真实成员页呈现、A/B 导航隔离 | B2 原帖来源/组织准入校验，B2a 默认组织 route scope，A1 通知契约与生成物，A2 真实入口与身份/导航/空间/读权 fence | messaging feed 入口与组织准入、`gui/src/app/routes/feed.tsx`、feed route 回归、`notifications`、应用路由、成员页回调、契约生成物和定向测试 | Draft，当前头以 PR #3493 为准，包含 `d6cf264d2`，评审 PASS，等待 CI 与 product-check |
 | 同一容器下一节点 | F24.02、F24.03、F24.04、F24.06、F26.02，引用/直接发布、下架和草稿 | B1 发布条件与操作证据，B3 下架保留聊天原文 | feed/chat recap、发布契约、定向 GUI 与后端测试，不改通知文件 | 依赖真实发布入口证据 |
 | 同一容器后续节点 | F25.01/.02/.03/.04/.09、F27.03/.09/.11、F26.01 | C1 动态列表/组织筛选/卡片与定位，C2 逐帖曝光和未读分页/批量边界 | feed feature、read/exposure 契约、GUI 测试，不改通知导航 fence | 复用旧实验分支的有效增量，逐文件重核 |
 | 同一容器后续节点 | F25.05/.06/.08/.11、F26.03/.04 | D1 评论/回复与草稿，D2 丢回执重试和跨机撤权 | feed/chat 回复契约、存储和焦点测试；跨机证据单列 BLOCKED | 依赖真实权限和 paired 验收，不把单机折算通过 |
@@ -43,7 +43,8 @@
 ## 当前节点检查点
 
 - 当前分支 `intg/w53-3181-feed-product-v2`，节点 PR #3493 当前头以远端 PR 为准，最近实现提交 `1129a9c75c83`，基线 `878e280d4d4af4d5825151a8fb3ffe140a0e2b66`。
-- 已通过 77 项 GUI 定向测试、16 项 `tests/daemon/feed/test_feed_local_orgfs.py`、2 项通知契约测试、结构、模块边界、类型、契约影响、严格注释检查和定向 ruff。
+- 已通过 77 项通知/组织 GUI 定向测试、119 项 feed/route/chat GUI 测试、16 项 `tests/daemon/feed/test_feed_local_orgfs.py`、2 项通知契约测试、结构、模块边界、类型、契约影响、严格注释检查和定向 ruff。
 - 完整 native 通知回归此前受 `rsproxy.cn` 不可达且隔离缓存缺 `pyo3` 阻塞。CI `native-conformance` 已成功，不能把本地阻塞写成产品通过。
 - 当前节点已加入 `spaceId`、当前成员读权证明、会话 generation 和本次导航成员读取状态，pending 消费逐项匹配。已补缓存成员详情首帧、导航刷新失败、缺失状态回落和 generation 反例，刷新采用 requireApplied 防止 stale→ok 误确认。
 - F24.01 的隔离原生扩展构建和 16 项焦点套件在 `/tmp/mobe3462-preflight` 通过。主工作树同命令受 `rsproxy.cn` 不可达阻塞，未使用替代后端，故产品安装态与真实浏览器入口仍待 CI/产品复验。
+- 默认组织漏参先红后绿提交为 `d53a8e9e7` → `d6cf264d2`。非默认组织切换器路径的立即查看、动态列表和未读状态现在复用同一 viewed organisation，119 项 GUI 回归和 Chrome 对照通过。
