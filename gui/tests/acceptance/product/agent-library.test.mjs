@@ -31,9 +31,16 @@ async function inspect(available, first, later) {
     count += 1;
     page.emit('request', {
       method: () => 'POST', frame: () => frame, url: () => root + 'daemon/request/' + name,
-      postDataJSON: () => ({ name: target }),
-      response: async () => target === 'pending' ? new Promise(() => {}) : {
-        status: () => 200, json: async () => ({ ok: true, result: { items: [], nextCursor: null } }),
+      postDataJSON: () => ({ name: typeof target === 'string' ? target : 'original' }),
+      response: async () => {
+        if (target === 'pending') return new Promise(() => {});
+        if (typeof target !== 'string') {
+          return {
+            status: () => target.status,
+            json: async () => target.pendingBody ? new Promise(() => {}) : JSON.parse('not JSON'),
+          };
+        }
+        return { status: () => 200, json: async () => ({ ok: true, result: { items: [], nextCursor: null } }) };
       },
     });
   };
@@ -103,6 +110,12 @@ for (const [label, available, before, after, verdict] of [
   ['legal prefetch and refresh', true, ['original'], ['original'], 'PASS'],
   ['late wrong object', true, ['original'], ['other'], 'FAIL'],
   ['a late read cannot replace the missing first read', true, [], ['original'], 'BLOCKED'],
+  ['plain text HTTP error', true, ['original'], [{ status: 502 }], 'FAIL'],
+  ['HTTP error before a pending read', true, ['original'], [{ status: 503 }, 'pending'], 'FAIL'],
+  ['pending read before an HTTP error', true, ['original'], ['pending', { status: 502 }], 'FAIL'],
+  ['HTTP error with an unfinished body', true, ['original'], [{ status: 503, pendingBody: true }], 'FAIL'],
+  ['bad JSON on a successful status', true, ['original'], [{ status: 200 }], 'FAIL'],
+  ['successful headers without a body yet', true, ['original'], [{ status: 200, pendingBody: true }], 'BLOCKED'],
   ['unfinished refresh', true, ['original'], ['pending'], 'BLOCKED'],
   ['late wrong object alongside a pending read', true, ['original'], ['pending', 'other'], 'FAIL'],
   ['wrong prefetch before a valid refresh', true, ['other'], ['original'], 'FAIL'],

@@ -29,7 +29,13 @@ async function seed(ipc) {
 async function capture(request) {
   const response = await request.response();
   if (!response) return null;
-  return { params: request.postDataJSON(), status: response.status(), body: await response.json() };
+  const status = response.status();
+  if (status !== 200) return { status };
+  try {
+    return { params: request.postDataJSON(), status, body: await response.json() };
+  } catch {
+    return { status };
+  }
 }
 
 function accessRows(region, title) {
