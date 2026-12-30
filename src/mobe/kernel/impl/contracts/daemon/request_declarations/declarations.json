@@ -31791,7 +31791,7 @@
         "type": "string"
        },
        "selectionRevision": {
-        "format": "uuid",
+        "minLength": 1,
         "type": "string"
        }
       },
@@ -67934,7 +67934,7 @@
       "type": "array"
      },
      "selectionRevision": {
-      "format": "uuid",
+      "minLength": 1,
       "type": "string"
      }
     },
