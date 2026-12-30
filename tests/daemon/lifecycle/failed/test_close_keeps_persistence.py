@@ -103,6 +103,7 @@ def test_close_runtime_timeout_during_first_of_two_receipts_allows_retry(
     try:
         rig.start()
         spec2 = HarnessLaunchSpec("pi", "bi3-worker-2", True)
+        rig.bind_worker(spec2)
         key2 = "pi:bi3-worker-2"
         rig.app._run_lifecycle_operation(
             LifecycleOperation.create("bi3-create-2", rig.app._lifecycle_spec(spec2))

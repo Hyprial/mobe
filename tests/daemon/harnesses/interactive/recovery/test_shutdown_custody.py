@@ -14,8 +14,8 @@ from mobe.core.runtime.harness.runtime.ports import (
 from tests.daemon.harnesses.actors.authority.support import _Launcher, _wait_for
 
 
-@pytest.mark.parametrize("headless", [True, False])
-def test_shutdown_obeys_program_custody(tmp_path, monkeypatch, headless):
+@pytest.mark.parametrize(("harness", "child"), [("jev", True), ("claude", False)])
+def test_shutdown_obeys_program_custody(tmp_path, monkeypatch, harness, child):
     registry = OrphanProcessRegistry(tmp_path / "orphans.json", identity_reader=lambda _: None)
     starts = []
     observe_start = registry.observe_start
@@ -29,12 +29,12 @@ def test_shutdown_obeys_program_custody(tmp_path, monkeypatch, headless):
     events = []
     actor = HarnessRuntimeActor(launcher, orphan_processes=registry, event_sink=events.append, actor_host_fallback=standalone_actor_host_registry, process_owner_factory=own_process)
     try:
-        actor.submit(EnsureHarnessCommand("start", HarnessLaunchProjection("claude", "worker", headless)))
-        _wait_for(lambda: bool((member := actor.read_harness("claude:worker")) and member.running))
-        assert starts == (["claude:worker"] * 2 if headless else [])
+        actor.submit(EnsureHarnessCommand("start", HarnessLaunchProjection(harness, "worker", child)))
+        _wait_for(lambda: bool((member := actor.read_harness(f"{harness}:worker")) and member.running))
+        assert starts == ([f"{harness}:worker"] * 2 if child else [])
         actor.submit(StopHarnessesCommand("shutdown", int((time.monotonic() + 5) * 1000)))
         _wait_for(lambda: any(isinstance(event, HarnessesStopped) for event in events))
-        assert launcher.processes[0].stops == int(headless)
+        assert launcher.processes[0].stops == int(child)
         assert not next(event.remaining for event in events if isinstance(event, HarnessesStopped))
     finally:
         assert actor.close_runtime(5)

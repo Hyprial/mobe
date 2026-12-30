@@ -10,6 +10,7 @@
  *   `{ page: 'avatar' }` with its `subject` missing while the type claimed it was there. Where only such a page
  *   name is known, `landingRoute` lands on the chat page instead; the list of pages that need parameters is one
  *   constant, checked against the route type by the compiler.
+ * - `chooseModel` opens the edit page at the model of the member that waits for one (#3026).
  * - Shell popovers split into anchored popovers and modal hosts (`org-dialog`, `logout-confirm`,
  *   `mobile-pairing`); the shell
  *   renders the frame, the owning route module supplies the content.
@@ -63,7 +64,7 @@ export type GuiRoute =
   | { readonly page: 'group-new' }
   | { readonly page: 'contacts' }
   | { readonly page: 'agent-create' }
-  | { readonly page: 'agent-edit'; readonly agentId: string; readonly tab?: AgentEditTab; readonly focusTitle?: true }
+  | { readonly page: 'agent-edit'; readonly agentId: string; readonly tab?: AgentEditTab; readonly focusTitle?: true; readonly chooseModel?: true }
   | { readonly page: 'avatar'; readonly subject: AvatarPageSubject }
   | { readonly page: 'feed'; readonly filter?: FeedFilter; readonly block?: FeedBlockRef; readonly shareLink?: string }
   | { readonly page: 'notifications' }

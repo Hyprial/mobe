@@ -38,6 +38,7 @@ from mobe.core.domain.messaging.inbox import (
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from mobe.core.app.daemon_wiring.routine_coordinator import RoutineCoordinatorAdapter
 from mobe.core.app.daemon_wiring.routine_service import RoutineServiceAdapter
+from tests.support.members.model_binding import MODEL, Provider, select_model
 from tests.support.runtime.environment import UNIT_USER_ID
 from tests.support.pac import TIER_LAUNCHES, load_authored_routine
 
@@ -157,11 +158,15 @@ class _InlineLifecycleManager:
     def submit(self, operation: LifecycleOperation) -> PortAdmission:
         projection = operation.target.harness
         spec = HarnessLaunchSpec.from_json(projection.to_payload(), "provider")
-        if operation.kind is LifecycleKind.CREATE:
+        if operation.kind in (LifecycleKind.CREATE, LifecycleKind.RESUME):
+            resuming = operation.kind is LifecycleKind.RESUME
+            if resuming:
+                agent = self._app.agents.require(spec.name)
+                assert agent.entity_token == operation.target.expected_entity_token
             self._app._bind_agent(
                 operation.target.actor,
                 harness=spec.harness,
-                runtime="headless",
+                runtime="interactive" if resuming and not spec.headless else "headless",
                 session_id=spec.session_ref,
                 cwd=spec.cwd,
                 args=spec.args,
@@ -169,12 +174,15 @@ class _InlineLifecycleManager:
             self._app.desired_state.upsert_harness(spec)
             assert self._app._harnesses is not None
             self._app._harnesses.start(spec)
-            effects = ("agent.create", "agent.bind", "harness.ensure", "route.ensure")
+            effects = ("agent.bind", "harness.ensure", "route.ensure")
+            if not resuming:
+                effects = ("agent.create", *effects)
         elif operation.kind is LifecycleKind.DEACTIVATE:
             assert self._app._harnesses is not None
             named = (spec.member,) if spec.member not in (None, spec.name) else ()
             self._app._harnesses.remove(spec.harness, spec.name, *named)
-            self._app.desired_state.remove_harness(spec.harness, spec.name, *named)
+            if not operation.target.keep_intent:
+                self._app.desired_state.remove_harness(spec.harness, spec.name, *named)
             self._app._release_agent_binding(operation.target.actor)
             effects = ("harness.remove", "agent.release")
         else:
@@ -230,6 +238,7 @@ def application(
     app._harnesses = FakeSupervisor()  # type: ignore[assignment]
     app._presence = StubPresence(online)  # type: ignore[assignment]
     app._lifecycle_manager = _InlineLifecycleManager(app)  # type: ignore[assignment]
+    app.model_provider = Provider()
     enable_routines(app, tmp_path)
     _TEST_APPLICATIONS.append(app)
     return app
@@ -284,9 +293,19 @@ def official_uri(app: DaemonApplication, name: str = "foo") -> str:
 def start_headless(app: DaemonApplication, harness: str, name: str) -> dict[str, Any]:
     """Launch ``name`` headless through the daemon's internal start funnel."""
 
+    params: dict[str, Any] = {
+        "provider": harness,
+        "name": name,
+        "headless": False,
+        "cwd": "/work",
+    }
+    if app.agents.get(name) is not None:
+        select_model(app, {"name": name}, harness)
+    else:
+        params["model"] = MODEL
     return app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
-        {"provider": harness, "name": name, "headless": True, "cwd": "/work"},
+        params,
     )
 
 

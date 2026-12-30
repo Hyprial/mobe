@@ -89,6 +89,33 @@ def test_operator_send_checks_only_the_receipted_agent(
         assert not result.stderr
 
 
+def test_a_message_to_an_agent_without_a_model_says_what_it_waits_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _record(monkeypatch, answer={"ok": True, "actingPrincipal": "user:op", "deliveries": [
+        {"target": TARGET, "messageId": "m-1", "accepted": True, "queued": False, "reason": "waiting-for-model"}]})
+    result = _invoke("send", "--from", "user:op", "--to", "bob", "--summary", "s", "hello")
+    assert result.exit_code == 0 and result.stdout == f"sent    {TARGET}  m-1…   在等选模型\n"
+    assert not result.stderr and [method for method, _ in calls] == ["message.send"]
+
+
+FETCHED = {"messageId": "m-1", "sender": "user:op", "recipient": "agent:op:node-2:bob", "state": "fetched"}
+
+
+def _status(monkeypatch: pytest.MonkeyPatch, *more: str, **record: str) -> str:
+    _record(monkeypatch, answer={"ok": True, "records": [{**FETCHED, **record}]})
+    result = _invoke("status", "--from", "user:op", *more)
+    assert result.exit_code == 0, result.output
+    return result.stdout
+
+
+def test_a_stored_message_is_not_called_read_by_the_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = _status(monkeypatch)
+    assert "m-1" in text and "已存到对方设备；对方 Agent 读了没有，这里还不知道" in text
+    assert not any(word in text for word in ("已送达", "已处理", "已读", "delivered", "handled"))
+    assert "已存到" not in _status(monkeypatch, state="expired")
+    assert "对方 Agent" not in _status(monkeypatch, recipient="user:someone")
+    assert json.loads(_status(monkeypatch, "--json"))["records"] == [FETCHED]
+
+
 def test_operator_json_send_does_not_probe_or_change_the_receipt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

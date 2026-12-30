@@ -29,7 +29,7 @@
 3. 用你选定的 harness、cwd、provider/model 与 Pi approve 设置启动它:
 
    ```bash
-   mobe agent start <harness> --name <name> --headless
+   mobe agent start <harness> --name <name> --detach
    ```
 
 4. 接入飞书 App。已有 App 用 `--app-id` 与 `--secret-file` 注册;没有 App 时

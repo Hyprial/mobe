@@ -20,6 +20,8 @@ from typing import Any
 
 import pytest
 
+from mobe.core.app.composition.cells import close_cell_runtime
+from mobe.core.app.composition.cells.reconcile import CellReconcileStartBarrier
 from mobe.core.app.lifecycle.lifecycle_coordinator import _StepEffects
 from mobe.core.runtime.agent import HarnessMemberOwnerConflict, StoppedHarnessSuperseded
 from mobe.core.runtime.agent.interface import DesiredStateOperation
@@ -30,6 +32,8 @@ from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.harnesses.actors.authority.support import _Process
 from tests.daemon.ipc.contracts.agent.inventory.enumeration import _application
 from tests.support.agent_destroy import destroy_agent
+from tests.support.members.model_binding import configure_cells, save_agent_model
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 _WAIT = 20.0
 _STEP = 3.0
@@ -106,6 +110,8 @@ def failing(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch) -> Iterat
     """``foo`` cannot start; the tests choose what keeps its undo from being saved."""
 
     launches = _Launches()
+    app._cell_reconcile_barrier = CellReconcileStartBarrier(opened=False)
+    assert configure_cells(app, monkeypatch) is not None
     lifecycle_host(launches.start)
     app._routine_service = SimpleNamespace(list=lambda: {"routines": []}, close=lambda: None)
     pool = ThreadPoolExecutor(1)
@@ -113,6 +119,7 @@ def failing(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch) -> Iterat
     app._harnesses._timeout = _STEP
 
     def start(name: str) -> Any:
+        save_agent_model(app, name, "pi", cwd=tmp_path)
         return app.handle("agent.start", {"name": name, "harness": "pi", "cwd": str(tmp_path)})
 
     failures: list[str] = []
@@ -128,6 +135,7 @@ def failing(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch) -> Iterat
     monkeypatch.setattr(app._harnesses.actor, "_settle_desired", observed)
     yield launches, start, failures, lambda: pool.submit(start, "foo")
     pool.shutdown()
+    close_cell_runtime(app)
 
 
 def _said(app: Any) -> list[Any]:
@@ -434,11 +442,12 @@ def test_a_deletion_does_not_trip_over_an_undo_that_is_being_saved(app, failing,
         assert not started.done()
         with pytest.raises(DaemonRequestError) as waited:
             _delete(app)
-        assert waited.value.code == ipc_errors.HARNESS_START_FAILED
+        assert waited.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
     _delete(app)
     assert app.agents.get("foo") is None
-    with pytest.raises(DaemonRequestError):
+    with pytest.raises(DaemonRequestError) as start_failed:
         started.result(_WAIT)
+    assert start_failed.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
 
 
 @pytest.mark.parametrize("operation_ended", [False, True], ids=["still-open", "already-ended"])
@@ -465,10 +474,13 @@ def test_a_killed_daemon_leaves_the_agent_startable(
             fence.undo_error for fence in app._harnesses.actor._lifecycle_ensure_failure_fences.copy().values()
         )
 
+    initial = _application(home)
+    initial._cell_reconcile_barrier = CellReconcileStartBarrier(opened=False)
     with (
-        managed_lifecycle(_application(home), launches.start) as app,
+        managed_lifecycle(initial, launches.start) as app,
         ThreadPoolExecutor(1) as pool,
     ):
+        save_agent_model(app, "foo", "pi", cwd=work)
         app._harnesses._timeout = _STEP
         with _refused(app, monkeypatch):
             started = pool.submit(app.handle, "agent.start", ask)
@@ -485,6 +497,7 @@ def test_a_killed_daemon_leaves_the_agent_startable(
     shutil.copytree(killed, home)
 
     reopened = _application(home)
+    reopened._cell_reconcile_barrier = CellReconcileStartBarrier(opened=False)
     with _refused(reopened, monkeypatch):
         journal = reopened._state_persistence.settled_journal
         assert len(reopened.desired_state.load().lifecycle_receipts) >= 1

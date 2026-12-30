@@ -7,6 +7,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from typing import Any, cast, get_args
 from uuid import uuid4
 from mobe.kernel import ActorSpec, AdmissionResult, HarnessLaunchSpec
@@ -65,6 +66,7 @@ class StatePersistenceAuthority:
         mailbox_capacity: int = 128,
         completion_capacity: int = 256,
         call_timeout: float = 70.0,
+        incarnation_live: Callable[[str, str], bool] | None = None,
     ) -> None:
         if completion_capacity < mailbox_capacity or mailbox_capacity < 1:
             raise ValueError("completion capacity must cover the mailbox")
@@ -72,6 +74,7 @@ class StatePersistenceAuthority:
             raise ValueError("state persistence authority requires an actor host")
         self.state_db: StateDatabase = desired_store.state_db
         self._desired_store = desired_store
+        self._incarnation_live = incarnation_live
         self._journal_store = _LifecycleStore(self.state_db)
         self._projection = _Projection(desired_store.load())
         self._pending: dict[str, _Pending] = {}
@@ -103,6 +106,7 @@ class StatePersistenceAuthority:
                 self._command_costs,
                 self._execution_wall,
                 reservation_timing=self._pending_reservation_timing,
+                incarnation_live=self._incarnation_live,
             )
 
         self._cell = actor_host.spawn(

@@ -8,7 +8,6 @@ claiming a real authenticated subject or a successful model turn.
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import json
 import os
@@ -33,10 +32,7 @@ from mobe.core.domain.cells.kinds.agent.runtime.context import (
     AgentRuntimeContext,
     resolve_agent_runtime_context,
 )
-from mobe.kernel import HarnessLaunchSpec
-from mobe.core.edge.adapters.harness.agent_sdk import IsolatedAgentSdkClient
 from mobe.core.edge.adapters.harness.claude.runtime import (
-    claude_runtime_session_file,
     prepare_claude_runtime_context,
 )
 from mobe.core.runtime.harness.worker_channel import WorkerChannel, build_worker_channel
@@ -234,7 +230,6 @@ def _configured_launch(
         "DISABLE_ERROR_REPORTING": "1",
         "HTTPS_PROXY": "",
         "HTTP_PROXY": "",
-        "MOBE_AGENT_SDK_CONNECT_TIMEOUT_SECONDS": "20",
         "MOBE_CLAUDE_EXECUTABLE": claude,
         "NO_PROXY": "127.0.0.1,localhost",
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -248,120 +243,6 @@ def _configured_launch(
         environment=CompleteChildEnvironment(tuple(sorted(environment.items()))),
     )
     return registry, context, channel, launch, host_home
-
-
-@pytest.mark.parametrize("auth_mode", ["api-key", "oauth-token"])
-@pytest.mark.anyio
-async def test_real_sdk_and_claude_load_redirected_user_and_project_config(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, auth_mode: str
-) -> None:
-    claude = shutil.which("claude")
-    uv = shutil.which("uv")
-    if claude is None or uv is None:
-        pytest.skip("real claude and uv executables are required")
-
-    server = _CaptureServer(("127.0.0.1", 0), _CaptureHandler)
-    server.requests = []
-    server.observed = threading.Event()
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    endpoint = f"http://127.0.0.1:{server.server_port}"
-    registry, context, channel, launch, host_home = _configured_launch(
-        tmp_path, endpoint=endpoint, claude=claude, auth_mode=auth_mode
-    )
-    native_root = context.roots.native_root
-    assert not list(native_root.rglob(".credentials.json"))
-    project = tmp_path / "project"
-    monkeypatch.setenv("HOME", str(host_home))
-    client = IsolatedAgentSdkClient(
-        HarnessLaunchSpec(
-            harness="claude",
-            name="p23cc-native-loader",
-            headless=True,
-            cwd=str(project),
-        ),
-        uv_executable=uv,
-        worker_channel=channel,
-        complete_launch=launch,
-        startup_timeout_seconds=90,
-    )
-
-    try:
-        try:
-            async with client:
-                await client.query("Return one short word.")
-                try:
-                    async with asyncio.timeout(30):
-                        _ = [message async for message in client.receive_response()]
-                except (ConnectionError, TimeoutError):
-                    # The loopback endpoint intentionally rejects auth.  The
-                    # request, not a fabricated success response, is the evidence.
-                    pass
-        except TimeoutError:
-            stderr = bytes(client._stderr_tail).decode(errors="replace")
-            pytest.fail(f"real SDK worker startup timed out: {stderr}")
-        assert await asyncio.to_thread(server.observed.wait, 5)
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
-        registry.close()
-
-    assert server.requests
-    request = next(
-        (
-            candidate
-            for candidate in server.requests
-            if _PROJECT_CONTEXT in json.dumps(candidate["body"], sort_keys=True)
-        ),
-        server.requests[-1],
-    )
-    assert request["path"].split("?", 1)[0].endswith("/v1/messages")
-    if auth_mode == "api-key":
-        assert request["apiKey"] == _API_KEY
-        assert request["authorization"] in {None, ""}
-    else:
-        assert request["apiKey"] in {None, ""}
-        assert request["authorization"] == f"Bearer {_OAUTH_TOKEN}"
-    body = request["body"]
-    assert isinstance(body, dict)
-    assert body["model"] == _PROJECT_MODEL
-    rendered = json.dumps(body, sort_keys=True)
-    assert _USER_CONTEXT in rendered
-    assert _PROJECT_CONTEXT in rendered
-    assert _HOST_CONTEXT not in rendered
-    assert not (tmp_path / "project-mcp-started").exists()
-
-    assert not list(native_root.rglob(".credentials.json"))
-    transcripts = sorted(context.roots.session_root.glob("*/*.jsonl"))
-    assert len(transcripts) == 1
-    transcript = transcripts[0]
-    assert (
-        claude_runtime_session_file(context, str(project), transcript.stem)
-        == transcript
-    )
-    assert (native_root / "projects").is_symlink()
-    assert (native_root / "projects").readlink() == context.roots.session_root
-    assert not list((tmp_path / "host-home" / ".claude").glob("projects/*/*.jsonl"))
-    print(
-        "P23_CC_SDK_OBSERVATION "
-        + json.dumps(
-            {
-                "authMode": auth_mode,
-                "path": request["path"].split("?", 1)[0],
-                "model": body["model"],
-                "userContext": _USER_CONTEXT in rendered,
-                "projectContext": _PROJECT_CONTEXT in rendered,
-                "hostContext": _HOST_CONTEXT in rendered,
-                "authHeader": "x-api-key"
-                if auth_mode == "api-key"
-                else "authorization: Bearer",
-                "nativeCredentials": bool(list(native_root.rglob(".credentials.json"))),
-                "transcripts": len(transcripts),
-            },
-            sort_keys=True,
-        )
-    )
 
 
 def test_real_tmux_claude_tui_uses_redirected_oauth_token(

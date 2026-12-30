@@ -124,6 +124,7 @@ class Recovered:
 
 @dataclass(frozen=True, slots=True)
 class _IncomingReservation:
+    operation_id: str
     digest: str
     timing: _ReservationTiming
 
@@ -456,11 +457,13 @@ class _Mailbox:
 
     def __call__(self, command: object) -> None:
         owner = self.owner
+        done_op: str | None = None
         with owner._condition:
             if isinstance(command, BeginOperation):
                 if owner._closing:
                     owner._incoming.pop(command.request_id, None)
                     owner._answer_locked(command.request_id, PortAdmission.CLOSING)
+                    done_op = None if command.operation is None else command.operation.operation_id
                 else:
                     timing = owner._incoming[command.request_id].timing
                     timing.mark("workerPickup")
@@ -470,55 +473,55 @@ class _Mailbox:
                         owner._incoming.pop(command.request_id, None)
                         owner._overloaded += 1
                         owner._answer_locked(command.request_id, PortAdmission.OVERLOADED)
+                        done_op = None if command.operation is None else command.operation.operation_id
                     else:
                         owner._reserving += 1
             elif isinstance(command, ReservationCompleted):
                 owner._reserving -= 1
                 owner._incoming.pop(command.request_id, None)
                 if command.error_code is not None:
-                    error = owner._reply_errors.pop(command.request_id)
-                    owner._answer_locked(command.request_id, error)
+                    owner._answer_locked(command.request_id, owner._reply_errors.pop(command.request_id))
+                    done_op = command.operation.operation_id
                 else:
                     assert command.state is not None
                     if command.state in {LifecycleState.RUNNING, LifecycleState.COMPENSATING}:
-                        owner._retain_operation_locked(
-                            command.operation, observe=command.state is LifecycleState.RUNNING,
-                        )
+                        owner._retain_operation_locked(command.operation, observe=command.state is LifecycleState.RUNNING)
                         owner._dispatch_locked()
+                    else:
+                        done_op = command.operation.operation_id
                     owner._answer_locked(command.request_id, PortAdmission.ACCEPTED)
             elif isinstance(command, DomainCompleted):
                 owner._running.discard(command.operation_id)
                 operation = owner._active.get(command.operation_id)
                 if command.error_code is not None:
-                    owner._last_error = f"{command.error_code}: {command.error_detail}"
-                    owner._errors += 1
+                    owner._last_error, owner._errors = f"{command.error_code}: {command.error_detail}", owner._errors + 1
                 elif command.result is not None:
                     owner._results[command.operation_id] = command.result
                     if command.result.state not in {LifecycleState.RUNNING, LifecycleState.COMPENSATING}:
-                        owner._pending.pop(command.operation_id, None)
-                        owner._active.pop(command.operation_id, None)
-                        owner._operation_observations.pop(command.operation_id, None)
+                        for mapping in (owner._pending, owner._active, owner._operation_observations):
+                            mapping.pop(command.operation_id, None)
                         owner._owned.discard(command.operation_id)
                         if operation is not None:
                             owner._held.difference_update(_resources(operation))
+                        done_op = command.operation_id
                 owner._dispatch_locked()
             elif isinstance(command, Recovered):
                 for reservation in command.reservations:
                     operation = reservation.operation
-                    if (
-                        operation.operation_id not in owner._owned
-                        and len(owner._owned) + len(owner._incoming) >= owner._capacity
-                    ):
+                    if operation.operation_id not in owner._owned and len(owner._owned) + len(owner._incoming) >= owner._capacity:
                         break
                     owner._retain_operation_locked(
-                        operation, observe=(
-                            reservation.state is LifecycleState.RUNNING
-                            and any(item.digest == reservation.request_digest for item in owner._incoming.values())
+                        operation,
+                        observe=reservation.state is LifecycleState.RUNNING and any(
+                            item.digest == reservation.request_digest for item in owner._incoming.values()
                         ),
                     )
                 owner._dispatch_locked()
             else:
                 raise TypeError(type(command).__name__)
+            on_done = getattr(owner, "_on_operation_done", None)
+            if done_op is not None and on_done is not None and not owner._operation_in_flight_locked(done_op):
+                on_done(done_op)
             if not isinstance(command, BeginOperation):
                 owner.directory_notice()
             owner._condition.notify_all()
@@ -532,20 +535,16 @@ class LifecycleCoordinator:
         router: CorrelationEventRouter, *, journal_store: object | None = None,
         capacity: int = 32, effect_workers: int = 4,
         completion_timeout: float = 2.0, admission_deadline: float = 1.0,
-        operation_deadline: float = LIFECYCLE_OPERATION_DEADLINE_SECONDS,
-        reservation_timeout: float = 2.0,
-        admission_backoff: tuple[float, ...] = (0.005, 0.01, 0.02),
-        combined_shared_receipts: bool = False,
-        event_sink: Callable[..., None] | None = None,
-        live_resource: Callable[[str, str], bool] | None = None,
-        observation_host_id: str = "local",
-        observation_fence: Callable[[str], tuple | None] | None = None,
-        actor_host: object | None = None,
-        directory_notice: Callable[[], None] | None = None,
+        operation_deadline: float = LIFECYCLE_OPERATION_DEADLINE_SECONDS, reservation_timeout: float = 2.0,
+        admission_backoff: tuple[float, ...] = (0.005, 0.01, 0.02), combined_shared_receipts: bool = False,
+        event_sink: Callable[..., None] | None = None, live_resource: Callable[[str, str], bool] | None = None,
+        observation_host_id: str = "local", observation_fence: Callable[[str], tuple | None] | None = None,
+        actor_host: object | None = None, directory_notice: Callable[[], None] | None = None,
+        on_operation_done: Callable[[str], None] | None = None,
     ) -> None:
         if actor_host is None:
             raise ValueError("lifecycle coordinator requires an actor host")
-        self.directory_notice = directory_notice or (lambda: None)
+        self.directory_notice, self._on_operation_done = directory_notice or (lambda: None), on_operation_done
         if capacity < 1 or effect_workers < 1:
             raise ValueError("capacity and effect_workers must be positive")
         if reservation_timeout <= 0:
@@ -555,13 +554,9 @@ class LifecycleCoordinator:
         )
         generation = self._store.next_generation()
         self.lifecycle_observations = LifecycleObservationOwner()
-        self.lifecycle_target = LifecycleTarget(
-            observation_host_id, "lifecycle.coordinator", "lifecycle-coordinator",
-        )
+        self.lifecycle_target = LifecycleTarget(observation_host_id, "lifecycle.coordinator", "lifecycle-coordinator")
         self._observation_epoch = uuid4().hex
-        self.lifecycle_observations.bind(
-            self.lifecycle_target, "coordinator", self._observation_epoch,
-        )
+        self.lifecycle_observations.bind(self.lifecycle_target, "coordinator", self._observation_epoch)
         self._store.interrupt_running_operations(
             "saga did not finish in its daemon generation; restart compensates instead of resuming",
             "SAGA_INTERRUPTED_BY_RESTART",
@@ -574,41 +569,28 @@ class LifecycleCoordinator:
         self._active: dict[str, LifecycleOperation] = {}
         self._observation_fence = observation_fence
         self._operation_observations: dict[str, tuple] = {}
-        self._owned: set[str] = set()
-        self._incoming: dict[str, _IncomingReservation] = {}
-        self._running: set[str] = set()
-        self._reserving = 0
-        self._held: set[str] = set()
-        self._results: dict[str, LifecycleResult] = {}
-        self._answers: dict[str, Queue[PortAdmission | BaseException]] = {}
-        self._reply_errors: dict[str, BaseException] = {}
-        self._closing = False
-        self._closed = False
-        self._overloaded = 0
-        self._errors = 0
+        self._owned, self._incoming, self._intent_holders = set(), {}, {}
+        self._running, self._held, self._reserving = set(), set(), 0
+        self._results, self._answers, self._reply_errors = {}, {}, {}
+        self._closing, self._closed = False, False
+        self._overloaded, self._errors = 0, 0
         self._last_error: str | None = None
         self._effect_workers = effect_workers
         self._effects_engine = _StepEffects(
-            self._store, ports, router, generation, completion_timeout,
-            admission_deadline, admission_backoff, combined_shared_receipts,
-            operation_deadline, event_sink=event_sink, live_resource=live_resource,
+            self._store, ports, router, generation, completion_timeout, admission_deadline,
+            admission_backoff, combined_shared_receipts, operation_deadline,
+            event_sink=event_sink, live_resource=live_resource,
         )
         self._cell = actor_host.spawn(ActorSpec(
-            name="lifecycle-coordinator", handler_factory=lambda: _Mailbox(self),
-            mailbox_capacity=capacity,
+            name="lifecycle-coordinator", handler_factory=lambda: _Mailbox(self), mailbox_capacity=capacity,
         ))
         self.lifecycle_observations.reader = ActorLifecycleObservationReader(
-            self.lifecycle_observations, self._cell,
-            "coordinator", self._observation_epoch,
+            self.lifecycle_observations, self._cell, "coordinator", self._observation_epoch,
         )
-        self._workers = tuple(threading.Thread(
-            target=self._work, name=f"lifecycle-effect-{index}", daemon=True
-        ) for index in range(effect_workers))
+        self._workers = tuple(threading.Thread(target=self._work, name=f"lifecycle-effect-{index}", daemon=True) for index in range(effect_workers))
         for worker in self._workers:
             worker.start()
-        self._recover_thread = threading.Thread(
-            target=self._recover_loop, name="lifecycle-recover", daemon=True
-        )
+        self._recover_thread = threading.Thread(target=self._recover_loop, name="lifecycle-recover", daemon=True)
         self._publish_observation("running", "coordinator-started")
         self._recover_thread.start()
 
@@ -653,11 +635,31 @@ class LifecycleCoordinator:
 
     def stats(self) -> dict[str, int]:
         with self._condition:
-            return {"pending": len(self._pending), "active": len(self._active),
-                    "reserving": self._reserving, "overloaded": self._overloaded,
-                    "errors": self._errors,
-                    "custody": len(self._owned) + len(self._incoming),
-                    "capacity": self._capacity}
+            return {"pending": len(self._pending), "active": len(self._active), "reserving": self._reserving,
+                    "overloaded": self._overloaded, "errors": self._errors,
+                    "custody": len(self._owned) + len(self._incoming), "capacity": self._capacity}
+
+    def _operation_in_flight_locked(self, operation_id: str) -> bool:
+        return operation_id in self._owned or self._intent_holders.get(operation_id, 0) > 0 or any(item.operation_id == operation_id for item in self._incoming.values())
+
+    def operation_in_flight(self, operation_id: str) -> bool:
+        with self._condition:
+            return self._operation_in_flight_locked(operation_id)
+
+    def acquire_operation_intent(self, operation_id: str, register: Callable[[], None]) -> None:
+        with self._condition:
+            self._intent_holders[operation_id] = self._intent_holders.get(operation_id, 0) + 1
+            register()
+
+    def release_operation_intent(self, operation_id: str) -> None:
+        with self._condition:
+            remaining = self._intent_holders.get(operation_id, 0) - 1
+            if remaining > 0:
+                self._intent_holders[operation_id] = remaining
+            else:
+                self._intent_holders.pop(operation_id, None)
+            if self._on_operation_done is not None and not self._operation_in_flight_locked(operation_id):
+                self._on_operation_done(operation_id)
 
     def submit(self, operation: LifecycleOperation) -> PortAdmission:
         if not operation.operation_id.strip():
@@ -675,7 +677,7 @@ class LifecycleCoordinator:
                 self._overloaded += 1
                 return PortAdmission.OVERLOADED
             request_digest = _reservation_digest(_operation_json(operation))
-            self._incoming[request_id] = _IncomingReservation(request_digest, timing)
+            self._incoming[request_id] = _IncomingReservation(operation.operation_id, request_digest, timing)
             self._answers[request_id] = answer
         timing.mark("coordinatorPickup")
         admission = self._cell.tell(BeginOperation(operation, request_id))

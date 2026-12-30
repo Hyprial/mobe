@@ -71,14 +71,14 @@ def is_mechanism_hook_request(message: InboxMessage) -> bool:
 
 
 def mechanism_of(harness: str) -> str | None:
-    """The declared headless execution mechanism for a harness, or None."""
+    """The mechanism of a harness that runs as a worker inside the daemon, or None."""
 
     # Deferred to avoid the daemon/harness import cycle during module loading.
     from mobe.core.runtime.harness.capabilities import support
     from mobe.kernel import Capability
 
     declared = support(
-        harness, headless=True, capability=Capability.HEADLESS_EXEC
+        harness, capability=Capability.HEADLESS_EXEC
     )
     return declared.mechanism if declared is not None else None
 
@@ -94,7 +94,6 @@ def harness_supports_before_delivery(harness: str) -> bool:
 
     declared = support(
         harness,
-        headless=True,
         capability=Capability.HEADLESS_EXEC,
     )
     return declared is None or declared.mechanism != "python_worker"

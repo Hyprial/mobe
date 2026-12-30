@@ -139,7 +139,7 @@ def application(
 PI_WORKER = {
     "provider": "pi",
     "name": "kanban-sim",
-    "headless": True,
+    "headless": False,
     "args": [],
     "ownership": "managed",
 }
@@ -148,7 +148,7 @@ PI_WORKER_WITH_NICKNAME = {
     "provider": "pi",
     "name": "kanban-sim",
     "nickname": "kanban",
-    "headless": True,
+    "headless": False,
     "args": [],
     "ownership": "managed",
 }

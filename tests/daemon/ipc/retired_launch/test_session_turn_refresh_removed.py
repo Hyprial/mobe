@@ -1,18 +1,14 @@
-"""The published ``session.turn.refresh`` is gone; members refresh privately.
+"""The published ``session.turn.refresh`` is gone.
 
 Decision: hc-terminal-backend plan S9 item B (owner ruling 2026-12-09,
 recorded in docs/design/hc-terminal-backend-plan-2026-11-27.md).  Since the
 interactive session table left with layer F, the published refresh only
-fenced, validated and refused.  It is retired without a shim; interactive
-carriers report through the private ``agent.member.turn.refresh`` on their
-member relay, whose params and result keep the shape they had when they were
-borrowed from the retired declaration.
+fenced, validated and refused.  It is retired without a shim.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -20,7 +16,6 @@ import pytest
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.edge.api.ipc.router import _IPC_STATS_METHODS
-from mobe.core.edge.api.request_catalog.agent.member import REPORT_REGISTRY
 from mobe.core.edge.api.request_catalog.migration import MIGRATED_METHODS
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, ipc_errors
@@ -30,14 +25,6 @@ from tests.support.runtime._owned_applications import (
 
 _METHOD = "session.turn.refresh"
 _ROOT = Path(__file__).resolve().parents[4]
-
-
-def _thaw(value: object) -> object:
-    if isinstance(value, Mapping):
-        return {key: _thaw(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_thaw(item) for item in value]
-    return value
 
 
 class _Harnesses:
@@ -104,27 +91,3 @@ def test_daemon_refuses_session_turn_refresh(tmp_path: Path) -> None:
     with pytest.raises(DaemonRequestError) as raised:
         app.handle(_METHOD, params)
     assert raised.value.code == ipc_errors.METHOD_NOT_FOUND
-
-
-def test_member_turn_refresh_keeps_its_shape() -> None:
-    bound = REPORT_REGISTRY.get("agent.member.turn.refresh")
-    spec = getattr(bound, "spec", bound)
-    params = _thaw(spec.params_schema)
-    result = _thaw(spec.result_schema)
-    assert set(params["properties"]) == {
-        "actor", "member", "sessionRef", "producerEpoch",
-        "daemonEpoch", "schemaVersion", "seq", "openRuns", "capabilities",
-    }
-    assert params["properties"]["openRuns"]["maxItems"] == 64
-    assert params["properties"]["openRuns"]["items"]["required"] == ["reportId", "phase"]
-    assert params["properties"]["capabilities"]["required"] == [
-        "wholeSessionTurns", "preparation", "permissionWait", "producerActivity",
-    ]
-    assert result["required"] == [
-        "ok", "schemaVersion", "refreshedAtMs", "applied",
-        "resyncCleared", "observationGapCleared", "rejectionReason",
-    ]
-    assert result["properties"]["rejectionReason"]["enum"] == [
-        None, "retired_producer", "producer_history_exhausted",
-        "stale_sequence", "mount_unavailable", "stale_daemon_epoch",
-    ]

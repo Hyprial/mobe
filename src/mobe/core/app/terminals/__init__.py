@@ -30,6 +30,8 @@ from .supervisor import HcGenerationIncompatibleError
 from .supervisor import HcSocketPathTooLongError
 from .supervisor import PrivateCoreSupervisor
 from .supervisor import SupervisorSnapshot
+from .supervisor import TerminalStopRefusedError
+from .supervisor import TerminalStopUnconfirmedError
 
 @contextmanager
 def terminal_errors():
@@ -67,6 +69,8 @@ __all__ = [
     "SupervisorSnapshot",
     "TerminalRecord",
     "TerminalStatus",
+    "TerminalStopRefusedError",
+    "TerminalStopUnconfirmedError",
     "ensure_pinned_hc_installed",
     "installed_hc_executable",
     "load_bundled_hc_lock",
