@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import os
+from select import select
 from subprocess import DEVNULL, PIPE, Popen
 from time import sleep
 
@@ -22,8 +23,9 @@ def program(instance):
                stdout=PIPE, stderr=DEVNULL, env={}) as proc:
         try:
             instance.bind_program(proc.pid)
-            wait_for(lambda: external.wire.host_path(instance.path).exists() or proc.poll() is not None)
+            assert select([proc.stdout], [], [], 4)[0]
             assert proc.poll() is None
+            assert proc.stdout.read1(128) == b"\x1b]7501;state=blocked:app=mobe\x1b\\"
             yield proc.stdin
         finally:
             proc.terminate()
