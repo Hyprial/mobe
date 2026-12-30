@@ -504,6 +504,7 @@ function reviewOf(source: AgentEditSource): AgentEditReview {
 
 function diffExtra(source: AgentEditSource): DiffExtra {
   const selfRef = directoryAgent(source)?.uri ?? null;
+  const directory = directoryAgent(source);
   const baseLook = source.baseLook ?? null;
   const create = source.mode.kind === 'create';
   return {
@@ -514,7 +515,12 @@ function diffExtra(source: AgentEditSource): DiffExtra {
       ? [create ? '' : source.baseCwd ?? '', source.cwd.trim()]
       : undefined,
     session: !create && source.cwdEditable && source.cwd.trim() !== (source.baseCwd ?? '').trim()
-      ? { label: '启动方式', value: source.sessionRef ? `恢复现有会话 · ${source.sessionRef}` : '普通启动（新会话）' }
+      ? {
+        label: '启动方式',
+        value: source.sessionRef
+          ? `恢复现有会话 · ${source.sessionRef}`
+          : directory?.hasLastSessionId === true ? '恢复保留会话 · 启动时由 daemon 核实' : '普通启动（新会话）',
+      }
       : undefined,
     models: Object.entries(source.modelEdits ?? {}).flatMap(([ref, selection]) => selection ? [{
       label: ref === selfRef ? '默认 harness 的模型' : `成员 ${ref} 的模型`,

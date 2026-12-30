@@ -1210,6 +1210,24 @@ it('uses the daemon Pi binding and explicit approval instead of row harness hint
   });
 });
 
+it('labels a retained session when the directory hides its session identifier', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: true, lastActiveAtMs: null,
+  };
+  const { result } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row] },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  expect(result.current.model.review?.kind === 'diff'
+    && result.current.model.review.groups.flatMap((group) => group.lines)).toContainEqual({ label: '启动方式', value: '恢复保留会话 · 启动时由 daemon 核实' });
+});
+
 it('keeps the cwd draft when Pi approval is cancelled', async () => {
   const cell = cellAt(1, { 'cell.members': { lead: { kind: 'pi' } } });
   const row: AgentDirectoryRow = {
