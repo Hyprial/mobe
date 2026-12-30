@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
-import { available, disabledOutcome, fixture, keyForLabel, verifyNoResend, writes } from './support/agent-coverage.mjs';
+import { available, checkKeyRead, disabledOutcome, fixture, keyForLabel, recheckDisabled, verifyNoResend, writes } from './support/agent-coverage.mjs';
 import { question, state, verifyBinding } from './support/agents.mjs';
 import { button, submit, token } from './support/chat.mjs';
 import { receipt, run, Unavailable } from './support/runtime.mjs';
@@ -135,6 +135,8 @@ await run({
         await waitFor(async () => await status.isVisible() ||
           await row.getByText(/尚未核实此账号/).isVisible(), 'credential check result');
         if (!await status.isVisible()) throw new Unavailable();
+        const reads = writes(view, 'user.provider.models', start);
+        checkKeyRead(reads, provider, keyId);
         const result = await status.innerText();
         if (result.includes('尚未核实此账号')) {
           assert.doesNotMatch(result, /连接成功/);
@@ -142,12 +144,6 @@ await run({
         }
         assert.match(result, /连接成功/);
         assert.match(result, /e2e-model/);
-        const reads = writes(view, 'user.provider.models', start);
-        if (!reads.length || reads.some(c => !c.params.keyId)) throw new Unavailable();
-        assert.equal(reads.length, 1);
-        assert.equal(reads[0].params.provider, provider);
-        assert.equal(reads[0].params.keyId, keyId);
-        assert.equal(reads[0].answer?.ok, true);
         assert.equal(keyForLabel(original.keys, await row.locator('.model-credential__id').innerText()), keyId);
         assert.deepEqual(await others.getByRole('status').allInnerTexts(), before);
         assert.ok(!checked.has(keyId));
@@ -161,11 +157,7 @@ await run({
       await openTargetChat(page, agent.actor);
       const row = page.locator('li[data-message-id=' + JSON.stringify(target.sent) + ']');
       for (let i = 0; i < 2; i++) {
-        const start = view.calls.length;
-        await button(row, '重新核对').click();
-        await waitFor(() => writes(view, 'conversations.history', start)
-          .some(c => c.params.conversationId === target.documentId && c.answer), 'original execution read');
-        assert.deepEqual(disabledOutcome(view.calls.slice(start), target), failure);
+        await recheckDisabled(view.calls, target, failure, () => button(row, '重新核对').click());
         assert.deepEqual(disabledOutcome(view.calls.slice(since), target), failure);
         await row.getByText('模型账号已停用，本次提问未完成', { exact: false }).waitFor();
         verifyNoResend(view.calls.slice(recovery));

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { openContacts, openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
-import { available, connect, edit, field, fixture, publish, tab, verifyCorrection, verifyRename, writes } from './support/agent-coverage.mjs';
+import {
+  available, checkOrgChange, connect, edit, field, fixture, orgRoster, publish, tab,
+  verifyCorrection, verifyRename, waitEvidence, writes,
+} from './support/agent-coverage.mjs';
 import { question, state } from './support/agents.mjs';
 import { bubble, button, token } from './support/chat.mjs';
 import { receipt, run, Unavailable } from './support/runtime.mjs';
@@ -28,38 +31,71 @@ async function isolatedChats({ views, control, info }) {
   assert.equal(views.length, 2);
   assert.ok(info.uidA && info.uidB && info.uidA !== info.uidB);
   const agent = await state(control, 'Code');
-  assert.ok(agent.uri && info.org);
-  await waitFor(async () => (await control('shared-targets')).every(rows => rows.some(row =>
-    row.targetUri === agent.uri && row.deliverable && row.orgs?.includes(info.org))), 'same Agent in shared org');
+  assert.ok(agent.agentId && agent.uri && info.org);
+  assert.equal(new Set([info.org, ...info.localOrgs]).size, 3);
   const chats = [];
-  for (const view of views) {
-    await switchTo(view.page, '首轮验收组织');
-    chats.push(await question(view, agent));
-  }
-  assert.notEqual(chats[0].chat, chats[1].chat);
-  assert.notEqual(chats[0].documentId, chats[1].documentId);
-  for (const [i, { page, calls }] of views.entries()) {
-    const own = chats[i];
-    const other = chats[1 - i];
-    await switchTo(page, '本机对照组织');
-    await openContacts(page);
-    const contacts = page.locator('[data-contacts-group="agents"]');
-    await contacts.waitFor();
-    assert.equal(await contacts.getByRole('button', { name: '给 Code 发消息', exact: true }).count(), 0);
-    await switchTo(page, '首轮验收组织');
-    await openTargetChat(page, 'Code');
-    await bubble(page, own.sent).waitFor();
-    assert.equal((await bubble(page, own.id).innerText()).trim(), own.expected);
-    for (const id of [other.id, other.sent]) assert.equal(await bubble(page, id).count(), 0);
-    const pages = calls.filter(c => c.method === 'conversations.history' && c.answer?.ok);
-    assert.ok(pages.some(c => c.params.conversationId === own.documentId &&
-      c.answer.result.conversationId === own.documentId && c.answer.result.legacyConversationId === own.chat));
-    assert.ok(!pages.some(c => c.answer.result.conversationId === other.documentId ||
-      c.answer.result.entries.some(e => [other.id, other.sent].includes(e.messageId))));
+  for (const phase of ['before', 'after']) {
+    if (phase === 'after') {
+      const owner = views[0].page;
+      const before = await control('cell');
+      const form = await edit(owner);
+      const duty = token();
+      await field(form, '职责').fill(duty);
+      const saved = await publish(form, control, before);
+      assert.equal(saved.params.responsibility, duty);
+      await owner.reload();
+      const reopened = await edit(owner);
+      assert.equal(await field(reopened, '职责').inputValue(), duty);
+      assert.equal((await state(control, 'Code')).agentId, agent.agentId);
+    }
+    await waitEvidence(async () => {
+      const directories = await control('directory');
+      return directories.length === 2 && directories.every(directory =>
+        directory.orgDirectoryStatus?.[info.org] === 'ok' && orgRoster(directory, info.org).some(row =>
+          row.targetUri === agent.uri && row.agentId === agent.agentId));
+    }, 'same Agent in both shared directories');
+    const directories = await control('directory');
+    assert.equal(directories.length, 2);
+    for (const [i, view] of views.entries()) {
+      const { page, calls } = view;
+      assert.ok(orgRoster(directories[i], info.org).some(row =>
+        row.targetUri === agent.uri && row.agentId === agent.agentId));
+      assert.ok(!orgRoster(directories[i], info.localOrgs[i]).some(row =>
+        row.targetUri === agent.uri || row.agentId === agent.agentId));
+      const since = calls.length;
+      await page.reload();
+      await switchTo(page, '首轮验收组织');
+      const chat = await question(view, agent);
+      if (phase === 'after') {
+        const old = chats[i][0];
+        assert.equal(chat.chat, old.chat);
+        assert.equal(chat.documentId, old.documentId);
+        assert.notEqual(chat.sent, old.sent);
+        assert.notEqual(chat.id, old.id);
+        await bubble(page, old.sent).waitFor();
+        assert.equal((await bubble(page, old.id).innerText()).trim(), old.expected);
+      } else chats.push([]);
+      chats[i].push({ ...chat, since });
+    }
+    for (const [i, { page, calls }] of views.entries()) {
+      const own = chats[i].at(-1);
+      const others = chats[1 - i];
+      const ids = others.flatMap(other => [other.id, other.sent]);
+      assert.notEqual(own.chat, others[0].chat);
+      assert.notEqual(own.documentId, others[0].documentId);
+      for (const id of ids) assert.equal(await bubble(page, id).count(), 0);
+      const pages = calls.slice(own.since).filter(c => c.method === 'conversations.history' && c.answer?.ok);
+      assert.ok(pages.some(c => c.params.conversationId === own.documentId &&
+        c.answer.result.conversationId === own.documentId && c.answer.result.legacyConversationId === own.chat &&
+        [own.id, own.sent].every(id => c.answer.result.entries.some(row => row.messageId === id))));
+      assert.ok(!pages.some(c => c.answer.result.conversationId === others[0].documentId ||
+        c.answer.result.legacyConversationId === others[0].chat ||
+        c.answer.result.entries.some(e => ids.includes(e.messageId))));
+    }
   }
 }
 
-async function profile({ step, probe }, { views: [view], control }) {
+async function profile({ step, probe }, { info, views: [view], control }) {
   const { page } = view;
   const agent = await state(control, 'Code');
   const previous = await question(view, agent);
@@ -128,10 +164,10 @@ async function profile({ step, probe }, { views: [view], control }) {
     await switchTo(page, '测试一组');
     await history();
     await switchTo(page, '测试二组');
-    await openContacts(page);
-    const list = page.locator('[data-contacts-group="agents"]');
-    await list.waitFor();
-    assert.equal(await list.getByText('Code', { exact: true }).count(), 0);
+    const [directory] = await control('directory');
+    const [first, second] = info.spaces.map(id => 'group-' + id);
+    assert.ok(orgRoster(directory, first).some(row => row.agentId === agent.agentId));
+    assert.ok(!orgRoster(directory, second).some(row => row.agentId === agent.agentId));
   });
 }
 
@@ -182,25 +218,34 @@ async function validation({ step, probe }, { info, views: [view], control }) {
     const other = await state(read, 'Other');
     const duplicate = other.displayName || other.actor;
     const input = field(separate, '名字');
+    const priorName = await input.inputValue();
+    const priorBinding = await read('binding');
+    const responsibility = field(separate, '职责');
+    const changed = token();
+    await responsibility.fill(changed);
     await input.fill(duplicate);
     await reject(separate, /名字.*(重复|使用|已存在)|同名|名称.*(重复|使用|已存在)/);
     assert.equal(await input.inputValue(), duplicate);
+    assert.equal(await responsibility.inputValue(), changed);
     assert.deepEqual(await read('cell'), prior);
+    assert.deepEqual((await read('binding')).binding, priorBinding.binding);
     assert.equal(writes(isolated, 'agent.cell.update').length, 0);
+    assert.equal(writes(isolated, 'agent.model.configure').length, 0);
     assert.notEqual((await state(read, 'Code')).displayName, duplicate);
+    await input.fill(priorName);
+    const saved = await publish(separate, read, prior);
+    verifyCorrection(prior, saved, priorBinding, await read('binding'), changed);
   }));
-  await probe('connections', async () => {
-    await tab(form, '平台接入');
-    try {
-      await button(form, '＋ 添加连接').click();
-      await view.page.getByText(/再加一个 harness.*添加接入/).first().waitFor();
-      assert.equal(await view.page.getByRole('dialog', { name: '连接' }).count(), 0);
-      assert.equal(writes(view, 'agent.cell.update').length, 0);
-    } finally {
-      await tab(form, '身份');
-    }
-    await unchanged();
-  });
+  await probe('connections', () => fixture('single', async ({ views: [single], control: read }) => {
+    const original = await read('cell');
+    const empty = await edit(single.page);
+    await tab(empty, '平台接入');
+    await button(empty, '＋ 添加连接').click();
+    await single.page.getByText(/再加一个 harness.*添加接入/).first().waitFor();
+    assert.equal(await single.page.getByRole('dialog', { name: '连接' }).count(), 0);
+    assert.equal(writes(single, 'agent.cell.update').length, 0);
+    assert.deepEqual(await read('cell'), original);
+  }));
   await probe('path', async () => {
     await tab(form, '运行');
     try {
@@ -308,20 +353,24 @@ async function concurrent({ step, probe }, { info, views: [view], browser, contr
     await other.page.locator('.toast-host, [role="alert"], [role="dialog"]')
       .filter({ hasText: /切换组织|组织已变更|未保存的改动/ }).first().waitFor();
     const cancel = button(other.page.getByRole('dialog'), '取消');
-    if (await cancel.isVisible()) await cancel.click();
+    const cancelled = await cancel.isVisible();
+    if (cancelled) await cancel.click();
     await button(other.page, '当前组织，点击切换').click();
-    const active = other.page.locator('[data-org] [aria-current="true"]');
-    const label = await active.innerText();
+    const active = other.page.locator('[data-org]:has([aria-current="true"])');
+    const orgId = await active.getAttribute('data-org');
     await other.page.keyboard.press('Escape');
-    if (label.includes('测试一组')) {
+    const [from, to] = info.spaces.map(id => 'group-' + id);
+    checkOrgChange(cancelled, orgId, from, to);
+    if (cancelled) {
       assert.equal(await field(stale, '职责').inputValue(), unsaved);
     } else {
-      assert.match(label, /测试二组/);
       await stale.waitFor({ state: 'hidden' });
-      await openContacts(other.page);
-      const list = other.page.locator('[data-contacts-group="agents"]');
-      await list.getByText('Other', { exact: true }).waitFor();
-      assert.equal(await list.getByText('CodeEdited', { exact: true }).count(), 0);
+    }
+    const [directory] = await control('directory');
+    for (const [index, org] of [from, to].entries()) {
+      const rows = orgRoster(directory, org);
+      assert.ok(rows.some(row => row.agentId === listings[index].agentId));
+      assert.ok(!rows.some(row => row.agentId === listings[1 - index].agentId));
     }
     assert.equal(writes(other, 'agent.cell.update', start).length, 0);
     assert.equal(writes(other, 'agent.rename', start).length, 0);

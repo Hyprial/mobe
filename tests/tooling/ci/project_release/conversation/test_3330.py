@@ -80,3 +80,24 @@ def test_share_only_one_worker_between_two_identities(suite, monkeypatch):
         ("first", "agent.org.add", {"name": "Code", "org": "shared"}),
         ("first", "agent.org.remove", {"name": "Code", "org": "local"}),
     ]
+
+
+def test_validation_keeps_a_bound_entry_and_a_real_connection(suite, monkeypatch):
+    calls = []
+    monkeypatch.setattr(suite, "handoff", lambda peer: "lead")
+
+    def request(peer, method, params):
+        calls.append((method, params))
+        if method == "agent.model.status":
+            return {"member": "lead", "binding": None, "cell": {"revision": 7}}
+        assert method == "agent.model.configure"
+        return {"binding": {"bindingRef": "active"}}
+
+    monkeypatch.setattr(suite, "daemon_request", request)
+    assert suite.validation_entry("local") == "lead"
+    status, configure = calls
+    assert status == ("agent.model.status", {"name": "Code", "member": "lead"})
+    assert configure[1]["expectedCellRevision"] == 7
+    assert configure[1]["expectedBindingRevision"] == 0
+    assert configure[1]["member"] == "lead"
+    assert configure[1]["configuration"]["harness"] == "pi"

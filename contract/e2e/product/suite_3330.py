@@ -34,6 +34,20 @@ def handoff(peer):
     return lead
 
 
+def validation_entry(peer):
+    lead = handoff(peer)
+    target = {"name": "Code", "member": lead}
+    status = daemon_request(peer, "agent.model.status", target)
+    if status["binding"] is None:
+        status = daemon_request(peer, "agent.model.configure", {
+            **target, "operationId": str(uuid4()), "expectedBindingRevision": 0,
+            "expectedCellRevision": status["cell"]["revision"],
+            "configuration": {"harness": "pi", "model": f"{UPSTREAM}/e2e-model"},
+        })
+    assert status["binding"]["bindingRef"]
+    return lead
+
+
 def share_worker(peer, org):
     start_worker(peer, "Code")
     shared = org.removeprefix("group-")
@@ -69,8 +83,11 @@ def setup(mode, root, stack):
         peer = peers[0]
         info["main"] = next(row["actor"] for row in agents(peer) if row.get("main"))
         if mode == "isolation":
+            info["localOrgs"] = []
             for member in peers:
-                daemon_request(member, "org.create", {"spaceId": str(uuid4()), "name": "本机对照组织"})
+                space = str(uuid4())
+                daemon_request(member, "org.create", {"spaceId": space, "name": "本机对照组织"})
+                info["localOrgs"].append("group-" + space)
             share_worker(peer, info["org"])
         elif mode == "manual":
             start_worker(peer, info["main"], create=False)
@@ -89,10 +106,12 @@ def setup(mode, root, stack):
                 "provider": UPSTREAM, "kind": "api-key", "secret": "second-product-test-only",
             })
             info["workspace"], target = start_profile(peer, "Code")
-        elif mode in {"edit", "conflict", "validation", "handoff"}:
+        elif mode in {"edit", "conflict", "validation", "single", "handoff"}:
             create_worker(peer, "Code")
             if mode in {"validation", "conflict"}:
                 create_worker(peer, "Other")
+            if mode == "validation":
+                info["lead"] = validation_entry(peer)
             if mode == "handoff":
                 info["lead"] = handoff(peer)
             if mode in {"edit", "conflict"}:
@@ -100,8 +119,8 @@ def setup(mode, root, stack):
                 for label in ("测试一组", "测试二组"):
                     spaces.append(str(uuid4()))
                     daemon_request(peer, "org.create", {"spaceId": spaces[-1], "name": label})
+                info["spaces"] = spaces
                 if mode == "conflict":
-                    info["spaces"] = spaces
                     for owner, space in zip(("Code", "Other"), spaces, strict=True):
                         for candidate in spaces:
                             action = "add" if space == candidate else "remove"
@@ -118,8 +137,9 @@ def setup(mode, root, stack):
     def control(op):
         if op == "state":
             return agents(peer)
-        if op == "shared-targets" and mode == "isolation":
-            return [daemon_request(node, "targets", {"kind": "agent"})["targets"] for node in peers]
+        if op == "directory" and mode in {"edit", "conflict", "isolation"}:
+            nodes = peers if mode == "isolation" else [peer]
+            return [daemon_request(node, "targets", {"kind": "agent"}) for node in nodes]
         if op == "other-cell" and mode == "conflict":
             return daemon_request(peer, "agent.cell.get", {"name": "Other"})["cell"]
         if op == "listings" and mode == "conflict":
@@ -129,7 +149,7 @@ def setup(mode, root, stack):
         if op == "cell":
             return daemon_request(peer, "agent.cell.get", {"name": "Code"})["cell"]
         if op == "binding" and mode == "validation":
-            return daemon_request(peer, "agent.model.status", {"name": "Code"})
+            return daemon_request(peer, "agent.model.status", {"name": "Code", "member": info["lead"]})
         if op == "second" and mode == "conflict":
             return serve_gui(peer, stack)
         if mode == "delete":

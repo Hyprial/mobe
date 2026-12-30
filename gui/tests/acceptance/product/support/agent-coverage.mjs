@@ -107,22 +107,27 @@ export function verifyRetry(records, id) {
   assert.equal(starts[1].answer.result.running, true);
 }
 
-export function completeDirectory(calls) {
-  const reads = calls.filter(c => c.method === 'conversations.list' &&
-    (!c.params.kinds || ['direct', 'group'].every(kind => c.params.kinds.includes(kind))));
-  const start = reads.findLastIndex(c => !c.params.cursor);
-  if (start < 0) return;
+export function completeDirectory(calls, participant) {
+  const reads = calls.filter(c => c.method === 'conversations.list');
+  const start = reads.findLastIndex(c => c.params.cursor === undefined);
+  if (start < 0 || !participant) return;
+  const { kinds, limit } = reads[start].params;
+  if (kinds !== undefined && (!Array.isArray(kinds) || kinds.length !== 2 ||
+      !kinds.includes('direct') || !kinds.includes('group'))) return;
   const rows = [];
   const seen = new Set();
   let cursor;
   for (const { params, answer } of reads.slice(start)) {
-    if ((params.cursor ?? undefined) !== cursor || seen.has(cursor)) return;
+    if (params.cursor !== cursor || seen.has(cursor) || params.limit !== limit ||
+        JSON.stringify(params.kinds) !== JSON.stringify(kinds)) return;
     seen.add(cursor);
     const page = answer?.result;
-    if (!answer?.ok || !page?.ok || !page.recordAvailable || !Array.isArray(page.conversations)) return;
+    if (!answer?.ok || !page?.ok || page.participant !== participant || page.recordAvailable !== true ||
+        (page.pageCompleteness !== undefined && page.pageCompleteness !== 'complete') ||
+        !Array.isArray(page.conversations)) return;
     rows.push(...page.conversations);
     if (page.nextCursor === null) return rows;
-    if (!page.nextCursor) return;
+    if (typeof page.nextCursor !== 'string' || !page.nextCursor || !page.conversations.length) return;
     cursor = page.nextCursor;
   }
 }
@@ -152,7 +157,10 @@ export function verifyCorrection(before, after, prior, current, text) {
   assert.equal(after.revision, before.revision + 1);
   assert.equal(after.params.responsibility, text);
   assert.deepEqual(after.members, before.members);
-  assert.deepEqual(after.params['cell.connections'] ?? [], before.params['cell.connections'] ?? []);
+  const edges = before.params['cell.connections'];
+  assert.ok(edges?.some(edge => edge.from === prior.member && edge.to === 'review' && edge.on === 'done'));
+  assert.deepEqual(after.params['cell.connections'], edges);
+  assert.ok(prior.binding?.bindingRef);
   assert.equal(current.agentId, prior.agentId);
   assert.equal(current.member, prior.member);
   assert.deepEqual(current.binding, prior.binding);
@@ -175,10 +183,50 @@ export function disabledOutcome(calls, target) {
     if (!result?.ok || result.conversationId !== documentId || result.legacyConversationId !== chat) continue;
     for (const row of result.entries) {
       if (row.replyTo?.messageId === sent) return;
-      if (row.messageId !== sent || row.to !== agentId || row.conversationId !== documentId) continue;
+      if (row.messageId !== sent || row.to !== agentId || row.conversationId !== chat) continue;
       failure = result.recordAvailable && result.pageCompleteness === 'complete' && result.nextCursor === null &&
         row.executionFailure?.reason === 'provider-disabled' ? row.executionFailure : undefined;
     }
   }
   return failure;
+}
+
+export function orgRoster(directory, org) {
+  if (!org || directory?.orgDirectoryStatus?.[org] !== 'ok' || !Array.isArray(directory.targets)) {
+    throw new Unavailable();
+  }
+  return directory.targets.filter(row => row.orgs?.includes(org) && row.agentId && row.deliverable);
+}
+
+export function checkOrgChange(cancelled, active, from, to) {
+  assert.ok(from && to && from !== to);
+  assert.equal(active, cancelled ? from : to);
+}
+
+export function checkKeyRead(reads, provider, keyId) {
+  if (!reads.length || reads.some(c => !c.params.keyId)) throw new Unavailable();
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].params.provider, provider);
+  assert.equal(reads[0].params.keyId, keyId);
+  assert.equal(reads[0].answer?.ok, true);
+}
+
+export async function waitEvidence(predicate, label, timeout) {
+  try {
+    await waitFor(predicate, label, timeout);
+  } catch (error) {
+    if (error.message === 'timed out waiting for ' + label) throw new Unavailable(label);
+    throw error;
+  }
+}
+
+export async function recheckDisabled(calls, target, failure, click, timeout) {
+  const start = calls.length;
+  await click();
+  await waitEvidence(() => {
+    const observed = disabledOutcome(calls.slice(start), target);
+    if (!observed) return false;
+    assert.deepEqual(observed, failure);
+    return true;
+  }, 'original execution read', timeout);
 }
