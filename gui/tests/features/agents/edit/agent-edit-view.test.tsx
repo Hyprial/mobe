@@ -676,6 +676,12 @@ describe('AgentEditView', () => {
     expect(onCreate).toHaveBeenCalledTimes(1);
   });
 
+  it('does not render a directory value when the controller cannot confirm its visibility', () => {
+    inShell(<AgentEditView model={model({ tab: 'run', cwd: '~/private', cwdVisible: false })} actions={actions()} />);
+    expect(screen.queryByLabelText('工作目录')).toBeNull();
+    expect(screen.queryByText('~/private')).toBeNull();
+  });
+
   it('shows deliberate recovery actions after an unknown create', () => {
     const onRetryCreate = vi.fn();
     const onDiscard = vi.fn();
