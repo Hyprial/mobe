@@ -1,0 +1,133 @@
+"""Isolated accounts, workspace failures and independent reads for #3330."""
+
+from threading import Event
+from uuid import uuid4
+
+from participants import (
+    TITLE, agents, create_worker, daemon_request, environment, main, pair, serve_gui, start_worker,
+)
+from suite_3179 import local_daemon, setup as creation_setup, start_profile
+from _model_gateway_fixture import UPSTREAM
+
+
+def second_provider(gateway, model):
+    name = "mobe-e2e-second"
+    if not gateway.presets or name in gateway.presets:
+        raise ValueError("expected a synthetic provider")
+    added = gateway.cli("provider", "add", name, f"url={model.openai_base_url}",
+                        "key=second-product-test-only", "models=e2e-other")
+    added.check_returncode()
+    gateway.expect(name, model.port)
+    gateway.require_safe()
+
+
+def handoff(peer):
+    cell = daemon_request(peer, "agent.cell.get", {"name": "Code"})["cell"]
+    lead, = [m["ref"] for m in cell["members"] if m["role"] == "harness"]
+    daemon_request(peer, "agent.cell.update", {
+        "name": "Code", "expectedRevision": cell["revision"],
+        "members": [*cell["members"], {"ref": "review", "role": "harness"}],
+        "params": {**cell["params"], "cell.entry": lead,
+                   "cell.connections": [{"from": lead, "to": "review", "on": "done"}]},
+    })
+    return lead
+
+
+def setup(mode, root, stack):
+    if mode == "create":
+        return creation_setup("create", root, stack)
+    binary, tools, model = environment(stack)
+    block, entered, release = Event(), Event(), Event()
+    original = model.turn
+
+    def turn(body):
+        current, text = original(body)
+        if mode == "manual" and "请帮我建群" in str(current["messages"]):
+            text = "无法代办建群，请手动创建群聊"
+        if block.is_set():
+            entered.set()
+            if not release.wait(75):
+                raise TimeoutError("test turn not released")
+        return current, text
+
+    model.turn = turn
+    if mode in {"manual", "delete"}:
+        peers, info = pair(binary, root, stack, model, tools / "mobe-tailcat-labrelay")
+        peer = peers[0]
+        info["main"] = next(row["actor"] for row in agents(peer) if row.get("main"))
+        if mode == "manual":
+            start_worker(peer, info["main"], create=False)
+        else:
+            info["workspace"] = start_worker(peer, "Code")
+            info["group"] = peer.command("message", "group", "create", "--title", TITLE,
+                                         "--member", "Code", "--json")["conversationId"]
+            stack.callback(release.set)
+    else:
+        info = {}
+        configure = second_provider if mode == "models" else None
+        profile = "create" if mode in {"edit", "conflict"} else "main"
+        peer = local_daemon(binary, root, stack, model, tools, profile, configure=configure)
+        if mode == "accounts":
+            daemon_request(peer, "user.provider.login", {
+                "provider": UPSTREAM, "kind": "api-key", "secret": "second-product-test-only",
+            })
+            info["workspace"], target = start_profile(peer, "Code")
+        elif mode in {"edit", "conflict", "validation", "handoff"}:
+            create_worker(peer, "Code")
+            if mode == "handoff":
+                info["lead"] = handoff(peer)
+            if mode in {"edit", "conflict"}:
+                for label in ("测试一组", "测试二组"):
+                    daemon_request(peer, "org.create", {"spaceId": str(uuid4()), "name": label})
+            if mode == "edit":
+                start_worker(peer, "Code", create=False)
+        else:
+            assert mode == "models"
+        folder = root / "materials"
+        folder.mkdir()
+        info.update(folder=str(folder), missing=str(root / "missing" / "unavailable"))
+    info["urls"] = [serve_gui(peer, stack)]
+
+    def control(op):
+        if op == "state":
+            return agents(peer)
+        if op == "requests":
+            return len(model.requests)
+        if op == "cell":
+            return daemon_request(peer, "agent.cell.get", {"name": "Code"})["cell"]
+        if op == "second" and mode == "conflict":
+            return serve_gui(peer, stack)
+        if mode == "delete":
+            if op == "hold":
+                block.set()
+                return True
+            if op == "busy":
+                return entered.is_set() and not release.is_set()
+            if op == "release":
+                block.clear()
+                release.set()
+                return True
+            if op == "roster":
+                result = daemon_request(peer, "conversations.get", {
+                    "from": "user:" + info["uidA"], "conversationId": info["group"],
+                })
+                return sorted(row["memberId"] for row in result["members"])
+        if mode == "accounts" and op == "binding":
+            return daemon_request(peer, "agent.model.status", target)
+        if op == "access" and mode in {"accounts", "models"}:
+            return daemon_request(peer, "user.provider.list", {}, timeout=45)["providers"]
+        if mode == "models":
+            if op == "disable":
+                daemon_request(peer, "user.provider.setEnabled", {
+                    "provider": UPSTREAM, "scope": "provider", "enabled": False,
+                })
+                return True
+            if op == "selected":
+                return daemon_request(peer, "agent.cell.get", {"name": "Choice"})["cell"]
+        raise ValueError("unknown fixture command")
+
+    return info, control
+
+
+if __name__ == "__main__":
+    main(setup)
