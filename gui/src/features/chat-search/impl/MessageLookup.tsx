@@ -5,11 +5,13 @@ import type { GroupChatReadApi, HistoryPage, MessageReadApi } from '../../chat-c
 type Filter = '全部' | '私聊' | '群聊';
 type Criteria = { query: string; filter: Filter };
 export interface LookupMemory {
+  destination?: { id: string; messageId: string; groupId?: string };
   settings?: Criteria;
   group?: Criteria & { id: string };
 }
 
 interface Props {
+  readonly returning?: boolean;
   readonly read?: MessageReadApi;
   readonly groups?: GroupChatReadApi;
   readonly groupId?: string;
@@ -29,7 +31,7 @@ function matches(row: HistoryPage['entries'][number], needle: string) {
   return !row.bodyOmitted && row.messageClass !== 'system' && row.message.toLowerCase().includes(needle);
 }
 
-export function MessageLookup({ read, groups, groupId, memory, onOpen, watch }: Props) {
+export function MessageLookup({ returning, read, groups, groupId, memory, onOpen, watch }: Props) {
   const previous = groupId ? memory?.group?.id === groupId ? memory.group : undefined : memory?.settings;
   const [filter, setFilter] = useState<Filter>(previous?.filter ?? '全部');
   const [query, setQuery] = useState(previous?.query ?? '');
@@ -129,6 +131,7 @@ export function MessageLookup({ read, groups, groupId, memory, onOpen, watch }: 
       if (page.recordAvailable === false || !page.entries.some(row => row.messageId === hit.messageId
         && row.message === hit.text && matches(row, query.trim().toLowerCase()))) throw new Error();
       if (memory) {
+        memory.destination = { id: hit.id, messageId: hit.messageId, groupId };
         if (groupId) memory.group = { id: groupId, query, filter };
         else memory.settings = { query, filter };
       }
@@ -143,7 +146,7 @@ export function MessageLookup({ read, groups, groupId, memory, onOpen, watch }: 
 
   if (groupId ? !groups : !read) return null;
   return <>
-    <Button variant="ghost" onClick={() => setOpen(true)}>搜索消息</Button>
+    <Button variant="ghost" onClick={() => setOpen(true)}>{returning ? '返回搜索' : '搜索消息'}</Button>
     <Dialog open={open} title="搜索消息" onClose={() => { reset(); setOpen(false); }}>
       <form onSubmit={event => { event.preventDefault(); void search(); }}>
         <input type="search" className="ui-input" aria-label="消息正文" autoComplete="off" placeholder="输入消息关键词"

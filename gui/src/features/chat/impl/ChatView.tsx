@@ -22,7 +22,7 @@
  *   notices that stay sit directly above it. The assistant dialog's composer does not.
  */
 import './chat.css';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '../../../components/avatar';
 import { Button, Chip, Dialog, EmptyState, ErrorState, Field, IconButton, LoadingState, Tabs, TruncatedText } from '../../../components/primitives';
 import { useRootLength } from '../../../components/notifications';
@@ -78,7 +78,7 @@ function Outgoing({ model, actions, onAbandon }: ChatViewProps & { readonly onAb
   );
 }
 
-function Body({ model, actions, mainAgent }: ChatViewProps) {
+function Body({ model, actions, mainAgent, focusRequest }: ChatViewProps) {
   if (model.membership === 'removed') {
     return (
       <div role="status">
@@ -139,6 +139,7 @@ function Body({ model, actions, mainAgent }: ChatViewProps) {
           onOpenReference={actions.onOpenReference}
           onQuote={actions.onQuote}
           focusMessageId={model.focusMessageId}
+          focusRequest={focusRequest}
           recapActions={actions}
         />
         </DirectPeer.Provider>
@@ -235,6 +236,8 @@ function PeerAddress({ address }: { readonly address: string }) {
 }
 
 export interface ChatViewProps {
+  readonly focusRequest?: object;
+  readonly returnSearch?: ReactNode;
   readonly model: ChatViewModel;
   readonly actions: ChatActions;
   readonly mainAgent?: MainAgentChat;
@@ -242,7 +245,7 @@ export interface ChatViewProps {
   readonly waiting?: readonly WaitingAgent[];
 }
 
-export function ChatView({ model, actions, mainAgent, application, waiting }: ChatViewProps) {
+export function ChatView({ model, actions, mainAgent, application, waiting, focusRequest, returnSearch }: ChatViewProps) {
   const [applyingTo, setApplyingTo] = useState<string | null>(null);
   const removed = model.membership === 'removed';
   const closed = model.membership !== null && model.membership !== 'member';
@@ -277,6 +280,7 @@ export function ChatView({ model, actions, mainAgent, application, waiting }: Ch
         )}
       </header>
       <h1 className="sr-only" id={headingId}>{model.subject?.title ?? '聊天'}</h1>
+      {returnSearch && <div className="chat-view__line">{returnSearch}</div>}
       {model.subject && actions.tabs && <ConversationStrip key={model.subject.id} subject={model.subject} tabs={actions.tabs} closed={closed} />}
       {model.historyInterrupted && <p className="chat-view__line" role="status">实时消息更新已中断。
         {actions.onRefreshHistory && <Button variant="ghost" size="sm" onClick={actions.onRefreshHistory}>重新读取消息</Button>}
@@ -296,7 +300,7 @@ export function ChatView({ model, actions, mainAgent, application, waiting }: Ch
         <ApplyForGroup key={`${application.via.org}:${application.recipient}`} {...application} onClose={() => setApplyingTo(null)} />
       )}
       <div className="chat-view__body">
-        <Body model={model} actions={actions} mainAgent={mainAgent} />
+        <Body focusRequest={focusRequest} model={model} actions={actions} mainAgent={mainAgent} />
       </div>
       <Outgoing model={model} actions={actions} onAbandon={abandon} />
       {closed && !removed && <p className="chat-view__line" role="note">{MEMBERSHIP_COPY}</p>}

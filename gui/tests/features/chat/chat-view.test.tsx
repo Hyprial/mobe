@@ -155,7 +155,7 @@ function Harness({ capabilities, route, navigate, openPanel, recap, toast, readP
   readonly findConversation?: Parameters<typeof useChatController>[0]['findConversation'];
 }) {
   const chat = useChatController({ capabilities, route, navigate, openPanel, recap, toast, readPorts, findConversation });
-  return <ChatView {...chat} />;
+  return <ChatView {...chat} focusRequest={route} />;
 }
 
 function open(capabilities: GuiCapabilities, route: { conversationId?: string; targetUri?: string; focusMessageId?: string }) {
@@ -892,6 +892,53 @@ describe('useChatController', () => {
     open(capabilities, { conversationId: GROUP });
     fireEvent.click(await screen.findByRole('button', { name: '查看原消息：Worker' }));
     expect(await screen.findByText('找不到这条消息')).toBeInTheDocument();
+  });
+
+  it.each([true, false])('F13.02 #3443 同群重复定位并按定位后的可见范围标记已读，短列表 %s', async short => {
+    const { capabilities } = world({ groupHistory: async () => ({
+      entries: [entry('g-0', WORKER_ID, GROUP, '早期消息', GROUP), entry('g-1', WORKER_ID, GROUP, '最近消息', GROUP)],
+      nextCursor: null,
+    }) });
+    const markRead = vi.fn(async (conversationId: string, throughMessageId: string) => ({
+      conversationId, lastReadMessageId: throughMessageId, unreadCount: 0,
+    }));
+    const ports = { avatar: {}, unread: async () => [], markRead };
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    const scroll = vi.fn(function(this: HTMLElement) {
+      const stream = this.closest<HTMLElement>('.chat-stream');
+      if (!stream) return;
+      Object.defineProperties(stream, {
+        clientHeight: { configurable: true, value: 400 },
+        scrollHeight: { configurable: true, value: short ? 400 : 1400 },
+      });
+      stream.scrollTop = 0;
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
+    try {
+      const page = () => <Harness capabilities={capabilities} route={{ conversationId: GROUP, focusMessageId: 'g-0' }}
+        navigate={vi.fn()} readPorts={ports} />;
+      const view = render(page());
+      const row = (await screen.findByText('早期消息')).closest('[data-message-id]')!;
+      await waitFor(() => expect(row).toHaveClass('chat-message--highlight'));
+      if (short) await waitFor(() => expect(markRead).toHaveBeenCalledWith(GROUP, 'g-1'));
+      else expect(markRead).not.toHaveBeenCalled();
+      const stream = view.container.querySelector<HTMLElement>('.chat-stream')!;
+      stream.scrollTop = short ? 0 : 500;
+      fireEvent.scroll(stream);
+      view.rerender(page());
+      await waitFor(() => expect(scroll.mock.contexts.filter(node => node === row)).toHaveLength(2));
+      expect(row).toHaveClass('chat-message--highlight');
+      expect(stream.scrollTop).toBe(0);
+      if (!short) {
+        expect(markRead).not.toHaveBeenCalled();
+        stream.scrollTop = 1000;
+        fireEvent.scroll(stream);
+        await waitFor(() => expect(markRead).toHaveBeenCalledWith(GROUP, 'g-1'));
+      }
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
   });
 
   it('finds the message the route asks for', async () => {

@@ -91,7 +91,17 @@ function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
   inGroup.current = chat.model.subject?.kind === 'group';
   const application = usePeerApplication({ capabilities: ctx.capabilities, currentOrgId: ctx.shell.currentOrgId,
     subject: chat.model.subject, people: ctx.ports?.people });
-  return <ChatView {...chat} application={application} />;
+  const memory = ctx.shell.lookupMemory;
+  const destination = memory?.destination;
+  const back = ctx.authenticated && destination && destination.id === route.conversationId
+    && destination.messageId === route.focusMessageId ? (
+      <MessageLookup returning key={JSON.stringify([ctx.shell.currentOrgId, ctx.capabilities.chatSession?.actor,
+        ctx.capabilities.chatSession?.generation, destination.groupId, destination.id, destination.messageId])}
+        read={ctx.capabilities.messageRead} groups={ctx.capabilities.groupChatRead} groupId={destination.groupId}
+        memory={memory} watch={ctx.capabilities.watchGroupList}
+        onOpen={(conversationId, focusMessageId) => ctx.shell.navigate({ page: 'chat', conversationId, focusMessageId })} />
+    ) : null;
+  return <ChatView {...chat} application={application} focusRequest={route} returnSearch={back} />;
 }
 
 function ChatNewRoute({ ctx }: { readonly ctx: Ctx }) {

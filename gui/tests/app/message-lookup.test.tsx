@@ -21,7 +21,7 @@ function setup() {
   };
   const open = vi.fn();
   const memory: LookupMemory = {};
-  const mount = (groupId?: string) => render(<MessageLookup read={read} groups={{ history: group }}
+  const mount = (groupId?: string, returning = false) => render(<MessageLookup returning={returning} read={read} groups={{ history: group }}
     memory={memory} groupId={groupId} onOpen={open} />);
   return { mount, open, group, direct };
 }
@@ -65,6 +65,27 @@ describe('F13.02 消息定位', () => {
     expect(screen.queryByText(/群聊命中/)).toBeNull();
     expect(direct).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 'g.1'])('F13.02 #3443 返回搜索恢复条件但不恢复旧正文，来源 %s', async groupId => {
+    const { mount, open } = setup();
+    const view = mount(groupId);
+    start();
+    if (!groupId) fireEvent.click(screen.getByRole('button', { name: '群聊' }));
+    search();
+    fireEvent.click(await screen.findByRole('button', { name: /群聊命中/ }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith('g.1', 'm.1'));
+    view.unmount();
+    const back = mount(groupId, true);
+    fireEvent.click(screen.getByRole('button', { name: '返回搜索' }));
+    expect(screen.getByRole('searchbox')).toHaveValue('命中');
+    if (!groupId) expect(screen.getByRole('button', { name: '群聊' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText(/群聊命中/)).toBeNull();
+    back.unmount();
+    setup().mount(groupId);
+    expect(screen.queryByRole('button', { name: '返回搜索' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '搜索消息' }));
+    expect(screen.getByRole('searchbox')).toHaveValue('');
   });
 
   it('翻到较早一页，省略的正文不显示', async () => {

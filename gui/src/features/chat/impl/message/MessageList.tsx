@@ -32,6 +32,7 @@ export interface MessageListProps {
   readonly onLatestVisible?: () => void;
   readonly onOpenReference: (ref: string) => void;
   readonly onQuote?: (messageId: string) => void;
+  readonly focusRequest?: object;
   readonly focusMessageId?: string | null;
   readonly recapActions: RecapActions;
 }
@@ -44,7 +45,7 @@ function rowOf(root: HTMLElement | null, messageId: string): HTMLElement | undef
 
 export function MessageList({
   items, canLoadOlder, loadingOlder, historyNotice, onLoadOlder, onLatestVisible, onOpenReference, onQuote,
-  focusMessageId, recapActions, assistantOwner, onCreateAssistant,
+  focusRequest, focusMessageId, recapActions, assistantOwner, onCreateAssistant,
 }: MessageListProps) {
   const hint = assistantOwner && onCreateAssistant ? firstTaskReply(items) : null;
   const scroller = useRef<HTMLDivElement>(null);
@@ -78,19 +79,22 @@ export function MessageList({
 
   function locate(messageId: string): void {
     askedAt.current = null;
+    pinned.current = false;
+    setHighlight(null);
     setMissing(false);
     setLocating(messageId);
   }
 
   useEffect(() => {
     if (focusMessageId) locate(focusMessageId);
-  }, [focusMessageId]);
+  }, [focusMessageId, focusRequest]);
 
   useEffect(() => {
     if (!locating) return;
     if (items.some(item => item.kind === 'message' && item.id === locating)) {
-      pinned.current = false;
-      rowOf(scroller.current, locating)?.scrollIntoView?.({ block: 'center' });
+      const node = scroller.current;
+      rowOf(node, locating)?.scrollIntoView?.({ block: 'center' });
+      pinned.current = !!node && node.clientHeight > 0 && node.scrollHeight - node.scrollTop - node.clientHeight <= 1;
       setHighlight(locating);
       setLocating(null);
       return;
@@ -109,14 +113,14 @@ export function MessageList({
   }, [locating, items, loadingOlder, loadOlder]);
 
   useEffect(() => {
-    if (!onLatestVisible || focusMessageId || locating) return;
+    if (!onLatestVisible || locating) return;
     const visible = () => {
       if (pinned.current && document.visibilityState !== 'hidden') onLatestVisible();
     };
     visible();
     document.addEventListener('visibilitychange', visible);
     return () => document.removeEventListener('visibilitychange', visible);
-  }, [focusMessageId, lastId, locating, onLatestVisible]);
+  }, [focusMessageId, focusRequest, lastId, locating, onLatestVisible]);
 
   useEffect(() => {
     if (!highlight) return undefined;
@@ -135,7 +139,8 @@ export function MessageList({
           node.scrollTop = node.scrollHeight;
         }
         lastViewport.current = { height: node.clientHeight, top: node.scrollTop };
-        pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight <= NEAR_BOTTOM_PX;
+        const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
+        pinned.current = distance <= (focusMessageId ? 1 : NEAR_BOTTOM_PX);
         if (pinned.current && !locating && document.visibilityState !== 'hidden') onLatestVisible?.();
         if (node.scrollTop <= NEAR_TOP_PX && loadOlder && !loadingOlder) loadOlder();
       }}
