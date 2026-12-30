@@ -38,6 +38,7 @@ class DesiredQuery(StrEnum):
 
 class JournalQuery(StrEnum):
     PENDING = "pending"
+    TIMED_OUT_HARNESSES = "timed_out_harnesses"
     RUNTIME_RECEIPTS = "read_runtime_receipts"
     START_FAILURES = "read_start_failures"
     LOAD = "load"

@@ -104,6 +104,7 @@ class LocalMemberLaunchFacts:
     binding_pending: bool = False
     binding_drain: bool = False
     waived_deny: tuple[str, ...] = ()
+    connector_version: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "command", tuple(self.command))
@@ -151,6 +152,7 @@ class DesiredMemberSpec:
     base_digest: str = ""
     launch_member: str | None = None
     model_binding: Mapping[str, object] | None = None
+    connector_version: str | None = None
 
     def __post_init__(self) -> None:
         if self.model_binding is not None:
@@ -175,6 +177,7 @@ class DesiredMemberSpec:
             model_provider=self.model_vendor,
             model=self.model,
             model_binding=self.model_binding,
+            connector_version=self.connector_version,
         )
 
 
@@ -192,6 +195,7 @@ def compute_member_config_digest(
     env_ref: str | None,
     policy_digest: str | None = None,
     model_binding: Mapping[str, object] | None = None,
+    connector_version: str | None = None,
 ) -> str:
     """Hash resolved member configuration.
 
@@ -216,6 +220,8 @@ def compute_member_config_digest(
         payload["mode"] = "interactive"
     if model_binding is not None:
         payload["modelBinding"] = dict(model_binding)
+    if connector_version is not None:
+        payload["connectorVersion"] = connector_version
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -235,15 +241,23 @@ def resolve_member_desired_spec(
         doc_member.kind != facts.harness or doc_member.model != facts.model
     ):
         return None, "model-binding-cell-intent-mismatch"
-    harness = doc_member.kind or facts.harness
+    linked = facts.harness == "external" and bool(facts.connector_version)
+    if not linked and "external" in (doc_member.kind, facts.harness):
+        return None, "communication-binding-unavailable"
+    if linked and (facts.model_binding or facts.command or facts.args
+                   or facts.model or facts.model_vendor or facts.approval or facts.env_ref):
+        return None, "invalid-communication-configuration"
+    harness = "external" if linked else doc_member.kind or facts.harness
     if not harness:
         return None, f"missing-local-facts:{doc_member.name}:harness"
     if not facts.cwd:
         return None, f"missing-local-facts:{doc_member.name}:cwd"
-    if not facts.command:
+    if not facts.command and not linked:
         return None, f"missing-local-facts:{doc_member.name}:command"
     model = doc_member.model if doc_member.model is not None else facts.model
-    policy = resolve_member_policy(
+    if linked:
+        model = None
+    policy = None if linked else resolve_member_policy(
         harness, doc_member.allow, doc_member.deny,
         waived_deny=facts.waived_deny,
     )
@@ -261,6 +275,7 @@ def resolve_member_desired_spec(
         "approval": facts.approval,
         "env_ref": facts.env_ref,
         "model_binding": facts.model_binding,
+        "connector_version": facts.connector_version,
     }
     policy_digest = policy.digest if policy is not None else None
     digest = compute_member_config_digest(**launch, policy_digest=policy_digest)
@@ -282,6 +297,7 @@ def resolve_member_desired_spec(
             base_digest=compute_member_config_digest(**launch),
             launch_member=facts.launch_member,
             model_binding=facts.model_binding,
+            connector_version=facts.connector_version,
         ),
         None,
     )

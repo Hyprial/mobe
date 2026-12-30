@@ -398,11 +398,13 @@ describe('group-new controller and view', () => {
     fireEvent.click(workerSwitch);
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
 
-    expect(await screen.findByText('结果未知。')).toBeInTheDocument();
+    expect(await screen.findByText(/建群结果未知/)).toBeInTheDocument();
     expect(toast).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: '创建群聊' })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    fireEvent.click(screen.getByRole('button', { name: '重试建群' }));
+    expect(keys).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '确认重试' }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: CREATED_GROUP_ID }));
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBe(keys[1]);
@@ -419,7 +421,7 @@ describe('group-new controller and view', () => {
     fireEvent.click(await screen.findByRole('switch', { name: 'Worker · Agent' }));
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '原群名' } });
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
-    await screen.findByText('结果未知。');
+    await screen.findByText(/建群结果未知/);
     form.unmount();
 
     render(<GroupNewHarness {...props} />);
@@ -448,19 +450,20 @@ describe('group-new controller and view', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('offers people only from the admitted directory and sends their owner-based member ids', async () => {
+  it('does not turn directory entries into eligible people without a verified organization', async () => {
     const createGroup = vi.fn(async (params) => makeGroupDetail(params.title, params.members));
     const person = { createdAtMs: 0, updatedAtMs: 0, userKey: 'fixture-person', displayName: '小周',
       nickname: null, realName: null, owner: 'zhou', kind: 'member' as const };
     const people = vi.fn(async () => [person, { ...person, owner: 'owner', displayName: '我' },
       { ...person, owner: null, displayName: '访客', kind: 'guest' as const }]);
     render(<GroupNewHarness capabilities={groupCapabilities(createGroup, false)} navigate={vi.fn()} toast={vi.fn()} people={people} />);
-    fireEvent.click(await screen.findByRole('switch', { name: '小周' }));
+    expect(await screen.findByText('还没有可加入的成员')).toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: '小周' })).toBeNull();
     expect(screen.queryByRole('switch', { name: '我' })).toBeNull();
     expect(screen.queryByRole('switch', { name: '访客' })).toBeNull();
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '两人评审' } });
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
-    await waitFor(() => expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({ members: ['user:zhou'] })));
+    expect(createGroup).not.toHaveBeenCalled();
   });
 
   it('shows the empty candidate state and disables 创建群聊 when no candidates exist', async () => {

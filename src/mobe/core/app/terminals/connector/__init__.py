@@ -89,17 +89,25 @@ class MemberTerminalConnector:
         return (restored is None or restored.is_set()) and has_unread(self.app, self.inbox, address)
 
     def automatic_restore_allowed(self, spec):
+        from mobe.core.app.application.actors.communications import allowed, native_allowed
+
         if self.app.agents.find_destroy_plan(self.app._agent_address(spec.name, spec.pinned_owner)) is not None:
             return False
-        if spec.headless or spec.harness not in {'claude', 'pi', 'codex', 'agy'}:
+        if spec.harness != 'external' and not native_allowed(self.app, spec):
+            return False
+        if spec.headless or spec.harness not in {'claude', 'pi', 'codex', 'agy', 'external'}:
             return True
         try:
             row = _row(self.desired.load(), spec)
         except Exception:
             return False
+        if row is None or row.status != 'running':
+            return False
+        if row.harness == 'external':
+            return allowed(self.app, self.app.agents.get(spec.name), row)
         from mobe.core.app.application.model_binding.waiting import waits_for_model
 
-        return row is not None and row.status == 'running' and not waits_for_model(self.app, spec)
+        return not waits_for_model(self.app, spec)
 
     def __call__(self, spec, channel, launch, gateway):
         with ExitStack() as held:
@@ -126,6 +134,8 @@ class MemberTerminalConnector:
                 del self._claims[claim]
 
     def _start(self, spec, channel, launch, gateway, held):
+        from mobe.core.app.application.actors.communications import native_allowed
+
         if channel is None:
             raise RuntimeError('Member terminal requires a worker channel')
         with self._guard:
@@ -142,6 +152,15 @@ class MemberTerminalConnector:
         supervisor = self.supervisor_for(app)
         if not end_old_codex(app, key.agent_id, key.member, spec.harness):
             raise RuntimeError(NOT_CONFIRMED)
+        if spec.harness == 'external':
+            from .external.member import start_member
+
+            if launch is not None or gateway:
+                raise PermissionError('Communication cannot inherit a worker environment')
+            return start_member(self, supervisor, key, spec, row, token, channel, agent,
+                                _launch_digest(app, agent, spec, channel))
+        if not native_allowed(app, spec):
+            raise PermissionError('Native member is reserved for handover')
         if spec.harness == 'codex':
             from .codex import start_codex_member
 
@@ -227,7 +246,7 @@ class MemberTerminalConnector:
                     terminal = supervisor.ensure_running_and_run_terminal(
                         prepared.argv, agent_id=key.agent_id, member=key.member, role=key.role,
                         spec_digest=digest, launch_id=launch_id, cwd=str(prepared.cwd), keep=False,
-                        env=terminal_environment, wanted=lambda: not app.stop_event.is_set(),
+                        env=terminal_environment, wanted=lambda: not app.stop_event.is_set() and native_allowed(app, spec),
                     )
             except HcNotWantedError:
                 prepared.cleanup()
@@ -333,14 +352,22 @@ class MemberTerminalConnector:
             processes = [p for p in self._processes if p.observed == live]
         if len(processes) == 1:
             process = processes[0]
+            if process.spec.harness == "external":
+                return MemberTurnSet(launch_id=live.launch_id, complete=True)
             turns = process.open_turns()
             if (turns.launch_id == live.launch_id
                     and (turns.source_version is None or turns.source_version[0] == self.app.epoch)
-                    and process._current() == process.binding
+                    and process.matches_current_launch(existing=True)
                     and process_birth_identity(process.pid) == process.binding.process_identity
                     and process.open_turns() == turns):
                 return turns
         return MemberTurnSet(launch_id=live.launch_id)
+
+    def communication(self, actor):
+        with self._guard:
+            matches = [p for p in self._processes if p.spec.harness == 'external'
+                       and p.worker_channel.actor == actor]
+        return matches[0] if len(matches) == 1 else None
 
     def stop_observed(self, observed):
         """End one identified program; when that fails it is watched as before."""

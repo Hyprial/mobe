@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../../src/app/capabilities';
 import { DomainError, MethodRefusedError } from '../../../../src/client';
@@ -81,9 +81,7 @@ it.each([
 ])('offers recovery after reopening with %s candidates', async (scenario, visibleState, recoveryLabel) => {
   let reopened = false;
   const groupMembers = () => reopened && scenario === 'joined' ? [owner, member(ALICE, 'Alice（群内名称）')] : [owner];
-  const addMember = vi.fn<GroupAdminApi['addMember']>()
-    .mockRejectedValueOnce(new Error('receipt lost'))
-    .mockResolvedValueOnce(addReceipt(GROUP_A, member(ALICE, 'Alice')));
+  const addMember = vi.fn<GroupAdminApi['addMember']>().mockRejectedValueOnce(new Error('receipt lost'));
   const targetLabel = scenario === 'empty' ? ALICE : 'Alice';
   const chatTargets: Targets = async () => {
     if (!reopened) return [scenario === 'empty' ? target(ALICE, 'Alice', ALICE) : alice];
@@ -93,11 +91,13 @@ it.each([
     if (scenario === 'loading') return new Promise(() => {});
     return [];
   };
-  const open = panelSession(adminApi(addMember, groupMembers), chatTargets);
+  const api = adminApi(addMember, groupMembers);
+  const getGroup = vi.spyOn(api, 'getGroup');
+  const open = panelSession(api, chatTargets);
   const first = await open();
   await submit(targetLabel);
   const row = screen.getByRole('checkbox', { name: targetLabel }).closest('li')!;
-  expect(await within(row).findByRole('button', { name: '重试' })).toBeEnabled();
+  expect(await within(row).findByRole('button', { name: '核实结果' })).toBeEnabled();
   expect(screen.getAllByRole('button', { name: '放弃' })).toHaveLength(1);
   first.unmount();
 
@@ -113,33 +113,79 @@ it.each([
   const recovery = within(dismiss.closest('[role="status"]') as HTMLElement);
   expect(recovery.getByText(recoveryLabel, { exact: scenario === 'joined' })).toBeVisible();
   expect(addMember).toHaveBeenCalledTimes(1);
-  fireEvent.click(recovery.getByRole('button', { name: '重试' }));
-  expect(await screen.findByRole('button', { name: '＋ 添加成员' })).toBeInTheDocument();
-  expect(addMember.mock.calls[1]).toEqual(addMember.mock.calls[0]);
+  const before = getGroup.mock.calls.length;
+  await userEvent.click(recovery.getByRole('button', { name: '核实结果' }));
+  await waitFor(() => expect(getGroup.mock.calls.length).toBeGreaterThan(before));
+  expect(getGroup).toHaveBeenLastCalledWith(GROUP_A);
+  expect(addMember).toHaveBeenCalledTimes(1);
+  expect(api.removeMember).not.toHaveBeenCalled();
+  expect(await screen.findByRole('button', { name: '放弃' })).toBeEnabled();
 });
 
-it('keeps the original group A request after a successful add in group B', async () => {
+it('G10 checks the original add after its member appears and a different group succeeds', async () => {
   const addMember = vi.fn<GroupAdminApi['addMember']>()
     .mockRejectedValueOnce(new Error('receipt lost'))
-    .mockResolvedValueOnce(addReceipt(GROUP_B, member(BOB, 'Bob')))
-    .mockResolvedValueOnce(addReceipt(GROUP_A, member(ALICE, 'Alice')));
-  const open = panelSession(adminApi(addMember), async () => [alice, bob]);
+    .mockResolvedValueOnce(addReceipt(GROUP_B, member(BOB, 'Bob')));
+  const api = adminApi(addMember);
+  const getGroup = vi.fn<GroupAdminApi['getGroup']>(async id => {
+    const detail = await api.getGroup(id);
+    return id === GROUP_A && addMember.mock.calls.length
+      ? { ...detail, members: [owner, member(ALICE, 'Alice')] } : detail;
+  });
+  const open = panelSession({ ...api, getGroup }, async () => [alice, bob]);
   const first = await open();
   await submit('Alice');
-  expect(await screen.findByRole('button', { name: '放弃' })).toBeVisible();
+  expect(await screen.findByText('Alice 已在群里。')).toBeVisible();
+  expect(screen.getByRole('button', { name: '核实结果' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+  expect(addMember).toHaveBeenCalledTimes(1);
   first.unmount();
 
   const second = await open(GROUP_B);
   expect(screen.queryByRole('button', { name: '放弃' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '核实结果' })).toBeNull();
   await submit('Bob');
   expect(await screen.findByRole('button', { name: '＋ 添加成员' })).toBeVisible();
   expect(addMember.mock.calls[1]?.[0]).toMatchObject({ conversationId: GROUP_B, member: BOB });
   second.unmount();
 
   await open();
-  fireEvent.click(await screen.findByRole('button', { name: '重试' }));
-  expect(await screen.findByRole('button', { name: '＋ 添加成员' })).toBeVisible();
-  expect(addMember.mock.calls[2]).toEqual(addMember.mock.calls[0]);
+  expect(addMember).toHaveBeenCalledTimes(2);
+  const before = getGroup.mock.calls.length;
+  await userEvent.click(await screen.findByRole('button', { name: '核实结果' }));
+  await waitFor(() => expect(getGroup.mock.calls.length).toBeGreaterThan(before));
+  expect(getGroup).toHaveBeenLastCalledWith(GROUP_A);
+  expect(addMember).toHaveBeenCalledTimes(2);
+  expect(api.removeMember).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+});
+
+it.each(['joined', 'different owner', 'different group', 'different root', 'lost authority', 'read failed'])('G10 drops a stale add confirmation before submitting (%s)', async scenario => {
+  const addMember = vi.fn<GroupAdminApi['addMember']>();
+  const api = adminApi(addMember);
+  let changed = false;
+  const getGroup = vi.fn<GroupAdminApi['getGroup']>(async id => {
+    const detail = await api.getGroup(id);
+    if (!changed) return detail;
+    if (scenario === 'joined') return { ...detail, members: [owner, member(ALICE, 'Alice')] };
+    if (scenario === 'different owner') return { ...detail, self: 'user:other' };
+    if (scenario === 'different root') return { ...detail, groupId: GROUP_B };
+    if (scenario === 'lost authority') return { ...detail, canManageMembers: false };
+    if (scenario === 'read failed') throw new Error('offline');
+    return { ...detail, conversationId: GROUP_B };
+  });
+  const open = panelSession({ ...api, getGroup }, async () => [alice]);
+  await open();
+  await userEvent.click(await screen.findByRole('checkbox', { name: 'Alice' }));
+  await userEvent.click(screen.getByRole('button', { name: '下一步' }));
+  const confirm = await screen.findByRole('button', { name: '确认添加' });
+  const before = getGroup.mock.calls.length;
+  changed = true;
+  await userEvent.click(confirm);
+  await waitFor(() => expect(getGroup.mock.calls.length).toBeGreaterThan(before));
+  expect(getGroup).toHaveBeenLastCalledWith(GROUP_A);
+  expect(addMember).not.toHaveBeenCalled();
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 it('blocks a new request while the same group has an unknown add', async () => {
@@ -182,17 +228,13 @@ it('applies a late group A receipt only to its own group and leaves a newer grou
   expect(controller.getSnapshot().addMembers[GROUP_B]).toMatchObject({ status: 'pending', member: ALICE });
 });
 
-it('keeps fallback recovery until a retry is dispatched and explicitly rejected', async () => {
+it('keeps the add unresolved after a refused or failed read without resending the mutation', async () => {
   let directory = [alice];
-  const method = 'conversations.members.add';
-  const addMember = vi.fn<GroupAdminApi['addMember']>()
-    .mockRejectedValueOnce(new Error('receipt lost'))
-    .mockRejectedValueOnce(new MethodRefusedError(method, 'METHOD_NOT_FOUND'))
-    .mockRejectedValueOnce(new DomainError('AGENT_NOT_FOUND', 'gone', null, {
-      method, dispatch: 'dispatched', requestId: null, status: 404, catalogDigest: null,
-      attempts: 1, startedAt: 1, durationMs: 1,
-    }));
-  const open = panelSession(adminApi(addMember), async () => directory);
+  const method = 'conversations.get';
+  const addMember = vi.fn<GroupAdminApi['addMember']>().mockRejectedValueOnce(new Error('receipt lost'));
+  const api = adminApi(addMember);
+  const getGroup = vi.spyOn(api, 'getGroup');
+  const open = panelSession(api, async () => directory);
   const first = await open();
   await submit('Alice');
   expect(await screen.findByRole('button', { name: '放弃' })).toBeVisible();
@@ -200,14 +242,20 @@ it('keeps fallback recovery until a retry is dispatched and explicitly rejected'
 
   directory = [];
   await open();
-  await userEvent.click(await screen.findByRole('button', { name: '重试' }));
-  expect(await screen.findByText('结果未知。')).toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: '重试' }));
-  expect(await screen.findByText(/找不到这个 Agent/)).toBeVisible();
-  expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
-  expect(addMember.mock.calls).toEqual([addMember.mock.calls[0], addMember.mock.calls[0], addMember.mock.calls[0]]);
-  await userEvent.click(screen.getByRole('button', { name: '放弃' }));
-  expect(screen.queryByText(/找不到这个 Agent/)).toBeNull();
+  const verify = await screen.findByRole('button', { name: '核实结果' });
+  getGroup.mockRejectedValueOnce(new MethodRefusedError(method, 'METHOD_NOT_FOUND'))
+    .mockRejectedValueOnce(new DomainError('CONVERSATION_NOT_FOUND', 'gone', null, {
+      method, dispatch: 'dispatched', requestId: null, status: 404, catalogDigest: null,
+      attempts: 1, startedAt: 1, durationMs: 1,
+    }));
+  const before = getGroup.mock.calls.length;
+  await userEvent.click(verify);
+  expect(await screen.findByText(/结果未知/)).toBeVisible();
+  await userEvent.click(await screen.findByRole('button', { name: '核实结果' }));
+  expect(getGroup.mock.calls.slice(before)).toEqual([[GROUP_A], [GROUP_A]]);
+  expect(addMember).toHaveBeenCalledTimes(1);
+  expect(api.removeMember).not.toHaveBeenCalled();
+  expect(await screen.findByText(/结果未知/)).toBeVisible();
 });
 
 it('uses a new operation key after dismissing an unknown add without a candidate row', async () => {
@@ -225,7 +273,7 @@ it('uses a new operation key after dismissing an unknown add without a candidate
   const second = await open();
   expect(screen.queryByRole('checkbox', { name: 'Alice' })).toBeNull();
   await userEvent.click(await screen.findByRole('button', { name: '放弃' }));
-  expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '核实结果' })).toBeNull();
   second.unmount();
 
   directory = [alice];
@@ -236,23 +284,38 @@ it('uses a new operation key after dismissing an unknown add without a candidate
   expect(addMember.mock.calls[1]?.[0].idempotencyKey).not.toBe(addMember.mock.calls[0]?.[0].idempotencyKey);
 });
 
-it('retries the unknown add with its own key before continuing the queued selection', async () => {
+it.each(['undelivered', 'lost reply'])('G10 never advances a queued selection during repeated checks (%s)', async scenario => {
+  let present = false;
   const addMember = vi.fn<GroupAdminApi['addMember']>()
-    .mockRejectedValueOnce(new Error('receipt lost'))
-    .mockResolvedValueOnce(addReceipt(GROUP_A, member(ALICE, 'Alice')))
+    .mockImplementationOnce(async () => { present = scenario === 'lost reply'; throw new Error('receipt lost'); })
     .mockResolvedValueOnce(addReceipt(GROUP_A, member(BOB, 'Bob')));
-  const open = panelSession(adminApi(addMember), async () => [alice, bob]);
-  await open();
+  const api = adminApi(addMember, () => present ? [owner, member(ALICE, 'Alice')] : [owner]);
+  const getGroup = vi.spyOn(api, 'getGroup');
+  const open = panelSession(api, async () => [alice, bob]);
+  const first = await open();
   await userEvent.click(await screen.findByRole('checkbox', { name: 'Alice' }));
   await userEvent.click(await screen.findByRole('checkbox', { name: 'Bob' }));
   await userEvent.click(screen.getByRole('button', { name: '下一步' }));
   await userEvent.click(screen.getByRole('button', { name: '确认添加' }));
   expect(await screen.findByRole('button', { name: '放弃' })).toBeVisible();
+  expect(addMember.mock.calls.map(([request]) => request.member)).toEqual([ALICE]);
+  for (let check = 0; check < 2; check++) {
+    const verify = await screen.findByRole('button', { name: '核实结果' });
+    const before = getGroup.mock.calls.length;
+    await userEvent.click(verify);
+    await waitFor(() => expect(getGroup.mock.calls.length).toBeGreaterThan(before));
+    expect(getGroup).toHaveBeenLastCalledWith(GROUP_A);
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+    expect(addMember).toHaveBeenCalledTimes(1);
+    expect(api.removeMember).not.toHaveBeenCalled();
+  }
+  await userEvent.click(screen.getByRole('button', { name: '放弃' }));
   expect(addMember).toHaveBeenCalledTimes(1);
-  await userEvent.click(screen.getByRole('button', { name: '重试' }));
-  expect(await screen.findByRole('button', { name: '＋ 添加成员' })).toBeVisible();
-  expect(addMember.mock.calls.map(([request]) => request.member)).toEqual([ALICE, ALICE, BOB]);
-  const [first, second, third] = addMember.mock.calls.map(([request]) => request.idempotencyKey);
-  expect(second).toBe(first);
-  expect(third).not.toBe(first);
+  expect(screen.getByRole('checkbox', { name: 'Bob' })).not.toBeChecked();
+  first.unmount();
+  await open();
+  expect(await screen.findByRole('checkbox', { name: 'Bob' })).not.toBeChecked();
+  await submit('Bob');
+  expect(addMember.mock.calls.map(([request]) => request.member)).toEqual([ALICE, BOB]);
+  expect(addMember.mock.calls[1]?.[0].idempotencyKey).not.toBe(addMember.mock.calls[0]?.[0].idempotencyKey);
 });

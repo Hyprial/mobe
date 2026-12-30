@@ -72,6 +72,7 @@ function makeGroupDetail(overrides: Partial<GroupDetail> = {}): GroupDetail {
     conversationId: GROUP_ID,
     title: '周末协作',
     createdBy: OWNER,
+    self: OWNER,
     createdAtMs: 1794412800000,
     canManageMembers: true,
     members: [

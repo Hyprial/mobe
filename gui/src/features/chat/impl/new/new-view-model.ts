@@ -158,6 +158,8 @@ export function chatNewViewModel(
 }
 
 export interface GroupCandidateSeed {
+  readonly seat?: string;
+  readonly blocked?: string;
   readonly reference?: string;
   readonly id: string;
   readonly name: string;
@@ -167,6 +169,7 @@ export interface GroupCandidateSeed {
 }
 
 export interface GroupNewCandidateItem {
+  readonly blocked?: string;
   readonly id: string;
   readonly name: string;
   readonly kind: 'agent' | 'user';
@@ -185,6 +188,10 @@ export interface GroupSelectedItem {
 export type GroupNewStatus = 'loading' | 'ready' | 'error' | 'unavailable';
 
 export interface GroupNewViewModel {
+  readonly partial?: string;
+  readonly rosterHint?: string;
+  readonly verification?: string;
+  readonly retryConfirmation?: { readonly title: string; readonly organization?: string; readonly members: readonly string[] };
   readonly status: GroupNewStatus;
   readonly error: string | null;
   readonly name: string;
@@ -207,6 +214,11 @@ export interface GroupNewActions {
   readonly onCancel?: () => void;
   readonly onOpenOrgSetup?: () => void;
   readonly onRetryCreate?: () => void;
+  readonly onOpenCreated?: () => void;
+  readonly onVerifyCreate?: () => void;
+  readonly onConfirmRetry?: () => void;
+  readonly onCancelRetry?: () => void;
+  readonly onRefreshRoster?: () => void;
   readonly onDismissCreate?: () => void;
   readonly onRetryCandidates?: () => void;
   readonly onBack?: () => void;
@@ -258,14 +270,16 @@ export function groupNewViewModel(input: GroupNewModelInput): GroupNewViewModel 
     const avatarKind = candidate.kind === 'user' ? 'person' : 'agent';
     const attribution = candidate.kind === 'agent'
       ? formatAgentAttribution(candidate.ownerLabel, candidate.deviceLabel)
-      : candidate.ownerLabel && candidate.ownerLabel !== candidate.name
+      : candidate.reference ? `@${candidate.id.slice(5)}` : candidate.ownerLabel && candidate.ownerLabel !== candidate.name
         ? candidate.ownerLabel
         : null;
     return {
       id: candidate.id,
       name: candidate.name,
       kind: candidate.kind,
-      label: candidate.kind === 'agent' ? `${candidate.name} · Agent` : candidate.name,
+      label: candidate.kind === 'agent' ? `${candidate.name} · Agent`
+        : candidate.reference ? `${candidate.name} ${attribution}` : candidate.name,
+      blocked: candidate.blocked,
       attribution,
       checked: selected.has(candidate.id),
       avatar: {
