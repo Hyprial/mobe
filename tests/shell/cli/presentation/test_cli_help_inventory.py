@@ -251,7 +251,7 @@ def test_help_inventory_matches_registered_top_level_tree() -> None:
     assert set(device.commands["pairing"].commands) == {"propose", "confirm", "join"}
     provider = root.commands["provider"]
     assert hasattr(provider, "commands")
-    assert {"list", "login", "logout"} == set(provider.commands)
+    assert {"disable", "enable", "list", "login", "logout"} == set(provider.commands)
     key = user.commands["key"]
     assert hasattr(key, "commands")
     assert set(key.commands) == {"renew", "revoke", "rotate", "status"}
