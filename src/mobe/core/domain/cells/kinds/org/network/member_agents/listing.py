@@ -4,12 +4,12 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from mobe.core.domain.cells.interface import is_user_agent
 from mobe.core.domain.cells.kinds.org.membership.context import for_app
 from mobe.core.domain.cells.kinds.org.membership.context.settings import read_current
 from mobe.core.domain.cells.kinds.org.network.create.sub_org import read_org_meta_fields
 from mobe.core.domain.cells.kinds.org.network.ipc import _org_actors
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
-from mobe.core.domain.cells.user_agent import is_user_agent
 from mobe.core.runtime.ports import StorageError
 from mobe.identity import AgentError
 from mobe.kernel import DaemonRequestError, ipc_errors, parse_agent_uri
