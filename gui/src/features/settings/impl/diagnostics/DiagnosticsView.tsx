@@ -1,8 +1,6 @@
 /**
  * Decision record (GUI rework P4 layer B, 2026-12-09; P4-plan §1.8):
  * - Content only; the route wraps it in ShellPage 「运行诊断」 with a way back to the device page.
- * - Two blocks, each drawn only when its port exists: the snapshot readout and the log summary table with
- *   previous / next paging.
  */
 import { Button, InfoTip, Notice } from '../../../../components/primitives';
 import type { DiagnosticsActions, DiagnosticsViewModel } from './diagnostics-view-model';
@@ -13,9 +11,22 @@ export interface DiagnosticsViewProps {
 }
 
 export function DiagnosticsView({ model, actions }: DiagnosticsViewProps) {
-  const { snapshot, logs } = model;
+  const { service, snapshot, logs } = model;
   return (
     <div className="device-page">
+      {service ? (
+        <section className="device-block" aria-label="本机服务">
+          <div className="device-block__header">
+            <h2>本机服务</h2>
+            <Button variant="text" size="compact" aria-label="刷新本机服务状态" disabled={service.kind === 'loading'} onClick={actions.onRefreshService}>刷新</Button>
+          </div>
+          <div aria-live="polite" aria-busy={service.kind === 'loading'}>
+            {service.kind === 'loading' ? <p role="status">正在读取本机服务状态…</p> : null}
+            {service.kind === 'ready' ? <p>{service.label}</p> : null}
+            {service.kind === 'warning' ? <Notice tone="warning" title={service.title}>{service.hint}</Notice> : null}
+          </div>
+        </section>
+      ) : null}
       {snapshot ? (
         <section className="device-block" aria-label="运行快照">
           <div className="device-block__header">
