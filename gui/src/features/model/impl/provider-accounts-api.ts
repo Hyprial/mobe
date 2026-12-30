@@ -99,7 +99,13 @@ export interface ImportKeyInput {
   readonly createOnly?: boolean;
 }
 
+export interface AccountChange {
+  readonly impactAfter?: 'unknown';
+  readonly unavailable?: readonly { agentId: string; member: string; model: string; main: boolean }[];
+}
+
 export interface ProviderAccountsApi {
+  readonly impact?: GeneratedClient['user']['provider']['impact'];
   readonly tools?: Pick<GeneratedClient['user']['provider']['tools'], 'inspect'>
     & Partial<Omit<GeneratedClient['user']['provider']['tools'], 'inspect'>>;
   readonly list: (signal?: AbortSignal, permission?: 'allow-start') => Promise<readonly ProviderEntry[]>;
@@ -109,8 +115,8 @@ export interface ProviderAccountsApi {
   readonly loginStatus?: (operationId: string) => Promise<LoginFlow>;
   readonly submitCallback?: (operationId: string, callbackUrl: string) => Promise<LoginFlow>;
   readonly cancelLogin?: (operationId: string) => Promise<void>;
-  readonly removeCredential?: (provider: string, credential: ProviderCredential) => Promise<void>;
-  readonly setEnabled?: (target: UserProviderSetEnabledParams) => Promise<void>;
+  readonly removeCredential?: (provider: string, credential: ProviderCredential, impactVersion?: string) => Promise<void | AccountChange>;
+  readonly setEnabled?: (target: UserProviderSetEnabledParams) => Promise<void | AccountChange>;
   readonly update?: (target: UserProviderUpdateParams) => Promise<void>;
 }
 
@@ -267,6 +273,23 @@ function toSetEnabledPayload(target: UserProviderSetEnabledParams): UserProvider
   return { provider: target.provider, scope: 'key', keyId: target.keyId, enabled: target.enabled };
 }
 
+function versionField(impactVersion?: string) {
+  if (impactVersion === undefined) return {};
+  if (!/^[0-9a-f]{64}$/.test(impactVersion)) {
+    throw new ProviderRequestError('INVALID_ARGUMENT', 'set-enabled', 'not-dispatched');
+  }
+  return { impactVersion };
+}
+
+function afterChange(result: AccountChange): AccountChange {
+  if (result.impactAfter === undefined && Array.isArray(result.unavailable)
+    && result.unavailable.every(row => isRecord(row) && boundedString(row.agentId)
+      && boundedString(row.member) && boundedString(row.model) && typeof row.main === 'boolean')) {
+    return { unavailable: result.unavailable };
+  }
+  return { impactAfter: 'unknown' };
+}
+
 function matchesSetEnabledResult(expected: UserProviderSetEnabledParams, actual: unknown): boolean {
   if (!isRecord(actual)) return false;
   if (expected.scope === 'provider') {
@@ -403,11 +426,18 @@ export function createProviderAccountsApi(input: ProviderAccountsInput): Provide
       if (!isRecord(result) || result.accepted !== true) throw invalid('cancel', 'user.provider.login.cancel', true);
     });
   }
+  if (can('user.provider.impact', provider.impact)) api.impact = provider.impact;
   if (can('user.provider.logout', provider.logout)) {
-    api.removeCredential = (name, credential) => call('remove', 'user.provider.logout', async () => {
+    api.removeCredential = (name, credential, impactVersion) => call('remove', 'user.provider.logout', async () => {
       const target = credential.kind === 'account' ? { accountId: credential.id } : { keyId: credential.id };
-      const result: unknown = await provider.logout({ provider: name, ...target });
+      const result = await provider.logout({ provider: name, ...target, ...versionField(impactVersion) });
       if (!isRecord(result) || result.state !== 'removed') throw invalid('remove', 'user.provider.logout', true);
+      if (impactVersion !== undefined) {
+        if (result.provider !== name || result.keyId !== target.keyId || result.accountId !== target.accountId) {
+          throw invalid('remove', 'user.provider.logout', true);
+        }
+        return afterChange(result);
+      }
     });
   }
   if (can('user.provider.update', provider.update)) {
@@ -422,8 +452,17 @@ export function createProviderAccountsApi(input: ProviderAccountsInput): Provide
   if (can('user.provider.setEnabled', provider.setEnabled)) {
     const writeEnabled = provider.setEnabled;
     api.setEnabled = (target) => call('set-enabled', 'user.provider.setEnabled', async () => {
-      const payload = toSetEnabledPayload(target);
-      const result: unknown = await writeEnabled(payload);
+      if (!isRecord(target) || (target.enabled && target.impactVersion !== undefined)) {
+        throw new ProviderRequestError('INVALID_ARGUMENT', 'set-enabled', 'not-dispatched', 'user.provider.setEnabled');
+      }
+      const { impactVersion, ...change } = target;
+      const payload = toSetEnabledPayload(change);
+      const result = await writeEnabled({ ...payload, ...versionField(impactVersion) });
+      if (impactVersion !== undefined && isRecord(result)) {
+        const { unavailable, impactAfter, ...echo } = result;
+        if (!matchesSetEnabledResult(payload, echo)) throw invalid('set-enabled', 'user.provider.setEnabled', true);
+        return afterChange({ unavailable, impactAfter });
+      }
       if (!matchesSetEnabledResult(payload, result)) throw invalid('set-enabled', 'user.provider.setEnabled', true);
     });
   }

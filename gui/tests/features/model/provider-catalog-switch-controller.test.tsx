@@ -443,7 +443,7 @@ describe('switch gating, duplicate-click guard, read-back verification and disti
       tool: 'magpie', state: 'installed', service: 'running', version: '0.1.6569',
       automatic: false, compatibility: 'supported', platform: 'Darwin/arm64',
     } as const);
-    const api = makeApi({ tools: { inspect: vi.fn(running) } });
+    const api = makeApi({ tools: { inspect: vi.fn(running) }, impact: vi.fn(async () => proposed) });
     const other = makeApi({ tools: { inspect: vi.fn(running) } });
     function Device() {
       const [current, setCurrent] = useState<ProviderAccountsApi | null>(api);
@@ -454,6 +454,7 @@ describe('switch gating, duplicate-click guard, read-back verification and disti
     }
     renderWithNotifications(<Device />);
     fireEvent.click(await screen.findByRole('switch', { name: '切换 example 启用状态' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认停用' }));
     const refresh = await screen.findByRole('button', { name: '刷新列表' });
     expect(api.setEnabled).toHaveBeenCalledTimes(1);
     await act(async () => { fireEvent.click(refresh); });
@@ -593,4 +594,97 @@ describe('capability-gated target denial on manual submission with secret hygien
     const consoleText = consoleSpies.flatMap((s) => s.mock.calls.flat().map(String)).join('\n');
     expect(consoleText).not.toContain(SECRET);
   });
+});
+
+const snapshot = contractExamples('user.provider.impact').find(item => item.kind === 'success')!.result as unknown as
+  import('../../../src/client/generated/types').UserProviderImpactResult;
+const proposed = { ...snapshot, action: 'disable' as const, provider: 'example', scope: 'provider' as const,
+  affected: [{ agentId: 'agent-a', main: true, member: 'main', model: 'example/demo' }],
+  possible: [{ agentId: 'agent-b', main: false, member: 'second', model: 'group/all', reason: 'routing' as const }],
+  complete: false, change: 'write' as const };
+const gatewayTools = { inspect: vi.fn(async () => ({
+  tool: 'magpie', state: 'installed', service: 'running', version: '0.1.6569',
+  automatic: false, compatibility: 'supported', platform: 'Darwin/arm64',
+} as const)) };
+
+it('F16.05 #3456 requires review and preserves the exact version on disable', async () => {
+  const api = makeApi({ tools: gatewayTools, impact: vi.fn(async () => proposed) });
+  renderWithNotifications(<LocalModelAccounts api={api} />);
+  const toggle = await screen.findByRole('switch', { name: '切换 example 启用状态' });
+  fireEvent.click(toggle);
+  expect(await screen.findByText('会失去所选模型')).toBeVisible();
+  expect(screen.getByText(/agent-a/)).toBeVisible();
+  expect(screen.getByText(/agent-b/)).toBeVisible();
+  expect(screen.getByText(/主 Agent 可能无法继续回答/)).toBeVisible();
+  expect(screen.getByText(/可能还有其他 Agent/)).toBeVisible();
+  expect(api.setEnabled).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(api.setEnabled).not.toHaveBeenCalled();
+  expect(toggle).toBeVisible();
+  expect(toggle).toHaveAttribute('aria-checked', 'true');
+  fireEvent.click(toggle);
+  fireEvent.click(await screen.findByRole('button', { name: '确认停用' }));
+  await waitFor(() => expect(api.setEnabled).toHaveBeenCalledExactlyOnceWith({
+    provider: 'example', scope: 'provider', enabled: false, impactVersion: proposed.impactVersion,
+  }));
+});
+
+it.each(['unsupported', 'mismatch', 'stale'] as const)('F16.05 #3456 refuses unreviewed changes on %s', async reason => {
+  const api = makeApi({ tools: gatewayTools,
+    impact: reason === 'unsupported' ? undefined : vi.fn(async () => reason === 'mismatch'
+      ? { ...proposed, provider: 'other' } : proposed),
+    setEnabled: vi.fn(async () => { throw new ProviderRequestError('PREVIEW_STALE', 'set-enabled', 'dispatched'); }),
+  });
+  renderWithNotifications(<LocalModelAccounts api={api} />);
+  fireEvent.click(await screen.findByRole('switch', { name: '切换 example 启用状态' }));
+  if (reason === 'stale') {
+    fireEvent.click(await screen.findByRole('button', { name: '确认停用' }));
+    expect(await screen.findByText(/影响范围已变化/)).toBeVisible();
+    expect(api.setEnabled).toHaveBeenCalledTimes(1);
+  } else {
+    expect(await screen.findByText(/无法核对影响/)).toBeVisible();
+    expect(api.setEnabled).not.toHaveBeenCalled();
+  }
+});
+
+it('F16.05 #3456 checks the chosen key before removal and reports uncertain availability', async () => {
+  const impact = vi.fn(async () => ({ ...proposed, action: 'logout' as const, scope: 'key' as const,
+    keyId: 'sample-key-id', lastEnabled: 'yes' as const }));
+  const api = makeApi({ tools: gatewayTools, impact,
+    removeCredential: vi.fn(async () => ({ impactAfter: 'unknown' as const })) });
+  renderWithNotifications(<LocalModelAccounts api={api} />);
+  fireEvent.click(await screen.findByRole('button', { name: /example(?!-managed)/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Key .*操作菜单/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '删除 Key' }));
+  expect(await screen.findByText(/最后一个启用的凭据/)).toBeVisible();
+  expect(impact).toHaveBeenCalledWith(
+    { action: 'logout', provider: 'example', scope: 'key', keyId: 'sample-key-id' },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  expect(api.removeCredential).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '确认删除 Key' }));
+  await waitFor(() => expect(api.removeCredential).toHaveBeenCalledExactlyOnceWith(
+    'example', { kind: 'key', id: 'sample-key-id' }, proposed.impactVersion));
+  expect(await screen.findByText(/模型可用性尚未核实/)).toBeVisible();
+});
+
+it('F16.05 #3456 discards the previous connection’s late preview', async () => {
+  const delayed = deferred<typeof proposed>();
+  const first = makeApi({ tools: gatewayTools, impact: vi.fn(() => delayed.promise) });
+  const second = makeApi({ tools: gatewayTools });
+  function Device() {
+    const [api, setApi] = useState(first);
+    return <>
+      <button onClick={() => setApi(second)}>换设备</button>
+      <LocalModelAccounts api={api} />
+    </>;
+  }
+  renderWithNotifications(<Device />);
+  const change = screen.getByText('换设备');
+  fireEvent.click(await screen.findByRole('switch', { name: '切换 example 启用状态' }));
+  expect(await screen.findByText(/正在核对本机/)).toBeVisible();
+  fireEvent.click(change);
+  await act(async () => delayed.resolve(proposed));
+  expect(screen.queryByText(/agent-a/)).toBeNull();
+  expect(first.setEnabled).not.toHaveBeenCalled();
+  expect(second.setEnabled).not.toHaveBeenCalled();
 });
