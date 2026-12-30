@@ -87,7 +87,7 @@ describe('feed route module', () => {
 
   it('keeps the shell selection when the organisation source is unwired', () => {
     const ctx = (currentOrgId: string | null) => ({ shell: { currentOrgId } }) as unknown as RouteContext<FeedPorts>;
-    expect(viewedOrg(ctx('group-mobe-dev'))).toBe('group-mobe-dev');
-    expect(viewedOrg(ctx(null))).toBeNull();
+    expect(viewedOrg(ctx('group-mobe-dev'), UNWIRED_SNAPSHOT)).toBe('group-mobe-dev');
+    expect(viewedOrg(ctx(null), UNWIRED_SNAPSHOT)).toBeNull();
   });
 });

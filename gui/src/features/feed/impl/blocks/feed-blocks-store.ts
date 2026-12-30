@@ -89,9 +89,9 @@ function stopPolling(store: StatusStore): void {
 }
 
 /** The value for the sidebar's feed entry: a count, `true` for a dot, `false` for nothing. */
-export function useFeedEntryBadge(port: FeedBlocksApi | undefined, org: string | null): number | boolean {
+export function useFeedEntryBadge(port: FeedBlocksApi | undefined, org: string | null | undefined): number | boolean {
   const subscribe = useCallback((listener: () => void) => {
-    if (!port) return () => {};
+    if (!port || org === undefined) return () => {};
     const store = storeFor(port, org);
     store.listeners.add(listener);
     if (store.listeners.size === 1) {
@@ -116,6 +116,6 @@ export function useFeedEntryBadge(port: FeedBlocksApi | undefined, org: string |
       }
     };
   }, [port, org]);
-  const snapshot = useCallback(() => (port ? storeFor(port, org).value : false), [port, org]);
+  const snapshot = useCallback(() => (port && org !== undefined ? storeFor(port, org).value : false), [port, org]);
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }

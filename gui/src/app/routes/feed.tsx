@@ -44,14 +44,10 @@ type FeedPageRoute = Extract<GuiRoute, { page: 'feed' }>;
 
 /** The organisation the feed asks the daemon about. */
 export function viewedOrg(ctx: FeedContext, snapshot?: OrgDomainSnapshot): string | null | undefined {
-  if (!snapshot || snapshot.status === 'unwired') return ctx.shell.currentOrgId;
-  if (snapshot.orgs === null) return undefined;
-  return resolveViewedOrgId(ctx.shell.currentOrgId, snapshot);
-}
-
-function useFeedBadge(ctx: FeedContext) {
-  const org = viewedOrg(ctx, useOrgDomain().snapshot);
-  return useFeedEntryBadge(org === undefined ? undefined : servedFeed(ctx), org ?? null);
+  const resolved = snapshot ?? useOrgDomain().snapshot;
+  if (resolved.status === 'unwired') return ctx.shell.currentOrgId;
+  if (resolved.orgs === null) return undefined;
+  return resolveViewedOrgId(ctx.shell.currentOrgId, resolved);
 }
 
 function servedFeed(ctx: Pick<FeedContext, 'ports' | 'canCall'>): FeedApi | undefined {
@@ -62,7 +58,7 @@ function servedNotifications(ctx: Pick<FeedContext, 'ports' | 'canCall'>): Notif
   return ctx.canCall('notifications.list') ? ctx.ports?.notifications : undefined;
 }
 
-function FeedPage({ ctx, route }: { readonly ctx: FeedContext; readonly route: FeedPageRoute }) {
+function FeedGate({ ctx, route }: { readonly ctx: FeedContext; readonly route: FeedPageRoute }) {
   const { snapshot, gateway } = useOrgDomain();
   const org = viewedOrg(ctx, snapshot);
   if (org === undefined) {
@@ -74,10 +70,10 @@ function FeedPage({ ctx, route }: { readonly ctx: FeedContext; readonly route: F
       </ShellPage>
     );
   }
-  return <ScopedFeed key={JSON.stringify([ctx.state.sessionIdentity, org])} ctx={ctx} route={route} org={org} />;
+  return <FeedPage key={JSON.stringify([ctx.state.sessionIdentity, org])} ctx={ctx} route={route} org={org} />;
 }
 
-function ScopedFeed({ ctx, route, org }: { ctx: FeedContext; route: FeedPageRoute; org: string | null }) {
+function FeedPage({ ctx, route, org }: { ctx: FeedContext; route: FeedPageRoute; org: string | null }) {
   const notifyUnavailable = useNotifyUnavailable();
   const feed = servedFeed(ctx);
   const { model, actions } = useFeedController({
@@ -140,7 +136,7 @@ export const feedModule = defineRouteModule<FeedPorts>({
     avatar: createAvatarPorts(input),
   }),
   pages: {
-    feed: (ctx) => <FeedPage ctx={ctx} route={ctx.route} />,
+    feed: (ctx) => <FeedGate ctx={ctx} route={ctx.route} />,
     notifications: (ctx) => <Notifications ctx={ctx} mode="page" />,
   },
   available: {
@@ -152,6 +148,6 @@ export const feedModule = defineRouteModule<FeedPorts>({
   },
   sidebar: {
     notificationsUnread: (ctx) => useNotificationsBadge(servedNotifications(ctx)),
-    feedUnread: useFeedBadge,
+    feedUnread: (ctx) => useFeedEntryBadge(servedFeed(ctx), viewedOrg(ctx)),
   },
 });
