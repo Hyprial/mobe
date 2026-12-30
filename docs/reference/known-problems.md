@@ -320,7 +320,7 @@
 | KP-489 | 耗时长的入网操作会使 `status` 超时，daemon 可能因此重启边车并中断该操作 | 待测 |
 | KP-490 | pycrdt 0.14.9 的订阅绑定创建线程，随共享类型对象在别的线程上释放时会泄漏并继续触发 | 不修（上游限制）；产品代码只在一次修改的前后订阅（#1667） |
 | KP-491 | home 复制到没有机器标识的机器时发现不了；机器后来有了标识且改过主机名或网卡时，会误换一次身份 | 已接受的限制；等 #1938 实现后再考虑收紧 |
-| KP-492 | 隔离契约检查在 daemon-lifecycle 创建状态刷新器时缺少 `actor_host` | 待修，两版均可复现，2026-12-23 |
+| KP-492 | 隔离契约检查在 daemon-lifecycle 创建状态刷新器时缺少 `actor_host` | 已修复（unreleased (dev)，#3418），2026-12-30 隔离检查通过 |
 | KP-493 | 清理一个空间或退出组织时，另一个空间仍在用的相同文件可能被删除；本机是最后一份时内容丢失 | 部分修复（unreleased (dev)，#2138）；空间目录缺失、为空或停在未完成加入时仍会误删（#2103）；规避：完整修复前不要清理空间，也不要让设备退出组织；核实 2026-12-23 |
 | KP-494 | `HARNESS_STATE_DIR` 经过用户自建的符号链接时，中途放弃的 OrgFS 加入留下删不掉的文件，此后加入该空间一律被拒 | 只登记，不修（#1833 不改删除逻辑）；规避：用解析后的真实路径；核实 2026-12-22 |
 | KP-495 | 磁盘很忙时，收件箱命令会超过 2 秒时限（`InboxAuthorityTimeout`）；最初见于 `test_outbox_ack_or_ttl.py` 的 `[actor]` 用例 | 待排期（#2759）；人为加压时实测，真实频率 UNKNOWN；核实 2026-12-24 |
@@ -5598,6 +5598,10 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 负责人。#1937、#1938 的负责线。
 
 ## KP-492 隔离契约检查缺少状态刷新器所需的 actor_host
+
+- 已修复（unreleased (dev)，#3418）。2026-12-30 在 `6caef5f7` 复现后，为状态刷新场景单独创建原生 actor host。正常完成或取快照时中断，均先关闭刷新器再关闭运行环境。两条回归先失败后通过，整套 `./contract/run-all.sh --isolated-only` 通过，HTTP、MCP 和 Python worker 三项均已执行。
+
+修复前记录如下。
 
 - 运行 `./contract/run-all.sh --isolated-only` 时，`exercise_status_projection` 在创建 `CoalescedRefreshAuthority` 时抛出 `TypeError`，缺少必填的 `actor_host`。生命周期场景提前退出，整套检查失败。
 - 2026-12-23 在 macOS arm64 分别对照 `749cda882d` 与 `aa94d9b47d`、`e2f181eb66` 与 `9e97c88ed9`，四次均在 `contract/daemon-lifecycle/run.py` 第 145 行失败。此处未传入状态刷新器所需的参数。KP-057 另有早期同名参数缺失的记录，本次只跟踪这个构造调用。

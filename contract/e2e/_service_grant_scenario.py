@@ -856,8 +856,8 @@ class Scenario:
 
     def _received(self, daemon: ServiceGrantDaemon, grant_id: str) -> dict[str, Any] | None:
         rows = daemon.command("org", "service", "grants", "--org", ORG, "--json").get("received")
-        if not isinstance(rows, list):
-            raise ScenarioFailure("received grants response did not contain rows")
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise ScenarioFailure("received grants response did not contain valid rows")
         origin = (ORG, self.devices["a"].owner, grant_id)
         matched = [row for row in rows if (row.get("org"), row.get("grantor"), row.get("grantId")) == origin]
         if len(matched) > 1:

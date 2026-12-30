@@ -26,6 +26,74 @@ fn connected_scope(state: ShellState) -> String {
 }
 
 #[test]
+fn public_snapshot_distinguishes_write_skew_verification_and_readiness() {
+    let dir = TempDir::new().unwrap();
+    let transport = ScriptedTransport::default();
+    let vault = InMemoryVault::new();
+    let ctrl = MobileController::open_in_dir(
+        transport.clone(),
+        vault.clone(),
+        dir.path(),
+        MobileControllerConfig::default(),
+    )
+    .unwrap();
+    let owner = "u:owner-projection";
+    let (host, sp, intro) = intro_json(owner, 7, "tcProjection");
+    ctrl.import_intro(&intro, None).unwrap();
+    vault.store_bearer(&host, &"A".repeat(43)).unwrap();
+    for (generation, skew, ready, verified, state, callable) in [
+        (1, true, true, true, "incompatible", false),
+        (2, false, true, false, "available", false),
+        (3, false, false, false, "not-ready", false),
+        (4, false, true, true, "available", true),
+    ] {
+        transport.push_host(
+            &sp,
+            Box::new(move |req| {
+                assert_eq!(req["type"], "hello");
+                let mut hello = super::hello_ok_reply(req, owner, generation, skew);
+                if !verified {
+                    hello["verifiedWrites"] = json!(["conversations.post"]);
+                }
+                if !ready {
+                    let send = hello["methods"]
+                        .as_array_mut()
+                        .unwrap()
+                        .iter_mut()
+                        .find(|m| m["name"] == "message.send")
+                        .unwrap();
+                    send["callable"] = json!(false);
+                    send["state"] = json!("not-ready");
+                }
+                StreamReply::Json(hello)
+            }),
+        );
+        let snapshot = serde_json::to_value(ctrl.connect_host(&host).unwrap()).unwrap();
+        assert_eq!(snapshot["status"], "connected");
+        let descriptor = &snapshot["descriptor"];
+        let methods = descriptor["methods"].as_array().unwrap();
+        let send = methods
+            .iter()
+            .find(|m| m["name"] == "message.send")
+            .unwrap();
+        assert_eq!(send["state"], state);
+        assert_eq!(send["mutates"], true);
+        assert_eq!(send["callable"], callable);
+        let writes = descriptor["verifiedWrites"].as_array().unwrap();
+        assert_eq!(writes.contains(&json!("message.send")), callable);
+        assert!(writes.contains(&json!("conversations.post")));
+        if skew {
+            assert_eq!(
+                snapshot["skewNotice"]["disabledMethods"],
+                json!(["message.send"])
+            );
+        } else {
+            assert!(snapshot.get("skewNotice").is_none());
+        }
+    }
+}
+
+#[test]
 fn single_host_scope_survives_transport_loss_but_not_replacement_or_reopen() {
     let dir = TempDir::new().unwrap();
     let transport = ScriptedTransport::default();
