@@ -1,0 +1,61 @@
+"""Readbacks for the two-account conversation fixture."""
+
+import importlib
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+
+@pytest.fixture
+def suite(monkeypatch):
+    product = Path(__file__).resolve().parents[5] / "contract/e2e/product"
+    monkeypatch.syspath_prepend(str(product))
+    return importlib.import_module("suite_3178")
+
+
+def test_reverse_requires_more_than_the_message_id(suite):
+    old, current = str(uuid4()), "1eb67b9c-d664-51f8-9f70-568b1c2a712c"
+    user = {"role": "user", "content": "倒序 messageId " + old}
+    tool = {"role": "tool", "content": "messageId " + current}
+    with importlib.import_module("contract.e2e.product.provider").ConversationProvider() as model:
+        model.request_bodies.extend([
+            {"messages": [user, {"role": "user", "content": "read"}, tool]},
+            {"messages": [user, {"role": "user", "content": "倒序"}, tool]},
+        ])
+        assert suite.turns(model, "group", "entry", "code") == [
+            {"id": "entry", "reverse": False}, {"id": "entry", "reverse": True},
+        ]
+        assert not suite.turns(model, "other", "entry", "code")
+        assert not suite.turns(model, "group", "other", "code")
+        assert not suite.turns(model, "group", "entry", "other")
+
+
+def test_readback_keeps_group_and_direct_messages_separate(suite, monkeypatch):
+    completeness = {"pageCompleteness": "complete", "recordAvailable": True}
+
+    def request(peer, method, params):
+        if method == "conversations.list":
+            return {"ok": True, "nextCursor": None, "conversations": [
+                {"peer": "user:other", "conversationId": "wrong"},
+                {"peer": "user:b", "conversationId": "dm"},
+            ]}
+        assert method == "conversations.history"
+        key = params["conversationId"]
+        return {"ok": True, "conversationId": key, "nextCursor": None, **completeness,
+                "entries": [{"messageId": key + "-send"}, {"messageId": "leave", "messageClass": "system"}]}
+
+    monkeypatch.setattr(suite, "daemon_request", request)
+    info = {"uidA": "a", "uidB": "b", "group": "g"}
+    assert suite.history(None, info) == {
+        "directId": "dm", "groupId": "g", "direct": ["dm-send"], "group": ["g-send"],
+    }
+    for invalid in ({"recordAvailable": False}, {"nextOlderCursor": "more"}, {"conversationId": "other"}):
+        completeness.update(invalid)
+        with pytest.raises(AssertionError):
+            suite.history(None, info)
+        completeness.clear()
+        completeness.update(pageCompleteness="complete", recordAvailable=True)
+    completeness.clear()
+    with pytest.raises(AssertionError):
+        suite.history(None, info)

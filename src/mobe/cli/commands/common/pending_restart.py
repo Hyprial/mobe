@@ -177,6 +177,7 @@ def _install_channel_wheel(
                 source_is_users=updates.staging.records_index(root / "mobe" / "uv-receipt.toml"),
             )
             with updates.installation_lock():
+                updates.require_idle_install()
                 if receipt is not None and updates.read_install_receipt() != receipt:
                     raise OSError("installation or track changed while preparing the upgrade")
                 with updates.staging.activate(stage / "mobe", root / "mobe", wheel.version):

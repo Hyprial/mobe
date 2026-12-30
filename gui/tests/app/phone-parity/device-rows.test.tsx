@@ -41,6 +41,15 @@ describe('phone device and settings pages with the full method table', () => {
     expect(within(status).queryByRole('switch', { name: '自动升级' })).toBeNull();
     expect(await screen.findByRole('region', { name: '迁移记录' })).toBeInTheDocument();
     expect(phone.called('autoupdate.configure')).toEqual([]);
+    expect(phone.called('autoupdate.check')).toEqual([]);
+  });
+
+  it('keeps local update checks off the phone even with a full computer method table', async () => {
+    const phone = await mountPhone({ route: { page: 'settings', section: 'updates' } });
+    await phone.expectCall('autoupdate.status');
+    expect(await screen.findByText('升级调度')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '检查更新' })).toBeNull();
+    expect(phone.called('autoupdate.check')).toEqual([]);
   });
 
   it('row 18: opens the network proxy with the saved setting', async () => {

@@ -48,14 +48,14 @@
       "deferred": ["F31.02", "F31.05", "F32.02"],
       "sections": [
         {"section": "安装与启动", "cases": [
-          {"id": "F01.01", "name": "选择安装包", "test": null},
+          {"id": "F01.01", "name": "选择安装包", "test": "contract/e2e/product/package_selection.py", "also": ["download", "launch", "website", "signature", "native-completion"]},
           {"id": "F01.02", "name": "用脚本安装后启动", "test": "contract/e2e/product/desktop_upgrade.py"},
           {"id": "F01.03", "name": "重新打开客户端", "test": "gui/tests/acceptance/product/reopen.mjs"}
         ]},
         {"section": "连接、诊断与偏好", "cases": [
-          {"id": "F31.01", "name": "核对当前连接", "test": null},
+          {"id": "F31.01", "name": "核对当前连接", "test": "gui/tests/acceptance/product/current-connection.mjs", "also": ["offline", "login-expired", "version-conflict"]},
           {"id": "F31.02", "name": "修改代理设置", "test": null},
-          {"id": "F31.03", "name": "诊断连接失败", "test": null},
+          {"id": "F31.03", "name": "诊断连接失败", "test": "gui/tests/acceptance/product/diagnose-connection.mjs", "also": ["unknown"]},
           {"id": "F31.05", "name": "核对连接诊断结果", "test": null},
           {"id": "F32.01", "name": "切换外观", "test": "gui/tests/acceptance/product/appearance.mjs", "also": ["immediate", "reopen"]},
           {"id": "F32.02", "name": "设置开机自启", "test": null}
@@ -64,7 +64,7 @@
           {"id": "F33.01", "name": "检查可用更新", "test": "contract/e2e/product/desktop_upgrade.py", "also": ["57.6"]},
           {"id": "F33.02", "name": "更新后重新打开", "test": "contract/e2e/product/desktop_upgrade.py", "also": ["57.7"]},
           {"id": "F33.03", "name": "更新中断后恢复", "test": "contract/e2e/product/desktop_upgrade.py", "also": ["download", "install"]},
-          {"id": "F33.05", "name": "暂缓更新", "test": null}
+          {"id": "F33.05", "name": "暂缓更新", "test": "contract/e2e/product/desktop_upgrade.py"}
         ]}
     ]},
     {"issue": 3176, "name": "身份与组织",
@@ -73,7 +73,7 @@
       "sections": [
         {"section": "注册和登录", "cases": [
           {"id": "F02.01", "name": "注册并验证邮箱", "test": null},
-          {"id": "F02.02", "name": "在浏览器登录后直接进入 mobe", "test": null},
+          {"id": "F02.02", "name": "在浏览器登录后直接进入 mobe", "test": "contract/e2e/product/identity.py"},
           {"id": "F02.03", "name": "恢复等待中的登录", "test": null},
           {"id": "F02.04", "name": "首次登录后恢复组织", "test": null},
           {"id": "F02.06", "name": "取消网页登录后重试", "test": null}
@@ -90,24 +90,24 @@
         ]},
         {"section": "组织空间", "cases": [
           {"id": "F05.01", "name": "创建组织", "test": null},
-          {"id": "F05.02", "name": "加入后继续工作", "test": null},
+          {"id": "F05.02", "name": "加入后继续工作", "test": "contract/e2e/product/identity.py"},
           {"id": "F05.03", "name": "切换组织", "test": null},
           {"id": "F05.04", "name": "删除组织", "test": null},
           {"id": "F05.07", "name": "切换组织后检查来源", "test": null}
         ]},
         {"section": "发出与接受邀请", "cases": [
-          {"id": "F06.01", "name": "复制并私发组织邀请", "test": null},
-          {"id": "F06.02", "name": "粘贴并核对邀请", "test": null},
-          {"id": "F06.03", "name": "登录后续办邀请", "test": null},
-          {"id": "F06.04", "name": "更换过期邀请", "test": null},
+          {"id": "F06.01", "name": "复制并私发组织邀请", "test": "contract/e2e/product/identity.py"},
+          {"id": "F06.02", "name": "粘贴并核对邀请", "test": "contract/e2e/product/identity.py"},
+          {"id": "F06.03", "name": "登录后续办邀请", "test": "contract/e2e/product/identity.py"},
+          {"id": "F06.04", "name": "更换过期邀请", "test": "contract/e2e/product/identity.py"},
           {"id": "F06.05", "name": "换设备重新打开邀请", "test": null},
           {"id": "F06.06", "name": "核实加入结果", "test": null},
           {"id": "F06.08", "name": "作废并重发组织邀请", "test": null}
         ]},
         {"section": "通讯录、角色与成员权限", "cases": [
-          {"id": "F07.01", "name": "查找同名联系人", "test": null},
+          {"id": "F07.01", "name": "查找同名联系人", "test": "contract/e2e/product/identity.py"},
           {"id": "F07.02", "name": "识别 Agent 所属人", "test": null},
-          {"id": "F07.05", "name": "区分成员与 Agent", "test": null},
+          {"id": "F07.05", "name": "区分成员与 Agent", "test": "contract/e2e/product/identity.py"},
           {"id": "F08.01", "name": "核对角色与管理权限", "test": null},
           {"id": "F08.02", "name": "移除组织成员", "test": null},
           {"id": "F08.03", "name": "凭新邀请重新加入", "test": null},
@@ -127,26 +127,26 @@
       "deferred": ["G02", "G03", "G18", "G39"],
       "sections": [
         {"section": "建群、申请与添加", "cases": [
-          {"id": "G01", "name": "新建群聊", "test": null},
+          {"id": "G01", "name": "新建群聊", "test": "contract/e2e/product/group_members.py"},
           {"id": "G02", "name": "返回建群草稿", "test": null},
           {"id": "G03", "name": "通过群名片或邀请链接申请入群", "test": null},
           {"id": "G04", "name": "选择要添加的人", "test": null},
-          {"id": "G05", "name": "取消添加", "test": null},
-          {"id": "G06", "name": "确认添加", "test": null},
-          {"id": "G07", "name": "防止重复加入", "test": null},
+          {"id": "G05", "name": "取消添加", "test": "contract/e2e/product/group_members.py"},
+          {"id": "G06", "name": "确认添加", "test": "contract/e2e/product/group_members.py"},
+          {"id": "G07", "name": "防止重复加入", "test": "contract/e2e/product/group_members.py"},
           {"id": "G08", "name": "找到新群并核对名单", "test": null},
-          {"id": "G09", "name": "拒绝越权添加", "test": null},
+          {"id": "G09", "name": "拒绝越权添加", "test": "contract/e2e/product/group_members.py"},
           {"id": "G10", "name": "处理添加结果未知", "test": null}
         ]},
         {"section": "群资料与成员移除", "cases": [
           {"id": "G18", "name": "修改群聊名称和头像", "test": null},
-          {"id": "G19", "name": "定位要移除的成员", "test": null},
-          {"id": "G20", "name": "取消移除", "test": null},
-          {"id": "G21", "name": "确认移除", "test": null},
-          {"id": "G22", "name": "离群后隐藏群聊，重新加入后仅显示本次加入后的消息", "test": null, "also": ["leave", "remove", "rejoin", "loss-of-org"]},
-          {"id": "G23", "name": "保护群主及其他成员", "test": null},
+          {"id": "G19", "name": "定位要移除的成员", "test": "contract/e2e/product/group_members.py"},
+          {"id": "G20", "name": "取消移除", "test": "contract/e2e/product/group_members.py"},
+          {"id": "G21", "name": "确认移除", "test": "contract/e2e/product/group_members.py"},
+          {"id": "G22", "name": "离群后隐藏群聊，重新加入后仅显示本次加入后的消息", "test": "contract/e2e/product/group_members.py", "also": ["leave", "remove", "rejoin", "loss-of-org"]},
+          {"id": "G23", "name": "保护群主及其他成员", "test": "contract/e2e/product/group_members.py"},
           {"id": "G24", "name": "处理移除结果未知", "test": null},
-          {"id": "G25", "name": "阻止旧窗口发送", "test": null}
+          {"id": "G25", "name": "阻止旧窗口发送", "test": "contract/e2e/product/group_members.py"}
         ]},
         {"section": "退出、离线、重入与重启", "cases": [
           {"id": "G26", "name": "找到退出入口", "test": null},
@@ -158,7 +158,7 @@
           {"id": "G32", "name": "退出时先被移除", "test": null},
           {"id": "G33", "name": "再次加入后收到旧回执", "test": null},
           {"id": "G39", "name": "撤销本次改名", "test": null},
-          {"id": "F29.02", "name": "离群后重开客户端", "test": null, "also": ["leave", "remove", "reopen"]}
+          {"id": "F29.02", "name": "离群后重开客户端", "test": "contract/e2e/product/group_members.py", "also": ["leave", "remove", "reopen"]}
         ]}
     ]},
     {"issue": 3178, "name": "对话与问答",
@@ -166,7 +166,7 @@
       "deferred": ["F10.07", "G38", "F12.05", "F12.08", "F13.05", "F13.06", "F14.04"],
       "sections": [
         {"section": "私聊与最近会话", "cases": [
-          {"id": "F07.03", "name": "从名册发私聊", "test": null},
+          {"id": "F07.03", "name": "从名册发私聊", "test": "gui/tests/acceptance/product/direct.mjs", "also": ["no-refresh", "draft", "roundtrip", "roster", "add-member", "group-exchange", "history-before", "denial", "zero-writes", "history-kept"]},
           {"id": "F10.01", "name": "从最近会话返回", "test": null},
           {"id": "F10.02", "name": "新建真人私聊", "test": null},
           {"id": "F10.03", "name": "给指定 Agent 发消息", "test": null},
@@ -176,8 +176,8 @@
         ]},
         {"section": "群内问答和定位", "cases": [
           {"id": "G11", "name": "双向发送普通消息", "test": null},
-          {"id": "G12", "name": "提及指定 Agent", "test": null},
-          {"id": "G13", "name": "换序追问", "test": null},
+          {"id": "G12", "name": "提及指定 Agent", "test": "gui/tests/acceptance/product/questions.mjs", "also": ["plain-text", "agent"]},
+          {"id": "G13", "name": "换序追问", "test": "gui/tests/acceptance/product/questions.mjs", "also": ["fresh"]},
           {"id": "G14", "name": "切换群内对话", "test": null},
           {"id": "G15", "name": "从动态回到群聊", "test": null},
           {"id": "G38", "name": "从提及通知定位原话", "test": null}
@@ -204,7 +204,7 @@
         ]},
         {"section": "历史、回执与断线", "cases": [
           {"id": "F28.01", "name": "翻阅历史", "test": null},
-          {"id": "F28.02", "name": "核对多人问答", "test": null},
+          {"id": "F28.02", "name": "核对多人问答", "test": "gui/tests/acceptance/product/questions.mjs", "also": ["member", "owner", "new-topic", "rejoin", "reverse-order", "membership-history"]},
           {"id": "F28.03", "name": "检查提交后的回执", "test": null},
           {"id": "F28.05", "name": "核对单条消息详情", "test": null},
           {"id": "F29.01", "name": "恢复中断的消息流", "test": null}
@@ -218,7 +218,7 @@
           {"id": "F15.01", "name": "首次设置 mobé", "test": null},
           {"id": "F15.02", "name": "核对首答", "test": null},
           {"id": "F15.03", "name": "建群失败后改用手动操作", "test": null},
-          {"id": "F15.05", "name": "重置主助手", "test": null},
+          {"id": "F15.05", "name": "重置主助手", "test": "gui/tests/acceptance/product/reset-main.mjs", "also": ["cancel", "access", "context", "setup", "configuration", "history"]},
           {"id": "F15.06", "name": "停用和重新启用个人助手", "test": null},
           {"id": "F15.07", "name": "查看进度和停止任务", "test": null},
           {"id": "F15.08", "name": "只批准一次发布动态", "test": null}
@@ -237,13 +237,13 @@
           {"id": "F16.11", "name": "删除前查找依赖", "test": null}
         ]},
         {"section": "创建、启停与重置", "cases": [
-          {"id": "F17.01", "name": "创建 Agent", "test": null},
+          {"id": "F17.01", "name": "创建 Agent", "test": "gui/tests/acceptance/product/create.mjs", "also": ["draft", "add-account", "defaults", "feedback", "two-running", "same-harness", "assistant", "invalid-directory", "correct-directory", "start-failure", "next-step", "diagnostics", "repair-directory", "retry-start", "organisation", "open-chat", "independent-stop", "independent-start"]},
           {"id": "F17.02", "name": "创建后自动启动", "test": null},
           {"id": "F17.03", "name": "编辑 Agent", "test": null},
           {"id": "F17.04", "name": "更换 AI 接入或模型", "test": null},
           {"id": "F17.05", "name": "设置任务转交", "test": null},
-          {"id": "F17.06", "name": "停用与恢复", "test": null},
-          {"id": "F17.07", "name": "重置自建 Agent", "test": null}
+          {"id": "F17.06", "name": "停用与恢复", "test": "gui/tests/acceptance/product/lifecycle.mjs", "also": ["independent", "restart", "history", "pending", "unknown"]},
+          {"id": "F17.07", "name": "重置自建 Agent", "test": "gui/tests/acceptance/product/reset-worker.mjs", "also": ["cancel", "context", "configuration", "directory", "unknown", "history", "preview", "identity", "tools", "grants", "files", "other-account", "group", "org", "platform"]}
         ]},
         {"section": "删除、绑定与保存", "cases": [
           {"id": "F17.08", "name": "删除自建 Agent", "test": null},

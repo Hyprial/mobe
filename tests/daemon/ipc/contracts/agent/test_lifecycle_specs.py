@@ -863,6 +863,7 @@ def test_http_exposure_is_explicit() -> None:
         "auth.operation.cancel",
         "auth.operation.get",
         "auth.relogin",
+        "autoupdate.check",
         "autoupdate.configure",
         "autoupdate.status",
         "daemon.status",
