@@ -389,16 +389,21 @@ def test_revoke_window_requires_its_own_organisation_on_both_sides(monkeypatch, 
 
     lab = SimpleNamespace(a=role("provider"), b=role("recipient"))
 
+    ports = [10001, 10002, 10003]
+    ids = ["shared", "direct"]
+
     def launch(argv, **kwargs):
+        assert json.loads(kwargs["env"]["MOBE_TEST_GRANT_IDS"]) == ids
+        assert json.loads(kwargs["env"]["MOBE_TEST_GRANT_MAPPINGS"]) == ports
         opened.append(argv[-2:])
         return SimpleNamespace(returncode=0, stdout="{}", stderr="")
 
     monkeypatch.setattr(grant, "subprocess", SimpleNamespace(run=launch, DEVNULL=subprocess.DEVNULL))
     if failure:
         with pytest.raises(importlib.import_module("_local_members").Unavailable):
-            grant.window(lab)
+            grant.window(lab, ports, ids)
         assert not opened
     else:
-        grant.window(lab)
+        grant.window(lab, ports, ids)
         assert selected == verified == ["provider", "recipient"]
         assert opened == [[str(lab.a.root), str(lab.b.root)]]
