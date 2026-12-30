@@ -1515,6 +1515,13 @@ allows a designated receptionist Agent to execute one preapproved join.
 The following request fields implement the [admission rules](#bound-root-admission)
 and [seat checks](#adding-a-member-in-a-shared-organization).
 
+`conversations.get` reports `canManageMembers` for the caller on the current
+device. Only the creator-manager on the root can receive `true`. Once the
+root is bound to an organization, the creator must still own that space
+and use its verified authority device, even after the last guest leaves.
+Losing this authority sets the flag to `false` while a current member can
+still read the roster.
+
 On an existing root, a manager may pass `org/<encoded-org>/<address>` to
 `conversations.members.add`. Encode the selected organization as a URI component.
 The address is a canonical user address or a complete, device-qualified Agent URI.
