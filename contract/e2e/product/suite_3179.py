@@ -73,11 +73,13 @@ def local_daemon(binary, root, stack, model, tools, mode):
     peer = IsolatedDaemon(binary, root, ready.node_id, committed_test_identity=True)
     peer.env.update(build_browser_child_env(root / "os"))
     peer.env.update(MOBE_OPENAI_BASE_URL=model.openai_base_url, MOBE_DAEMON_AUTOSTART="0")
+    if mode == "missing":
+        peer.env["PATH"] = str(root / "empty-tools")
     if mode == "platform":
         worker = E2E / "run-four-lark-adapters.py"
         peer.env["MOBE_LARK_WORKER_COMMAND"] = json.dumps([sys.executable, str(worker), "--fake-worker"])
         runpy.run_path(str(worker))["add_adapter"](peer, root, "e2e007-fake-lark-1", 1)
-    if mode in {"main", "create", "draft", "profile"}:
+    if mode in {"main", "create", "draft", "profile", "access", "fresh", "editor"}:
         gateway = str(tools / "magpie")
         guard_role(peer.env, root, gateway, int(free_tcp_endpoint().rsplit(":", 1)[1]))
         magpie = IsolatedMagpie(gateway, peer.env, root / "magpie.log")
@@ -114,6 +116,22 @@ def setup(mode, root, stack):
                 "name": "Code", "expectedRevision": cell["revision"],
                 "members": [*cell["members"], {"ref": adapter, "role": "adapter"}],
                 "params": {**cell["params"], "cell.members": members},
+            })
+        if mode == "access":
+            info["url"] = model.openai_base_url
+            info["model"] = MODEL
+            info["provider"] = UPSTREAM
+        if mode == "fresh":
+            info["main"] = next(row["actor"] for row in agents(peer) if row.get("main"))
+        if mode == "editor":
+            peer.command("agent", "create", "--name", "Code", "--preferred-harness", "pi", "--json")
+        if mode == "edges":
+            create_worker(peer, "Code")
+            cell = daemon_request(peer, "agent.cell.get", {"name": "Code"})["cell"]
+            daemon_request(peer, "agent.cell.update", {
+                "name": "Code", "expectedRevision": cell["revision"],
+                "members": [*cell["members"], {"ref": "review", "role": "harness"}],
+                "params": cell["params"],
             })
         if mode in {"worker", "lifecycle"}:
             name = "Code"
@@ -166,6 +184,8 @@ def setup(mode, root, stack):
             elif unavailable.exists():
                 unavailable.rename(folder)
             return folder.is_dir()
+        if mode == "editor" and op == "model":
+            return daemon_request(peer, "agent.model.status", {"name": "Code"})
         if op == "access":
             return daemon_request(peer, "user.provider.list", {}, timeout=45)["providers"]
         if mode == "profile" and op == "files":
