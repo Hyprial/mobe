@@ -652,6 +652,7 @@ def emit_shard(root: Path, decision: dict[str, object], index: int, count: int, 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan-only", action="store_true")
+    parser.add_argument("--full", action="store_true", help="require the full suite regardless of event")
     parser.add_argument("--emit-shard", type=parse_shard)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--meta", type=Path)
@@ -661,7 +662,7 @@ def main(argv: list[str] | None = None) -> int:
         event = json.loads(Path(event_path).read_text(encoding="utf-8")) if event_path else {}
     except (OSError, ValueError, TypeError):
         event = {}
-    decision = plan(ROOT, event, os.environ.get("GITHUB_EVENT_NAME", ""))
+    decision = full("explicit full validation") if args.full else plan(ROOT, event, os.environ.get("GITHUB_EVENT_NAME", ""))
     print("PYTEST_IMPACT " + json.dumps(decision, sort_keys=True), flush=True)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with Path(summary).open("a", encoding="utf-8") as stream:

@@ -1,0 +1,566 @@
+name: mq-pilot-r2-gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [mq-pilot-r2]
+  merge_group:
+    types: [checks_requested]
+    branches: [mq-pilot-r2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mq-pilot-r2-gate-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: "0.11.7"
+  PYTHON_VERSION: "3.12"
+  RUST_VERSION: "1.93.1"
+  NO_COLOR: "1"
+
+jobs:
+  actor-turn-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Validate the proposed policy checkout
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          [[ "${BASE_SHA}" =~ ^[0-9a-f]{40}$ && ! "${BASE_SHA}" =~ ^0+$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - name: Verify the exact candidate from first-parent policy
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${GITHUB_EVENT_NAME}:${GITHUB_REF}" in
+            pull_request:refs/pull/*/merge|merge_group:refs/heads/gh-readonly-queue/mq-pilot-r2/*) ;;
+            *) exit 1 ;;
+          esac
+          git fetch --no-tags --depth=3 origin "${GITHUB_REF}"
+          test "$(git --no-replace-objects rev-parse FETCH_HEAD)" = "${GITHUB_SHA}"
+          uv run --no-project --python 3.12 python -I scripts/ci/mq_pilot_r2.py waits
+
+  static:
+    needs: actor-turn-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Structural limits
+        run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_structural_limits.py
+      - name: Signing certificate expiry (warns only)
+        run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_signing_cert_expiry.py expiry
+      - name: Native resident source verification
+        run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/rename/shared_root_sources.py check
+      - name: Module boundary gate
+        env:
+          MODULE_BOUNDARY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${MODULE_BOUNDARY_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${MODULE_BOUNDARY_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "Invalid module boundary base SHA from the GitHub event" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${MODULE_BOUNDARY_BASE_SHA}"
+          if ! git --no-replace-objects cat-file -e "${MODULE_BOUNDARY_BASE_SHA}:scripts/ci/module-boundary-baseline.json"; then
+            git fetch --no-tags --depth=1 origin d331ad2ce369c5633663e5815b7772b6db834940
+          fi
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_module_boundaries.py \
+            --base-ref "${MODULE_BOUNDARY_BASE_SHA}"
+      - name: OrgFS layering
+        env:
+          MODULE_BOUNDARY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_orgfs_layering.py \
+            --base-ref "${MODULE_BOUNDARY_BASE_SHA}"
+      - name: Application port (edge.api)
+        env:
+          APPLICATION_PORT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${APPLICATION_PORT_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${APPLICATION_PORT_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "Invalid application port base SHA from the GitHub event" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${APPLICATION_PORT_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_application_port.py \
+            --base-ref "${APPLICATION_PORT_BASE_SHA}"
+      - name: CRDT access (OrgFS documents)
+        env:
+          CRDT_ACCESS_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${CRDT_ACCESS_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${CRDT_ACCESS_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "Invalid CRDT access base SHA from the GitHub event" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${CRDT_ACCESS_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_crdt_access.py \
+            --base-ref "${CRDT_ACCESS_BASE_SHA}"
+      - name: Conversation writes (no new one-by-one delivery)
+        env:
+          CONVERSATION_WRITES_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${CONVERSATION_WRITES_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${CONVERSATION_WRITES_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "Invalid conversation writes base SHA from the GitHub event" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${CONVERSATION_WRITES_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_conversation_writes.py \
+            --base-ref "${CONVERSATION_WRITES_BASE_SHA}"
+      - name: Test modules that leave actor engines open (ledger only shrinks)
+        env:
+          ENGINE_LEAKS_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${ENGINE_LEAKS_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${ENGINE_LEAKS_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "Invalid engine leak ledger base SHA from the GitHub event" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${ENGINE_LEAKS_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_engine_leaks.py \
+            --base-ref "${ENGINE_LEAKS_BASE_SHA}"
+      - name: Additional static gates
+        run: |
+          set -euo pipefail
+          for gate in check_network_reachability check_unbounded_waits \
+              check_windows_portability check_node_net_apis \
+              check_node_platform_idioms check_import_ratchet \
+              check_third_party_notices; do
+            echo "== ${gate}"
+            uv run --no-project --python "${PYTHON_VERSION}" python "scripts/ci/${gate}.py"
+          done
+      - name: Zenoh transport guards
+        env:
+          ZENOH_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${ZENOH_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${ZENOH_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "Invalid Zenoh ledger base SHA from the GitHub event" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${ZENOH_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/gen_transport_families.py --check
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_no_python_zenoh.py \
+            --base-ref "${ZENOH_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_rust_zenoh_deps.py
+      - name: Remind about new inline comments (warning only)
+        env:
+          INLINE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${INLINE_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${INLINE_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "no base commit for this event: nothing to compare"
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "${INLINE_BASE_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_inline_comments.py \
+            --base "${INLINE_BASE_SHA}" --head HEAD --annotations
+      - name: Actor turn waits (${{ github.sha }})
+        run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/actor_turn_waits.py ast
+      - name: Install the locked environment
+        run: uv sync --locked --python "${PYTHON_VERSION}" --extra test
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify generated architecture review inputs (${{ github.sha }})
+        env:
+          REVIEW_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: uv run --locked --no-sync python -I scripts/ci/architecture_review.py --check-generated "${REVIEW_BASE_SHA}"
+      - name: Port conformance (pyright)
+        env:
+          PORT_CONFORMANCE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${PORT_CONFORMANCE_BASE_SHA}" =~ ^[0-9a-f]{40}$ || "${PORT_CONFORMANCE_BASE_SHA}" =~ ^0+$ ]]; then
+            echo "Invalid port conformance base SHA from the GitHub event" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${PORT_CONFORMANCE_BASE_SHA}"
+          uv run --locked --no-sync python scripts/ci/check_port_conformance.py \
+            --base-ref "${PORT_CONFORMANCE_BASE_SHA}"
+      - name: Ruff
+        run: uv run --locked --no-sync ruff check .
+      - name: Compile every Python file
+        run: uv run --locked --no-sync python -m compileall -q src tests contract
+
+  pytest:
+    needs: actor-turn-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Reserve time for shard shutdown and JUnit upload
+        run: echo "SHARD_DEADLINE=$(( $(date +%s) + 54 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Select this shard's test files
+        id: select_tests
+        run: |
+          set -euo pipefail
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/pytest_impact.py \
+            --full --emit-shard "${{ matrix.shard }}/4" \
+            --out "${RUNNER_TEMP}/shard-files.txt" \
+            --meta "${RUNNER_TEMP}/pytest-plan.env"
+          validate_metadata() {
+            local metadata=$1 key value
+            local seen_mode=0 seen_kind=0 seen_total=0 seen_index=0 seen_count=0 seen_digest=0
+            if grep -Eqv '^[A-Z_]+=[A-Za-z0-9._-]+$' "${metadata}"; then return 1; fi
+            while IFS='=' read -r key value || [[ -n "${key}" ]]; do
+              case "${key}" in
+                PLAN_MODE) test "${seen_mode}" -eq 0 || return 1; [[ "${value}" =~ ^(full|selected|skip)$ ]] || return 1; seen_mode=1 ;;
+                PLAN_KIND) test "${seen_kind}" -eq 0 || return 1; [[ "${value}" =~ ^(full|docs-only|selected|no-python-impact)$ ]] || return 1; seen_kind=1 ;;
+                PLAN_TOTAL) test "${seen_total}" -eq 0 || return 1; [[ "${value}" =~ ^[0-9]+$ ]] || return 1; seen_total=1 ;;
+                SHARD_INDEX) test "${seen_index}" -eq 0 || return 1; [[ "${value}" =~ ^[1-9][0-9]*$ ]] || return 1; seen_index=1 ;;
+                SHARD_COUNT) test "${seen_count}" -eq 0 || return 1; [[ "${value}" =~ ^[0-9]+$ ]] || return 1; seen_count=1 ;;
+                PLAN_DIGEST) test "${seen_digest}" -eq 0 || return 1; [[ "${value}" =~ ^[0-9a-f]{64}$ ]] || return 1; seen_digest=1 ;;
+                *) return 1 ;;
+              esac
+            done < "${metadata}"
+            test "${seen_mode}${seen_kind}${seen_total}${seen_index}${seen_count}${seen_digest}" = 111111
+          }
+          validate_metadata "${RUNNER_TEMP}/pytest-plan.env"
+          while IFS='=' read -r key value; do
+            case "${key}" in
+              PLAN_MODE|PLAN_KIND|PLAN_TOTAL|SHARD_INDEX|SHARD_COUNT|PLAN_DIGEST) export "${key}=${value}" ;;
+              *) exit 1 ;;
+            esac
+          done < "${RUNNER_TEMP}/pytest-plan.env"
+          actual_count="$(wc -l < "${RUNNER_TEMP}/shard-files.txt" | tr -d ' ')"
+          test "${actual_count}" -eq "${SHARD_COUNT}"
+          run_shard="false"
+          needs_native="false"
+          if test "${SHARD_COUNT}" -gt 0; then
+            run_shard="true"
+            if test "${PLAN_KIND}" != docs-only; then
+              needs_native="true"
+            fi
+          fi
+          if test -n "${GITHUB_OUTPUT:-}"; then
+            echo "run_shard=${run_shard}" >> "${GITHUB_OUTPUT}"
+            echo "needs_native=${needs_native}" >> "${GITHUB_OUTPUT}"
+          fi
+          echo "shard ${{ matrix.shard }}: ${actual_count} test files (mode=${PLAN_MODE}, kind=${PLAN_KIND})"
+      - name: Fetch the fixed selector replay history
+        if: steps.select_tests.outputs.run_shard == 'true'
+        run: |
+          set -euo pipefail
+          if test "$(git rev-parse --is-shallow-repository)" = true; then
+            git fetch --no-tags --unshallow origin
+          fi
+          git cat-file -e '22eb4003760a4af0cac43db5030c7dc8cb748921^{commit}'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: steps.select_tests.outputs.needs_native == 'true'
+        with:
+          node-version: "24"
+      - name: Install the pinned Pi SDK
+        if: steps.select_tests.outputs.needs_native == 'true'
+        run: |
+          set -euo pipefail
+          npm install -g --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0
+          test "$(pi --version)" = "1.11.0"
+          npm install -g --prefix "$RUNNER_TEMP/pi-minimum" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@0.99.0
+          test "$("$RUNNER_TEMP/pi-minimum/bin/pi" --version)" = "0.99.0"
+          echo "MOBE_TEST_PI_MINIMUM_PREFIX=$RUNNER_TEMP/pi-minimum" >> "${GITHUB_ENV}"
+          echo "MOBE_REQUIRE_PI_SDK=1" >> "${GITHUB_ENV}"
+      - name: Install the locked environment
+        if: steps.select_tests.outputs.run_shard == 'true'
+        run: |
+          set -euo pipefail
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+          uv run --locked --no-sync --with libcst==1.9.0 python -c 'import libcst'
+      - name: Build and stage the native engine
+        if: steps.select_tests.outputs.needs_native == 'true'
+        run: |
+          set -euo pipefail
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh
+          uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)'
+      - name: Run the shard
+        env:
+          MOBE_CI_PROFILE: "1"
+        run: |
+          set -euo pipefail
+          validate_metadata() {
+            local metadata=$1 key value
+            local seen_mode=0 seen_kind=0 seen_total=0 seen_index=0 seen_count=0 seen_digest=0
+            if grep -Eqv '^[A-Z_]+=[A-Za-z0-9._-]+$' "${metadata}"; then return 1; fi
+            while IFS='=' read -r key value || [[ -n "${key}" ]]; do
+              case "${key}" in
+                PLAN_MODE) test "${seen_mode}" -eq 0 || return 1; [[ "${value}" =~ ^(full|selected|skip)$ ]] || return 1; seen_mode=1 ;;
+                PLAN_KIND) test "${seen_kind}" -eq 0 || return 1; [[ "${value}" =~ ^(full|docs-only|selected|no-python-impact)$ ]] || return 1; seen_kind=1 ;;
+                PLAN_TOTAL) test "${seen_total}" -eq 0 || return 1; [[ "${value}" =~ ^[0-9]+$ ]] || return 1; seen_total=1 ;;
+                SHARD_INDEX) test "${seen_index}" -eq 0 || return 1; [[ "${value}" =~ ^[1-9][0-9]*$ ]] || return 1; seen_index=1 ;;
+                SHARD_COUNT) test "${seen_count}" -eq 0 || return 1; [[ "${value}" =~ ^[0-9]+$ ]] || return 1; seen_count=1 ;;
+                PLAN_DIGEST) test "${seen_digest}" -eq 0 || return 1; [[ "${value}" =~ ^[0-9a-f]{64}$ ]] || return 1; seen_digest=1 ;;
+                *) return 1 ;;
+              esac
+            done < "${metadata}"
+            test "${seen_mode}${seen_kind}${seen_total}${seen_index}${seen_count}${seen_digest}" = 111111
+          }
+          validate_metadata "${RUNNER_TEMP}/pytest-plan.env"
+          while IFS='=' read -r key value; do
+            case "${key}" in
+              PLAN_MODE|PLAN_KIND|PLAN_TOTAL|SHARD_INDEX|SHARD_COUNT|PLAN_DIGEST) export "${key}=${value}" ;;
+              *) echo "invalid pytest metadata key" >&2; exit 1 ;;
+            esac
+          done < "${RUNNER_TEMP}/pytest-plan.env"
+          test "${PLAN_MODE}" = full
+          test "${PLAN_KIND}" = full
+          expected_total="$(git ls-files -z -- 'tests/**/test_*.py' 'tests/test_*.py' 'tests/**/*_test.py' 'tests/*_test.py' | tr -dc '\0' | wc -c | tr -d '[:space:]')"
+          test "${expected_total}" -gt 0
+          test "${PLAN_TOTAL}" -eq "${expected_total}"
+          expected_shard_count=$(( (expected_total + 4 - SHARD_INDEX) / 4 ))
+          test "${SHARD_COUNT}" -eq "${expected_shard_count}"
+          test -s "${RUNNER_TEMP}/shard-files.txt"
+          export MOBE_BIN="${PWD}/.venv/bin/mobe"
+          test -x "${MOBE_BIN}"
+          mkdir -p "${RUNNER_TEMP}/pytest-results"
+          export MOBE_TURN_GUARD=observe
+          export MOBE_TURN_GUARD_DIR="${RUNNER_TEMP}/pytest-results/turn-guard"
+          remaining=$(( SHARD_DEADLINE - $(date +%s) ))
+          uv run --locked --no-sync --with libcst==1.9.0 python scripts/ci/gate_shard.py \
+            "${remaining}" "${RUNNER_TEMP}/pytest-results/shard-${{ matrix.shard }}.xml" -q \
+            -m "not gui_acceptance" \
+            -n 4 --dist=loadfile --max-worker-restart=0 \
+            --continue-on-collection-errors \
+            -p no:cacheprovider \
+            --basetemp="${RUNNER_TEMP}/pytest-tmp" \
+            "@${RUNNER_TEMP}/shard-files.txt"
+      - name: Actor turn guard (${{ github.sha }})
+        run: |
+          set -euo pipefail
+          results="${RUNNER_TEMP}/pytest-results"
+          if [ ! -e "${results}/shard-${{ matrix.shard }}.xml" ]; then
+            echo "Full pytest shard has no JUnit evidence" >&2
+            exit 1
+          fi
+          test -n "$(find "${results}/turn-guard" -name 'turn-waits-*.json' -print -quit)"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/actor_turn_waits.py aggregate \
+            --dir "${results}/turn-guard" --out "${results}/turn-guard-${{ matrix.shard }}.json"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/actor_turn_waits.py runtime \
+            --report "${results}/turn-guard-${{ matrix.shard }}.json"
+      - name: Upload the JUnit result
+        id: upload_junit
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pytest-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/pytest-results/
+          retention-days: 7
+          if-no-files-found: warn
+
+  gui-unit:
+    needs: actor-turn-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Decide whether a gui-unit input changed
+        id: scope
+        run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/gui_unit_scope.py scope
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: steps.scope.outputs.selected == 'true'
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install the Python GUI host for the loopback tests
+        if: steps.scope.outputs.selected == 'true'
+        run: uv sync --locked --python "${PYTHON_VERSION}" --extra test
+      - name: Build and stage the native engine
+        if: steps.scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh
+          uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)'
+      - name: Install locked GUI dependencies
+        if: steps.scope.outputs.selected == 'true'
+        run: npm --prefix gui ci
+      - name: Check GUI request paths and mock source against the base
+        if: steps.scope.outputs.selected == 'true'
+        env:
+          GUI_LEDGER_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          node --test scripts/ci/check_gui_request_paths.selftest.mjs
+          node --test scripts/ci/check_gui_mock_source.selftest.mjs
+          args=()
+          if [[ "${GUI_LEDGER_BASE_SHA}" =~ ^[0-9a-f]{40}$ && ! "${GUI_LEDGER_BASE_SHA}" =~ ^0+$ ]]; then
+            git fetch --no-tags --depth=1 origin "${GUI_LEDGER_BASE_SHA}"
+            args=(--base-ref "${GUI_LEDGER_BASE_SHA}")
+          else
+            echo "no base commit for this event: the ledgers are checked, not compared"
+          fi
+          node scripts/ci/check_gui_request_paths.mjs "${args[@]}"
+          node scripts/ci/check_gui_mock_source.mjs "${args[@]}"
+      - name: Check GUI request architecture and unavailable copy against the base
+        if: steps.scope.outputs.selected == 'true'
+        env:
+          GUI_ARCHITECTURE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          node --test gui/tests/architecture/daemon-request.node.mjs gui/tests/architecture/unavailable-copy-ledger.node.mjs
+          args=()
+          if [[ "${GUI_ARCHITECTURE_BASE_SHA}" =~ ^[0-9a-f]{40}$ && ! "${GUI_ARCHITECTURE_BASE_SHA}" =~ ^0+$ ]]; then
+            git fetch --no-tags --depth=1 origin "${GUI_ARCHITECTURE_BASE_SHA}"
+            args=(--base-ref "${GUI_ARCHITECTURE_BASE_SHA}")
+          else
+            echo "no base commit for this event: the ledgers are checked, not compared"
+          fi
+          node scripts/ci/check_gui_request_architecture.mjs "${args[@]}"
+          node scripts/ci/check_gui_unavailable_copy.mjs "${args[@]}"
+      - name: Test GUI motion rules
+        if: steps.scope.outputs.selected == 'true'
+        run: node --test scripts/ci/check_gui_motion.selftest.mjs
+      - name: Check GUI motion tokens and imports
+        if: steps.scope.outputs.selected == 'true'
+        run: node scripts/ci/check_gui_motion.mjs
+      - name: Check GUI web APIs against the WebView floor
+        if: steps.scope.outputs.selected == 'true'
+        run: node scripts/ci/check_gui_webview_floor.mjs
+      - name: Self-test the WebView floor gate
+        if: steps.scope.outputs.selected == 'true'
+        run: node --test scripts/ci/check_gui_webview_floor.selftest.mjs
+      - name: Build the GUI
+        if: steps.scope.outputs.selected == 'true'
+        run: npm --prefix gui run build
+      - name: Run the GUI unit suite
+        if: steps.scope.outputs.selected == 'true'
+        run: npm --prefix gui run test:unit
+      - name: Check long text and action reachability in Chrome
+        if: steps.scope.outputs.selected == 'true'
+        run: MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" npm --prefix gui run test:long-text
+      - name: Check sidebar popovers in Chrome
+        if: steps.scope.outputs.selected == 'true'
+        run: MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" MOBE_PARITY_REBUILD=1 npm --prefix gui run test:popover
+      - id: ran
+        if: steps.scope.outputs.selected == 'true'
+        run: echo "passed=true" >> "${GITHUB_OUTPUT}"
+      - name: Require the selection or an explicit non-selection
+        env:
+          SELECTED: ${{ steps.scope.outputs.selected }}
+          PASSED: ${{ steps.ran.outputs.passed }}
+        run: |
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/gui_unit_scope.py verify \
+            --selected "${SELECTED}" \
+            --passed "${PASSED}"
+
+  native-conformance:
+    needs: actor-turn-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Decide whether an engine input changed
+        id: scope
+        run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/native_conformance.py scope
+      - name: Install the locked environment and the free-threaded interpreter
+        if: steps.scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+          uv python install 3.14t
+      - name: Build both conformance engines
+        if: steps.scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh --free-threaded --conformance
+          bash scripts/build/build_native_engine.sh --conformance
+      - name: Run the conformance suite on native
+        if: steps.scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          MOBE_CONFORMANCE_FT_PYTHON="$(uv python find 3.14t)"
+          export MOBE_CONFORMANCE_FT_PYTHON
+          export MOBE_CONFORMANCE_FT_PATH="${PWD}/crates/target-ft/stage"
+          uv run --locked --no-sync pytest conformance/actor_engine --actor-backend=native -q \
+            -p no:cacheprovider --verdict-json="${RUNNER_TEMP}/native-verdict.json"
+      - name: Run the engine port tests on the conformance build
+        if: steps.scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          uv run --locked --no-sync pytest tests/kernel/actors/port -q -rs \
+            -p no:cacheprovider --junitxml="${RUNNER_TEMP}/native-port.xml"
+      - name: Require the verdict or an explicit non-selection
+        env:
+          SELECTED: ${{ steps.scope.outputs.selected }}
+        run: |
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/native_conformance.py verify \
+            --selected "${SELECTED}" \
+            --verdict "${RUNNER_TEMP}/native-verdict.json" \
+            --junit "${RUNNER_TEMP}/native-port.xml"
+
+  gate:
+    if: always()
+    needs: [static, pytest, actor-turn-audit, gui-unit, native-conformance]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to have succeeded
+        env:
+          STATIC: ${{ needs.static.result }}
+          PYTEST: ${{ needs.pytest.result }}
+          AUDIT: ${{ needs.actor-turn-audit.result }}
+          GUI_UNIT: ${{ needs.gui-unit.result }}
+          NATIVE_CONFORMANCE: ${{ needs.native-conformance.result }}
+        run: |
+          set -euo pipefail
+          echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT} gui-unit=${GUI_UNIT} native-conformance=${NATIVE_CONFORMANCE}"
+          test "${STATIC}" = success
+          test "${PYTEST}" = success
+          test "${AUDIT}" = success
+          test "${GUI_UNIT}" = success
+          test "${NATIVE_CONFORMANCE}" = success

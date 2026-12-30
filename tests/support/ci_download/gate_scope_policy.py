@@ -122,14 +122,16 @@ change.
 (`!intg/**`) and a wildcard (`*`) are rejected like any other wrong set: a
 negation admits every base but the one named, which is the rule of
 f581fac754 under another spelling, and a wildcard is no filter at all.
-contributing-rules.yml must name the same bases as gate.yml, as before, so that the
-Submitted-by check and the gate are reported for the same pull requests.
+contributing-rules.yml keeps the production bases of gate.yml and admits the
+exact pilot base through four pinned, read-only policy steps.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
+from hashlib import sha256
 from typing import Any
 
 from tests.support.ci_download.github_gate_policy import (
@@ -139,6 +141,7 @@ from tests.support.ci_download.github_gate_policy import (
     REQUIRED_CHECK_OWNERS,
     STRICT_FILES,
     as_list,
+    gate_path,
     is_instrumentation,
     jobs_of,
     load,
@@ -149,7 +152,20 @@ from tests.support.ci_download.github_gate_policy import (
 
 GATE_PR_TYPES = frozenset({"opened", "synchronize", "reopened"})
 CONTRIBUTING_RULES_PR_TYPES = GATE_PR_TYPES | {"edited"}
-HYGIENE_IF = "github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.body != null"
+PILOT_BRANCH = "mq-pilot-r2"
+PILOT_GATE = "mq-pilot-r2-gate.yml"
+PILOT_WAITS = "mq-pilot-r2-waits.yml"
+PILOT_GROUP_TRIGGER = {"types": ["checks_requested"], "branches": [PILOT_BRANCH]}
+PILOT_TRIGGERS = {
+    "pull_request": {"types": ["opened", "synchronize", "reopened"], "branches": [PILOT_BRANCH]},
+    "merge_group": PILOT_GROUP_TRIGGER,
+}
+PILOT_IF = "github.event_name == 'merge_group' || github.event.pull_request.base.ref == 'mq-pilot-r2'"
+PRODUCTION_HYGIENE_IF = "github.event_name == 'pull_request' && github.event.pull_request.base.ref != 'mq-pilot-r2'"
+PILOT_HYGIENE_STEPS_SHA256 = "3e2500caf4863a846e2641b1ac506f88dd31293523c5bbed90ab30ee5f375d8a"
+PILOT_PUBLISH_SHA256 = "8b21ebfdb2ca909e508b0efd1993110af22a0bc63c40e121b1578f20ef73f6fd"
+PILOT_VERIFY_SHA256 = "60302bdcd98166320206c6bafac2bca3ca8cd082c0f666ae6be4dc9013b6e62a"
+HYGIENE_IF = PILOT_IF + " || github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.body != null"
 HYGIENE_NAME = "${{ (" + HYGIENE_IF + ") && 'contributing-rules' || 'ignored PR edit' }}"
 BACKSTOP_BRANCHES = frozenset({"dev", "main"})
 PR_BASE_BRANCHES = frozenset({"dev", "main"})
@@ -158,7 +174,7 @@ NIGHTLY_TRIGGER_FILTERS = ("paths", "paths-ignore", "branches", "branches-ignore
 GATE_CANCEL_IN_PROGRESS = "${{ github.event_name == 'pull_request' }}"
 REQUIRED_CONCURRENCY_GROUPS = {
     GATE_FILE: "gate-${{ github.event.pull_request.number || github.ref }}",
-    CONTRIBUTING_RULES_FILE: "contributing-rules-${{ github.event.pull_request.number }}",
+    CONTRIBUTING_RULES_FILE: "contributing-rules-${{ github.event.pull_request.number || github.sha }}",
 }
 JOB_TOKEN_SCOPES = frozenset({"contents", "pull-requests"})
 OIDC_PUBLISH_JOBS = {("pypi-publish.yml", "publish"): "pypi"}
@@ -194,6 +210,34 @@ def reserved_names_of(job_name: str, job: dict[str, Any]) -> set[str]:
     return {check for check in REQUIRED_CHECK_OWNERS if check in claimed}
 
 
+def shape_digest(value: Any) -> str:
+    return sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def pilot_gate_allowed(document: dict[str, Any], name: str, job_name: str, check: str) -> bool:
+    if (name, job_name, check) != (PILOT_GATE, "gate", "gate"):
+        return False
+    jobs = jobs_of(document)
+    production = jobs_of(load(gate_path().read_text(encoding="utf-8")))
+    return (document.get("name") == "mq-pilot-r2-gate" and triggers(document) == PILOT_TRIGGERS
+            and document.get("permissions") == {"contents": "read"}
+            and set(jobs) == set(production) and jobs["gate"] == production["gate"])
+
+
+def pilot_waits_allowed(document: dict[str, Any]) -> bool:
+    jobs = jobs_of(document)
+    return (set(document) <= {True, "on", "name", "permissions", "concurrency", "jobs"}
+            and not (True in document and "on" in document)
+            and document.get("name") == "mq-pilot-r2-waits" and triggers(document) == PILOT_TRIGGERS
+            and document.get("permissions") == {} and set(jobs) == {"verify", "publish"}
+            and document.get("concurrency") == {
+                "group": "mq-pilot-r2-waits-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}",
+                "cancel-in-progress": GATE_CANCEL_IN_PROGRESS,
+            }
+            and shape_digest(jobs["verify"]) == PILOT_VERIFY_SHA256
+            and shape_digest(jobs["publish"]) == PILOT_PUBLISH_SHA256)
+
+
 def foreign_required_check_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     """Report a required check claimed outside its owning workflow."""
 
@@ -201,7 +245,7 @@ def foreign_required_check_offenders(document: dict[str, Any], name: str) -> lis
     for job_name, job in jobs_of(document).items():
         for check in sorted(reserved_names_of(job_name, job)):
             owner = REQUIRED_CHECK_OWNERS[check]
-            if name != owner:
+            if name != owner and not pilot_gate_allowed(document, name, job_name, check):
                 found.append(Finding(name, 0, f"job {job_name!r} uses the reserved check name {check!r}: only {owner} may define that required job"))
     return found
 
@@ -256,8 +300,12 @@ def owned_job_offenders(document: dict[str, Any], name: str) -> list[Finding]:
             found.append(Finding(name, 0, f"job {job_name} has {len(steps)} steps, not exactly one"))
         if not any("run" in step for step in steps):
             found.append(Finding(name, 0, f"job {job_name} has no run step that decides its result"))
+        pilot_steps = [step for step in steps if step.get("if") == PILOT_IF] if check == "contributing-rules" else []
+        if check == "contributing-rules" and shape_digest(pilot_steps) != PILOT_HYGIENE_STEPS_SHA256:
+            found.append(Finding(name, 0, "pilot contribution steps differ from the pinned read-only policy"))
         for index, step in enumerate(steps):
-            if "if" in step:
+            permitted_if = {PILOT_IF, PRODUCTION_HYGIENE_IF} if check == "contributing-rules" else {None}
+            if step.get("if") not in permitted_if:
                 found.append(Finding(name, 0, f"job {job_name} step[{index}] has a step-level if: {step['if']!r}"))
             if "run" not in step:
                 continue
@@ -317,12 +365,15 @@ def required_trigger_offenders(documents: dict[str, dict[str, Any]]) -> list[Fin
     gate_branches = trigger_values(gate, "pull_request", "branches")
     if gate_branches != PR_BASE_BRANCHES:
         found.append(Finding(GATE_FILE, 0, f"on.pull_request.branches is {sorted(gate_branches or [])}, must be exactly {sorted(PR_BASE_BRANCHES)}"))
-    if trigger_names(hygiene) != {"pull_request"}:
-        found.append(Finding(CONTRIBUTING_RULES_FILE, 0, f"triggers {sorted(trigger_names(hygiene))}, must be only pull_request"))
+    if trigger_names(hygiene) != {"pull_request", "merge_group"} or trigger_config(hygiene, "merge_group") != PILOT_GROUP_TRIGGER:
+        found.append(Finding(CONTRIBUTING_RULES_FILE, 0, "triggers must be only pull_request and the exact pilot merge_group"))
     hygiene_types = trigger_values(hygiene, "pull_request", "types")
     if hygiene_types != CONTRIBUTING_RULES_PR_TYPES:
         found.append(Finding(CONTRIBUTING_RULES_FILE, 0, f"on.pull_request.types is {sorted(hygiene_types or [])}, must be exactly {sorted(CONTRIBUTING_RULES_PR_TYPES)}"))
-    hygiene_branches = trigger_values(hygiene, "pull_request", "branches")
+    hygiene_branches = trigger_values(hygiene, "pull_request", "branches") or set()
+    if PILOT_BRANCH not in hygiene_branches:
+        found.append(Finding(CONTRIBUTING_RULES_FILE, 0, "missing exact pilot pull request branch"))
+    hygiene_branches -= {PILOT_BRANCH}
     if hygiene_branches != gate_branches:
         found.append(Finding(CONTRIBUTING_RULES_FILE, 0, f"on.pull_request.branches {sorted(hygiene_branches or [])} differ from {GATE_FILE}'s {sorted(gate_branches or [])}"))
     return found
@@ -340,8 +391,8 @@ def concurrency_offenders(document: dict[str, Any], name: str) -> list[Finding]:
         if "concurrency" in document:
             found.append(Finding(name, 0, "workflow-level concurrency can cancel validation on an ignored edit"))
         block = job_blocks.pop("contributing-rules", None)
-        if not isinstance(block, dict) or block.get("cancel-in-progress") is not True:
-            found.append(Finding(name, 0, "contributing-rules job requires cancel-in-progress: true"))
+        if not isinstance(block, dict) or block.get("cancel-in-progress") != GATE_CANCEL_IN_PROGRESS:
+            found.append(Finding(name, 0, "contributing-rules job requires pull-request-only cancel-in-progress"))
     group = concurrency_group(block)
     expected = REQUIRED_CONCURRENCY_GROUPS.get(name)
     if expected is not None and group != expected:
@@ -637,6 +688,8 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
             found.append(Finding(name, 0, f"job {job_name} permissions {declared!r} is not a scope mapping"))
             continue
         for scope, level in declared.items():
+            if (name, job_name, scope, level) == (PILOT_WAITS, "publish", "statuses", "write") and pilot_waits_allowed(document):
+                continue
             if release_grant_allowed(document, name, job_name, job, scope, level):
                 continue
             if scheduled_publication_grant_allowed(document, name, job_name, job, scope, level):
@@ -661,7 +714,7 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
 _EVENT_KEY = r"(?:\bevent|\[\s*['\"]event['\"]\s*\])"
 _EVENT_BODY = re.compile(_EVENT_KEY + r"\s*(?:\.\s*pull_request|\[\s*['\"]pull_request['\"]\s*\])\s*(?:\.\s*body\b|\[\s*['\"]body['\"]\s*\])|toJSON\(\s*github\s*(?:\.\s*event|\[\s*['\"]event['\"]\s*\])?\s*(?:\.\s*pull_request|\[\s*['\"]pull_request['\"]\s*\])?\s*\)", re.IGNORECASE)
 _ALLOWED_EVENT_READ = re.compile(r"github\s*\.\s*event\s*\.\s*pull_request\s*\.\s*number\b", re.IGNORECASE)
-_HYGIENE_EVENT_READS = (re.compile(r"github\s*\.\s*event", re.IGNORECASE), re.compile(r"\bgithub\s*\[", re.IGNORECASE), re.compile(r"toJSON\(\s*github", re.IGNORECASE), re.compile(r"GITHUB_EVENT_PATH", re.IGNORECASE))
+_HYGIENE_EVENT_READS = (re.compile(r"github\s*\.\s*event(?:_path)?\b", re.IGNORECASE), re.compile(r"\bgithub\s*\[", re.IGNORECASE), re.compile(r"toJSON\(\s*github", re.IGNORECASE), re.compile(r"GITHUB_EVENT_PATH", re.IGNORECASE))
 
 
 def strings_of(value: Any) -> Iterator[str]:
@@ -689,6 +742,12 @@ def hygiene_event_offenders(document: dict[str, Any], name: str) -> list[Finding
     for key, expected in (("if", HYGIENE_IF), ("name", HYGIENE_NAME)):
         if job.get(key) == expected:
             del job[key]
+    steps = job.get("steps", [])
+    pilot = [step for step in steps if step.get("if") == PILOT_IF]
+    if shape_digest(pilot) == PILOT_HYGIENE_STEPS_SHA256:
+        steps = [step for step in steps if step.get("if") != PILOT_IF]
+    job["steps"] = [{key: value for key, value in step.items()
+                     if key != "if" or value != PRODUCTION_HYGIENE_IF} for step in steps]
     jobs["contributing-rules"] = job
     remaining = {**document, "jobs": jobs}
     return [
@@ -896,6 +955,8 @@ def gate_scope_offenders(documents: dict[str, dict[str, Any]]) -> list[Finding]:
         found.extend(signing_runner_offenders(document, file_name))
         found.extend(e2e_runner_offenders(document, file_name))
         found.extend(event_body_offenders(document, file_name))
+    if PILOT_WAITS in documents and not pilot_waits_allowed(documents[PILOT_WAITS]):
+        found.append(Finding(PILOT_WAITS, 0, "pilot wait publisher or verifier differs from the pinned workflow"))
     found.extend(required_trigger_offenders(documents))
     found.extend(cancel_policy_offenders(documents))
     if CONTRIBUTING_RULES_FILE in documents and CONTRIBUTING_RULES_FILE in strict_files:

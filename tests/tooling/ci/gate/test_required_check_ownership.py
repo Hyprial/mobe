@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import subprocess
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -64,7 +65,7 @@ def test_contributing_rules_is_the_workflow_and_check_required_by_dev():
     ]
 
 
-def test_only_the_gate_workflow_defines_a_gate_job():
+def test_only_production_and_the_exact_pilot_define_a_gate_job():
     for path in scope.workflow_files():
         document = scope.load(path.read_text(encoding="utf-8"))
         assert scope.foreign_required_check_offenders(document, path.name) == []
@@ -418,7 +419,9 @@ def test_s2_the_hygiene_script_may_not_read_the_event_file():
 def test_s2_only_job_scheduling_and_naming_read_the_edit_metadata():
     assert scope.hygiene_event_offenders(TREE[HYGIENE], HYGIENE) == []
     steps = TREE[HYGIENE]["jobs"]["contributing-rules"]["steps"]
-    references = [text for text in scope.strings_of(steps) if "github.event" in text]
+    production = [{key: value for key, value in step.items() if key != "if"}
+                  for step in steps if step.get("if") == scope.PRODUCTION_HYGIENE_IF]
+    references = [text for text in scope.strings_of(production) if "github.event" in text]
     assert references and all("github.event.pull_request.number" in text for text in references)
 
 
@@ -690,3 +693,64 @@ def test_the_manual_publication_rules_are_untouched_by_the_internal_exception():
     del job["permissions"]["actions"]
     job["permissions"]["actions"] = "read"
     assert scope.job_permission_offenders(fixed, "release-tag.yml")
+
+
+def test_raw_pilot_triggers_and_local_actions_are_isolated():
+    allowed = {scope.PILOT_GATE, scope.PILOT_WAITS, HYGIENE}
+    extra_filters = {
+        "magpie-accounts.yml": [".github/workflows/magpie-accounts.yml", "src/mobe/core/edge/adapters/provider/magpie/**",
+                                "src/mobe/core/edge/api/request_catalog/provider_accounts/**",
+                                "scripts/verify/check_magpie_create_only.py"],
+        "transport-crate.yml": ["crates/**", ".github/workflows/transport-crate.yml"],
+    }
+    read_only_extra = set()
+    for name, document in TREE.items():
+        on = scope.triggers(document)
+        assert isinstance(on, (dict, str, list)), name
+        for event in {"merge_group", "push", "pull_request", "pull_request_target", "workflow_run"} & scope.trigger_names(document):
+            config = on.get(event) if isinstance(on, dict) else None
+            config = config or {}
+            branches = config.get("branches") or ["*"]
+            if event == "workflow_run":
+                for pilot in ("mq-pilot-r2-gate", "mq-pilot-r2-waits", "contributing-rules"):
+                    assert not any(fnmatchcase(pilot, pattern) for pattern in config.get("workflows", [])), name
+                continue
+            refs = [scope.PILOT_BRANCH]
+            if event == "push":
+                refs += ["mq-pilot-r2-realcode", f"gh-readonly-queue/{scope.PILOT_BRANCH}/pr-1-abc"]
+            matched = any(fnmatchcase(ref, pattern) for ref in refs for pattern in branches)
+            if matched and name not in allowed:
+                assert event == "pull_request" and name in extra_filters, (name, event)
+                assert config.get("paths") == extra_filters[name]
+                assert document["permissions"] == {"contents": "read"}
+                assert all("permissions" not in job and "environment" not in job for job in document["jobs"].values())
+                read_only_extra.add(name)
+        if name in allowed | read_only_extra:
+            for job in document["jobs"].values():
+                assert "environment" not in job and "uses" not in job
+                assert all(not step.get("uses", "").startswith("./") for step in job.get("steps", []))
+    assert read_only_extra == set(extra_filters)
+
+
+@pytest.mark.parametrize("event, config", [
+    ("push", {"branches": ["mq-pilot-r2"]}),
+    ("pull_request", {"branches": ["*"]}),
+    ("merge_group", {"types": ["checks_requested"], "branches": ["dev", "mq-pilot-r2"]}),
+    ("merge_group", {"types": ["destroyed"], "branches": ["mq-pilot-r2"]}),
+])
+def test_pilot_required_check_exceptions_reject_widened_triggers(event, config):
+    gate = copy.deepcopy(TREE[scope.PILOT_GATE])
+    waits = copy.deepcopy(TREE[scope.PILOT_WAITS])
+    for document in (gate, waits):
+        scope.triggers(document)[event] = config
+    assert scope.foreign_required_check_offenders(gate, scope.PILOT_GATE)
+    assert scope.job_permission_offenders(waits, scope.PILOT_WAITS)
+
+
+def test_pilot_wait_publisher_cannot_check_out_or_run_candidate_data():
+    waits = copy.deepcopy(TREE[scope.PILOT_WAITS])
+    waits["jobs"]["publish"]["steps"].insert(0, {"uses": "actions/checkout@" + "a" * 40})
+    assert scope.job_permission_offenders(waits, scope.PILOT_WAITS)
+    waits = copy.deepcopy(TREE[scope.PILOT_WAITS])
+    waits["jobs"]["publish"]["steps"][0]["run"] += "git checkout HEAD\n"
+    assert scope.job_permission_offenders(waits, scope.PILOT_WAITS)
