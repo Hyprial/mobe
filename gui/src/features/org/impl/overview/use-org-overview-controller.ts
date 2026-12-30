@@ -112,7 +112,7 @@ export function useViewedOrgDetail(
       if (message) setFailure({ scope, message });
       setMembersRead({ scope, status: success ? 'ready' : 'error' });
     };
-    void gateway.loadOrgDetail(orgId).then(
+    void gateway.loadOrgDetail(orgId, { requireApplied: true }).then(
       result => finish(result.kind === 'failed' ? result.message : result.kind === 'unavailable' ? '未读到组织详情，请重新读取。' : undefined, result.kind === 'ok'),
       () => finish('未能读取组织详情。请稍后重试。', false),
     );

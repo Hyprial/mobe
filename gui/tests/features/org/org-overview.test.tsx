@@ -207,7 +207,11 @@ describe('viewed organisation detail', () => {
     await waitFor(() => expect(hook.result.current.detailError).toBe('group-b'));
     hook.rerender({ id: 'group-a' });
     await waitFor(() => expect(hook.result.current.detailError).toBe('group-a'));
-    expect(load.mock.calls).toEqual([['group-a'], ['group-b'], ['group-a']]);
+    expect(load.mock.calls).toEqual([
+      ['group-a', { requireApplied: true }],
+      ['group-b', { requireApplied: true }],
+      ['group-a', { requireApplied: true }],
+    ]);
   });
 
   it('ignores a failure from a read superseded by a retry', async () => {
