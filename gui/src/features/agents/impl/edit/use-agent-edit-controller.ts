@@ -713,13 +713,14 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         const result = await readback();
         const observed = result?.row ?? null;
         const runtime = observed ? runStateOf(observed) ?? '状态未确认' : '状态未确认';
+        const stopped = runtime === '未运行' || runtime === '已停止';
         const observedCwd = observed?.cwd ?? null;
         patch({ runState: runtime, observedCwd, observedCell: result?.cell ?? null });
         const restoredOriginal = restoreError === null && before.hasLastSessionId === true
           && sessionRef !== undefined && failure.dispatch !== 'unknown' && observedCwd !== null
-          && observedCwd.trim() === (before.cwd ?? '').trim();
+          && observedCwd.trim() === (before.cwd ?? '').trim() && stopped;
         const savedNewDirectory = restoreError === null && failure.dispatch !== 'unknown'
-          && observedCwd !== null && observedCwd.trim() === selected.trim();
+          && observedCwd !== null && observedCwd.trim() === selected.trim() && stopped;
         const text = restoredOriginal
           ? `会话恢复失败，已恢复原目录：${observedCwd}。${startFailureMessage(failure).text}`
           : savedNewDirectory

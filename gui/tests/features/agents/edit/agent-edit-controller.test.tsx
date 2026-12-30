@@ -1328,6 +1328,31 @@ it('reports confirmed restoration of the original directory separately', async (
   expect(result.current.model.publish.message).toContain('会话恢复失败，已恢复原目录');
 });
 
+it('does not claim restoration when the readback agent is still running', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: true, sessionRef: 'session-1', lastActiveAtMs: null,
+  };
+  let observed = row;
+  const start = vi.fn(async () => {
+    observed = { ...row, runState: { runtime: 'online' as const }, cwd: '/work/old' };
+    throw new AgentRequestError('RESUME_SESSION_NOT_FOUND', 'restore failed', 'dispatched');
+  });
+  const { result } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [observed], start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  await act(async () => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(result.current.model.publish.state).toBe('unknown'));
+  expect(result.current.model.publish.message).toContain('启动结果待核实');
+  expect(result.current.model.publish.message).not.toContain('已恢复原目录');
+});
+
 it('reports an ordinary start failure with the daemon readback state', async () => {
   const row: AgentDirectoryRow = {
     actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',

@@ -406,10 +406,17 @@ def test_missing_private_binding_directory_names_session_and_nothing_started(app
 
 def test_implicit_missing_saved_session_refuses_cold_start(app, ended_member, monkeypatch):
     ended_member.create('claude')
+    agent = app.agents.require('worker')
     monkeypatch.setattr(app, '_has_saved_session', lambda *_args, **_kwargs: False)
 
     with pytest.raises(DaemonRequestError, match='saved conversation cannot be continued') as refused:
-        app.handle('agent.start', {'name': 'worker', 'harness': 'claude'})
+        app.handle('agent.start', {
+            'name': 'worker',
+            'harness': 'claude',
+            'expectedAgent': {'uri': agent.uri, 'actor': agent.actor, 'createdAtMs': agent.created_at_ms},
+            'expectedCwd': agent.cwd,
+            'expectedStopped': True,
+        })
 
     assert refused.value.code == 'HARNESS_START_FAILED'
     assert not ended_member.host.launches

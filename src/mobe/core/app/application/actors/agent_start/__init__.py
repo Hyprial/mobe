@@ -551,9 +551,56 @@ class _AgentStartMixin:
         holder = pi_session_holder(self, final, session_ref)
         if holder is not None and fenced_resume:
             refuse_session_in_use(self, final, session_ref, holder)
+
+        def refuse_unusable_saved_session(refused: DaemonRequestError) -> bool:
+            if refused.code != ipc_errors.RESUME_SESSION_NOT_FOUND:
+                raise refused
+            if still is not None and not still():
+                return False
+            current = self.agents.get(name)
+            if fenced_token is not None and (current is None or current.entity_token != fenced_token):
+                raise DaemonRequestError(
+                    ipc_errors.AGENT_INCARNATION_MISMATCH,
+                    "Agent changed before fenced start",
+                ) from refused
+            from mobe.core.app.terminals.connector.prepare import unusable_saved_session_message
+
+            message = unusable_saved_session_message(refused)
+            operation_id = f"start-refused:{uuid4().hex}"
+            if (
+                agent is not None
+                and current is not None
+                and current.entity_token == agent.entity_token
+            ):
+                self.__dict__.setdefault("_refused_starts", {})[current.actor] = (
+                    current.entity_token,
+                    {
+                        "operationId": operation_id,
+                        "code": ipc_errors.HARNESS_START_FAILED,
+                        "message": message,
+                        "failedAtMs": time.time_ns() // 1_000_000,
+                    },
+                )
+            self._log(
+                "warn",
+                "daemon",
+                "member.terminal.saved_session_unusable",
+                member=final.member or final.name,
+                harness=final.harness,
+                sessionRef=session_ref,
+                operationId=operation_id,
+                error=message,
+            )
+            raise DaemonRequestError(ipc_errors.HARNESS_START_FAILED, message) from refused
+
         if not named and session_ref is not None:
             if not fenced_resume:
-                has_saved = self._has_saved_session(final, session_ref)
+                try:
+                    has_saved = self._has_saved_session(final, session_ref)
+                except DaemonRequestError as refused:
+                    if refuse_unusable_saved_session(refused) is False:
+                        return None
+                    raise AssertionError("unreachable")
                 if holder is not None or not has_saved:
                     final = replace(final, session_ref=None)
                     session_ref = None
@@ -566,45 +613,9 @@ class _AgentStartMixin:
                             f'Saved session {session_ref!r} was not found in its recorded directory',
                         )
                 except DaemonRequestError as refused:
-                    if refused.code != ipc_errors.RESUME_SESSION_NOT_FOUND:
-                        raise
-                    if still is not None and not still():
+                    if refuse_unusable_saved_session(refused) is False:
                         return None
-                    current = self.agents.get(name)
-                    if fenced_token is not None and (current is None or current.entity_token != fenced_token):
-                        raise DaemonRequestError(
-                            ipc_errors.AGENT_INCARNATION_MISMATCH,
-                            "Agent changed before fenced start",
-                        ) from refused
-                    from mobe.core.app.terminals.connector.prepare import unusable_saved_session_message
-
-                    message = unusable_saved_session_message(refused)
-                    operation_id = f"start-refused:{uuid4().hex}"
-                    if (
-                        agent is not None
-                        and current is not None
-                        and current.entity_token == agent.entity_token
-                    ):
-                        self.__dict__.setdefault("_refused_starts", {})[current.actor] = (
-                            current.entity_token,
-                            {
-                                "operationId": operation_id,
-                                "code": ipc_errors.HARNESS_START_FAILED,
-                                "message": message,
-                                "failedAtMs": time.time_ns() // 1_000_000,
-                            },
-                        )
-                    self._log(
-                        "warn",
-                        "daemon",
-                        "member.terminal.saved_session_unusable",
-                        member=final.member or final.name,
-                        harness=final.harness,
-                        sessionRef=session_ref,
-                        operationId=operation_id,
-                        error=message,
-                    )
-                    raise DaemonRequestError(ipc_errors.HARNESS_START_FAILED, message) from refused
+                    raise AssertionError("unreachable")
         launch: JsonObject = {
             "provider": harness,
             "name": name,
