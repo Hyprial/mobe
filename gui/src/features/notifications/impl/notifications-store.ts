@@ -246,7 +246,13 @@ function createStore(port: NotificationsPort): NotificationsStore {
     }
     const items = [...state.items, ...added];
     const localCount = items.filter((item) => item.unseen).length;
-    set({ loadingMore: false, items, nextCursor: outcome.value.nextCursor, unseenCount: Math.max(state.unseenCount, localCount) });
+    set({
+      loadingMore: false,
+      status: items.length === 0 && state.unseenOnly && outcome.value.nextCursor === null ? 'empty' : state.status,
+      items,
+      nextCursor: outcome.value.nextCursor,
+      unseenCount: Math.max(state.unseenCount, localCount),
+    });
     return outcome;
   };
 
@@ -272,7 +278,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
       confirmedSeenIds.add(eventId);
       if (mutation !== seenMutationGeneration) {
         const items = visibleItems(state.items);
-        set({ items, status: items.length === 0 && state.unseenOnly ? 'empty' : state.status });
+        set({ items, status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status });
         return;
       }
       statusGeneration += 1;
@@ -283,7 +289,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
         ? Math.max(outcome.value.unseenCount, state.unseenCount, localFloor)
         : Math.max(outcome.value.unseenCount, localFloor);
       set({
-        status: items.length === 0 && state.unseenOnly ? 'empty' : state.status,
+        status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status,
         items,
         unseenCount,
       });
@@ -339,7 +345,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
         : applyConfirmedSeen(state.items);
       set({
         markingAllSeen: false,
-        status: items.length === 0 && state.unseenOnly ? 'empty' : state.status,
+        status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status,
         items,
       });
       return;

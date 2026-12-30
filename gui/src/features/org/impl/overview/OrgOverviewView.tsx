@@ -151,7 +151,10 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
   const { model } = controller;
   const org = model.org;
   const presentationLive = useRef(true);
-  useEffect(() => () => { presentationLive.current = false; }, []);
+  useEffect(() => {
+    presentationLive.current = true;
+    return () => { presentationLive.current = false; };
+  }, []);
   useEffect(() => {
     const currentOrg = model.org;
     const readable = expectedAccount !== null && expectedAccount !== undefined

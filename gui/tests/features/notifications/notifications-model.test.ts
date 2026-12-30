@@ -160,6 +160,37 @@ describe('notifications adapter and store', () => {
     expect(store.get().items.map((item) => item.id)).toEqual([THREE[1].id]);
   });
 
+  it('keeps the unread filter ready while a hidden first page still has a cursor', async () => {
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok', value: { items: [THREE[0]], nextCursor: 'next' } }),
+      seen: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+      status: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load(true);
+    await store.markSeen(THREE[0].id);
+    expect(store.get().status).toBe('ready');
+    expect(store.get().nextCursor).toBe('next');
+  });
+
+  it('enters the unread empty state when loading the final filtered page', async () => {
+    let page = 0;
+    const port: NotificationsPort = {
+      list: async () => ({
+        status: 'ok' as const,
+        value: { items: page++ === 0 ? [THREE[0]] : [THREE[0]], nextCursor: page === 1 ? 'next' : null },
+      }),
+      seen: async () => ({ status: 'ok' as const, value: { unseenCount: 0 } }),
+      status: async () => ({ status: 'ok' as const, value: { unseenCount: 0 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load(true);
+    await store.markSeen(THREE[0].id);
+    await store.loadMore();
+    expect(store.get().status).toBe('empty');
+    expect(store.get().items).toEqual([]);
+  });
+
   it('waits for the notification list before marking a presented target, but drops an unmounted queue', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
