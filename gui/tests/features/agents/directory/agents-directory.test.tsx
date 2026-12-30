@@ -60,6 +60,41 @@ describe('agents directory (read-side wiring)', () => {
     }
   });
 
+  it('rejects a superseded follow-up and reports the final read failure', async () => {
+    let finishFirst!: () => void;
+    let finishSecond!: () => void;
+    let failLast!: () => void;
+    const first = new Promise<never[]>(resolve => { finishFirst = () => resolve([]); });
+    const second = new Promise<never[]>(resolve => { finishSecond = () => resolve([]); });
+    const last = new Promise<never[]>((_, reject) => { failLast = () => reject(new Error('final read failed')); });
+    const rows = [{ actor: 'before' }];
+    const list = vi.fn().mockResolvedValueOnce(rows)
+      .mockReturnValueOnce(first).mockReturnValueOnce(second).mockReturnValueOnce(last);
+    const store = agentDirectoryOf({ list } as AgentsApi)!;
+    const leave = store.subscribe(vi.fn(), 60000);
+    try {
+      await store.refresh();
+      const initial = store.refresh();
+      store.reload();
+      finishFirst();
+      await initial;
+      expect(list).toHaveBeenCalledTimes(3);
+      const followUp = store.refresh();
+      store.reload();
+      store.reload();
+      finishSecond();
+      await followUp;
+      expect(list).toHaveBeenCalledTimes(4);
+      expect(store.getSnapshot()).toMatchObject({ status: 'loading', rows });
+      failLast();
+      await store.refresh();
+      expect(store.getSnapshot()).toMatchObject({ status: 'error', rows, error: 'final read failed' });
+      expect(list).toHaveBeenCalledTimes(4);
+    } finally {
+      leave();
+    }
+  });
+
   it('updates observed runtime without navigation and stops reads on unmount', async () => {
     const api = createAgentsApi({
       async request(method) {
