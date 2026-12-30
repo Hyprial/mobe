@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { waitFor } from '../support/home.mjs';
 import { button } from './support/chat.mjs';
 import { run } from './support/runtime.mjs';
-import { edit, fixture, verifyStaleModel } from './edit-journey.mjs';
+import { edit, fixture, pickPi, verifyStaleModel } from './edit-journey.mjs';
 
 await run({
   'F17.04': ({ step }) => fixture('editor', async ({ views: [{ page, calls }], control }) => {
@@ -11,7 +11,7 @@ await run({
     const pick = async () => {
       await region.getByRole('button', { name: /默认 harness/ }).first().click();
       const dialog = page.getByRole('dialog').last();
-      await button(dialog, '选择模型').click();
+      await pickPi(page, dialog);
       const choice = page.getByRole('button', { name: /mobe-e2e-local.*e2e-model/ });
       const consent = button(page, '允许并读取模型');
       await consent.or(choice).first().waitFor();
@@ -60,7 +60,9 @@ await run({
       const reopened = await edit(page, '运行');
       await reopened.getByText(/e2e-model/).first().waitFor();
       assert.deepEqual((await control('model')).binding, saved);
-      assert.equal(calls.filter(c => c.method === 'agent.model.configure').length, 1);
+      const writes = calls.filter(c => c.method === 'agent.model.configure');
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].answer?.ok, true);
     });
   }),
 });

@@ -65,3 +65,9 @@ export function verifyLogout(params, provider, keyId) {
   assert.equal(params.keyId, keyId);
   assert.equal(params.accountId, undefined);
 }
+
+export function refreshedKeys(calls, since, provider) {
+  const call = calls.slice(since).findLast(c => c.method === 'user.provider.list' && c.answer?.ok);
+  const row = call?.answer.result.providers.find(entry => entry.provider === provider);
+  return row?.keys.map(key => key.keyId);
+}

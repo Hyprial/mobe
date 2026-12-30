@@ -49,3 +49,25 @@ export function verifyStaleModel(before, current, calls) {
   assert.equal(current.binding, null);
   assert.deepEqual(calls.filter(c => ['agent.cell.update', 'agent.model.configure'].includes(c.method)), []);
 }
+
+export async function duplicateDraft(page, dialog, add) {
+  for (let index = 0; index < 2; index++) {
+    if (index) await add.click();
+    await dialog.getByRole('combobox', { name: '什么时候' }).click();
+    await page.getByRole('option', { name: '需要帮助时问', exact: true }).click();
+    await button(dialog, '完成').click();
+  }
+}
+
+export function verifyDuplicate(request, from, to) {
+  const edges = request.params['cell.connections'];
+  assert.equal(edges.length, 2);
+  assert.deepEqual(edges[0], edges[1]);
+  assert.deepEqual([edges[0].from, edges[0].on, edges[0].to], [from, 'ask', to]);
+}
+
+export async function pickPi(page, dialog) {
+  await dialog.getByRole('combobox', { name: 'harness', exact: true }).click();
+  await page.getByRole('option', { name: 'Pi', exact: true }).click();
+  await button(dialog, '选择模型').click();
+}

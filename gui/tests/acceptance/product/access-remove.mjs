@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { waitFor } from '../support/home.mjs';
 import { button } from './support/chat.mjs';
 import { run } from './support/runtime.mjs';
-import { accounts, add, addedKey, endpoint, fixture, keys, providerRow, verifyLogout, verifyRemoved } from './account-tools.mjs';
+import { accounts, add, addedKey, endpoint, fixture, keys, providerRow, refreshedKeys, verifyLogout, verifyRemoved } from './account-tools.mjs';
 
 await run({
   'F16.06': ({ step }) => fixture('access', async ({ views: [{ page, calls }], info, control }) => {
@@ -17,15 +17,16 @@ await run({
     await form.waitFor({ state: 'hidden' });
     const before = await current();
     const target = addedKey(baseline, before);
-    const directory = () => calls.findLast(c => c.method === 'user.provider.list' && c.answer?.ok)
-      ?.answer.result.providers.find(entry => entry.provider === info.provider);
-    await waitFor(() => directory()?.keys.some(key => key.keyId === target), 'new key in account directory');
-    await providerRow(page, info.provider).click();
-    const rows = page.getByRole('dialog').locator('.model-credential')
+    const directory = (since = 0) => refreshedKeys(calls, since, info.provider);
+    await waitFor(() => directory()?.includes(target), 'new key in account directory');
+    const detail = page.getByRole('dialog').filter({ has: page.getByText(info.provider, { exact: true }) });
+    const rows = detail.locator('.model-credential')
       .filter({ has: page.getByRole('switch', { name: / Key / }) });
     const confirm = page.getByRole('dialog', { name: '删除 Key' });
     const request = async () => {
-      const ids = directory().keys.map(key => key.keyId);
+      await rows.nth(1).waitFor();
+      assert.equal(await rows.count(), 2);
+      const ids = directory();
       assert.deepEqual([...ids].sort(), before);
       await rows.nth(ids.indexOf(target)).locator('.model-credential__menu-wrap button').first().click();
       await page.getByRole('menuitem', { name: '删除 Key' }).click();
@@ -57,7 +58,24 @@ await run({
       assert.equal(result.ok, true);
       assert.equal(result.result.state, 'removed');
     });
-    await step('outcome', async () => verifyRemoved(before, await current(), target));
+    await step('outcome', async () => {
+      await confirm.waitFor({ state: 'hidden' });
+      await detail.waitFor();
+      await detail.press('Escape');
+      await detail.waitFor({ state: 'hidden' });
+      const refresh = button(page.getByRole('alert'), '刷新列表');
+      await refresh.waitFor();
+      const since = calls.length;
+      await refresh.click();
+      await waitFor(() => directory(since), 'fresh directory after lost logout receipt');
+      verifyRemoved(before, [...directory(since)].sort(), target);
+      await refresh.waitFor({ state: 'hidden' });
+      await providerRow(page, info.provider).click();
+      await rows.first().waitFor();
+      assert.equal(await rows.count(), 1);
+      verifyRemoved(before, await current(), target);
+      assert.equal(writes().length, 1);
+    });
     await step('recovery', async () => {
       await page.reload({ waitUntil: 'domcontentloaded' });
       await accounts(page);
