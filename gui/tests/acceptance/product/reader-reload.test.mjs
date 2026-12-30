@@ -13,7 +13,7 @@ const clean = { ok: true, result: { ok: true, conversationId: 'g', entries: [], 
 const list = present => ({ ok: true, result: { ok: true, conversations: present ? [{ conversationId: 'g' }] : [], nextCursor: null } });
 const original = { ...clean, result: { ...clean.result, entries: [{ conversationId: 'g', messageId: 'first' }] } };
 
-async function observe({ entry = 'open', directory = { kinds: ['group'] }, before, after, inClick } = {}) {
+async function observe({ entry = 'open', directory = { kinds: ['group'] }, before, after, inClick, onRead } = {}) {
   vi.useFakeTimers();
   const chat = new EventEmitter();
   const frame = {};
@@ -25,7 +25,10 @@ async function observe({ entry = 'open', directory = { kinds: ['group'] }, befor
       postDataJSON: () => params, frame: () => child ? {} : frame,
       response: async () => {
         if (lag > 0) await new Promise(resolve => setTimeout(resolve, lag));
-        return { ok: () => body.ok, json: async () => body };
+        return { ok: () => body.ok, json: async () => {
+          if (name === 'history') onRead?.(body);
+          return body;
+        } };
       },
     });
   }
@@ -113,6 +116,19 @@ for (const body of [denial, clean]) {
     assert.equal(await observe({ inClick: emit => emit(body) }), null);
   });
 }
+
+test('a handled denial does not hide the later original from the same open', async () => {
+  const read = [];
+  const state = await observe({
+    after: emit => {
+      emit(denial);
+      emit(original, {}, { lag: 500 });
+    },
+    onRead: body => read.push(body),
+  });
+  assert.deepEqual(read, [denial, original]);
+  assert.equal(state, 'exposed');
+});
 
 test('only a complete group listing can prove the original entry disappeared', async () => {
   assert.equal(await observe({ entry: 'removed', directory: {} }), null);
