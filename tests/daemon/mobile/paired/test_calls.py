@@ -342,3 +342,30 @@ def test_live_updates_end_for_a_revoked_phone_and_not_when_another_phone_changes
         app.mobile_access_store().revoke(owner_uid=app.trusted_owner_uid(), client_public=phone.public)
         worker.join(5)
         assert not worker.is_alive() and subscription.cancel_observed
+
+
+@pytest.mark.parametrize("request_params", [
+    {"name": "foo", "mode": "interactive", "harness": "external"},
+    {"name": "foo", "mode": "interactive", "harness": "external",
+     "connector": {"resume": True, "version": "a" * 32}},
+    {"name": "foo", "mode": "interactive", "harness": "pi", "model": "pool/model",
+     "connector": {"replace": True, "version": "a" * 32, "bindingRevision": 1, "operation": "switch"}},
+])
+def test_connector_control_requires_direct_local_ipc(app: PhoneApp, request_params: dict[str, Any]) -> None:
+    with Phone(app).connection() as phone:
+        assert not any(name.startswith("agent.connector.") for name in phone.methods)
+        refused = phone.call("agent.start", request_params)
+        assert (refused.get("code"), refused["dispatch"]) == ("INVALID_ARGUMENT", "not-dispatched"), refused
+    with pytest.raises(DaemonRequestError) as caught:
+        Window(app, "a").call("agent.start", request_params)
+    assert caught.value.code == "INVALID_ARGUMENT"
+    assert app.calls == []
+
+
+def test_paired_native_start_still_dispatches(app: PhoneApp) -> None:
+    params = {**example("agent.start", "params"), "harness": "pi"}
+    app.answers = {"agent.start": example("agent.start", "result")}
+    with Phone(app).connection() as phone:
+        result = phone.call("agent.start", params)
+        assert result["ok"], result
+    assert app.calls == [("agent.start", params, {"_trusted_message_origin": "ipc"})]

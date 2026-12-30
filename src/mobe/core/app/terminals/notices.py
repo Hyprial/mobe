@@ -42,12 +42,12 @@ class AgentNotices:
         self._idle = set()
         self._starts = BoundedSemaphore(START_ADMISSION_WIDTH_DEFAULT)
 
-    def attach(self, address, terminal, harness=None):
+    def attach(self, address, terminal, harness=None, *, dispatch=lambda send: send()):
         """Watch a running member, and tell it once about messages that already wait."""
         del harness
         with self._lock:
             first, self._terminals = self._terminals is None, self._terminals or self._open()
-            self._members[address] = terminal
+            self._members[address] = (terminal, dispatch)
             self._owed.pop(address, None)
         if first:
             self._terminals.subscribe(self._reported)
@@ -61,7 +61,7 @@ class AgentNotices:
 
     def detach(self, address, terminal):
         with self._lock:
-            if self._members.get(address) == terminal:
+            if self._members.get(address, (None,))[0] == terminal:
                 del self._members[address]
                 self._owed.pop(address, None)
                 self._idle.discard(address)
@@ -78,7 +78,7 @@ class AgentNotices:
 
     def _reported(self, key, state):
         with self._lock:
-            addresses = [address for address, terminal in self._members.items() if terminal.key == key]
+            addresses = [address for address, (terminal, _) in self._members.items() if terminal.key == key]
             if state.activity is AgentActivity.IDLE:
                 for address in self._owed.keys() & (set(addresses) - self._idle):
                     self._work(address)
@@ -100,12 +100,12 @@ class AgentNotices:
         try:
             with self._lock:
                 self._again.discard(address)
-                terminal, owed = self._members.get(address), self._owed.get(address)
-            if terminal is None:
+                member, owed = self._members.get(address), self._owed.get(address)
+            if member is None:
                 with self._starts:
                     self._start(address)
             elif owed is not None:
-                self._send(address, terminal, owed, *owed)
+                self._send(address, *member, owed, *owed)
         finally:
             with self._lock:
                 self._busy.discard(address)
@@ -117,7 +117,7 @@ class AgentNotices:
             if self._owed.get(address) is owed:
                 del self._owed[address]
 
-    def _send(self, address, terminal, owed, waits):
+    def _send(self, address, terminal, dispatch, owed, waits):
         """Wait for hc idle, then consume *owed* by identity on the single notice attempt."""
         if self._terminals.state(terminal.key).activity is not AgentActivity.IDLE:
             return
@@ -126,7 +126,7 @@ class AgentNotices:
             return
         self._consume(address, owed)
         try:
-            self._terminals.notice(terminal.key, NOTICE, ref=terminal.ref)
+            dispatch(lambda: self._terminals.notice(terminal.key, NOTICE, ref=terminal.ref))
         except (AgentBlocked, AgentNotReady):
             return
         except AgentTerminalError as error:
