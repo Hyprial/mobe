@@ -120,6 +120,9 @@ export function useMainAgentChat<T extends Chat>(chat: T, { capabilities, contro
   }
   if (!agent || !subject) return chat;
 
+  const recover = panelAgent === agent.agentId ? chat.actions.onOpenPanel
+    : !panelAgent && target === agent.uri && openPanel ? () => openPanel({ kind: 'agent', agentId: agent.agentId })
+      : undefined;
   const settingUp = Boolean(agent.setup);
   const key = JSON.stringify([agent.agentId, subject.id, settingUp]);
   const recap = settingUp ? NO_RECAP : chat.model.composer.recapDraft ?? NO_RECAP;
@@ -127,7 +130,7 @@ export function useMainAgentChat<T extends Chat>(chat: T, { capabilities, contro
   const mainAgent: MainAgentChat = {
     name: agent.name,
     settingUp,
-    guidance: guidanceOf(agent, editAvailable ? navigate : undefined, panelAgent === agent.agentId ? chat.actions.onOpenPanel : undefined, main.retry),
+    guidance: guidanceOf(agent, editAvailable ? navigate : undefined, recover, main.retry),
     contactHint: personAvailable && !settingUp,
     contact: contact?.key === key ? contact : null,
     onContact: personAvailable

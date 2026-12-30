@@ -740,6 +740,29 @@ describe('main Agent conversation on first use (journey A1)', () => {
     expect(send.mock.calls[0][0]).toMatchObject({ to: [MAIN], message: '保留给主助手的问题' });
   });
 
+  it('opens the verified main Agent panel from read-only history without enabling send', async () => {
+    const openPanel = vi.fn();
+    const { capabilities, send } = setup(async () => [mainRow({
+      preferredHarness: 'codex', lastHarness: 'codex', runState: { runtime: 'offline', noProcess: true },
+    })]);
+    renderChat({
+      ...capabilities,
+      chatTargets: async kind => (await capabilities.chatTargets!(kind)).map(row => ({ ...row, deliverable: false })),
+      messageRead: {
+        ...capabilities.messageRead!,
+        history: async () => ({ entries: [{
+          kind: 'message', messageId: 'm.previous', conversationId: 'dc.main', from: OWNER, to: MAIN, intent: 'request',
+          createdAtMs: NOW - 1_000, message: '原来发过的问题', origin: {}, messageClass: 'interaction',
+        }], nextCursor: null, recordAvailable: true }),
+      },
+    }, { conversationId: DOC_MAIN }, new Set(), openPanel);
+    expect(await screen.findByText('原来发过的问题')).toBeVisible();
+    fireEvent.click(await screen.findByRole('button', { name: '主 Agent 未运行，打开对象面板' }));
+    expect(openPanel).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', agentId: MAIN_ID });
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('opens recovery for a verified main Agent with no process and no deliverable conversation', async () => {
     const openPanel = vi.fn();
     const { capabilities, send } = setup(async () => [mainRow({
