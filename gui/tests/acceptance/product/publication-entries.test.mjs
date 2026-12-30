@@ -115,6 +115,48 @@ test('the ordinary list can contain another post with the same text or a matchin
   assert.ok(confirmsEntry(original, 'list', [page([sameText, otherGroup, post])], local));
 });
 
+const complete = { ...local, local: false };
+for (const method of ['feed.blocks.list', 'feed.blocks.recover']) {
+  const first = items => ({ ...page(items, 'complete'), method, params: method === 'feed.blocks.list' ? { list: 'all' } : {} });
+  const good = first([post]);
+  const entries = reads => confirmsEntry(original, 'list', reads, complete);
+  for (const [kind, items] of Object.entries({
+    empty: [],
+    wrongGroup: [{ ...post, conversationId: 'other' }],
+    wrongId: [{ ...post, blockId: 'other' }],
+  })) {
+    test(method + ' retains a completed first-page miss (' + kind + ') before a refresh', () => {
+      const miss = first(items);
+      assert.equal(entries([miss, good]), false);
+      assert.equal(entries([good, miss, good]), false);
+      assert.equal(entries([good, miss]), false);
+      assert.equal(entries([miss, detail]), false);
+      for (const route of ['immediate', 'chat']) {
+        assert.equal(confirmsEntry(original, route, [miss, detail], complete), true);
+      }
+    });
+  }
+  test(method + ' distinguishes ordinary first pages from pagination and filtering', () => {
+    const scoped = [{ cursor: 'next' }, { tag: 'progress' }, { conversationId: ref.conversationId }];
+    if (method === 'feed.blocks.list') scoped.push({ list: 'liked' }, { list: 'saved' });
+    for (const params of scoped) {
+      assert.equal(entries([{ ...good, params }]), false);
+      assert.equal(entries([good, { ...first([]), params }]), true);
+      assert.equal(entries([first([]), { ...good, params }]), false);
+    }
+    assert.equal(entries([good, good]), true);
+    assert.equal(entries([first([{ ...post, blockId: 'other' }, post])]), true);
+  });
+}
+
+test('a ticket can complete a syncing first page but cannot repair a completed miss', () => {
+  const pending = page([], 'syncing');
+  const recovered = { ...page([post], 'complete'), params: { ticket: 'recovery' } };
+  assert.ok(confirmsEntry(original, 'list', [pending, recovered], complete));
+  assert.ok(!confirmsEntry(original, 'list', [page([], 'complete'), recovered], complete));
+  assert.ok(!confirmsEntry(original, 'list', [page([]), page([post])], local));
+});
+
 test('the receipt item in a targeted read must be the original post', () => {
   const wrong = { ...detail, body: { ok: true, result: { item: { ...post, blockId: 'different' } } } };
   assert.ok(!confirmsEntry(original, 'chat', [page([post]), wrong], local));

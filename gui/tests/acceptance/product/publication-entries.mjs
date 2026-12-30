@@ -23,6 +23,12 @@ function samePost(post, original) {
     post.message === original.message && isDeepStrictEqual(post.tags, original.tags);
 }
 
+function ordinaryFirstPage(params) {
+  return params && typeof params === 'object' && !Array.isArray(params) &&
+    (params.list === undefined || params.list === 'all') &&
+    params.cursor === undefined && params.tag === undefined && params.conversationId === undefined;
+}
+
 export function confirmsEntry(original, route, reads, notices) {
   if (!original?.user || !original.blockId || !original.conversationId || notices.missing) return false;
   let listed = false;
@@ -49,6 +55,10 @@ export function confirmsEntry(original, route, reads, notices) {
     if (direct) {
       if (matches.length !== 1) return false;
       opened = true;
+    } else if (route === 'list') {
+      if (!ordinaryFirstPage(params)) continue;
+      if (matches.length !== 1) return false;
+      listed = true;
     } else {
       listed = matches.length === 1;
     }
