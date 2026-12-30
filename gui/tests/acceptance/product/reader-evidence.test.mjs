@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
+import { createElement } from 'react';
+import { render } from '@testing-library/react';
+import { ToastHost } from '../../../src/components/ToastHost.tsx';
 import { sameSource, applyReaderEvidence, flashCount, readInterval, selectedGroup,
   observedFlashes, unreadPageIds, oldNoticeEvidence, chatCleared, reloadEntry, reloadRead,
-  reloadDirectory, reopenedState, freshNoticeResult, noticeRead } from './reader-evidence.mjs';
+  reloadDirectory, reopenedState, freshNoticeResult, noticeRead, noticeSurface } from './reader-evidence.mjs';
 
 const animation = { frames: ['0', '0.45', '0.45', '0'], repeats: 2, active: true, duration: 600,
   target: true, finished: true, offsets: [0, .4, .6, 1] };
@@ -158,12 +161,50 @@ test('closing a popup over a roster or replacing an unrelated alert is inconclus
   assert.equal(freshNoticeResult([[], [{ node, text: 'another organization', member: false }], 'member']), false);
 });
 
+for (const [example, members] of Object.entries({
+  missing: [{ user: 'user:remaining' }],
+  wrong: [{ user: 'user:remaining', space_id: 'b' }],
+  mixed: [{ user: 'user:remaining', space_id: 't' }, { user: 'someone', space_id: 'b' }],
+})) {
+  test('the original space must match the returned member rows: ' + example, () => {
+    const target = { org: 'group-t', space: 't', peer: 'remaining' };
+    assert.equal(noticeRead(target, 'orgfs.members', { spaceId: 't' }, { ok: true, result: { members } }), null);
+  });
+}
+
+test('only fresh refusal text in the toast host and a matching absence read confirm a deleted target', () => {
+  const target = { org: 'group-t', space: 't', peer: null };
+  const proof = orgs => noticeRead(target, 'org.list', {}, { ok: true, result: { orgs } });
+  const message = '暂时无法打开成员名册，请检查网络和组织访问权限。';
+  const notice = { id: 1, tone: 'error', text: message };
+  const toast = notices => createElement(ToastHost, { notices, dispatch() {} });
+  const view = render(toast([notice]));
+  const snapshot = () => {
+    for (const node of view.container.querySelectorAll('.toast-text')) {
+      node.checkVisibility = () => !node.hidden;
+      Object.defineProperty(node, 'innerText', { configurable: true, get() { return node.textContent; } });
+    }
+    return noticeSurface(null);
+  };
+  const old = snapshot();
+  assert.equal(freshNoticeResult([old, snapshot(), proof([])]), false);
+  view.rerender(toast([notice, { ...notice, id: 2, text: '网络暂不可用' }]));
+  assert.equal(freshNoticeResult([old, snapshot(), proof([])]), false);
+  view.rerender(toast([notice, { ...notice, id: 3 }]));
+  const after = snapshot();
+  assert.equal(freshNoticeResult([old, after, proof([{ org: 'group-t', spaceId: 'b' }])]), false);
+  assert.equal(freshNoticeResult([old, after, proof([{ org: 'group-b', spaceId: 't' }])]), false);
+  assert.equal(freshNoticeResult([old, after, proof([])]), true);
+  after.find(row => old.every(previous => previous.node !== row.node)).node.hidden = true;
+  assert.equal(freshNoticeResult([old, snapshot(), proof([])]), false);
+});
+
 test('only member reads and an unavailable target from the same organization count', () => {
   const target = { org: 'group-t', space: 't', peer: 'remaining' };
   const members = response => noticeRead(target, 'orgfs.members', { spaceId: 't' }, { ok: true, result: response });
-  const result = { members: [{ user: 'user:remaining' }] };
+  const result = { members: [{ user: 'user:remaining', space_id: 't' }] };
   assert.equal(members(result), 'member');
-  assert.equal(members({ members: [{ user: 'somebody else' }] }), null);
+  assert.equal(members({ members: [{ user: 'somebody else', space_id: 't' }] }), null);
   assert.equal(members({ ...result, identityError: true }), null);
   assert.equal(noticeRead(target, 'orgfs.members', { spaceId: 'other' }, { ok: true, result }), null);
   assert.equal(noticeRead(target, 'orgfs.members', { spaceId: 't' }, { ok: false, result }), null);

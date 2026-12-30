@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { delay } from '../support/home.mjs';
 import { product } from './journey.mjs';
-import { oldNoticeEvidence, freshNoticeResult, noticeRead, observeClick } from './reader-evidence.mjs';
+import { oldNoticeEvidence, freshNoticeResult, noticeRead, noticeSurface, observeClick } from './reader-evidence.mjs';
 import { joinedNotices, noticeDesk, popup, row, show, visitMember } from './notices.mjs';
 
 const same = ['同名项目组', '同名项目组'];
@@ -10,19 +10,7 @@ const visitor = i => 'visitor-' + i + '@example.invalid';
 const members = page => page.locator('[data-org-section="members"]');
 
 function noticeResults(page, peer) {
-  return page.evaluateHandle(expected => [...document.querySelectorAll(
-    '[data-page="org"] [data-org-section="members"], [role="alert"], [data-page="org"]'
-  )].filter(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
-    .map(node => {
-      const text = node.innerText.trim();
-      const member = node.matches('[data-org-section="members"]') && Boolean(expected) &&
-        [...node.querySelectorAll('*')].some(child => child.innerText?.trim() === expected &&
-          child.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
-      const refused = !expected && (node.matches('[role="alert"]')
-        ? text === '暂时无法打开成员名册，请检查网络和组织访问权限。'
-        : node.matches('[data-page="org"]') && text.split('\n').includes('这个组织不在你的组织列表里'));
-      return { node, text, member, refused };
-    }), peer);
+  return page.evaluateHandle(noticeSurface, peer);
 }
 
 async function newNoticeResult(page, control, target) {
