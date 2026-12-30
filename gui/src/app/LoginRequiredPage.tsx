@@ -23,31 +23,37 @@ export function LoginRequiredPage({ page, confirmed, onLogin, onRefresh, daemonP
   const [inviteError, setInviteError] = useState<string>();
   const inviteId = useId();
 
-  return <section className="page first-use-page" data-page={page}>
-    <PageHeader title={titles[page] ?? '聊天'} />
-    <FirstUseWelcome confirmed={confirmed} onLogin={onLogin} onRefresh={onRefresh} />
-    {confirmed && onInvite ? <Card padding="lg" className="first-use-welcome">
-      <form className="first-use__guide" onSubmit={event => {
-        event.preventDefault();
-        const link = String(new FormData(event.currentTarget).get('invitation') ?? '').trim();
-        if (invitationVersion(link) !== 'v4') {
-          setInviteError('请输入账号核验邀请链接。');
-          return;
-        }
-        event.currentTarget.reset();
-        setInviteError(undefined);
-        onInvite(link);
-      }}>
-        <Field label="邀请码或邀请链接" htmlFor={inviteId} error={inviteError}
-          hint="加入时将向组织提供账号和设备证明。">
-          <input id={inviteId} name="invitation" type="password" autoComplete="off" spellCheck={false} />
-        </Field>
-        <div className="first-use__actions"><Button type="submit" variant="primary">登录后加入组织</Button></div>
-      </form>
-    </Card> : null}
+  const proxy = (
     <div className="daemon-proxy-prelogin-actions">
       <Button variant="secondary" onClick={() => setProxyOpen(true)}>网络代理</Button>
     </div>
+  );
+
+  return <section className="page first-use-page" data-page={page}>
+    <PageHeader title={titles[page] ?? '聊天'} />
+    <FirstUseWelcome confirmed={confirmed} onLogin={onLogin} onRefresh={onRefresh}>
+      {onInvite ? <Card padding="lg" className="first-use-welcome">
+        <form className="first-use__guide" onSubmit={event => {
+          event.preventDefault();
+          const link = String(new FormData(event.currentTarget).get('invitation') ?? '').trim();
+          if (invitationVersion(link) !== 'v4') {
+            setInviteError('请输入账号核验邀请链接。');
+            return;
+          }
+          event.currentTarget.reset();
+          setInviteError(undefined);
+          onInvite(link);
+        }}>
+          <Field label="邀请码或邀请链接" htmlFor={inviteId} error={inviteError}
+            hint="加入时将向组织提供账号和设备证明。">
+            <input id={inviteId} name="invitation" type="password" autoComplete="off" spellCheck={false} />
+          </Field>
+          <div className="first-use__actions"><Button type="submit" variant="primary">登录后加入组织</Button></div>
+        </form>
+      </Card> : null}
+      {proxy}
+    </FirstUseWelcome>
+    {!confirmed && proxy}
     <DaemonProxyDialog open={proxyOpen} onClose={() => setProxyOpen(false)} api={daemonProxy} />
   </section>;
 }

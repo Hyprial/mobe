@@ -25,8 +25,9 @@ describe('LoginRequiredPage welcoming transition (F01 / B01)', () => {
 
     render(<LoginRequiredPage page="chat" confirmed onLogin={onLogin} onRefresh={onRefresh} />);
 
-    expect(screen.getByRole('heading', { name: '你好，我是 mobe' })).toBeInTheDocument();
-    expect(screen.getByText('欢迎加入新世纪的 agent 网络。')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '你好，我是 mobé' })).toBeInTheDocument();
+    expect(screen.getByText('让每个人都能调动一支 Agent 团队')).toBeVisible();
+    expect(screen.getAllByRole('button')).toEqual([screen.getByRole('button', { name: '立即加入' })]);
     expect(screen.getByText('请先登录')).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: '首次设置进度' })).toBeNull();
 
@@ -42,7 +43,7 @@ describe('LoginRequiredPage welcoming transition (F01 / B01)', () => {
     expect(stepper.querySelector('[aria-current="step"]')).toHaveTextContent('账号登录');
 
     await user.click(screen.getByRole('button', { name: '重新开始' }));
-    expect(screen.getByRole('heading', { name: '你好，我是 mobe' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '你好，我是 mobé' })).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: '首次设置进度' })).toBeNull();
 
     expect(screen.queryByRole('button', { name: '去登录' })).toBeNull();
@@ -70,7 +71,7 @@ describe('LoginRequiredPage welcoming transition (F01 / B01)', () => {
     render(<LoginRequiredPage page="chat" confirmed={false} onLogin={onLogin} onRefresh={onRefresh} />);
 
     expect(screen.getByText('账号状态未确认')).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: '你好，我是 mobe' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: '你好，我是 mobé' })).toBeNull();
     expect(screen.queryByRole('navigation', { name: '首次设置进度' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: '刷新账号状态' }));
