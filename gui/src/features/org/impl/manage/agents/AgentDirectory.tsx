@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Dialog, ListRow, Notice } from '../../../../../components/primitives';
 import type { DirectoryTarget, ManagedAgents } from '../../api/managed-agents';
 import { useOrgDomain } from '../../domain/context';
@@ -19,6 +19,8 @@ export function AgentDirectory({ target, name, onCreate }: DirectoryProps) {
   const { managedAgents, snapshot, gateway } = useOrgDomain();
   const [view, setView] = useState<State>({ kind: 'closed' });
   const [message, setMessage] = useState('');
+  const trigger = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const pending = useRef<AbortController | null>(null);
   const entries = snapshot.orgAgentDirectory?.[target.id];
   const status = snapshot.orgAgentDirectoryStatus?.[target.id];
@@ -31,6 +33,12 @@ export function AgentDirectory({ target, name, onCreate }: DirectoryProps) {
     pending.current = null;
   }, []);
 
+  useEffect(() => {
+    if (view.kind !== 'closed' || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    trigger.current?.focus({ preventScroll: true });
+  }, [view.kind]);
+
   function cancel() {
     if (saving) return;
     pending.current?.abort();
@@ -40,6 +48,7 @@ export function AgentDirectory({ target, name, onCreate }: DirectoryProps) {
 
   async function open() {
     if (!managedAgents || pending.current) return;
+    restoreFocus.current = true;
     const request = new AbortController();
     pending.current = request;
     setView({ kind: view.kind === 'closed' ? 'loading' : 'reloading' });
@@ -77,7 +86,7 @@ export function AgentDirectory({ target, name, onCreate }: DirectoryProps) {
   return (
     <>
       <div className="org-manage__actions">
-        <Button variant="primary" size="sm" disabled={!managedAgents || view.kind !== 'closed'}
+        <Button ref={trigger} variant="primary" size="sm" disabled={!managedAgents || view.kind !== 'closed'}
           loading={view.kind === 'loading'} onClick={() => void open()}>添加 Agent</Button>
         {view.kind === 'loading' ? <Button size="sm" onClick={cancel}>取消读取</Button> : null}
       </div>
@@ -132,7 +141,7 @@ export function AgentDirectory({ target, name, onCreate }: DirectoryProps) {
               : '未收到确认，添加结果待核实。请先刷新原组织的名录。'}</Notice>
           ) : null}
           {view.kind === 'choose' && onCreate ? (
-            <Button onClick={() => { cancel(); onCreate(); }}>创建 Agent</Button>
+            <Button onClick={() => { restoreFocus.current = false; cancel(); onCreate(); }}>创建 Agent</Button>
           ) : null}
         </Dialog>
       ) : null}

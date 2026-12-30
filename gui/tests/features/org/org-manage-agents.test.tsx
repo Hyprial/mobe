@@ -63,6 +63,18 @@ async function select(port: OrgPortDouble) {
   return picker.getByRole('button', { name: '确认添加' });
 }
 
+it('returns focus to the original button on Escape without adding the selected Agent', async () => {
+  const port = setup();
+  const picker = await open(port);
+  const radio = picker.getByRole('radio');
+  fireEvent.click(radio);
+  radio.focus();
+  fireEvent.keyDown(radio, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('button', { name: '添加 Agent' })).toHaveFocus();
+  expect(writes(port)).toEqual([]);
+});
+
 it('only lists local owned unlisted agents and cancellation never writes', async () => {
   const rows = [assistant, { ...assistant, owner: 'user:another' }, { ...assistant, machine: 'other' },
     { ...assistant, status: 'deleting' }];
@@ -76,6 +88,7 @@ it('only lists local owned unlisted agents and cancellation never writes', async
   fireEvent.click(picker.getByText(assistant.displayName));
   fireEvent.click(picker.getByRole('button', { name: '取消' }));
   expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('button', { name: '添加 Agent' })).toHaveFocus();
   expect(writes(port)).toEqual([]);
 });
 
@@ -88,6 +101,7 @@ it('rechecks the target, sends a single conditional add, then reads back the ori
   expect(writes(port)).toEqual([{ method: 'agent.org.add', params: {
     name, org: spaceId, management: { orgId: org, agentId },
   } }]);
+  expect(screen.getByRole('button', { name: '添加 Agent' })).toHaveFocus();
   const cut = port.calls.findIndex(call => call.method === 'agent.org.add');
   expect(port.calls.slice(0, cut).filter(call => call.method === 'agent.org.list')).toHaveLength(2);
   expect(port.calls.slice(cut + 1)).toContainEqual({ method: 'agent.org.list', params: { name } });
