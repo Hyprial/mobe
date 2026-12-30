@@ -50,7 +50,7 @@ from mobe.core.app.runtime import ReconcileSummary
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
 
 
-from tests.support.restore_round import restore_harnesses
+from tests.support.restore_round import empty_terminal_host, restore_harnesses
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
 
 
@@ -347,16 +347,6 @@ def _app(tmp_path: Path, providers: list[dict[str, Any]]) -> DaemonApplication:
     )
 
 
-def _provider(name: str, harness: str = "codex") -> dict[str, Any]:
-    return {
-        "provider": harness,
-        "name": name,
-        "headless": True,
-        "args": [],
-        "ownership": "managed",
-    }
-
-
 def _tick(app: DaemonApplication, runtime: _SupervisorRuntime) -> None:
     outcome = runtime.on_timer()
     app._record_maintenance_outcome(time.monotonic(), outcome, (), 0, ())
@@ -373,56 +363,30 @@ def _log_entries(app: DaemonApplication) -> list[dict[str, Any]]:
     ]
 
 
+def _seed_bound_launch(app: DaemonApplication, spec: HarnessLaunchSpec) -> None:
+    from mobe.core.runtime.agent.interface import logical_configuration
+
+    agent = app.agents.get(spec.name) or app.agents.create(spec.name)
+    member_id = spec.member if spec.member not in (None, spec.name, agent.actor) else agent.uri
+    store = app.desired_state.model_binding_store
+    config = logical_configuration(member_id, {"harness": spec.harness, "model": "group/work"})
+    operation = f"seed-{spec.harness}-{member_id}"
+    prepared = store.prepare(agent.agent_id, member_id, operation, 0, config.to_json())
+    store.finalize(agent.agent_id, member_id, operation, prepared.request_digest, 0)
+    app.desired_state.upsert_harness(spec)
+
+
 def test_named_members_settle_two_distinct_readiness_keys(own_daemon_application, tmp_path):
     app = own_daemon_application(_app(tmp_path, []))
     supervisor = ManagedHarnessRuntime(_Launcher(), failure_budget=3)
     app._harnesses = supervisor
     for member in ("author", "editor"):
-        app.desired_state.upsert_harness(HarnessLaunchSpec("pi", "desk", True, member=member))
-    restore_harnesses(app)
+        _seed_bound_launch(app, HarnessLaunchSpec("pi", "desk", True, member=member))
+    with empty_terminal_host():
+        restore_harnesses(app)
     _tick(app, _SupervisorRuntime(supervisor))
     assert set(app._readiness_reports) == {"pi:author", "pi:editor"}
     assert app._readiness_expected == frozenset(app._readiness_reports)
-    assert app.handle("ping", {})["phase"] == "reconciled"
-
-
-def test_unsupported_terminal_member_fails_once_and_the_background_one_comes_back(
-    own_daemon_application, tmp_path, monkeypatch
-):
-    """#2772: the launcher asks the real launch check; only the platform answer is replaced."""
-
-    from mobe.core.app.application.model_binding import admission
-    from mobe.core.app.terminals import members
-
-    for module in (admission, members):
-        monkeypatch.setattr(module, "terminal_agents_supported", lambda: False)
-    app = own_daemon_application(_app(tmp_path, []))
-    asked = []
-
-    class Launcher(_Launcher):
-        def start(self, spec):
-            asked.append(spec.member)
-            admission.select(app, spec)
-            return super().start(spec)
-
-    launcher = Launcher()
-    supervisor = ManagedHarnessRuntime(
-        launcher, failure_budget=3, start_timeout_seconds=2.0, start_max_workers=1, desired_state=app.desired_state)
-    app._harnesses = supervisor
-    for member, headless in (("author", False), ("editor", True)):
-        app.desired_state.upsert_harness(HarnessLaunchSpec("pi", "desk", headless, member=member))
-    restore_harnesses(app)
-    runtime = _SupervisorRuntime(supervisor)
-    for _ in range(5):
-        _tick(app, runtime)
-
-    assert sorted(asked) == ["author", "editor"]
-    assert {row.member: row.status for row in app.desired_state.load().harnesses} == {
-        "author": "failed", "editor": "running"}
-    assert supervisor.last_errors["pi:author"].startswith("Windows does not support terminal Agents")
-    assert [process.running for process in launcher.processes] == [True]
-    assert {key: report.verdict for key, report in app._readiness_reports.items()} == {
-        "pi:author": "failed", "pi:editor": "ready"}
     assert app.handle("ping", {})["phase"] == "reconciled"
 
 
@@ -452,11 +416,13 @@ def test_readiness_boundary_excludes_connector_internals(
         failure_budget=3,
         start_timeout_seconds=2.0,
     )
-    app = own_daemon_application(_app(tmp_path, [_provider("broken")]))
+    app = own_daemon_application(_app(tmp_path, []))
+    _seed_bound_launch(app, _spec("broken"))
     app._harnesses = supervisor  # type: ignore[assignment]
     runtime = _SupervisorRuntime(supervisor)
 
-    restore_harnesses(app)
+    with empty_terminal_host():
+        restore_harnesses(app)
 
     # The report settled inside the actor; one tick carries it over.
     _tick(app, runtime)
@@ -502,11 +468,13 @@ def test_ping_reports_reconciled_after_first_round(
     that happened, not a state that can lapse."""
 
     supervisor = ManagedHarnessRuntime(_Launcher(), start_timeout_seconds=2.0)
-    app = own_daemon_application(_app(tmp_path, [_provider("c0")]))
+    app = own_daemon_application(_app(tmp_path, []))
+    _seed_bound_launch(app, _spec("c0"))
     app._harnesses = supervisor  # type: ignore[assignment]
     runtime = _SupervisorRuntime(supervisor)
 
-    restore_harnesses(app)
+    with empty_terminal_host():
+        restore_harnesses(app)
 
     # Restore is done (the gate is default-open without a restore thread)
     # but no tick has aggregated the report yet.

@@ -117,6 +117,7 @@ from mobe.core.domain.cells.user_agent.local_target import (
 from mobe.core.app.application.messaging.inbox_surface.reply_reminders import (
     open_requests_by_sender,
 )
+from mobe.core.app.application.model_binding.waiting import WAITING, message_waits
 from mobe.core.app.application.messaging.visibility import (
     _message_origin,
     report_unparsable_platform_created_at,
@@ -493,6 +494,10 @@ class _MessageSendMixin(_SendReceiptsMixin):
             for target in user_targets:
                 if target != local_target:
                     direct_pins[target] = recipient_pin(self, target, agent=source)
+            if source != caller.sender:
+                self._fence_live_principal_session(caller.subject, params)
+                if self._entry_member_agent(caller.sender) != source:
+                    raise self._sender_not_authenticated(caller.sender)
         elif user_targets and source.startswith("user:"):
             from ..direct_users.peer import recipient_pin
 
@@ -586,6 +591,10 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 capabilities = USER_TARGET_FACTS
             else:
                 self._refuse_deleting_agent(target)
+                if reply_to is None and recorded_message_id is None:
+                    self._refuse_non_entry_member(
+                        target, session_sender=caller.subject if caller.via == "session" else None
+                    )
                 entity = self.agents.get(target)
                 capabilities = entity.capabilities if entity is not None else {}
             dispatch_gate(
@@ -742,6 +751,11 @@ class _MessageSendMixin(_SendReceiptsMixin):
                         }
                         if result.queued and direct_pin is None
                         and result.code != ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+                        else {}
+                    ),
+                    **(
+                        {"reason": WAITING}
+                        if result.accepted and not result.queued and message_waits(self, target)
                         else {}
                     ),
                 }

@@ -115,6 +115,7 @@ def _effective_args(app: Any, spec: Any) -> tuple[str, ...]:
             args,
             ignore_stored=False,
             reject_invalid=False,
+            **({"interactive_cwd": spec.cwd} if spec.harness == "pi" and not spec.headless else {}),
         )
     except Exception:  # noqa: BLE001 - an unreadable agent record keeps the row's own args
         return args
@@ -156,7 +157,6 @@ def live_member_digest(
         env_ref=env_ref,
         policy_digest=policy_digest,
         model_binding=getattr(live_spec, "model_binding", None),
-        headless=live_spec.headless,
     )
 
 

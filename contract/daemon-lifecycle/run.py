@@ -90,7 +90,7 @@ def exercise(root: Path, *, crash_marker: bool) -> None:
                     {
                         "provider": "pi",
                         "name": "contract-agent",
-                        "headless": True,
+                        "headless": False,
                         "args": [],
                         "ownership": "managed",
                     }

@@ -205,6 +205,8 @@ class InboxServiceReceiveMixin:
         if not claim:
             return self._unclaimed_recipient_refusal(message, now)
         self._history_committed(message)
+        if self._on_received is not None:
+            self._on_received(message.recipient)
         wake = message.intent in {"request", "reply"}
         if wake and parse_user_uri(message.recipient) is not None:
             self._human_wake_gate.observe(message, path="inbox.receive")

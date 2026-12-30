@@ -35,7 +35,6 @@ export interface NotifyInput {
   readonly source?: string;
   readonly autoDismiss?: boolean;
   readonly action?: NoticeAction;
-  readonly identity?: string;
 }
 
 export type Notify = (input: NotifyInput) => void;

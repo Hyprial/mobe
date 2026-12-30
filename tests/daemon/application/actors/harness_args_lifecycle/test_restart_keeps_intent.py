@@ -27,7 +27,8 @@ from mobe.core.app.composition.harness_ports import HarnessPortClient
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
 from mobe.kernel import StateDatabase
-from tests.support.restore_round import restore_harnesses
+from tests.support.members.launch_digests import launch_digests as launch_digests
+from tests.support.restore_round import empty_terminal_host, restore_harnesses
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import (
     _cell,
     _Launcher,
@@ -48,11 +49,13 @@ from tests.daemon.application.composition.composition.test_final_composition_lif
     _Transport,
 )
 from tests.daemon.cells.actor.actor_support import wait_until
+from tests.support.members.model_binding import Provider
 from tests.identity.agents.registry.entity.support import (
     _TEST_APPLICATIONS,
     _close_test_applications as _close_test_applications,
     application,
 )
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 _EXTRA_DENY = "Bash(mobe agent stop:*)"
 
@@ -94,9 +97,10 @@ def _break(launcher: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
 
 def _restored(app: Any, launcher: Any) -> None:
     launches = len(launcher.launches)
-    restore_harnesses(app)
-    wait_until(lambda: len(_rows(app, "foo")) == 1 and _rows(app, "foo")[0].running,
-               timeout=15.0)
+    with empty_terminal_host():
+        restore_harnesses(app)
+        wait_until(lambda: len(_rows(app, "foo")) == 1 and _rows(app, "foo")[0].running,
+                   timeout=15.0)
     assert len(launcher.launches) == launches + 1
 
 
@@ -126,10 +130,14 @@ def test_a_first_compose_ensure_whose_starts_fail_keeps_a_restorable_launch_inte
     real_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, launcher = real_rig
-    _start_without_cell_policy(app, monkeypatch)
-    broken = _break(launcher, monkeypatch)
+    armed: list[dict[str, bool]] = []
+
+    def arm() -> None:
+        armed.append(_break(launcher, monkeypatch))
+
+    _start_without_cell_policy(app, monkeypatch, before_seed=arm)
     cell = _cell(app, "foo")[2]
-    _keeps_intent_after_failed_restart(app, launcher, broken, cell.cell_id)
+    _keeps_intent_after_failed_restart(app, launcher, armed[0], cell.cell_id)
 
 
 def test_a_daemon_killed_between_the_stop_and_the_start_restores_the_agent(
@@ -180,6 +188,7 @@ def test_a_daemon_killed_between_the_stop_and_the_start_restores_the_agent(
 def _boot(home: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, _Launcher, Any]:
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     app = application(home)
+    app.model_provider = Provider()
     app._expire_previous_generation_lifecycle_state()
     launcher = _Launcher(app)
     events = CorrelatedDomainEvents()

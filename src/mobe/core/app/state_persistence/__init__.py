@@ -16,6 +16,7 @@ from .commands import (  # noqa: F401
     InterruptRunningLifecycle,
     JournalQuery,
     MarkHarnessFailed,
+    MarkHarnessStopped,
     MarkLifecycleEffectDispatched,
     MarkLifecycleReceiptRetired,
     NextLifecycleGeneration,
@@ -59,4 +60,7 @@ from .ports import (  # noqa: F401
 )
 from .authority import (  # noqa: F401
     StatePersistenceAuthority,
+)
+from .model_bindings import (  # noqa: F401
+    daemon_incarnation_live,
 )

@@ -65,6 +65,7 @@ class CreateAgentCommand:
     launch_harness: str | None = None
     runtime: str = "headless"
     entity_token: str | None = None
+    expected_entity_token: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(

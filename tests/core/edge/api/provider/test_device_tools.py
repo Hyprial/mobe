@@ -75,7 +75,8 @@ def test_read_only_probe_reports_the_version_and_the_service(monkeypatch):
     monkeypatch.setattr(tools, "read", lambda *args: next(outputs))
     gateway = tools.inspect("magpie")
     assert gateway["version"] == "0.1.5692" and gateway["service"] == "stopped"
-    assert tools.inspect("pi")["compatibility"] == "unsupported"
+    assert gateway["compatibility"] == "unknown"
+    assert tools.inspect("pi")["compatibility"] == "unknown"
     result = tools.inspect("codex")
     assert result["state"] == "failed" and "secret" not in str(result)
 
@@ -106,12 +107,10 @@ def test_bare_magpie_version_is_found_but_non_version_output_is_not(monkeypatch,
     )
 
 
-@pytest.mark.parametrize(("version", "expected"), [
-    ("0.85.1", "supported"), ("1.2.0", "supported"), ("1.3.0", "supported"), ("1.11.0", "supported"),
-    ("1.12.0", "unsupported"),
-])
-def test_pi_keeps_its_own_version_list(version, expected):
-    assert tools.compatibility("pi", version) == expected
+@pytest.mark.parametrize("tool", ["pi", "codex", "claude", "agy"])
+@pytest.mark.parametrize("version", ["0.85.1", "1.9.0", "1.11.0", "99.0.0"])
+def test_no_version_of_an_engine_is_called_unsupported(tool, version):
+    assert tools.compatibility(tool, version) == "unknown"
 
 
 @pytest.fixture

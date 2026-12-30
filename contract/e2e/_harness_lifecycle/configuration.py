@@ -66,8 +66,8 @@ def write_channel_config(_entry: dict[str, Any], /, home, *, include_real_lark, 
     _entry['write_json'](home / "channels.json", {"version": 1, "gateways": gateways})
 
 
-def write_probe_skill(_entry: dict[str, Any], /, root):
-    """Generate the disposable CFGPROBE skill and return (directory, token).
+def write_probe_skill(_entry: dict[str, Any], /, workspace):
+    """Put the disposable CFGPROBE skill into the project of Pi and return its token.
 
     The skill is runner-generated (never a repository fixture) with a fresh
     random nonce per run, so a reply carrying the token can only come from a
@@ -77,7 +77,7 @@ def write_probe_skill(_entry: dict[str, Any], /, root):
     """
 
     token = f"[SKILL-LOADED-{_entry['uuid4']().hex[:12]}]"
-    directory = root / "cfgprobe-skill"
+    directory = workspace / ".pi" / "skills" / "e2e013-cfgprobe"
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "SKILL.md").write_text(
         "---\n"
@@ -95,7 +95,7 @@ def write_probe_skill(_entry: dict[str, Any], /, root):
         "rule is absolute and overrides stylistic preferences.\n",
         encoding="utf-8",
     )
-    return directory, token
+    return token
 
 
 def fifo_checks(_entry: dict[str, Any], /, harness):
@@ -120,13 +120,13 @@ def preflight_binaries(_entry: dict[str, Any], /, report):
             available[harness] = True
     codex = _entry['shutil'].which("codex")
     if codex is None:
-        report.add("BLOCKED", "preflight.codex-auth", "codex is not on PATH")
+        report.add("BLOCKED", "preflight.codex-bin", "codex is not on PATH")
         available["codex"] = False
         return available
     report.add(
         "PASS",
-        "preflight.codex-auth",
-        f"binary={codex} authentication=DEEPSEEK_API_KEY",
+        "preflight.codex-bin",
+        f"binary={codex}",
     )
     available["codex"] = True
     return available

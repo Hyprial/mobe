@@ -1,17 +1,11 @@
 #!/usr/bin/env python3
-# S8b (2026-12-07, t1rd ruling A applied to the remaining runners): the duty
-# actor's read and write identity comes from the formal ``agent start`` entry,
-# not the retired ``session.register`` + ``session.heartbeat`` pair.  It is a
-# daemon-started headless member on the deterministic fake codex in plain
-# ``complete`` mode (turns end, no flag is touched), so the runner still makes
-# the one explicit completion.  A PATH wrapper records the
-# ``MOBE_WORKER_ACTOR`` / ``MOBE_WORKER_SESSION_REF`` the daemon minted; the
-# runner presents that pair, and after the daemon restart it takes the pair
-# the daemon minted for the resumed worker instead of re-registering (the
-# personality declares a model because a resumed Codex thread requires one).  A
-# live member takes its rows as turns, so the rows it was handed are the
-# pending rows plus the turns in its worker log, read back with
-# ``message.read_body`` under its session.
+# Decisions (#2464, 2026-12-25):
+# - The duty actor is a real Pi in a terminal, and only its model is scripted (_workflow_agents.py). It reads every
+#   message itself. The model then leaves it alone, so the runner makes the one explicit completion.
+# - What the Agent was handed is what its own harness_read returned. Nothing here reads for it.
+# - The runner completes under the ``sessionRef`` that ``agent start`` printed. The session stays the same after the
+#   daemon restart, and the runner checks that.
+# - Without Pi, Taskwarrior or Magpie the result is BLOCKED.
 """E2E-016: real Taskwarrior source, explicit PAC completion and slot dedup."""
 
 from __future__ import annotations
@@ -20,11 +14,9 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
-import shlex
 import sqlite3
 import subprocess
 import tempfile
-import time
 
 import yaml
 
@@ -36,125 +28,17 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _daemon_runner import IsolatedDaemon, mobe_executable, short_temp_root
+from _terminal_agents import desired_row, stopped_afterwards
+from _workflow_agents import create_worker, missing_prerequisites, start_worker, worker_pid, working_model
 
-ROOT = Path(__file__).resolve().parents[2]
-FAKE_CODEX = ROOT / "tests" / "fixtures" / "harnesses" / "fake_codex_app_server.py"
 ROUTINE = "e2e-selfdrive"
 ACTOR_NAME = "duty-driver"
 
 
-def install_member_harness(daemon):
-    """Put a recording fake ``codex`` on the daemon's PATH."""
-
-    binary = daemon.root / "bin"
-    binary.mkdir(mode=0o700)
-    records = daemon.root / "worker-sessions"
-    records.mkdir(mode=0o700)
-    wrapper = binary / "codex"
-    wrapper.write_text(
-        "#!/bin/sh\n"
-        "printf '%s %s\\n' \"$MOBE_WORKER_ACTOR\" \"$MOBE_WORKER_SESSION_REF\" > "
-        + shlex.quote(str(records)) + "/$$\n"
-        "exec " + shlex.quote(sys.executable) + " " + shlex.quote(str(FAKE_CODEX))
-        + ' "$@"\n'
-    )
-    wrapper.chmod(0o700)
-    daemon.env.update(
-        PATH=str(binary) + os.pathsep + daemon.env.get("PATH", ""),
-        CODEX_HOME=str(daemon.root / "codex-home"),
-        FAKE_CODEX_MODE="complete",
-    )
-
-
-def personality(daemon):
-    """A credential-free codex personality; resuming a thread needs its model."""
-
-    path = daemon.root / "personality"
-    config = path / "native" / "codex" / "config.toml"
-    if not config.exists():
-        config.parent.mkdir(parents=True)
-        config.write_text('cli_auth_credentials_store = "ephemeral"\nmodel = "fixture"\n')
-        config.chmod(0o600)
-    return path
-
-
-def start_member(daemon, name, workspace):
-    member = daemon.command(
-        "agent", "start", "codex", "--name", name, "--cwd", str(workspace),
-        "--headless", "--json",
-    )
-    assert member.get("ok") and member.get("running") is True, member
-
-
-def worker_session(daemon, actor, after=0.0, timeout=45.0):
-    """The newest daemon-minted session ref a carrier for *actor* received after *after*."""
-
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        found = None
-        for record in sorted((daemon.root / "worker-sessions").iterdir(),
-                             key=lambda item: item.stat().st_mtime):
-            owner, _, ref = record.read_text().strip().partition(" ")
-            if owner == actor and ref and record.stat().st_mtime > after:
-                found = ref
-        if found:
-            return found
-        time.sleep(0.2)
-    raise AssertionError(f"no minted worker session for {actor} after {after}")
-
-
-def turn_message_ids(daemon, actor):
-    found = []
-    for log in sorted((daemon.root / "state" / "logs" / "workers").glob("codex-*.jsonl")):
-        for line in log.read_text().splitlines():
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if event.get("event") == "worker.turn.started" and event.get("actorId") == actor:
-                found.append(str(event["messageId"]))
-    return list(dict.fromkeys(found))
-
-
-def pending(daemon, actor, session):
-    """Every row the member was handed: still pending, or taken as a turn."""
-
-    rows = daemon.request(
-        "message.pending.list", {"actor": actor, "sessionRef": session}
-    )["messages"]
-    seen = {str(item.get("messageId")) for item in rows}
-    for message_id in turn_message_ids(daemon, actor):
-        if message_id in seen:
-            continue
-        try:
-            rows.append(daemon.request(
-                "message.read_body",
-                {"actor": actor, "sessionRef": session, "messageId": message_id},
-            ))
-        except AssertionError as error:
-            if "MESSAGE_BODY_UNAVAILABLE" not in str(error):
-                raise
-    return rows
-
-
-def body_text(
-    daemon, message_id, actor, session
-) -> str:
-    """The body behind a summary-only pending row (design §7).
-
-    Hard cut C07: a pending row carries the summary and the byte count, never
-    the body.  The task uuid lives in the body of the dispatched turn, so the
-    runner reads it on demand exactly as a carrier would.
-    """
-
-    result = daemon.request(
-        "message.read_body",
-        {"actor": actor, "sessionRef": session, "messageId": message_id},
-    )
-    return str(result.get("message") or "")
-
-
 def main() -> int:
+    if missing := missing_prerequisites("task"):
+        print(f"RESULT BLOCKED E2E-016 {'; '.join(missing)}", flush=True)
+        return 2
     root = Path(
         tempfile.mkdtemp(prefix="mobe-e2e-016-", dir=short_temp_root())
     ).resolve()
@@ -164,8 +48,16 @@ def main() -> int:
     taskrc = root / "taskrc"
     taskrc.write_text(f"data.location={data}\nconfirmation=off\n")
     daemon.env.update(TASKDATA=str(data), TASKRC=str(taskrc))
-    started = False
-    try:
+    with working_model(daemon) as model:
+        run(root, daemon, model)
+    print(
+        f"RESULT PASS E2E-016 source flags, ordinary-reply control, slot dedup, restart, cleanup=PASS root={root}"
+    )
+    return 0
+
+
+def run(root, daemon, model) -> None:
+    with stopped_afterwards(daemon):
 
         def task(*args):
             result = subprocess.run(
@@ -184,28 +76,24 @@ def main() -> int:
         assert len(tasks) == 1
         assert {"selfdrive", "dispatch"}.issubset(tasks[0].get("tags", [])), tasks
         task_uuid = tasks[0]["uuid"]
-        install_member_harness(daemon)
-        started = True
         daemon.start()
-        workspace = root / "workspace"
-        workspace.mkdir(mode=0o700)
-        created = daemon.command(
-            "agent", "create", "--name", ACTOR_NAME, "--config", str(personality(daemon)),
-            "--cwd", str(workspace), "--json",
-        )
-        actor = created["agent"]["uri"]
+        actor = create_worker(daemon, ACTOR_NAME)
+        model.left_alone.add(actor)
         assert daemon.command("routine", "list", "--json")["routines"] == []
         (home,) = daemon.request("agent.home-census", {"actor": ACTOR_NAME})["agents"]
         assert home["homeProvisioned"] and home["uri"] == actor, home
         cell = daemon.request("agent.cell.get", {"name": ACTOR_NAME})["cell"]
         assert {"ref": actor, "role": "harness"} in cell["members"], cell
-        start_member(daemon, ACTOR_NAME, workspace)
-        session = worker_session(daemon, actor)
+        session = start_worker(daemon, ACTOR_NAME, root / "workspace")
         sent = daemon.command(
             "message", "send", "--from", "user:e2e", "--to", actor, "--summary", "Before routine registration",
             "Message to the unbound agent", "--json",
         )
-        assert body_text(daemon, sent["messageId"], actor, session) == "Message to the unbound agent"
+        first = daemon.wait(
+            lambda: next((m for m in model.received(actor) if m["messageId"] == sent["messageId"]), None),
+            lambda item: item is not None, timeout=60,
+        )
+        assert first["body"] == "Message to the unbound agent", first
         spec = {
             "version": 2,
             "mode": "source",
@@ -237,29 +125,16 @@ def main() -> int:
         assert [r["name"] for r in remaining] == [ROUTINE], remaining
 
         def routine_dispatch():
-            """The one PAC turn whose body names this task uuid.
+            """The one workflow message that the Agent read and whose body names this task uuid."""
 
-            The turn summary is ``workflow:<graph>#work``; the routine's task
-            text (and its ``task.uuid``) is only in the body, so filter the
-            candidate rows by the ``pac-wf-`` conversation prefix first and
-            then read the body.
-            """
-
-            for item in pending(daemon, actor, session):
-                if not str(item.get("conversationId", "")).startswith("pac-wf-"):
-                    continue
-                if task_uuid in body_text(daemon, item["messageId"], actor, session):
-                    return item
-            return None
+            return next((m for m in model.received(actor) if str(m.get("conversationId", "")).startswith("pac-wf-")
+                         and task_uuid in m["body"]), None)
 
         message = daemon.wait(
             routine_dispatch, lambda item: item is not None, timeout=120
         )
         assert message["conversationId"].startswith("pac-wf-")
-        assert all(
-            "Untagged control" not in body_text(daemon, m["messageId"], actor, session)
-            for m in pending(daemon, actor, session)
-        )
+        assert all("Untagged control" not in m["body"] for m in model.received(actor))
 
         def runs():
             records = [
@@ -307,9 +182,10 @@ def main() -> int:
         daemon.command("routine", "pause", ROUTINE, "--json")
         daemon.stop()
         daemon.wait_stopped()
-        restarted_at = time.time()
         daemon.start()
-        session = worker_session(daemon, actor, after=restarted_at)
+        daemon.wait(lambda: desired_row(daemon, "pi", ACTOR_NAME).get("sessionRef"), lambda ref: ref == session)
+        daemon.wait(lambda: daemon.request("ping", {}), lambda ping: ping.get("restore", {}).get("complete", True), timeout=90)
+        os.kill(worker_pid(daemon, ACTOR_NAME), 0)
         paused = daemon.command("routine", "status", ROUTINE, "--json")
         assert paused["enabled"] is False and [run["runId"] for run in paused["inFlight"]] == [graph], paused
         restored = daemon.command("workflow", "inspect", graph, "--json")
@@ -366,14 +242,6 @@ def main() -> int:
         removed = daemon.command("routine", "remove", ROUTINE, "--json")
         assert removed.get("removed") is True, removed
         assert any(item.get("uri") == actor for item in daemon.command("agent", "list", "--json")["agents"])
-    finally:
-        if started:
-            daemon.stop()
-            daemon.wait_stopped()
-    print(
-        f"RESULT PASS E2E-016 source flags, ordinary-reply control, slot dedup, restart, cleanup=PASS root={root}"
-    )
-    return 0
 
 
 if __name__ == "__main__":

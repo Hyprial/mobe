@@ -74,57 +74,28 @@ name: without `capabilities.wholeSessionTurns=true` the row stays
 carrier-only member cannot support a whole-session idle or busy claim; it
 reports `unknown` with reason `partial-turn-coverage` and health `partial`.
 
-Codex whole-terminal coverage (E2): the interactive launcher owns one app-server
-per terminal and the TUI joins it as a client, so the foreground interactive
-carrier shares that app-server. It subscribes with `thread/resume`, receives
-native `turn/started` / `turn/completed` notifications for turns the user types
-in the terminal, and resynchronises identity with `thread/read` after a
-subscribe or a missed boundary. `thread/status/changed` is broadcast to every
-client and is used only to notice a turn boundary that the subscribed events did
-not deliver. The native turn id is the report id, so one native turn has one
-observation identity; turns the carrier injected keep their existing settlement
-receipt and are not re-reported here. A session that cannot subscribe declares
-`carrier-deliveries` instead.
-Socket loss immediately clears the observer's subscription claim. Reconnection
-opens and initializes a new client socket, reinstalls listeners, resubscribes,
-and reconciles the native snapshot's complete current open set before restoring
-coverage. A failed snapshot adoption or report-store write also withdraws
-coverage and is retried; report dedup and open-set changes follow durable relay
-acceptance, not the attempted write. A pending snapshot boundary is an ordering
-obligation: it must be accepted before any queued live boundary is applied or
-submitted. Later submissions cannot replace or clear that obligation. The
-observer retains one pending report and at most 4096 queued events; overflow
-withdraws coverage and records a coverage gap, not lossless continuity. Queued
-boundaries retain order across a transient sink failure, and coverage returns
-only after pending reports are accepted and snapshot reconciliation succeeds. Recovery closes a previously observed open turn from
-its native terminal status; an absent retained turn is reported failed, never
-completed by inference. This is observation reporting, not turn cancellation.
-
-The carrier publishes a coverage downgrade even if the socket recovers between
-its polls, then publishes restored coverage on a later poll. Failed refresh
-requests do not advance the local publication checkpoint. The diagnostic
-`codex.whole-terminal.coverage-gap` records `startedAtMs` and `endedAtMs` in its
-detail when recovery finishes; it does not assert continuous event retention
-or recover short turns that existed only during the gap. E1 current-state
-refresh remains the daemon's authoritative recovery path. No threshold or
-reconnect changes delivery, starts a model turn, or restarts the app-server.
-
 ## Interactive member terminal reports
 
 For a daemon-managed interactive member, `agent.cell.get` can include a `terminal`
 object on its `snapshot.members[]` row. `status` is the program's OSC 7501 status,
 `statusKind` is the reported prompt kind, and `statusSinceMs` is the beginning of
 that observed state in Unix milliseconds. Missing reports give null values.
+A running program that has not reported a state yet is not at its input box:
+`status` is null and `statusKind` says why, `trust` when Codex is expected to
+ask whether to trust the folder, `starting` in the first 130 seconds, and
+`silent` after that. With `status` `blocked`, `trust` is that same question as
+reported by the program. The first reported state ends the expectation.
 `waitingForTurnEnd` is true while that same member has work in flight and a
 pending restart in the current cell reconcile revision. Reading these facts
 has no effect on work admission, completion or restart.
 
 The entry member's `runState` reports `blocked` for a current blocked terminal.
-The reasons are `permission-wait`, `question-wait`, `auth-wait`, and
+The reasons are `permission-wait`, `question-wait`, `auth-wait`, `trust-wait`, and
 `terminal-blocked` when no recognized kind was reported. `sinceMs` refers to
 the blocked interval. `turnAgeMs` and `coverage.turnBoundaries` still come from
 turn observations. Status alone cannot complete a turn. With no report and no
-other positive evidence the state is `unknown`. Verified exit, pending lifecycle
+other positive evidence the state is `unknown`, with the reason `trust-wait`,
+`program-starting` or `no-input-yet` for a program that has not reported yet. Verified exit, pending lifecycle
 operations and stale or conflicting observations retain precedence.
 
 ## CLI display (slice D)

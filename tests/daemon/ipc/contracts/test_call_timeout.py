@@ -52,6 +52,11 @@ def test_the_join_methods_declare_sixty_seconds() -> None:
     assert entries["org.request"]["timeoutSeconds"] == 60
 
 
+def test_saving_a_model_has_time_to_start_the_terminal_host_and_end_the_old_program() -> None:
+    entries = {entry["name"]: entry for entry in export_catalog(METHOD_REGISTRY.specs, metaschema=False)["methods"]}
+    assert entries["agent.model.configure"]["timeoutSeconds"] == 60
+
+
 def test_logout_declares_forty_five_seconds_and_the_other_onboarding_writes_declare_nothing() -> None:
     entries = {entry["name"]: entry for entry in export_catalog(ONBOARDING_SPECS, metaschema=False)["methods"]}
     assert entries["auth.logout"]["timeoutSeconds"] == 45

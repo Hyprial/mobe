@@ -36,7 +36,7 @@ def test_agent_restart_recovers_binding_and_drain_closes_admission(
     )
     binding = actor.read_binding(address)
     assert binding is not None
-    assert (binding.harness, binding.runtime) == ("pi", "headless")
+    assert (binding.harness, binding.runtime) == ("pi", "interactive")
     assert actor.read_agent("foo").to_payload()["uri"] == address  # type: ignore[union-attr]
 
     assert actor.drain(1.0).complete is True

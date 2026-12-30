@@ -52,8 +52,11 @@ from mobe.core.domain.messaging.inbox import (
     InboxMessage,
     SubmissionResult,
 )
+from mobe.core.app.composition.cells import close_cell_runtime
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.support.members import MemberRefs, bring_member_online
+from tests.support.members.model_binding import MODEL, bind_launch, configure_cells
+from tests.support.runtime.environment import UNIT_USER_ID
 
 OWNER = "op"
 NODE = "node-1"
@@ -170,7 +173,7 @@ class _InlineLifecycleManager:
             self._app._bind_agent(
                 operation.target.actor,
                 harness=spec.harness,
-                runtime="headless",
+                runtime="interactive",
                 session_id=spec.session_ref,
                 cwd=spec.cwd,
                 args=spec.args,
@@ -312,13 +315,13 @@ def fleet(app: DaemonApplication, *, agents: int, connectors: int) -> None:
 def start_headless(app: DaemonApplication, harness: str, name: str) -> dict[str, Any]:
     return app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
-        {"provider": harness, "name": name, "headless": True, "cwd": "/work"},
+        {"provider": harness, "name": name, "headless": False, "cwd": "/work", "model": MODEL},
     )
 
 
 def bring_interactive_online(app: DaemonApplication, name: str) -> str:
     app._ensure_agent(
-        f"agent:{OWNER}:{NODE}:{name}", harness="claude", interactive=True, cwd="/work"
+        f"agent:{OWNER}:{NODE}:{name}", harness="claude", cwd="/work"
     )
     return bring_member_online(
         app, name, f"session-{name}", cwd="/work", create=False, live=True
@@ -330,7 +333,9 @@ def bring_interactive_online(app: DaemonApplication, name: str) -> str:
 # --------------------------------------------------------------------------
 
 
-def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> None:
+def test_ps_agent_rows_frozen_across_the_snapshot_refactor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
     """改造前后 ps 的 agents[] 必须逐字段相等(createdAtMs 是墙钟,除外)。
 
     覆盖五类 verdict 分支:worker 信号 True/False、无任何信号、交互会话
@@ -339,10 +344,17 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
     """
 
     app = application(tmp_path)
+    app.user_id = UNIT_USER_ID
+    assert configure_cells(app, monkeypatch) is not None
+    request.addfinalizer(lambda: close_cell_runtime(app))
     clock = {"now": 1000.0}
     app._clock = lambda: clock["now"]  # type: ignore[assignment]
+    app._ensure_agent(f"agent:{OWNER}:{NODE}:web", harness="claude", cwd="/work")
+    bind_launch(app, HarnessLaunchSpec("claude", "web", False))
     bring_interactive_online(app, "web")
     clock["now"] += AGENT_HEARTBEAT_TTL_SECONDS + 1.0
+    app._ensure_agent(f"agent:{OWNER}:{NODE}:tui", harness="claude", cwd="/work")
+    bind_launch(app, HarnessLaunchSpec("claude", "tui", False))
     bring_interactive_online(app, "tui")
     start_headless(app, "pi", "foo")
     start_headless(app, "codex", "bar")
@@ -372,12 +384,14 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
         if row["capabilities"]:
             assert isinstance(row["capabilities"].pop("updated_at_ms"), int)
 
-    def capabilities(harness: str, interactive: bool) -> dict[str, object]:
+    def capabilities(
+        harness: str, interactive: bool, *, model: str | None = None
+    ) -> dict[str, object]:
         # CAPMX intentionally adds runtime facts; all other snapshot fields
         # remain frozen. Only the observed timestamp is nondeterministic.
         return {"creationOrigin": "managed-launch", "harness": harness,
                 "interactive": interactive, "provider": None,
-                "model": None, "tier": None, "proactive_send": True, "tool_injection": True}
+                "model": model, "tier": None, "proactive_send": True, "tool_injection": True}
 
     assert rows == [
         {
@@ -389,15 +403,15 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
             "cwd": "/work",
             "config": None,
             "provider": None,
-            "model": None,
-            "capabilities": capabilities("codex", False),
+            "model": MODEL,
+            "capabilities": capabilities("codex", False, model=MODEL),
             "harnessArgs": {},
             "preferredHarness": "codex",
             "lastHarness": "codex",
             "lastSessionId": None,
             "status": "offline",
             "harness": "codex",
-            "runtime": "headless",
+            "runtime": "interactive",
             "sessionId": None,
             "heartbeatAgeSeconds": 0.0,
         },
@@ -410,15 +424,15 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
             "cwd": "/work",
             "config": None,
             "provider": None,
-            "model": None,
-            "capabilities": capabilities("pi", False),
+            "model": MODEL,
+            "capabilities": capabilities("pi", False, model=MODEL),
             "harnessArgs": {},
             "preferredHarness": "pi",
             "lastHarness": "pi",
             "lastSessionId": None,
             "status": "online",
             "harness": "pi",
-            "runtime": "headless",
+            "runtime": "interactive",
             "sessionId": None,
             "heartbeatAgeSeconds": 0.0,
         },
@@ -453,7 +467,7 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
             "config": None,
             "provider": None,
             "model": None,
-            "capabilities": capabilities("claude", True),
+            "capabilities": capabilities("claude", False),
             "harnessArgs": {},
             "preferredHarness": "claude",
             "lastHarness": "claude",
@@ -474,7 +488,7 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
             "config": None,
             "provider": None,
             "model": None,
-            "capabilities": capabilities("claude", True),
+            "capabilities": capabilities("claude", False),
             "harnessArgs": {},
             "preferredHarness": "claude",
             "lastHarness": "claude",
@@ -716,7 +730,7 @@ def test_member_worker_registry_and_session_registration_use_public_uri(
     actor = app._canonical_harness_uri(spec.name, spec)
 
     agent = app._ensure_agent(
-        actor, harness="codex", interactive=False, cwd="/work"
+        actor, harness="codex", cwd="/work"
     )
 
     assert agent is not None
@@ -751,7 +765,7 @@ def test_member_worker_restore_seeds_owner_and_only_binds_running_member(
     if status == "running":
         assert binding is not None
         assert (binding.actor, binding.harness, binding.runtime, binding.session_id) == (
-            actor, "codex", "headless", "member-session",
+            actor, "codex", "interactive", "member-session",
         )
     else:
         assert binding is None
@@ -781,7 +795,7 @@ def test_restore_keeps_running_members_binding_when_sibling_is_stopped(tmp_path:
     assert app._agent_liveness.binding(app._canonical_harness_uri(stopped.name, stopped)) is None
     binding = app._agent_liveness.binding(app._canonical_harness_uri(active.name, active))
     assert binding is not None
-    assert (binding.runtime, binding.session_id) == ("headless", active.session_ref)
+    assert (binding.runtime, binding.session_id) == ("interactive", active.session_ref)
 
 
 def test_member_worker_pac_remote_admission_uses_registry_codec(
@@ -795,7 +809,7 @@ def test_member_worker_pac_remote_admission_uses_registry_codec(
     )
     app.desired_state.upsert_harness(spec)
     actor = app._canonical_harness_uri(spec.name, spec)
-    app._ensure_agent(actor, harness="codex", interactive=False, cwd="/work")
+    app._ensure_agent(actor, harness="codex", cwd="/work")
     monkeypatch.setattr(local_admission, "dispatch_gate", lambda **_: None)
 
     result = local_admission.admit_local_actor(
@@ -836,7 +850,7 @@ def test_member_uri_aliases_are_rejected_by_registry_session_and_route(
     )
     app.desired_state.upsert_harness(spec)
     actor = app._canonical_harness_uri(spec.name, spec)
-    app._ensure_agent(actor, harness="codex", interactive=False, cwd="/work")
+    app._ensure_agent(actor, harness="codex", cwd="/work")
     alias = f"agent:{OWNER}:{NODE}:shared@member/a"
 
     assert app.agents.get(actor) is not None
@@ -881,3 +895,23 @@ def test_worker_status_snapshot_is_scoped_to_the_request_thread(
     assert child_verdicts == [False]
     # 快照之外的单点路径仍是 live 查询,读到的是翻转后的 False。
     assert app._managed_worker_running(uri) is False
+
+
+def test_waiting_launches_reuses_request_snapshot_desired_without_reloading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mobe.core.app.application.model_binding.waiting import waiting_launches
+
+    app = application(tmp_path)
+    app.handle("agent.create", {"name": "a1", "preferredHarness": "pi"})
+    app.handle("agent.create", {"name": "a2", "preferredHarness": "codex"})
+    loads = LoadCounter(monkeypatch, app.desired_state)
+
+    with app._worker_status_snapshot():
+        assert loads.count == 1
+        assert len(waiting_launches(app, app.agents.require("a1"))) == 1
+        assert len(waiting_launches(app, app.agents.require("a2"))) == 1
+        assert loads.count == 1
+
+    assert len(waiting_launches(app, app.agents.require("a1"))) == 1
+    assert loads.count == 2

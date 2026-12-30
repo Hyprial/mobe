@@ -23,6 +23,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+from mobe.kernel import HarnessLaunchSpec
+from tests.support.members.model_binding import bind_launch
 
 SWAP_PREFIX = "agent-command:cas:"
 STARTS = 8
@@ -99,6 +101,8 @@ def test_eight_concurrent_starts_all_succeed_and_keep_their_session(
         (tmp_path / name).mkdir()
         app.agents.create(name, cwd=str(tmp_path / name))
     lifecycle_host(lambda spec: _SessionProcess(f"thread-{spec.name}"))
+    for name in names:
+        bind_launch(app, HarnessLaunchSpec("codex", name, False))
     barrier = threading.Barrier(STARTS, timeout=10)
 
     def meet(_command):
@@ -112,7 +116,7 @@ def test_eight_concurrent_starts_all_succeed_and_keep_their_session(
     def start(name):
         try:
             result = METHOD_REGISTRY.invoke(app, "agent.start", {
-                "name": name, "harness": "codex", "mode": "headless", "cwd": str(tmp_path / name),
+                "name": name, "harness": "codex", "cwd": str(tmp_path / name),
             })
         except Exception as error:
             return name, f"{type(error).__name__}: {getattr(error, 'code', '')} {error}"

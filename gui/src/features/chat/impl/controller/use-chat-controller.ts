@@ -82,6 +82,8 @@ import { useGroupTabs } from './group-tabs';
 import { useReadMarker } from './use-read-marker';
 import { useVerifiedContact } from '../assistant/use-verified-contact';
 import { useMemberDirectory, useTargetConversation } from './use-target-conversation';
+import { useWaitingMembers } from '../members/use-waiting-members';
+import type { WaitingAgent } from '../../../agents';
 import { useMemberChangeRefresh } from '../members/use-member-change-refresh';
 import { useMainAgentChat, type MainAgentChat } from '../main-agent/use-main-agent-chat';
 
@@ -109,6 +111,7 @@ export interface ChatController {
   readonly model: ChatViewModel;
   readonly actions: ChatActions;
   readonly mainAgent?: MainAgentChat;
+  readonly waiting?: readonly WaitingAgent[];
 }
 
 const NO_CHAT: ConnectedChatSnapshot = {
@@ -160,8 +163,10 @@ export function useChatController(input: ChatControllerInput): ChatController {
   const reportUnavailable = useCallback<Reporter>((subject, detail) => reporter.current(subject, detail), []);
   const controller = useSharedConnectedChat(input.capabilities, reportUnavailable);
   const chat = useChatProjection({ ...input, controller, reportUnavailable });
-  return useMainAgentChat(chat, {
-    capabilities: input.capabilities, controller, navigate: input.navigate, routeTarget: input.route.conversationId ? undefined : input.route.targetUri,
+  const routeTarget = input.route.conversationId ? undefined : input.route.targetUri;
+  const waiting = useWaitingMembers(chat.model, { capabilities: input.capabilities, controller, routeTarget, report: reportUnavailable });
+  return useMainAgentChat({ ...chat, waiting }, {
+    capabilities: input.capabilities, controller, navigate: input.navigate, routeTarget,
   });
 }
 

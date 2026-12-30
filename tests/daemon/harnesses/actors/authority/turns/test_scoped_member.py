@@ -70,7 +70,7 @@ def workers():
         read_agent=lambda value: next(
             (a for a in by_name.values() if value in (a.actor, a.uri, a.agent_id)), None
         ),
-        read_binding_key=lambda _: (1, "pi", "headless", None),
+        read_binding_key=lambda _: (1, "jev", "headless", None),
     )
     launcher = _Launcher()
     identity = AgentIdentityProjectionView(SimpleNamespace(agent=directory))
@@ -79,9 +79,9 @@ def workers():
     try:
         for backend, name, member in (
             ("codex", "harness", None),
-            ("pi", "handoff", "harness-2"),
-            ("pi", "handoff", "harness"),
-            ("pi", "handoff", None),
+            ("jev", "handoff", "harness-2"),
+            ("jev", "handoff", "harness"),
+            ("jev", "handoff", None),
         ):
             assert runtime.start(HarnessLaunchSpec(backend, name, True, member=member))
         _wait_for(lambda: len([r for r in actor._records.values() if r.process is not None]) == 4)

@@ -140,7 +140,6 @@ def _require(tmp_path: Path, **overrides: object) -> Path:
     arguments: dict[str, object] = {
         "harness": "pi",
         "name": "wk",
-        "headless": True,
         "cwd": str(tmp_path / "work"),
         "session_ref": "session-1",
         "home": tmp_path / "home",
@@ -168,14 +167,13 @@ def workspace(tmp_path: Path) -> Path:
     return tmp_path / "work"
 
 
-@pytest.mark.parametrize("headless", [True, False])
 def test_precheck_finds_a_pi_transcript_under_the_given_agent_dir(
-    tmp_path: Path, workspace: Path, headless: bool
+    tmp_path: Path, workspace: Path
 ) -> None:
     agent_dir = tmp_path / "pi-agent"
     expected = _pi_transcript(agent_dir, workspace, "session-1")
 
-    located = _require(tmp_path, headless=headless, pi_agent_dir=agent_dir)
+    located = _require(tmp_path, pi_agent_dir=agent_dir)
 
     assert located == expected
 
@@ -278,14 +276,10 @@ def test_precheck_does_not_read_the_ambient_pi_agent_dir(
     assert refusal.value.code == ipc_errors.RESUME_SESSION_NOT_FOUND
 
 
-@pytest.mark.parametrize(
-    ("harness", "headless"),
-    [("jev", True), ("jev", False)],
-)
 def test_precheck_refuses_a_harness_that_cannot_resume(
-    tmp_path: Path, workspace: Path, harness: str, headless: bool
+    tmp_path: Path, workspace: Path
 ) -> None:
     with pytest.raises(DaemonRequestError) as refusal:
-        _require(tmp_path, harness=harness, headless=headless)
+        _require(tmp_path, harness="jev")
 
     assert refusal.value.code == ipc_errors.INVALID_ARGUMENT

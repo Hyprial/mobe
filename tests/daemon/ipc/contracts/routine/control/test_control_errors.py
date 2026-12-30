@@ -34,6 +34,10 @@ from .support import (
 )
 
 ERROR_PAYLOADS = {
+    ipc_errors.MODEL_OPERATION_CAPACITY_EXCEEDED: {
+        "phase": "bind",
+        "reason": "operation-capacity",
+    },
     PAC_PRINCIPAL_UNVERIFIED: {"cause": "STALE_SESSION"},
     ipc_errors.DISPATCH_ROLE_MISMATCH: {
         "target": "agent:op:node-1:mobe-user",

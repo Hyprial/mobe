@@ -354,10 +354,10 @@ def agent_status_row(*, with_activity: bool | None, include_user_agent: bool = F
         "runState": _RUN_STATE,
         "startupFailure": {
             "type": "object",
-            "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+            "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
             "properties": {
                 "operationId": _STRING,
-                "code": {"const": ipc_errors.HARNESS_START_FAILED},
+                "code": {"enum": [ipc_errors.HARNESS_START_FAILED, ipc_errors.HARNESS_ARGS_INVALID]},
                 "message": _STRING,
                 "failedAtMs": {"type": "integer"},
             },
@@ -368,7 +368,25 @@ def agent_status_row(*, with_activity: bool | None, include_user_agent: bool = F
         "restoreStatus": {
             "type": "string",
             "minLength": 1,
-            "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+            "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. waiting-for-model: a managed Claude, Codex or Pi member for which no model was chosen yet; nothing starts it until then. Readers show an unknown value as it is.",
+        },
+        "waitingForModel": {
+            "type": "array", "minItems": 1,
+            "description": "Members that wait until their user chose a model with agent.model.configure.",
+            "items": {"type": "object", "properties": {"member": _STRING},
+                      "required": ["member"], "additionalProperties": False},
+        },
+        "sessionInUse": {
+            "type": "array", "minItems": 1,
+            "description": "Members that were not started, because another member has their conversation open.",
+            "items": {"type": "object", "properties": {"member": _STRING, "usedBy": _STRING},
+                      "required": ["member", "usedBy"], "additionalProperties": False},
+        },
+        "oldPrograms": {
+            "type": "array", "minItems": 1,
+            "description": "Members whose program from before the update was ended at this daemon start, or may still run.",
+            "items": {"type": "object", "properties": {"member": _STRING, "result": {"enum": ["ended", "not-ended", "unknown"]}},
+                      "required": ["member", "result"], "additionalProperties": False},
         },
         "blockReason": {"type": "string", "minLength": 1},
         "blockedAtMs": {"type": "integer"},

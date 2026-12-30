@@ -5,8 +5,8 @@ These helpers do not start any scenario during import.
 """
 from __future__ import annotations
 from typing import Any
-def run_headless_fifo_phase(_entry: dict[str, Any], /, daemon, root, case, report):
-    """Headless busy FIFO (the E2E-008 cc TUI check's managed counterpart).
+def run_fifo_phase(_entry: dict[str, Any], /, daemon, root, case, report):
+    """Two messages in order while the program is busy.
 
     While the worker is mid-turn on a deliberately slow first message (a
     shell ``touch <sentinel> && sleep`` witnesses the turn being in
@@ -21,7 +21,7 @@ def run_headless_fifo_phase(_entry: dict[str, Any], /, daemon, root, case, repor
     conversation = f"e2e013-fifo-{harness}-{nonce}"
     first_marker = f"E2E013_FIFO_{harness.upper()}_FIRST_{nonce}"
     second_marker = f"E2E013_FIFO_{harness.upper()}_SECOND_{nonce}"
-    sentinel = root / f"fifo-busy-{harness}-{nonce}"
+    sentinel = case.cwd / f"fifo-busy-{harness}-{nonce}"
     sent_ids: list[str] = []
 
     def send(prompt: str) -> None:

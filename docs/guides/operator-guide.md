@@ -52,7 +52,7 @@ listen/connect 全空时 `mobe init` 会告警、`mobe doctor` 会报 fail,但�
 - `mobe init` 询问是否安装用户服务（它不登录；之后运行 `mobe login`）。仅试用时可选“否”；需要登录后自动启动 daemon 时选“是”。
 - Codex 安装器询问是否卸载已有 npm 版时，只有决定切换安装方式才选“是”。询问是否立即启动时，可选“否”，再继续登录步骤。
 - `mobe agent provider login codex --actor squire` 只保存凭据。首次启动 Squire 时才验证凭据；保存成功不等于凭据有效。
-- 启动命令使用 `mobe agent start`，不再使用 `mobe start`。例如：`mobe agent start codex --name squire --headless`。
+- 启动命令使用 `mobe agent start`，不再使用 `mobe start`。例如：`mobe agent start codex --name squire`。
 
 技能加载失败不会单独阻止 agent 启动。Codex 会跳过有错误的技能。
 启动结果的 `warnings` 和 daemon 日志会保留脱敏后的错误原因，最多 4096 字节。

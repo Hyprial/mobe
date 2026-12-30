@@ -362,7 +362,8 @@ def test_agent_start_declares_its_real_error_set() -> None:
     assert ipc_errors.USE_ADAPTER_COMMAND in declared
     assert ipc_errors.TRANSFER_CUSTODY_UNAVAILABLE in declared
     assert "TRANSFER_STARTS_HELD" not in declared
-    assert spec.params_schema["properties"]["mode"]["default"] == "headless"
+    assert "mode" not in spec.params_schema["properties"]
+    assert "runtime" not in lifecycle_catalog.AGENT_CREATE_SPEC.params_schema["properties"]
     assert "replaceInteractive" not in spec.params_schema["properties"]
     for code in (ipc_errors.TERMINAL_HOST_UNAVAILABLE, ipc_errors.STRICT_RESUME_FAILED):
         detail = declared[code].data_schema["properties"]
@@ -456,7 +457,7 @@ def test_agent_create_survives_already_running_through_registry_and_ipc(
             "boundAtMs": 1760000000000,
         },
         "requestedHarness": "claude",
-        "requestedRuntime": RUNTIME_HEADLESS,
+        "requestedRuntime": "interactive",
     }
     with pytest.raises(DaemonRequestError) as ipc:
         app.handle("agent.create", params)
@@ -863,9 +864,7 @@ def test_http_exposure_is_explicit() -> None:
         "auth.operation.cancel",
         "auth.operation.get",
         "auth.relogin",
-        "autoupdate.check",
-        "autoupdate.configure",
-        "autoupdate.status",
+        "autoupdate.check", "autoupdate.configure", "autoupdate.status",
         "daemon.status",
         "daemon.subscribe",
         "doctor.model-catalog",

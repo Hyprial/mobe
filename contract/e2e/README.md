@@ -27,11 +27,14 @@ record; its `--skip-reply-bridge` flag is only meaningful on checkouts
 predating #110. Its Lark leg also makes the pinned agent proactively run
 `mobe message send --image` and `--file`, then verifies both user-side downloads are
 byte-identical; attachment-bearing `harness_reply` is pinned as a loud
-unsupported boundary. E2E-013 additionally asserts config *effectiveness*, not
-just config persistence: OS-level worker cwd (lsof on the daemon-descendant
-PID), behavioral skill load through pi `--skill` (a CFGPROBE roundtrip must
-echo a nonce token that exists only in the runner-generated skill file), and
-headless busy FIFO on pi and codex (E2E-008's cc TUI counterpart).
+unsupported boundary. E2E-013 also asserts that settings take *effect*: the
+folder of each program's process (read with `lsof`), a skill of Pi's project that
+must shape a reply, and two messages in order while Pi or Codex is busy.
+
+E2E-006, E2E-012 and E2E-013 run their programs in terminals and reach a model
+through an isolated Magpie. They need `MOBE_E2E_MAGPIE` and `DEEPSEEK_API_KEY`;
+with `--scripted-model` they need no key, and what needs a real model is
+`BLOCKED`.
 
 | Scenario | Phase that automates it | Current status | Real environment |
 |---|---:|---|---|
@@ -46,8 +49,8 @@ headless busy FIFO on pi and codex (E2E-008's cc TUI counterpart).
 | Clean first run creates no agent (E2E-009) | P4-1; isolated gate | executable | not required |
 | Upgrade a running deployment (E2E-010) | T2 | executable | not required |
 | Lark App onboarding and one-click scope authorization (E2E-011) | P4-1 | executable to the verification URL; approval documented | required for real App creation |
-| Codex app-server worker launch/roundtrip/recovery (E2E-012) | Switch gate | executable | Codex login |
-| All-harness lifecycle + mid-life harness/model switch (E2E-013) | Switch gate | executable | Claude, Pi, and Codex logins; Lark leg needs the dedicated test App |
+| Codex in a terminal: launch/roundtrip/recovery (E2E-012) | Switch gate | executable | Magpie executable and DeepSeek key |
+| All-harness lifecycle + mid-life harness/model switch (E2E-013) | Switch gate | executable | Magpie executable and DeepSeek key; Lark leg needs the dedicated test App |
 | Workflow v2: Allen graph + flag reactor + read-only projection (E2E-018) | Workflow v2 isolated graph | executable | not required |
 | orgfs forwarding redial remains live (E2E-021) | Nightly isolated loopback | executable | not required |
 | forwarding-driven zid re-learn, direct and spliced TCP (E2E-024) | Nightly loopback-only | executable | not required |
@@ -119,18 +122,17 @@ uv run python contract/e2e/run-first-run-no-agent.py
 uv run python contract/e2e/run-upgrade-continuity.py
 # E2E-011: Lark App onboarding + one-click scope authorization, to the human handoff
 uv run python contract/e2e/run-lark-app-onboarding.py
-# E2E-012: dedicated Codex app-server worker gate (DeepSeek Responses API)
+# E2E-012: Codex in a terminal, its arguments and its session file
 uv run python contract/e2e/run-codex-worker.py
-# E2E-013: all-harness lifecycle + A9 harness switch + model switch + Lark
-# agent image/file outbound + reply bridge + teardown persistence
-# (real Claude/Pi/Codex, all on deepseek-flash, + test App)
+# E2E-013: lifecycle of Claude, Pi and Codex Agents, another program, another
+# model, kill -9, Lark image/file + reply bridge, a stop that lasts
 uv run python contract/e2e/run-all-harness-lifecycle.py
 # E2E-021: two loopback daemons, active orgfs, real forwarding redial
 uv run python contract/e2e/run-orgfs-forwarding-redial.py
 # E2E-024: forwarding-driven zid re-learn over lossy loopback TCP modes
 uv run python contract/e2e/run-peer-restart-relearn.py
 # E2E-031: group conversations on one isolated daemon (add --harness pi for the
-# real headless Pi + mock-model turn)
+# real Pi in a terminal + mock-model turn; needs MOBE_E2E_MAGPIE)
 uv run python contract/e2e/run-group-conversation.py
 # E2E-032: isolated daemon on a GUI-ready home, `mobe gui` and a headless
 # browser switching the viewed org (needs `npm --prefix gui ci` and a browser
@@ -200,13 +202,16 @@ than lookups, marked below.
 
 ⚠️ **Claude's directory follows `CLAUDE_CONFIG_DIR`, and the controlled gate
 moves it.** `e2e-macos-credentialed.yml` pins it to `~/.claude-ci` and refuses to run
-otherwise, so a CI-run E2E-006/E2E-008/E2E-013 writes to
+otherwise, so a CI-run E2E-008 writes to
 `~/.claude-ci/projects/...`. Looking in `~/.claude/projects/...` finds the
 developer's own sessions instead: not empty, not relevant, and not obviously
 either. `$CODEX_HOME` moves the same way for the codex runners.
 
 `~/.pi` is a symlink to `~/my-pi-setup`, so those are one location and not two
 places to check.
+
+E2E-006, E2E-012 and E2E-013 keep these files inside their temporary folder,
+so they are gone when the run ends. Look at them while it runs.
 
 Nothing here is a substitute for the scenario's own report. It answers a
 different question: the report says which assertion failed, the harness log
