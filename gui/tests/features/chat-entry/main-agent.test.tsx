@@ -785,7 +785,7 @@ describe('main Agent conversation on first use (journey A1)', () => {
       chatTargets: async kind => (await capabilities.chatTargets!(kind))
         .filter(row => row.targetUri === MAIN).map(row => ({ ...row, agentId: WORKER_ID })),
     }, { conversationId: DOC_MAIN }, new Set(), openPanel);
-    await screen.findByRole('button', { name: '新建群聊' });
+    await waitFor(() => expect(document.querySelector('[data-main-agent-assist]')).not.toBeNull());
     expect(screen.queryByRole('button', { name: '主 Agent 未运行，打开对象面板' })).toBeNull();
     expect(openPanel).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
