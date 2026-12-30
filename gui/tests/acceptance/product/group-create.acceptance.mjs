@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verifyCreation } from './group-create-checks.mjs';
+import { EventEmitter } from 'node:events';
+import { observeCreation, verifyCreation } from './group-create-checks.mjs';
 
 const expected = {
   group: 'g.prepared', opened: 'g.created', title: '新建协作群', org: '设计/甲', names: ['owner', 'member'],
@@ -57,3 +58,47 @@ for (const [reason, corrupt] of [
     assert.throws(() => verifyCreation(events, view), assert.AssertionError);
   });
 }
+
+function overlappingRead(extra) {
+  const page = new EventEmitter();
+  const audit = observeCreation(page);
+  audit.confirm();
+  let resume;
+  const paused = new Promise(resolve => { resume = resolve; });
+  function begin(row) {
+    const request = {
+      url: () => '/daemon/request/conversations.' + row.method,
+      postDataJSON: () => row.params,
+      response: async () => ({
+        ok: () => true,
+        json: async () => {
+          await paused;
+          return { ok: true, result: row.result };
+        },
+      }),
+    };
+    page.emit('request', request);
+    return () => page.emit('requestfinished', request);
+  }
+  for (const row of sequence()) begin(row)();
+  const finish = extra.method === 'get' ? begin(extra) : undefined;
+  const pending = audit.verify(expected);
+  if (finish) finish();
+  else begin(extra)();
+  resume();
+  return pending.finally(() => audit.stop());
+}
+
+test('G01 reads a second completed group response arriving while decoding the first', async () => {
+  assert.equal(await overlappingRead(sequence()[2]), expected.opened);
+});
+
+test('G01 rejects the wrong account in the group read completed during verification', async () => {
+  const latest = sequence()[2];
+  latest.result.self = 'user:other';
+  await assert.rejects(overlappingRead(latest), assert.AssertionError);
+});
+
+test('G01 rejects an extra write during verification', async () => {
+  await assert.rejects(overlappingRead(sequence()[1]), assert.AssertionError);
+});
