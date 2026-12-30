@@ -118,6 +118,20 @@ def test_failure_cannot_be_hidden_by_a_missing_assertion(tmp_path):
     assert execute.decode(path, JOB)[SAMPLE.code]["status"] == "FAIL"
 
 
+@pytest.mark.parametrize("baseline,expected", [("FAIL", "FAIL"), ("PASS", "BLOCKED")])
+def test_unavailable_revocation_preserves_f07_03_history_verdict(tmp_path, baseline, expected):
+    case = next(c for c in catalog.load("3178") if c.code == "F07.03")
+    job = {**JOB, "cases": {case.code: list(case.checks)}}
+    checks = dict.fromkeys(case.checks, "PASS")
+    checks["history-before"] = baseline
+    for key in ("recovery", "history-kept", "denial", "zero-writes"):
+        checks[key] = "BLOCKED"
+    path = tmp_path / "result.json"
+    path.write_text(json.dumps({**payload(), "results": {case.code: checks}}))
+
+    assert execute.decode(path, job)[case.code] == {"status": expected, "checks": checks}
+
+
 @pytest.mark.parametrize(
     "mode,expected",
     [
