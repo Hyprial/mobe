@@ -5,7 +5,7 @@ import { chatPage, recentConversation } from '../support/browser.mjs';
 import { CONNECTED_READY, delay, waitFor } from '../support/home.mjs';
 import { input, open, send, submit } from './feed-comments.mjs';
 import { bar, button, postCard } from './journey.mjs';
-import { chatCleared, reloadDirectory, reloadEntry, reloadRead, reopenedState } from './reader-evidence.mjs';
+import { chatCleared, observeClick, reloadDirectory, reloadEntry, reloadRead, reopenedState } from './reader-evidence.mjs';
 import { admission, history } from './paired-session.mjs';
 import { refusedAs } from './paired-membership.mjs';
 import { openList, quoted, replies } from './post-room.mjs';
@@ -156,28 +156,40 @@ async function entryState(chat, group) {
 async function reopened(chat, group, messages) {
   const history = [];
   let completeList = null;
-  let navigated = false;
-  const onNavigation = frame => { if (frame === chat.mainFrame()) navigated = true; };
-  let opening = false;
+  let navigation = 0;
+  let pending = 0;
+  let opened = false;
+  let exposed = false;
   const origin = new URL(chat.url()).origin;
+  function onNavigation(frame) {
+    if (frame !== chat.mainFrame()) return;
+    navigation++;
+    completeList = null;
+    opened = false;
+    history.length = 0;
+  }
   function observe(request) {
     const url = new URL(request.url());
-    if (!navigated || request.method() !== 'POST' || url.origin !== origin) return;
+    if (!navigation || request.method() !== 'POST' || url.origin !== origin || request.frame() !== chat.mainFrame()) return;
     const directory = url.pathname.endsWith('/conversations.list');
-    if (!directory && !(opening && url.pathname.endsWith('/conversations.history'))) return;
+    if (!directory && !url.pathname.endsWith('/conversations.history')) return;
     const params = request.postDataJSON();
     if (!directory && params?.conversationId !== group) return;
+    const page = navigation;
+    const firstRead = opened && params.cursor === undefined && (params.mode === undefined || params.mode === 'tail');
+    pending++;
     request.response().then(async response => {
       if (!response) return;
       const body = await response.json();
       if (directory) {
         const list = response.ok() && reloadDirectory(group, params, body);
-        if (list) completeList = list;
+        if (page === navigation && list) completeList = list;
       } else {
         const result = reloadRead(group, params.conversationId, body, messages);
-        if (result && (response.ok() || result !== 'read')) history.push(result);
+        if (result === 'exposed') exposed = true;
+        if (page === navigation && firstRead && result && (response.ok() || result !== 'read')) history.push(result);
       }
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => { pending--; });
   }
   chat.on('framenavigated', onNavigation);
   chat.on('request', observe);
@@ -188,28 +200,31 @@ async function reopened(chat, group, messages) {
     let previous = null;
     while (Date.now() < deadline) {
       const state = await entryState(chat, group);
-      if (state && previous === state && completeList) {
+      if (exposed) return 'exposed';
+      if (state && previous === state && completeList && !pending) {
         if (state === 'disabled' || (state === 'removed' && completeList === 'absent')) return state;
         if (state === 'open') {
-          opening = true;
-          await recentConversation(chat, group).click();
+          const target = recentConversation(chat, group);
+          await observeClick(chat, target, () => { opened = true; });
           const selected = recentConversation(chat, group).and(chat.locator('[aria-current="true"]'));
           const view = chatPage(chat);
           const end = Date.now() + 8500;
           while (Date.now() < end) {
             const status = await view.isVisible() ? await view.getAttribute('data-chat-status') : null;
             const result = reopenedState(history, await selected.isVisible(), status);
-            if (result) return result;
+            if (exposed) return 'exposed';
+            if (!pending && result) return result;
             await delay(100);
           }
-          return null;
+          return exposed ? 'exposed' : null;
         }
       }
       previous = state;
       await delay(120);
     }
-    return null;
+    return exposed ? 'exposed' : null;
   } catch (error) {
+    if (exposed) return 'exposed';
     if (error.name !== 'TimeoutError') throw error;
     return null;
   } finally {

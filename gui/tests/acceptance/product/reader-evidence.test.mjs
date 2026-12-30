@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { sameSource, applyReaderEvidence, flashCount, readInterval, selectedGroup,
   observedFlashes, unreadPageIds, oldNoticeEvidence, chatCleared, reloadEntry, reloadRead,
-  reloadDirectory, reopenedState, freshNoticeResult } from './reader-evidence.mjs';
+  reloadDirectory, reopenedState, freshNoticeResult, noticeRead } from './reader-evidence.mjs';
 
 const animation = { frames: ['0', '0.45', '0.45', '0'], repeats: 2, active: true, duration: 600,
   target: true, finished: true, offsets: [0, .4, .6, 1] };
@@ -80,7 +80,7 @@ for (const [name, change] of Object.entries({
 }
 
 const denied = { ok: false, error: { code: 'CONVERSATION_NOT_MEMBER', data: { conversationId: 'g', reason: 'removed' } } };
-const history = { ok: true, result: { ok: true, conversationId: 'g', entries: [], nextCursor: null } };
+const history = { ok: true, result: { ok: true, conversationId: 'g', entries: [], nextCursor: null, pageCompleteness: 'complete' } };
 test('only the original group history or a precise denial is a terminal observation', () => {
   assert.equal(reloadRead('g', 'g', denied), 'denied');
   assert.equal(reloadRead('g', 'g', history), 'read');
@@ -90,6 +90,8 @@ test('only the original group history or a precise denial is a terminal observat
   assert.equal(reloadRead('h', 'h', history), null);
 });
 for (const [name, response] of Object.entries({
+  noCompleteness: { ok: true, result: { ok: true, conversationId: 'g', entries: [], nextCursor: null } },
+  unknownCompleteness: { ok: true, result: { ...history.result, pageCompleteness: 'unknown' } },
   empty: {}, unavailable: { ok: false }, partial: { ok: true, result: { ...history.result, pageCompleteness: 'syncing' } },
   incomplete: { ok: true, result: { ...history.result, recordAvailable: false } },
   unknown: { ok: false, error: { ...denied.error, code: 'OTHER' } },
@@ -103,13 +105,28 @@ for (const [name, response] of Object.entries({
 test('a partial or unrelated directory cannot establish that the group has gone', () => {
   const groups = { ok: true, conversations: [{ conversationId: 'g' }], nextCursor: null };
   const list = (params, update = {}) => reloadDirectory('g', params, { ok: true, result: { ...groups, ...update } });
-  assert.equal(list({}), 'listed');
+  const query = { kinds: ['direct', 'group'] };
+  assert.equal(list(query), 'listed');
   assert.equal(list({ kinds: ['group'] }, { conversations: [] }), 'absent');
   assert.equal(list({ kinds: ['direct'] }), null);
-  assert.equal(list({ cursor: 'later' }), null);
-  assert.equal(list({}, { nextCursor: 'later' }), null);
-  assert.equal(list({}, { recordAvailable: false }), null);
-  assert.equal(list({}, { conversations: [{}] }), null);
+  assert.equal(list({ ...query, cursor: 'later' }), null);
+  assert.equal(list(query, { nextCursor: 'later' }), null);
+  assert.equal(list(query, { recordAvailable: false }), null);
+  assert.equal(list(query, { conversations: [{}] }), null);
+});
+
+for (const kinds of [undefined, null, [], 'group', ['direct'], ['group', 'direct', 'other']]) {
+  test('a direct or malformed directory cannot establish removal: ' + JSON.stringify(kinds), () => {
+    const result = { ok: true, conversations: [], nextCursor: null };
+    assert.equal(reloadDirectory('g', kinds === undefined ? {} : { kinds }, { ok: true, result }), null);
+  });
+}
+
+test('a direct-only response arriving first must not settle the group list', () => {
+  const result = { ok: true, conversations: [{ conversationId: 'direct' }], nextCursor: null };
+  assert.equal(reloadDirectory('g', {}, { ok: true, result }), null);
+  result.conversations.push({ conversationId: 'g' });
+  assert.equal(reloadDirectory('g', { kinds: ['direct', 'group'] }, { ok: true, result }), 'listed');
 });
 
 test('readback needs a selected and loaded chat, precise refusal does not', () => {
@@ -129,14 +146,49 @@ for (const row of [{ messageId: 'secret' }, { replyTo: { messageId: 'secret' } }
   });
 }
 
-test('closing a popup above the same member list or a preexisting alert is inconclusive', () => {
+test('closing a popup over a roster or replacing an unrelated alert is inconclusive', () => {
   const node = {};
-  const old = [{ node, text: 'A B' }];
-  assert.equal(freshNoticeResult([old, [{ node, text: 'A B' }]]), false);
-  assert.equal(freshNoticeResult([old, []]), false);
-  assert.equal(freshNoticeResult([old, [{ node, text: 'A' }]]), true);
-  assert.equal(freshNoticeResult([old, [{ node: {}, text: 'A B' }]]), true);
-  assert.equal(freshNoticeResult([[], [{ node, text: 'refused' }]]), true);
+  const old = [{ node, text: 'A B', member: true }];
+  assert.equal(freshNoticeResult([old, [{ node, text: 'A B', member: true }], 'member']), false);
+  assert.equal(freshNoticeResult([old, [], 'member']), false);
+  assert.equal(freshNoticeResult([old, [{ node, text: 'A', member: true }], 'member']), true);
+  assert.equal(freshNoticeResult([old, [{ node: {}, text: 'A B', member: true }], 'member']), true);
+  assert.equal(freshNoticeResult([[], [{ node, text: 'refused', refused: true }], 'refused']), true);
+  assert.equal(freshNoticeResult([[], [{ node, text: 'unrelated alert' }], 'member']), false);
+  assert.equal(freshNoticeResult([[], [{ node, text: 'another organization', member: false }], 'member']), false);
+});
+
+test('only member reads and an unavailable target from the same organization count', () => {
+  const target = { org: 'group-t', space: 't', peer: 'remaining' };
+  const members = response => noticeRead(target, 'orgfs.members', { spaceId: 't' }, { ok: true, result: response });
+  const result = { members: [{ user: 'user:remaining' }] };
+  assert.equal(members(result), 'member');
+  assert.equal(members({ members: [{ user: 'somebody else' }] }), null);
+  assert.equal(members({ ...result, identityError: true }), null);
+  assert.equal(noticeRead(target, 'orgfs.members', { spaceId: 'other' }, { ok: true, result }), null);
+  assert.equal(noticeRead(target, 'orgfs.members', { spaceId: 't' }, { ok: false, result }), null);
+  assert.equal(noticeRead(target, 'org.list', {}, { ok: true, result: { orgs: [] } }), null);
+  const missing = { ...target, peer: null };
+  const absent = orgs => noticeRead(missing, 'org.list', {}, { ok: true, result: { orgs } });
+  assert.equal(absent([{ org: 'group-b', spaceId: 'b' }]), 'refused');
+  assert.equal(absent([{ org: 'group-t', spaceId: 't' }]), null);
+  assert.equal(absent([{ org: 'group-b', spaceId: 't' }]), null);
+  assert.equal(absent([{ org: 'group-t', spaceId: 'b' }]), null);
+  assert.equal(absent([{}]), null);
+  assert.equal(absent(undefined), null);
+  assert.equal(noticeRead(missing, 'notifications.status', {}, { ok: true, result: { orgs: [] } }), null);
+});
+
+test('the same member list or arbitrary toast does not confirm a notice target', () => {
+  const header = { node: {}, text: 'roster', member: true };
+  const error = { node: {}, text: '暂时无法打开成员名册，请检查网络和组织访问权限。', refused: true };
+  assert.equal(freshNoticeResult([[], [header], null]), false);
+  assert.equal(freshNoticeResult([[], [header], 'refused']), false);
+  assert.equal(freshNoticeResult([[], [error], 'member']), false);
+  assert.equal(freshNoticeResult([[], [{ node: {}, text: 'unrelated alert' }], 'refused']), false);
+  assert.equal(freshNoticeResult([[header], [header], 'member']), false);
+  assert.equal(freshNoticeResult([[], [header], 'member']), true);
+  assert.equal(freshNoticeResult([[], [error], 'refused']), true);
 });
 
 const ordered = Array.from({ length: 23 }, (_, index) => ({ id: String(index + 1) }));

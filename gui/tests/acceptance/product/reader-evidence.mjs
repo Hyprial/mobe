@@ -1,5 +1,6 @@
 /** A successful local check cannot establish a different member's access. */
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { refusedAs } from './paired-membership.mjs';
 
 function opacity(value) {
@@ -74,7 +75,8 @@ export function reloadEntry(state) {
 
 export function reloadDirectory(group, params, response) {
   const result = response?.result;
-  if (!group || !params || params.cursor || (params.kinds && !params.kinds.includes('group')) ||
+  if (!group || params?.cursor !== undefined || !Array.isArray(params?.kinds) ||
+      !params.kinds.includes('group') || !params.kinds.every(kind => ['direct', 'group'].includes(kind)) ||
       response?.ok !== true || result?.ok !== true || result.recordAvailable === false ||
       result.nextCursor !== null || !Array.isArray(result.conversations) ||
       !result.conversations.every(row => typeof row?.conversationId === 'string' && row.conversationId)) return null;
@@ -94,13 +96,44 @@ export function reloadRead(group, requested, response, messages = []) {
   if (response?.ok !== true || result?.ok !== true || result.conversationId !== group) return null;
   if (Array.isArray(result.entries) && result.entries.some(row => messages.some(m =>
     row?.messageId === m.id || row?.replyTo?.messageId === m.id || row?.message?.includes(m.text)))) return 'exposed';
-  if (result.recordAvailable === false || (result.pageCompleteness !== undefined && result.pageCompleteness !== 'complete') ||
+  if (result.recordAvailable === false || result.pageCompleteness !== 'complete' ||
       !Array.isArray(result.entries) || !result.entries.every(row => row?.conversationId === group)) return null;
   return 'read';
 }
 
-export function freshNoticeResult([before, after]) {
-  return after.some(({ node, text }) => text && !before.some(old => old.node === node && old.text === text));
+export async function observeClick(page, control, started) {
+  const marker = randomUUID();
+  const signal = message => {
+    if (message.type() === 'debug' && message.text() === marker) started();
+  };
+  page.on('console', signal);
+  try {
+    await control.evaluate((button, id) => {
+      button.addEventListener('click', () => console.debug(id), { capture: true, once: true });
+    }, marker);
+    await control.click();
+  } finally {
+    page.off('console', signal);
+  }
+}
+
+export function noticeRead(target, method, params, body) {
+  if (!target.org || !target.space || body?.ok !== true) return null;
+  const result = body.result;
+  if (method === 'orgfs.members' && target.peer && params?.spaceId === target.space && !result?.identityError) {
+    return Array.isArray(result?.members) && result.members.some(row =>
+      typeof row?.user === 'string' && row.user.replace(/^user:/, '') === target.peer) ? 'member' : null;
+  }
+  if (method === 'org.list' && target.peer === null && Array.isArray(result?.orgs) &&
+      result.orgs.every(row => typeof row?.org === 'string' && row.org && row.org !== target.org &&
+        typeof row.spaceId === 'string' && row.spaceId && row.spaceId !== target.space)) return 'refused';
+  return null;
+}
+
+export function freshNoticeResult([before, after, proof]) {
+  return after.some(({ node, text, member, refused }) => text &&
+    ((member === true && proof === 'member') || (refused === true && proof === 'refused')) &&
+    !before.some(old => old.node === node && old.text === text));
 }
 
 export function chatCleared(messages, { rows, highlights, quotes, text }) {
