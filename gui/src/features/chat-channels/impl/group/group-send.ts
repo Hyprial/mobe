@@ -84,7 +84,7 @@ export function mergeGroupDisplayedMessages(
 export class GroupSendController {
   private snapshot: GroupSendSnapshot = EMPTY_GROUP_SEND_SNAPSHOT;
   private listeners = new Set<() => void>();
-  private readonly automaticMentions = new WeakMap<GroupReplyTarget, { id: string; prefix: string }>();
+  private readonly automaticMentions = new WeakMap<GroupReplyTarget, { id: string; prefix: string; selected?: boolean }>();
 
   constructor(private readonly port: GroupSendPort) {
     port.draftStore?.onGroupResume(group => this.restore(group));
@@ -171,6 +171,13 @@ export class GroupSendController {
     });
   }
 
+  selectMention(groupId: string, memberId: string): void {
+    const target = this.snapshot.replyTargets[groupId];
+    const automatic = target && this.automaticMentions.get(target);
+    if (automatic?.id === memberId) automatic.selected = true;
+    if (!this.snapshot.mentions[groupId]?.includes(memberId)) this.toggleMention(groupId, memberId);
+  }
+
   toggleMention(groupId: string, memberId: string): void {
     if (!groupId || !memberId) return;
     const current = this.snapshot.mentions[groupId] ?? [];
@@ -210,7 +217,10 @@ export class GroupSendController {
       if (automatic.prefix && draft.startsWith(automatic.prefix)) {
         this.setDraft(groupId, draft.slice(automatic.prefix.length));
       }
-      this.removeMention(groupId, automatic.id);
+      const remaining = this.snapshot.drafts[groupId] ?? '';
+      if (!automatic.selected || (automatic.prefix && !remaining.includes(automatic.prefix.trimEnd()))) {
+        this.removeMention(groupId, automatic.id);
+      }
     }
     this.update({
       replyTargets: { ...this.snapshot.replyTargets, [groupId]: undefined },

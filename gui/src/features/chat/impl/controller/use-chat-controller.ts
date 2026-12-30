@@ -724,11 +724,7 @@ function useChatProjection({
       ? () => { void groupAdmin.ensureMembersLoaded(groupSelected); }
       : undefined,
     onMention: groupComposing && groupSelected
-      ? (memberId) => {
-        if (!(groupSend?.getSnapshot().mentions[groupSelected] ?? []).includes(memberId)) {
-          groupSend?.toggleMention(groupSelected, memberId);
-        }
-      }
+      ? (memberId) => groupSend?.selectMention(groupSelected, memberId)
       : undefined,
     onDismissUnknown: groupSelected && groupOperation?.status === 'unknown'
       ? () => groupSend?.dismissUnknown(groupSelected)

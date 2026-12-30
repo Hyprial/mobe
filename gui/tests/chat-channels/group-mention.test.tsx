@@ -339,6 +339,25 @@ describe('ChatView composer @ mentions', () => {
     });
   });
 
+  it('keeps a second explicit selection of the quoted agent in the submitted mentions', async () => {
+    const post = vi.fn<GroupPostApi['post']>(async ({ conversationId }) => ({
+      status: 'accepted', operationKey: 'k'.repeat(43), conversationId,
+      messageId: 'm-sent', duplicate: false, notice: '消息已提交。',
+    }));
+    render(<MentionShell capabilities={makeCapabilities({ post })} />);
+    fireEvent.click(await screen.findByRole('button', { name: '回复：ready to tag' }));
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    fireEvent.change(input, { target: { value: '@worker please check @' } });
+    fireEvent.click(await screen.findByRole('option', { name: '提及 worker，Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消引用' }));
+    expect(input).toHaveValue('please check @worker ');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledWith({
+      conversationId: GROUP_ID, message: 'please check @worker ', mentions: [WORKER_ID],
+    });
+  });
+
   it('keeps a manual mention of the same agent after cancelling the quote', async () => {
     render(<MentionShell capabilities={makeCapabilities()} />);
     const quote = await screen.findByRole('button', { name: '回复：ready to tag' });
