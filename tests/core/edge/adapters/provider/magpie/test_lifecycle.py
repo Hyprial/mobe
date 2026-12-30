@@ -129,7 +129,7 @@ def machine(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     monkeypatch.setattr(service, "user_service_manager", lambda: "systemd")
-    monkeypatch.setattr(gateway, "PROBE_TIMEOUT", 0.2)
+    monkeypatch.setattr(gateway, "PROBE_TIMEOUT", 5)
     (tmp_path / "bin").mkdir()
 
     def leave(*traces):
@@ -171,6 +171,7 @@ def test_a_closed_gateway_names_the_problem_and_touches_nothing(
 @pytest.mark.parametrize("read", [MagpieProvider.list_models, lambda provider: provider.prepare_model("one")])
 def test_a_hung_gateway_is_unknown_and_answers_soon(machine, monkeypatch, tmp_path, read):
     machine.leave("program", "receipt")
+    monkeypatch.setattr(gateway, "PROBE_TIMEOUT", 0.2)
     machine.listen()
     monkeypatch.setattr(service, "command", lambda *_: pytest.fail("a hung gateway was started again"))
     began = time.monotonic()

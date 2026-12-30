@@ -24624,6 +24624,11 @@
           {
             "keyId": "sample-key-id",
             "provider": "example"
+          },
+          {
+            "impactVersion": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "keyId": "sample-key-id",
+            "provider": "example"
           }
         ],
         "oneOf": [
@@ -24644,6 +24649,10 @@
           "accountId": {
             "maxLength": 512,
             "minLength": 1,
+            "type": "string"
+          },
+          "impactVersion": {
+            "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           },
           "keyId": {
@@ -24752,6 +24761,20 @@
           "kind": "domain-error",
           "name": "managed",
           "params": {
+            "keyId": "sample-key-id",
+            "provider": "example"
+          }
+        },
+        {
+          "description": "Review a changed target before committing.",
+          "error": {
+            "code": "PREVIEW_STALE",
+            "message": "The impact changed."
+          },
+          "kind": "domain-error",
+          "name": "preview-stale",
+          "params": {
+            "impactVersion": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
             "keyId": "sample-key-id",
             "provider": "example"
           }
@@ -25143,6 +25166,13 @@
           },
           {
             "enabled": false,
+            "impactVersion": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          },
+          {
+            "enabled": false,
             "keyId": "sample-key-id",
             "provider": "example",
             "scope": "key"
@@ -25201,6 +25231,10 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          },
+          "impactVersion": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
           },
           "keyId": {
             "maxLength": 512,
@@ -25324,6 +25358,22 @@
             "enabled": false,
             "provider": "example",
             "scope": "provider"
+          }
+        },
+        {
+          "description": "Review a changed target before committing.",
+          "error": {
+            "code": "PREVIEW_STALE",
+            "message": "The impact changed."
+          },
+          "kind": "domain-error",
+          "name": "preview-stale",
+          "params": {
+            "enabled": false,
+            "impactVersion": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
           }
         },
         {

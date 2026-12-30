@@ -79,7 +79,9 @@ formats are in `contract/identity/provider-keys.md`.
 
 The result echoes the target and distinguishes change, refusal, lastEnabled and completeness. Only disabling the entire provider can put a currently selectable binding in affected. Key or account changes can only put it in possible. The preview includes the current owner's saved local Agent members. A missing choice or unresolved route makes the result incomplete. An empty incomplete result cannot establish that the change is harmless. Another home and other programs using this gateway are outside this inventory.
 
-impactVersion identifies the snapshot for comparison. This read does not authorize a mutation. The current write methods do not accept it. No automatic logout or switch follows a read. A missing authorization or unavailable gateway fails with SERVICE_UNAVAILABLE. An unreadable grant ledger fails with PROVIDER_STORE_UNAVAILABLE.
+impactVersion identifies the snapshot for comparison. This read does not authorize a mutation. For logout and disabling only, pass the exact impactVersion to the matching write. Enabling with a version fails with INVALID_ARGUMENT. A mismatch or a vanished target fails with PREVIEW_STALE before any write. Repeat the preview and obtain new consent. Do not retry without the version. Legacy unversioned calls keep their prior behavior.
+
+The local mutation lock covers comparison, mutation and confirmation using one management session. External gateway writers do not share this lock. A replacement with identical visible configuration may be indistinguishable. A confirmed versioned write returns either unavailable (only newly unselectable member choices) or impactAfter set to unknown if the directory could not be fully checked. SUBMIT_OUTCOME_UNKNOWN means the write itself is uncertain. Do not automatically repeat it. No automatic logout or switch follows a read. A missing authorization or unavailable gateway fails with SERVICE_UNAVAILABLE. An unreadable grant ledger fails with PROVIDER_STORE_UNAVAILABLE.
 
 ## Authority gate (freeze §8.7)
 

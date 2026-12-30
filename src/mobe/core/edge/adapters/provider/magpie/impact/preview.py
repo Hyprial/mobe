@@ -101,6 +101,12 @@ def preview(accounts, read_members, *, provider, action, scope, keyId=None, acco
     accounts._policy.require_readable()
     session = accounts._management.existing_session()
     state = session.request("providers")
+    return snapshot(accounts, target, sorted(read_members()), state, session.visible_models)
+
+
+def snapshot(accounts, target, members, state, visible):
+    provider = target["provider"]
+    action = target["action"]
     entries, logins, raw = accounts._project_rows(state)
     if provider not in entries:
         raise ModelProviderError("target_not_found")
@@ -114,9 +120,9 @@ def preview(accounts, read_members, *, provider, action, scope, keyId=None, acco
     affected, possible, complete = [], [], True
     if change == "write":
         affected, possible, complete = _classify(
-            target, sorted(read_members()), state, session.visible_models, raw, logins,
+            target, members, state, visible, raw, logins,
         )
     result.update(affected=affected, possible=possible, complete=complete)
-    snapshot = [result, entries[provider], logins.get(provider), _directory_provider(provider, raw[provider])]
-    encoded = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    binding = [result, entries[provider], logins.get(provider), _directory_provider(provider, raw[provider])]
+    encoded = json.dumps(binding, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     return {**result, "impactVersion": hashlib.sha256(encoded).hexdigest()}

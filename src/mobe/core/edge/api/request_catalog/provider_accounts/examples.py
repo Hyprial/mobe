@@ -268,6 +268,13 @@ def examples(action, params, result):
                 ),
             )
         )
+    if action in ("setEnabled", "logout"):
+        operation = _TOGGLE_KEY if action == "setEnabled" else _REF
+        confirmed = {**operation, "impactVersion": _REVISION}
+        cases.append(MethodExample(
+            "preview-stale", "domain-error", "Review a changed target before committing.",
+            confirmed, error=MethodExampleError(ipc_errors.PREVIEW_STALE, "The impact changed."),
+        ))
     if action == "setEnabled":
         cases.extend(
             (

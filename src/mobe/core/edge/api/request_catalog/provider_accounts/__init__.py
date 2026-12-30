@@ -298,6 +298,20 @@ IMPACT_RESULT = obj({
     })),
     "complete": FLAG,
 }, ["action", "provider", "scope", "change", "lastEnabled", "impactVersion", "affected", "possible", "complete"])
+def _with_version(schema):
+    return {**schema, "properties": {**schema["properties"], "impactVersion": REVISION}}
+
+
+def _with_after(schema):
+    return {
+        **schema,
+        "properties": {
+            **schema["properties"], "unavailable": items(obj(IMPACT_MEMBER)), "impactAfter": {"const": "unknown"},
+        },
+        "not": {"type": "object", "required": ["unavailable", "impactAfter"]},
+    }
+
+
 METHODS = {
     "user.provider.impact": (obj(IMPACT_FIELDS, ["action", "provider", "scope"]), IMPACT_RESULT),
     "user.provider.tools.inspect": (obj({"tool": TOOL}), INSPECTION),
@@ -325,11 +339,11 @@ METHODS = {
             "oneOf": [READY, FLOW],
         },
     ),
-    "user.provider.logout": (TARGET, REMOVED),
+    "user.provider.logout": (_with_version(TARGET), _with_after(REMOVED)),
     "user.provider.login.status": (STATUS, FLOW),
     "user.provider.login.cancel": (OP, obj({"operationId": NAME, "accepted": {"const": True}})),
     "user.provider.login.callback": (obj({"operationId": NAME, "callbackUrl": SECRET}), FLOW),
-    "user.provider.setEnabled": (SET_ENABLED, SET_ENABLED),
+    "user.provider.setEnabled": (_with_version(SET_ENABLED), _with_after(SET_ENABLED)),
 }
 _ERRORS = {
     "unknown_preset": (ipc_errors.TARGET_NOT_FOUND, "No matching gateway preset or configured account service."),
@@ -394,8 +408,13 @@ _CALLBACK_ERRORS = {
         "Magpie does not say whose sign-in this is. Start the sign-in again, or sign in from a terminal.",
     ),
 }
+_PREVIEW_ERRORS = {
+    "preview_stale": (ipc_errors.PREVIEW_STALE, "The impact changed. Review it again before confirming."),
+    "invalid_target": (ipc_errors.INVALID_ARGUMENT, "Select one supported target for this operation."),
+}
 _ACTION_ERRORS = {
-    "setEnabled": _CHANGE_ERRORS, "update": _UPDATE_ERRORS, "login.callback": _CALLBACK_ERRORS,
+    "logout": _PREVIEW_ERRORS,
+    "setEnabled": {**_CHANGE_ERRORS, **_PREVIEW_ERRORS}, "update": _UPDATE_ERRORS, "login.callback": _CALLBACK_ERRORS,
     "impact": {"invalid_target": (ipc_errors.INVALID_ARGUMENT, "Invalid account impact target.")},
 }
 _UNAVAILABLE = (
@@ -487,6 +506,8 @@ def handle(action, app, params, *, trusted_message_origin=None):
             if params.get("includeDirectory"):
                 read_options["include_directory"] = True
             return accounts.catalog(**read_options)
+        if action in ("logout", "setEnabled") and "impactVersion" in params:
+            return accounts.apply_impact(app.model_impact_members, action, **params)
         if action == "logout":
             return accounts.logout(**params)
         if action == "setEnabled":

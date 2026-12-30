@@ -117,3 +117,109 @@ def test_f16_05_managed_target_and_uncertain_fallback():
     account = MagpieAccounts(gateway, policy=policy)
     refused = account.impact(lambda: [], provider="vendor", scope="provider", action="disable")
     assert refused["refusal"] == "managed-account"
+
+
+class MutableGateway(Gateway):
+    def __init__(self):
+        super().__init__()
+        self.writes = []
+        self.gateway = self
+        self.fail_read = False
+
+    def catalog(self):
+        if self.fail_read:
+            raise ModelProviderError("gateway_offline")
+        return self.visible_models
+
+    def request(self, path, body=None):
+        if path == "providers":
+            return self.state
+        self.writes.append((path, body))
+        row = self.state["providers"][0]
+        if path == "provider/off":
+            row["off"] = True
+        elif path == "keys/remove":
+            row["keyList"] = [key for key in row["keyList"] if key["id"] != body["ref"]]
+        else:
+            pytest.fail(path)
+        self.visible_models = ("another/demo",)
+        return self.state
+
+
+def _actor(tmp_path):
+    from mobe.core.edge.adapters.provider.magpie.grants import MagpieMutationPolicy
+
+    gateway = MutableGateway()
+    accounts = MagpieAccounts(gateway, policy=MagpieMutationPolicy(tmp_path / "grants"))
+    members = [("a", "main", "pi", "vendor/test", True)]
+    return accounts, gateway, members
+
+
+@pytest.mark.parametrize("changed", ["members", "target", "key"])
+def test_f16_05_change_after_preview_never_writes(tmp_path, changed):
+    accounts, gateway, members = _actor(tmp_path)
+    def read():
+        return members
+    version = accounts.impact(read, action="disable", provider="vendor", scope="provider")["impactVersion"]
+    if changed == "members":
+        members.append(("a", "new", "pi", "vendor/test", False))
+    elif changed == "target":
+        gateway.state["providers"].pop(0)
+    else:
+        gateway.state["providers"][0]["keyList"][1]["on"] = True
+    with pytest.raises(ModelProviderError, match="preview_stale"):
+        accounts.apply_impact(read, "setEnabled", provider="vendor", enabled=False,
+                              scope="provider", impactVersion=version)
+    assert not gateway.writes
+
+
+@pytest.mark.parametrize("logout", [True, False])
+@pytest.mark.parametrize("failed", [True, False])
+def test_f16_05_verified_change_reports_only_new_losses(tmp_path, logout, failed):
+    accounts, gateway, members = _actor(tmp_path)
+    members.append(("a", "old", "pi", "vendor/gone", False))
+    def read():
+        return members
+    target = {"keyId": "first"} if logout else {}
+    change = {} if logout else {"enabled": False, "scope": "provider"}
+    preview = accounts.impact(read, provider="vendor", action="logout" if logout else "disable",
+                              scope="key" if logout else "provider", **target)
+    gateway.fail_read = failed
+    result = accounts.apply_impact(read, "logout" if logout else "setEnabled", provider="vendor",
+                                   impactVersion=preview["impactVersion"], **target, **change)
+    assert len(gateway.writes) == 1
+    if failed:
+        assert result["impactAfter"] == "unknown" and "unavailable" not in result
+    else:
+        assert result["unavailable"] == [
+            {"agentId": "a", "member": "main", "model": "vendor/test", "main": True}
+        ]
+        assert "impactAfter" not in result
+
+
+def test_f16_05_enable_rejects_version_before_contacting_gateway(tmp_path):
+    accounts, gateway, _ = _actor(tmp_path)
+    with pytest.raises(ModelProviderError, match="invalid_target"):
+        accounts.apply_impact(lambda: [], "setEnabled", provider="vendor", enabled=True,
+                              scope="provider", impactVersion="b" * 64)
+    assert not gateway.writes
+
+
+def test_f16_05_lost_write_reply_is_never_retried(tmp_path, monkeypatch):
+    accounts, gateway, members = _actor(tmp_path)
+    def read():
+        return members
+    version = accounts.impact(read, provider="vendor", action="disable", scope="provider")["impactVersion"]
+    original = gateway.request
+
+    def lose_reply(path, body=None):
+        result = original(path, body)
+        if body is not None:
+            raise ModelProviderError("gateway_response")
+        return result
+
+    monkeypatch.setattr(gateway, "request", lose_reply)
+    with pytest.raises(ModelProviderError, match="outcome_unknown"):
+        accounts.apply_impact(read, "setEnabled", provider="vendor", scope="provider",
+                              enabled=False, impactVersion=version)
+    assert len(gateway.writes) == 1

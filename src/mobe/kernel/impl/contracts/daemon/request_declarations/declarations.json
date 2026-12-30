@@ -15660,6 +15660,20 @@
      "keyId": "sample-key-id",
      "provider": "example"
     }
+   },
+   {
+    "description": "Review a changed target before committing.",
+    "error": {
+     "code": "PREVIEW_STALE",
+     "message": "The impact changed."
+    },
+    "kind": "domain-error",
+    "name": "preview-stale",
+    "params": {
+     "impactVersion": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+     "keyId": "sample-key-id",
+     "provider": "example"
+    }
    }
   ],
   "user.provider.models": [
@@ -16032,6 +16046,22 @@
      "enabled": false,
      "provider": "example",
      "scope": "provider"
+    }
+   },
+   {
+    "description": "Review a changed target before committing.",
+    "error": {
+     "code": "PREVIEW_STALE",
+     "message": "The impact changed."
+    },
+    "kind": "domain-error",
+    "name": "preview-stale",
+    "params": {
+     "enabled": false,
+     "impactVersion": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+     "keyId": "sample-key-id",
+     "provider": "example",
+     "scope": "key"
     }
    },
    {
@@ -99890,6 +99920,11 @@
      "description": ""
     },
     {
+     "code": "PREVIEW_STALE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "SERVICE_UNAVAILABLE",
      "dataSchema": {
       "additionalProperties": false,
@@ -99984,6 +100019,10 @@
       "minLength": 1,
       "type": "string"
      },
+     "impactVersion": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
      "keyId": {
       "maxLength": 512,
       "minLength": 1,
@@ -100001,6 +100040,13 @@
    },
    "resultSchema": {
     "additionalProperties": false,
+    "not": {
+     "required": [
+      "unavailable",
+      "impactAfter"
+     ],
+     "type": "object"
+    },
     "oneOf": [
      {
       "required": [
@@ -100021,6 +100067,9 @@
       "minLength": 1,
       "type": "string"
      },
+     "impactAfter": {
+      "const": "unknown"
+     },
      "keyId": {
       "maxLength": 512,
       "minLength": 1,
@@ -100032,6 +100081,39 @@
      },
      "state": {
       "const": "removed"
+     },
+     "unavailable": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "agentId": {
+         "maxLength": 512,
+         "minLength": 1,
+         "type": "string"
+        },
+        "main": {
+         "type": "boolean"
+        },
+        "member": {
+         "maxLength": 512,
+         "minLength": 1,
+         "type": "string"
+        },
+        "model": {
+         "maxLength": 512,
+         "minLength": 1,
+         "type": "string"
+        }
+       },
+       "required": [
+        "agentId",
+        "member",
+        "model",
+        "main"
+       ],
+       "type": "object"
+      },
+      "type": "array"
      }
     },
     "required": [
@@ -100259,6 +100341,11 @@
      "description": ""
     },
     {
+     "code": "PREVIEW_STALE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "SERVICE_UNAVAILABLE",
      "dataSchema": {
       "additionalProperties": false,
@@ -100369,6 +100456,10 @@
      "enabled": {
       "type": "boolean"
      },
+     "impactVersion": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
      "keyId": {
       "maxLength": 512,
       "minLength": 1,
@@ -100394,6 +100485,13 @@
    },
    "resultSchema": {
     "additionalProperties": false,
+    "not": {
+     "required": [
+      "unavailable",
+      "impactAfter"
+     ],
+     "type": "object"
+    },
     "oneOf": [
      {
       "not": {
@@ -100425,6 +100523,9 @@
      "enabled": {
       "type": "boolean"
      },
+     "impactAfter": {
+      "const": "unknown"
+     },
      "keyId": {
       "maxLength": 512,
       "minLength": 1,
@@ -100439,6 +100540,39 @@
        "provider",
        "key"
       ]
+     },
+     "unavailable": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "agentId": {
+         "maxLength": 512,
+         "minLength": 1,
+         "type": "string"
+        },
+        "main": {
+         "type": "boolean"
+        },
+        "member": {
+         "maxLength": 512,
+         "minLength": 1,
+         "type": "string"
+        },
+        "model": {
+         "maxLength": 512,
+         "minLength": 1,
+         "type": "string"
+        }
+       },
+       "required": [
+        "agentId",
+        "member",
+        "model",
+        "main"
+       ],
+       "type": "object"
+      },
+      "type": "array"
      }
     },
     "required": [
