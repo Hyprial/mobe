@@ -545,6 +545,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           const next = {
             ...detail,
             people,
+            membersStatus: read.status === 'fulfilled' && result !== null && result.identityError === undefined && result.rows !== null
+              ? 'ready' as const : 'error' as const,
             identityIssue: read.status === 'rejected' ? identityFailure(read.reason) : identityMessage(read.value.identityError),
             pendingRoster: result?.identityError === 'ROSTER_ROLLBACK' ? pending : undefined,
           };

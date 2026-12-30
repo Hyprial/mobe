@@ -11,9 +11,9 @@ rework line 2026-12-08):
 - ``text`` is the daemon's final wording; the GUI does not compose text from
   ``kind``.  ``target`` says where the GUI goes on a click, one closed shape
   per kind.
-- ``seq`` is the daemon's increasing sequence; ``notifications.seen`` sets
-  the person's seen mark to ``throughSeq`` (a target value, no key) and
-  answers the unseen count left.  A mark below the current one changes
+- ``seq`` is the daemon's increasing sequence. ``notifications.seen`` accepts
+  either one ``eventId`` or a ``throughSeq`` upper bound, never both, and
+  answers the unseen count left. A mark below the current one changes
   nothing.
 - There are no notification settings (#36 removed them), so no
   ``notifications.settings.*``.

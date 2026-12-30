@@ -54,7 +54,7 @@ const INITIAL: NotificationsState = {
 const stores = new WeakMap<NotificationsPort, NotificationsStore>();
 interface PendingNotification {
   readonly sessionIdentity: string;
-  readonly sessionGeneration?: string;
+  readonly sessionGeneration: string;
   readonly navigationInstance: number;
   readonly route: string;
   readonly orgId?: string;
@@ -77,7 +77,7 @@ export function registerPendingNotification(
   pending = sessionIdentity
     ? {
       sessionIdentity,
-      ...(sessionGeneration ? { sessionGeneration } : {}),
+      sessionGeneration: sessionGeneration ?? '',
       navigationInstance,
       route,
       orgId: target?.orgId,
@@ -105,7 +105,7 @@ export function presentPendingNotification(
     !pending
     || !sessionIdentity
     || pending.sessionIdentity !== sessionIdentity
-    || (pending.sessionGeneration !== undefined && pending.sessionGeneration !== sessionGeneration)
+    || pending.sessionGeneration !== (sessionGeneration ?? '')
     || pending.navigationInstance !== navigationInstance
     || pending.route !== route
     || (pending.orgId !== undefined

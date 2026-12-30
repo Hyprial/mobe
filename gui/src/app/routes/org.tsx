@@ -96,6 +96,7 @@ function OrgOverviewRoute({ ctx, route }: {
       route={{ orgId: route.orgId, tab: route.tab }}
       access={{ chat, manage, toolbarInviteOrgId }}
       avatarPorts={ctx.ports?.avatar}
+      navigationInstance={ctx.state.navigationInstance}
       notice={(
         <LoginExpiredNotice
           accountActions={ctx.capabilities.account}

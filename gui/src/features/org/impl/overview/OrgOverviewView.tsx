@@ -200,8 +200,9 @@ export interface OrgOverviewScreenProps {
   readonly notice?: ReactNode;
   readonly onMembersPresented?: (proof: MemberPresentationProof) => void;
   readonly expectedOrgId?: string;
+  readonly navigationInstance?: number;
 }
 
-export function OrgOverviewScreen({ shell, route, access, avatarPorts, notice, onMembersPresented }: OrgOverviewScreenProps) {
-  return <OrgOverviewView controller={useOrgOverview(shell, route, access, avatarPorts)} notice={notice} onMembersPresented={onMembersPresented} expectedOrgId={route.orgId} />;
+export function OrgOverviewScreen({ shell, route, access, avatarPorts, notice, onMembersPresented, navigationInstance }: OrgOverviewScreenProps) {
+  return <OrgOverviewView controller={useOrgOverview(shell, route, access, avatarPorts, navigationInstance)} notice={notice} onMembersPresented={onMembersPresented} expectedOrgId={route.orgId} />;
 }

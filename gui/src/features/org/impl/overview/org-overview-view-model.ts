@@ -116,6 +116,7 @@ export interface OrgOverviewInput {
   readonly detailError: string | null;
   readonly inviteOffered: boolean;
   readonly filesRefused?: boolean;
+  readonly membersReadStatus?: 'loading' | 'ready' | 'error';
 }
 
 export function ancestry(orgs: readonly OrgSummary[], org: OrgSummary): readonly OrgSummary[] {
@@ -289,7 +290,7 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
     tab,
     stats,
     people: detail.people?.map(person => ({ ...personRow(person), chatPending: snapshot.status === 'loading' })) ?? null,
-    membersReadStatus: detail.membersStatus ?? (detail.people !== null && detail.identityIssue === undefined ? 'ready' : 'error'),
+    membersReadStatus: input.membersReadStatus ?? detail.membersStatus ?? 'error',
     agents: directory?.map(agentRow) ?? null,
     subOrgs: subOrgRows(snapshot, children),
     machines,
