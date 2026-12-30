@@ -124,6 +124,17 @@ def _active_members(app):
             yield agent.agent_id, member
 
 
+def interrupted_connector(app, token):
+    return bool(token and token in getattr(app, "_interrupted_connector_tokens", ()))
+
+
+def resumed_terminal_id(token, digest):
+    """Recover the launch identity of the single explicit resume that acquired this fresh fence."""
+    from uuid import NAMESPACE_OID, uuid5
+
+    return uuid5(NAMESPACE_OID, f"mobe:external:resume:{token}:{digest}")
+
+
 def _preserved_unknown_terminals(app):
     return tuple(app.__dict__.get("_preserved_unknown_terminals", ()))
 
@@ -678,12 +689,17 @@ def _read_member(app, row, token, read, unknown):
 
 def restore_member(app, state, row):
     from mobe.core.app.application.model_binding.waiting import waits_for_model
+    from mobe.core.app.application.actors.communications import native_allowed
 
-    if row.headless or row.harness not in {"claude", "pi", "codex", "agy"}:
+    if row.harness != "external" and not native_allowed(app, row):
+        return False
+    if row.headless or row.harness not in {"claude", "pi", "codex", "agy", "external"}:
         return True
     agent = app.agents.get(row.name)
     token = launch_resource_token(state, row)
     if agent is None or not token:
+        return False
+    if row.harness == "external" and interrupted_connector(app, token):
         return False
     key = MemberTerminalKey(agent.agent_id, row.member or row.name, "tui")
     if waits_for_model(app, row):
@@ -719,7 +735,7 @@ def start_ended_member(app, address):
 
     try:
         ended = None if app.stop_event.is_set() else _ended_launch(app, address)
-        if ended is not None and not waits_for_model(app, ended[0]):
+        if ended is not None and ended[0].harness != "external" and not waits_for_model(app, ended[0]):
             row = ended[0]
             program = chosen_program(app, row)
             folder = {"cwd": row.cwd} if program != row.harness and row.cwd else {}
@@ -745,7 +761,9 @@ def has_unread(app, inbox, address, *, taken=True):
     named = member_actor_parts(parsed[2]) if parsed is not None else None
     agent = app.agents.get(named[0]) if named is not None else None
     sources = {address} if agent is None else {address, agent.uri}
-    waiting = inbox.has_pending_work if taken else {row[0] for row in inbox.unfetched_recipient_stats()}.__contains__
+    waiting = inbox.has_pending_native_work if taken else {
+        row[0] for row in inbox.unfetched_recipient_stats(native_only=True)
+    }.__contains__
     return any(waiting(source) and message_reader(app, source) == address for source in sources)
 
 

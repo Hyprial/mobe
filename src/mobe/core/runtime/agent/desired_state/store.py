@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 from mobe.core.runtime.agent.desired_state.documents import (
+    CONNECTOR_STOP_ATTEMPT,
     UNCONFIRMED_END,
     StoppedHarnessSuperseded,
     _apply_create_resource,
     _apply_delete_resource,
+    _check_connector_source,
+    _harness_map,
     _new_stored_receipt,
     _receipt_by_attempt,
     _reconcile_resource,
     _resource_map,
+    _retained_connector_stop,
+    _stage_connector_stop,
     _stored_receipt,
     _with_changed_launch,
     _with_external_resource,
@@ -318,13 +323,18 @@ class DesiredStateStore(
             replay = _stored_receipt(state, "harness", request, key)
             if replay is not None:
                 return replay.provenance, True
-            harnesses = {
-                MemberLaunchKey(item.member or item.name, item.harness): item
-                for item in state.harnesses
-            }
-            current = harnesses.get(MemberLaunchKey(member, harness))
+            harnesses = _harness_map(state)
+            current = harnesses.get(launch_key)
             resources = _resource_map(state)
             resource = resources.get(("harness", key))
+            if harness == "external":
+                if isinstance(payload, EnsureHarnessCommand) and payload.retained_stopped is not None:
+                    _check_connector_source(state, resource, current, payload.spec.connector_version,
+                                            status="stopped", expected=request.expected_resource_token)
+                if isinstance(payload, RemoveHarnessCommand) and payload.restore_stopped is not None:
+                    if current in (None, payload.restore_stopped) and not payload.terminal_absent:
+                        raise StoppedHarnessSuperseded("Connector termination is unconfirmed.")
+                    resource = state.connector_rollback_source(request)
             handover = isinstance(payload, RemoveHarnessCommand) and payload.retire_observed_harness
             stored_token = resource.resource_token if resource is not None else None
             superseded = handover and stored_token != request.expected_resource_token
@@ -350,6 +360,8 @@ class DesiredStateStore(
                     request.expected_resource_token,
                     desired.to_json(),
                 )
+                if harness == "external" and created and payload.retained_stopped is not None:
+                    resource = _stage_connector_stop(resource, payload.retained_stopped, request.attempt_token)
                 # U0b: no harnesses row here.  The row (and its
                 # status="running") is written by confirm_harness_lifecycle
                 # when the start actually succeeds; a start that never
@@ -362,14 +374,15 @@ class DesiredStateStore(
                     resource.resource_token if handover else request.expected_resource_token,
                     {} if current is None else current.to_json(),
                 )
-                if payload.restore_stopped is not None:
+                if payload.restore_stopped is not None and (harness != "external" or current is not None):
                     snapshot = payload.restore_stopped
                     if (snapshot.name != name or (snapshot.member or snapshot.name) != member
                             or snapshot.harness != harness or snapshot.status != "stopped"):
                         raise ValueError("stopped snapshot does not identify the removed member")
                     if changed:
                         harnesses[launch_key] = snapshot
-                        resource = replace(resource, payload=snapshot.to_json())
+                        resource = (_stage_connector_stop(resource, snapshot, request.attempt_token)
+                                    if harness == "external" else replace(resource, payload=snapshot.to_json()))
                         restored_stopped = True
                     elif not payload.stop_owned_runtime:
                         raise StoppedHarnessSuperseded("The resumed member is no longer owned by this attempt.")
@@ -433,10 +446,7 @@ class DesiredStateStore(
             found = _receipt_by_attempt(state, "harness", attempt_token)
             if found is None or found.provenance.resource_token != resource_token:
                 return False
-            harnesses = {
-                MemberLaunchKey(item.member or item.name, item.harness): item
-                for item in state.harnesses
-            }
+            harnesses = _harness_map(state)
             if found.completed:
                 return True
             key = MemberLaunchKey(spec.member or spec.name, spec.harness)
@@ -505,10 +515,7 @@ class DesiredStateStore(
     ) -> bool:
         with self._lock:
             state = self.load()
-            harnesses = {
-                MemberLaunchKey(item.member or item.name, item.harness): item
-                for item in state.harnesses
-            }
+            harnesses = _harness_map(state)
             key = MemberLaunchKey(member or name, harness)
             current = harnesses.get(key)
             if current is None or current.name != name:
@@ -573,24 +580,19 @@ class DesiredStateStore(
                 return False
             if found.completed:
                 return True
-            self.save(
-                replace(
-                    state,
-                    lifecycle_receipts=tuple(
-                        replace(
-                            item,
-                            completed=True,
-                            generation=(
-                                item.generation if generation is None else generation
-                            ),
-                            version=item.version if version is None else version,
-                        )
-                        if item is found
-                        else item
-                        for item in state.lifecycle_receipts
-                    ),
-                )
+            resources = _resource_map(state)
+            key = ("harness", found.resource_key)
+            retained = _retained_connector_stop(state, found, resources.get(key), compensated=True)
+            if retained is not None:
+                resources[key] = retained
+            completed = replace(
+                found, completed=True, generation=found.generation if generation is None else generation,
+                version=found.version if version is None else version,
             )
+            self.save(replace(
+                state, lifecycle_resources=tuple(resources.values()),
+                lifecycle_receipts=tuple(completed if item is found else item for item in state.lifecycle_receipts),
+            ))
             return True
 
     def incomplete_harness_lifecycle_resources(self) -> tuple[str, ...]:
@@ -644,14 +646,15 @@ class DesiredStateStore(
                     )
                 )
                 return False
-            harnesses = {
-                MemberLaunchKey(item.member or item.name, item.harness): item
-                for item in state.harnesses
-            }
+            harnesses = _harness_map(state)
             key = receipt.resource_key.removeprefix("harness:")
             harness, member = key.split(":", 1)
             launch_key = MemberLaunchKey(member, harness)
-            if receipt.provenance.changed:
+            if harness == "external" and CONNECTOR_STOP_ATTEMPT in resource.payload:
+                if resource.payload[CONNECTOR_STOP_ATTEMPT] == receipt.attempt_token:
+                    retained = _retained_connector_stop(state, receipt, resource, compensated=False)
+                    resource = retained or replace(resource, active=False)
+            elif receipt.provenance.changed:
                 if resource.active:
                     current = harnesses.get(launch_key)
                     if current is not None and current.status == "stopped":
@@ -728,7 +731,7 @@ class DesiredStateStore(
                 receipt.provenance.created_by_operation,
                 receipt.provenance.resource_token,
             )
-            for receipt in self.load().lifecycle_receipts
+            for receipt in self.load().attested_receipts()
         )
 
     def _journal_effect_completed(
@@ -782,8 +785,9 @@ class DesiredStateStore(
 
         rolled_back = 0
         with self._lock:
-            for receipt in self.load().lifecycle_receipts:
-                if receipt.completed:
+            state = self.load()
+            for receipt in state.lifecycle_receipts:
+                if receipt.completed or state.provisional_connector(receipt):
                     # A completed effect's undo is compensation's job; a
                     # journal-unaccounted completed receipt is dead weight
                     # (orphan of a lost journal), deleted below.
@@ -943,10 +947,7 @@ class DesiredStateStore(
     def upsert_harness(self, spec: HarnessLaunchSpec, *, require_absent: bool = False) -> DesiredState:
         with self._lock:
             state = self.load()
-            harnesses = {
-                MemberLaunchKey(item.member or item.name, item.harness): item
-                for item in state.harnesses
-            }
+            harnesses = _harness_map(state)
             # U0b: staging is an intent change, not a result change -- an
             # existing row keeps its last-known-result status (a failed
             # harness stays failed until an explicit start confirms it up);

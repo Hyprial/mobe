@@ -139,6 +139,11 @@ def select(app, spec, *, allow_unpinned=False, expected_entity_token=None):
         if expected_entity_token is not None
         else app.agents.get(spec.name)
     )
+    if spec.harness == "external":
+        from mobe.core.app.application.actors.communications import approved
+
+        approved(app, agent, spec)
+        return None
     if agent is None:
         if spec.model_binding is not None:
             refuse(codes.MODEL_CONFIGURATION_CONFLICT, "bind", "revision-mismatch")
