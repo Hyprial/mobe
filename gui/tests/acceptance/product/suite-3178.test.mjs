@@ -6,6 +6,9 @@ import { reselectAndCheck, verifyReply, verifyQuestion, verifyPlainText } from '
 import { attempt, checkRevocation, verifyRoster, verifyDenial, verifySnapshot } from './support/revocation.mjs';
 
 const cases = {
+  'F10.02': ['private-reply', 'cancel', 'roundtrip', 'isolation'],
+  'F10.08': ['group-read', 'visible', 'independent'],
+  'F12.03': ['quote-reply', 'target', 'cancel', 'replace', 'manual'],
   'F07.03': [
     'direct',
     'no-refresh',

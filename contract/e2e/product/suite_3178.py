@@ -1,4 +1,4 @@
-"""Two-account conversation setup and membership changes."""
+"""Multi-account conversation setup and membership changes."""
 
 import json
 from uuid import NAMESPACE_URL, uuid5
@@ -42,16 +42,35 @@ def history(peer, info):
     return result
 
 
+def denied_to_observer(observer, uid, document):
+    from mobe.kernel import RequestPortError
+
+    query = {"from": "user:" + uid, "limit": 100}
+    listing = daemon_request(observer, "conversations.list", query)
+    if not listing["ok"] or listing["nextCursor"] or any(
+        row["conversationId"] == document for row in listing["conversations"]
+    ):
+        return False
+    try:
+        daemon_request(observer, "conversations.history", {**query, "conversationId": document})
+    except RequestPortError as exc:
+        return not exc.response_missing and exc.code in {"CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER"}
+    return False
+
+
 def setup(mode, root, stack):
-    assert mode in {"direct", "questions", "membership"}
-    binary, tools, model = environment(stack, needs_harness=mode != "direct")
-    peers, info = paired_group(root, stack, binary, tools, model, running=mode != "direct")
+    assert mode in {"direct", "private", "questions", "membership"}
+    running = mode in {"questions", "membership"}
+    binary, tools, model = environment(stack, needs_harness=running)
+    peers, info = paired_group(root, stack, binary, tools, model, running=running, namesake=mode == "private")
     peer = peers[0]
     if mode == "questions":
         membership(peer, info, True)
-    info["urls"] = [serve_gui(p, stack) for p in peers]
+    info["urls"] = [serve_gui(p, stack) for p in peers[:2]]
 
     def control(op):
+        if op.startswith("denied:") and mode == "private":
+            return denied_to_observer(peers[2], info["uidC"], op.removeprefix("denied:"))
         if op == "history" and mode == "direct":
             try:
                 return history(peer, info)
