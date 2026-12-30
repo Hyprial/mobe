@@ -32,7 +32,7 @@ async function capture(request, catalog) {
   if (!response) return { status: null };
   const status = response.status();
   if (status !== 200) return { status };
-  const expectedDigest = catalog?.digest || request.headers()['x-mobe-catalog-digest'];
+  const expectedDigest = request.headers()['x-mobe-catalog-digest'] || catalog?.digest;
   const headers = response.headers();
   const digest = headers['x-mobe-catalog-digest'];
   if (expectedDigest && digest !== expectedDigest) return { status };

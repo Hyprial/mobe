@@ -17,7 +17,7 @@ vi.mock('./agent-setup.mjs', () => ({
 vi.mock('./channel-fixture.mjs', () => ({ binding: { seed: async () => ({ agent: { uri: 'original' } }) }, channel: 'alpha', sentinel: 'synthetic-value' }));
 vi.mock('../support/home.mjs', () => ({ delay: async () => run.tick?.() }));
 
-async function inspect(available, first, later, { missing, loading, transition, combined, hidden, disabled } = {}) {
+async function inspect(available, first, later, { missing, unknownDaemon, loading, transition, combined, hidden, disabled } = {}) {
   const name = 'agent.library.list';
   const agent = { agentId: 'original', uri: 'agent:owner:device:original' };
   const catalog = { digest: 'original', methods: [available
@@ -36,7 +36,7 @@ async function inspect(available, first, later, { missing, loading, transition, 
     count += 1;
     const headers = () => ({ 'x-mobe-catalog-digest': 'original', ...target.headers });
     page.emit('request', {
-      headers: () => ({ 'x-mobe-catalog-digest': 'original' }),
+      headers: () => ({ 'x-mobe-catalog-digest': 'original', ...target.requestHeaders }),
       method: () => 'POST', frame: () => frame, url: () => root + 'daemon/request/' + name,
       postDataJSON: () => target.params ?? { name: target === 'other' ? target : 'original' },
       response: async () => {
@@ -137,7 +137,7 @@ async function inspect(available, first, later, { missing, loading, transition, 
     }),
   });
   run.browser = {
-    fixture: { agent }, ipc: async () => catalog, page, initialSession: { catalog: missing ? null : catalog },
+    fixture: { agent }, ipc: async () => unknownDaemon ? null : catalog, page, initialSession: { catalog: missing ? null : catalog },
     count: key => key === name ? count : 0,
   };
   const results = {};
@@ -178,6 +178,27 @@ for (const [label, changes, verdict] of [
   assert.equal(await inspect(true, ['original'], [reply]), verdict);
   assert.equal(await inspect(true, ['original'], [reply], { missing: true }), verdict === 'PASS' ? 'BLOCKED' : verdict);
   assert.equal(await inspect(true, [reply], []), verdict);
+});
+
+for (const [label, sent, received, pendingBody, verdict] of [
+  ['rotated request with old receipt', 'updated', 'original', false, 'FAIL'],
+  ['rotated request with matching receipt', 'updated', 'updated', false, 'PASS'],
+  ['rotated request with old receipt and unfinished body', 'updated', 'original', true, 'FAIL'],
+  ['rotated request with valid headers and unfinished body', 'updated', 'updated', true, 'BLOCKED'],
+  ['rotated request without response digest', 'updated', undefined, false, 'FAIL'],
+  ['session fallback with matching receipt', undefined, 'original', false, 'PASS'],
+  ['session fallback with different receipt', undefined, 'updated', false, 'FAIL'],
+]) test('F18.02 checks the digest of each original or late request: ' + label, async () => {
+  const read = {
+    status: 200,
+    requestHeaders: { 'x-mobe-catalog-digest': sent },
+    headers: { 'x-mobe-catalog-digest': received },
+    ...(pendingBody ? { pendingBody } : { envelope: {} }),
+  };
+  assert.equal(await inspect(true, ['original'], [read]), verdict);
+  assert.equal(await inspect(true, [read], []), verdict);
+  assert.equal(await inspect(true, ['original'], [read], { unknownDaemon: true }), verdict === 'FAIL' ? 'FAIL' : 'BLOCKED');
+  if (sent) assert.equal(await inspect(true, ['original'], [read], { missing: true }), verdict === 'FAIL' ? 'FAIL' : 'BLOCKED');
 });
 
 const delayed = { status: 200, onLeave: 'empty' };
