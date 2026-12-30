@@ -325,3 +325,40 @@ def test_compensation_needs_the_confirmed_launch_it_will_stop(tmp_path, fault):
             "undo", "undo", "op", None if fault == "no-fence" else token, command,
         ))
     assert store.load() == before
+
+
+@pytest.mark.parametrize("stage", ["start", "compensate"])
+def test_expiry_without_journal_evidence_does_not_release_a_provisional_stop(tmp_path, stage):
+    path = tmp_path / "desired.json"
+    store = DesiredStateStore(path)
+    store.upsert_harness(CONNECTOR)
+    token = _retry(store)
+    if stage == "compensate":
+        _compensate(store, token)
+    before = store.load().lifecycle_resources
+    store.expire_interrupted_lifecycle_receipts()
+    reopened = DesiredStateStore(path)
+    assert not reopened.load().lifecycle_receipts
+    assert reopened.load().lifecycle_resources == before
+    assert reopened.load().connector_stop_pending("writer")
+    with pytest.raises(DesiredStateError):
+        _retry(reopened, "again")
+
+
+@pytest.mark.parametrize("fault", ["wrong-operation", "wrong-launch", "wrong-compensation", "no-proof"])
+def test_restart_requires_the_original_resume_and_its_inverse(tmp_path, fault):
+    store = DesiredStateStore(tmp_path / "desired.json")
+    store.upsert_harness(CONNECTOR)
+    token = _retry(store, "first:forward:1")
+    state = replace(store.load(), lifecycle_receipts=())
+    store.save(state)
+    source = "second:forward:1" if fault == "wrong-launch" else "first:forward:1"
+    operation = "second" if fault == "wrong-operation" else "first"
+    inverse = "first:compensation:2" if fault == "wrong-compensation" else "first:compensation:1"
+    command = RemoveHarnessCommand(
+        "undo", "external", "writer", restore_stopped=CONNECTOR,
+        expected_launch_attempt=source, terminal_absent=fault != "no-proof",
+    )
+    with pytest.raises(DesiredStateError):
+        store.apply_harness_lifecycle(LifecycleMutationRequest("undo", inverse, operation, token, command))
+    assert store.load() == state

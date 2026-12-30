@@ -115,6 +115,50 @@ class DesiredState:
         if any(not isinstance(spec, AdapterSpec) for spec in self.adapters):
             raise DesiredStateError("desired adapters must contain AdapterSpec records")
 
+    def connector_rollback_source(self, request) -> StoredLifecycleResource:
+        """Check the original resource before terminal I/O and at the mutation."""
+        command = request.payload
+        stopped = command.restore_stopped
+        key = MemberLaunchKey(command.member or command.name, "external")
+        current = _harness_map(self).get(key)
+        resource = _resource_map(self).get(("harness", f"harness:external:{key.member}"))
+        if (not stopped or stopped.status != "stopped" or stopped.harness != "external"
+                or stopped.name != command.name or (stopped.member or stopped.name) != key.member
+                or not current or current.name != command.name or resource is None):
+            raise StoppedHarnessSuperseded("The connector no longer belongs to this member.")
+        if current == stopped or command.terminal_absent:
+            operation, _, ordinal = (command.expected_launch_attempt or "").rpartition(":forward:")
+            if (not ordinal.isdecimal() or not operation or operation != request.operation_id
+                    or request.attempt_token != f"{operation}:compensation:{ordinal}"):
+                raise StoppedHarnessSuperseded("The connector rollback belongs to another attempt.")
+        if current == stopped:
+            attempt = command.expected_launch_attempt if resource.active else request.attempt_token
+            if (not attempt or not command.expected_launch_attempt
+                    or resource.resource_token != request.expected_resource_token
+                    or resource.payload != {**stopped.to_json(), CONNECTOR_STOP_ATTEMPT: attempt}
+                    or harness_receipt_in_flight(self, resource)):
+                raise StoppedHarnessSuperseded("The pending connector stop changed.")
+            return replace(resource, active=True)
+        _check_connector_source(self, resource, current, stopped.connector_version,
+                                status="running", expected=request.expected_resource_token)
+        return resource
+
+    def connector_stop_pending(self, name: str) -> bool:
+        return any(r.domain == "harness" and r.resource_key == f"harness:external:{name}"
+                   and CONNECTOR_STOP_ATTEMPT in r.payload for r in self.lifecycle_resources)
+
+    def provisional_connector(self, receipt: StoredLifecycleReceipt) -> bool:
+        return (receipt.domain == "harness" and receipt.resource_key.startswith("harness:external:")
+                and self.connector_stop_pending(receipt.resource_key.removeprefix("harness:external:")))
+
+    def attested_receipts(self):
+        """A staged connector removal without a stop result cannot attest an inverse."""
+        for receipt in self.lifecycle_receipts:
+            if (not receipt.completed and not receipt.provenance.created_by_operation
+                    and self.provisional_connector(receipt)):
+                continue
+            yield receipt
+
     def harnesses_to_stop(self) -> tuple[HarnessLaunchSpec, ...]:
         """Include launched handover candidates that have not yet earned recovery."""
         rows = {MemberLaunchKey(row.member or row.name, row.harness): row for row in self.harnesses}

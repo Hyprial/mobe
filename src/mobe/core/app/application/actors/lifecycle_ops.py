@@ -260,9 +260,11 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             registration_factory=register_route,
             agent_identity=AgentIdentityProjectionView(self._agent_session_domains),
         )
+        from .communications.operator.recovery import interrupted_resumes
+
         manager = LifecycleCoordinator(
             self.state_db,
-            LifecyclePorts(agent_port, harness_port, route_port),
+            LifecyclePorts(agent_port, harness_port, route_port, interrupted_resumes(self)),
             router,
             event_sink=self._lifecycle_thread_event,
             live_resource=self._harness_resource_is_live,

@@ -71,6 +71,7 @@ class LifecyclePorts:
     agent: AgentLifecycleMutationPort
     harness: HarnessLifecycleMutationPort
     route: RouteLifecycleMutationPort
+    confirm_terminal_end: Callable[[LifecycleMutationRequest], bool] | None = None
 
 
 class LifecycleDomainPort:

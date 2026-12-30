@@ -7,7 +7,7 @@ import sqlite3
 
 from mobe.core.app.bootstrap.names import require_agent_name_available
 from mobe.core.app.terminals import terminal_errors
-from mobe.core.app.terminals.members import launch_resource_token, member_supervisor
+from mobe.core.app.terminals.members import interrupted_connector, launch_resource_token, member_supervisor
 from mobe.core.app.terminals.supervisor.environment import validate_hc_socket_paths
 from mobe.core.domain.cells.interface import attached_earlier
 from mobe.core.runtime.harness import external_protocol as protocol
@@ -103,6 +103,8 @@ def current_launch(app, name, *, for_change=False):
         return None, None
     row, = candidates
     token = launch_resource_token(state, row)
+    if for_change and row.harness == "external" and interrupted_connector(app, token):
+        raise unavailable()
     if row.status == "running" and not token:
         raise unavailable()
     if for_change and row.harness == "external" and row.status == "stopped":

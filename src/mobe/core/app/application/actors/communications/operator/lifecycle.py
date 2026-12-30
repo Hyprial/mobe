@@ -39,6 +39,10 @@ def _status(app, params):
         process = _process(app, subject, choice.version)
         response["state"] = "online" if process and process.reachable() else "offline"
         if not process:
+            state = app.desired_state.load()
+            if state.connector_stop_pending(subject.member):
+                response["state"] = "needs-recovery"
+                return response
             row, _ = current_launch(app, subject.member)
             stopped = row.status == "stopped" if row else store.started(choice)
             response["state"] = "stopped" if stopped else "needs-recovery"

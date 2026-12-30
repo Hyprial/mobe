@@ -117,6 +117,7 @@ class RemoveHarnessCommand:
     expected_launch_attempt: str | None = None
     stop_owned_runtime: bool = False
     retire_observed_harness: bool = False
+    terminal_absent: bool = False
 
 
 @dataclass(frozen=True, slots=True)

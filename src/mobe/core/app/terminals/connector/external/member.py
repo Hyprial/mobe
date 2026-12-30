@@ -10,7 +10,7 @@ from mobe.core.runtime.ports import RunFacts, TerminalEvidence, external_wire as
 from mobe.kernel import WorkerBinding, hc_core_root, hc_core_socket_path
 
 from ... import HcClient
-from ...members import launch_resource_token, member_launch_binding
+from ...members import interrupted_connector, launch_resource_token, member_launch_binding, resumed_terminal_id
 from ..process import MemberProcess
 from . import MemberRelay
 from .notices import Prompts
@@ -94,6 +94,8 @@ class ConnectedMember(MemberProcess):
 
 def start_member(owner, supervisor, key, spec, row, token, channel, agent, digest):
     app = owner.app
+    if interrupted_connector(app, token):
+        raise RuntimeError("Connector rollback is pending")
     _channel(app, agent, spec, channel)
     if not spec.cwd or not digest:
         raise PermissionError("Missing communication workspace")
@@ -111,7 +113,7 @@ def start_member(owner, supervisor, key, spec, row, token, channel, agent, diges
     if not wanted() or decision.action not in {"adopt", "relaunch"}:
         raise RuntimeError("No unique active communication terminal")
     if launched:
-        launch_id = uuid4()
+        launch_id = resumed_terminal_id(token, digest) if row and row.status == "stopped" else uuid4()
         ref = channel.session_ref
     else:
         observed = next(r for r in snapshot if r.ref == decision.observed_ref)

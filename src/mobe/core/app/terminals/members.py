@@ -98,6 +98,17 @@ def _active_members(app):
             yield agent.agent_id, member
 
 
+def interrupted_connector(app, token):
+    return bool(token and token in getattr(app, "_interrupted_connector_tokens", ()))
+
+
+def resumed_terminal_id(token, digest):
+    """Recover the launch identity of the single explicit resume that acquired this fresh fence."""
+    from uuid import NAMESPACE_OID, uuid5
+
+    return uuid5(NAMESPACE_OID, f"mobe:external:resume:{token}:{digest}")
+
+
 def member_supervisor(app):
     with _supervisor_lock:
         supervisor = getattr(app, "_member_terminal_supervisor", None)
@@ -517,6 +528,8 @@ def restore_member(app, state, row):
     agent = app.agents.get(row.name)
     token = launch_resource_token(state, row)
     if agent is None or not token:
+        return False
+    if row.harness == "external" and interrupted_connector(app, token):
         return False
     key = MemberTerminalKey(agent.agent_id, row.member or row.name, "tui")
     if row.harness == 'codex':

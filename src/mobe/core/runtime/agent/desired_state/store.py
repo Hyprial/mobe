@@ -330,8 +330,9 @@ class DesiredStateStore(
                     _check_connector_source(state, resource, current, payload.spec.connector_version,
                                             status="stopped", expected=request.expected_resource_token)
                 if isinstance(payload, RemoveHarnessCommand) and payload.restore_stopped is not None:
-                    _check_connector_source(state, resource, current, payload.restore_stopped.connector_version,
-                                            status="running", expected=request.expected_resource_token)
+                    if current == payload.restore_stopped and not payload.terminal_absent:
+                        raise StoppedHarnessSuperseded("Connector termination is unconfirmed.")
+                    resource = state.connector_rollback_source(request)
             handover = isinstance(payload, RemoveHarnessCommand) and payload.retire_observed_harness
             stored_token = resource.resource_token if resource is not None else None
             superseded = handover and stored_token != request.expected_resource_token
@@ -728,7 +729,7 @@ class DesiredStateStore(
                 receipt.provenance.created_by_operation,
                 receipt.provenance.resource_token,
             )
-            for receipt in self.load().lifecycle_receipts
+            for receipt in self.load().attested_receipts()
         )
 
     def _journal_effect_completed(
@@ -782,8 +783,9 @@ class DesiredStateStore(
 
         rolled_back = 0
         with self._lock:
-            for receipt in self.load().lifecycle_receipts:
-                if receipt.completed:
+            state = self.load()
+            for receipt in state.lifecycle_receipts:
+                if receipt.completed or state.provisional_connector(receipt):
                     # A completed effect's undo is compensation's job; a
                     # journal-unaccounted completed receipt is dead weight
                     # (orphan of a lost journal), deleted below.
