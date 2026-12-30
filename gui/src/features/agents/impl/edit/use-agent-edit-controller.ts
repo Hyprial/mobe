@@ -312,7 +312,7 @@ function principalOf(value: string | null | undefined): string | null {
 function cwdEditableOf(row: AgentDirectoryRow | null, sessionIdentity: string | null | undefined): boolean {
   if (!row || !row.agentId || !row.owner || !principalOf(sessionIdentity)) return false;
   if (principalOf(row.owner) !== principalOf(sessionIdentity)) return false;
-  return row.runState.runtime === 'offline' && row.runState.noProcess === true;
+  return row.runState.runtime === 'offline';
 }
 
 function validSelectedCwd(value: string): boolean {
