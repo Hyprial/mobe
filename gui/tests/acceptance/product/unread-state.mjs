@@ -73,28 +73,43 @@ function sidebar(root, ids) {
   const nav = one(root.querySelectorAll('[data-recents]'));
   if (!nav?.matches('nav[aria-label="最近对话"][data-recents="ready"]') || !visible(root)) return null;
   if (nav.querySelector('.recents__error')) return null;
-  const rows = [...nav.querySelectorAll('[data-conversation-id]')];
-  const counts = ids.map(id => {
-    const row = one(rows.filter(entry => entry.dataset.conversationId === id));
-    if (!row?.dataset.objectId?.trim()) return null;
-    const button = one(row.querySelectorAll('button.ui-list-row'));
-    if (!button) return null;
+  const visibleText = node => [...node.childNodes].map(child => {
+    if (child.nodeType === 3) return child.nodeValue;
+    return child instanceof HTMLElement && visible(child) ? visibleText(child) : '';
+  }).join('');
+  const read = button => {
     const badges = button.querySelectorAll('.ui-list-row__badge');
     if (!badges.length) return 0;
     const mark = one(badges);
     const number = mark && one(mark.querySelectorAll(':scope > [aria-hidden="true"]'));
-    const text = number?.innerText.trim();
+    const text = number && visibleText(number).trim();
     return /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : null;
-  });
-  const selected = rows.filter(row => row.querySelector('button[aria-current="true"]'))
-    .map(row => row.dataset.conversationId);
+  };
+  const rows = [...nav.querySelectorAll('[data-conversation-id]')];
+  const byId = new Map();
+  const selected = [];
+  for (const row of rows) {
+    const id = row.dataset.conversationId;
+    if (!visible(row) && !ids.includes(id)) continue;
+    if (!id?.trim() || !row.dataset.objectId?.trim() || byId.has(id) || !visible(row)) return null;
+    const button = one([...row.querySelectorAll('button.ui-list-row')].filter(visible));
+    if (!button) return null;
+    if (button.getAttribute('aria-current') === 'true') selected.push(id);
+    const count = read(button);
+    if (count === null) return null;
+    byId.set(id, count);
+  }
+  const counts = ids.map(id => byId.get(id) ?? null);
+  const others = [...byId].filter(([id, n]) => !ids.includes(id) && n > 0)
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   const candidates = [...root.querySelectorAll('*')].filter(node =>
     node instanceof HTMLElement && !node.closest('li, button, [role="button"], .app-sidebar__identity, .app-sidebar__footer, .app-sidebar__toolbar') &&
-    !node.contains(nav) && visible(node) && /^会话未读/.test(node.innerText.trim()));
-  const labels = candidates.filter(node => !candidates.some(child => child !== node && node.contains(child)));
-  const label = one(labels)?.innerText.trim().match(/^会话未读 · ([1-9]\d*)$/);
+    !node.contains(nav) && (node.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+    visible(node) && visibleText(node).trim().startsWith('会话未读'));
+  const labels = candidates.filter(node => !candidates.some(parent => node !== parent && parent.contains(node)));
+  const label = labels.length === 1 && visibleText(labels[0]).trim().match(/^会话未读 · ([1-9]\d*)$/);
   const total = !labels.length ? 0 : label && Number.isSafeInteger(Number(label[1])) ? Number(label[1]) : null;
-  return { counts, total, selected };
+  return { counts, total, selected, others };
 }
 
 export async function sidebarCounts(page, ids) {
@@ -109,13 +124,21 @@ export function assertSidebar(view, expected, active, total = expected.reduce((s
   if (active !== undefined) assert.deepEqual(view.selected, [active]);
 }
 
-export function pairedCounts(view, expected, initialTotal, active) {
+function validCounts(view, expected) {
   if (!view || !Array.isArray(view.counts) || view.counts.length !== expected.length ||
       !view.counts.every((count, i) => count === expected[i]) ||
-      !Number.isSafeInteger(view.total) || view.total < expected[0] + expected[1]) return false;
+      !Number.isSafeInteger(view.total) || !Array.isArray(view.others)) return false;
+  const visible = view.others.reduce((sum, [, value]) => sum + value, expected[0] + expected[1]);
+  return visible <= view.total;
+}
+
+export function pairedCounts(view, expected, before, active) {
+  if (!validCounts(view, expected)) return false;
   if (active !== undefined && (view.selected.length !== 1 || view.selected[0] !== active)) return false;
-  if (expected[1] === 1) return initialTotal === undefined;
-  return Number.isSafeInteger(initialTotal) && initialTotal >= 2 && view.total === initialTotal - 1;
+  if (expected[1] === 1) return before === undefined;
+  return validCounts(before, [1, 1]) && view.total === before.total - 1 &&
+    view.others.length === before.others.length && view.others.every(([id, count], i) =>
+      id === before.others[i][0] && count === before.others[i][1]);
 }
 
 export async function chatTotals(session, expected, active) {

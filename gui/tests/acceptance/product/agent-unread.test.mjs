@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test, vi } from 'vitest';
+import { afterEach, test, vi } from 'vitest';
 import { agentUnread } from './agent-unread.mjs';
 
 const run = vi.hoisted(() => ({}));
@@ -22,11 +22,23 @@ vi.mock('./unread-state.mjs', async original => ({
   sidebarCounts: (page, ids) => page.sidebar(ids),
 }));
 
+afterEach(() => vi.restoreAllMocks());
+
 async function scenario(fault) {
+  const blur = () => window.dispatchEvent(new Event('blur'));
+  const hide = () => document.dispatchEvent(new Event('visibilitychange'));
+  let disposed = 0, detached = 0, disabled = false;
+  let watching = false;
+  const focus = () => fault !== 'unfocused' && (fault !== 'lost focus' || !active());
+  vi.spyOn(document, 'hasFocus').mockImplementation(focus);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const data = { owner: 'owner', direct: 'chat', sender: 'agent', other: 'group', anchor: 'initial', legacy: 'thread' };
   const replies = [];
   let selected, draft, painted = false;
-  run.settled = () => { painted = true; };
+  run.settled = () => {
+    painted = true;
+    if (fault === 'blur while waiting' || fault === 'failed then blurred') blur();
+  };
   const active = () => selected === data.direct;
   const count = () => active() ? Number(fault === 'not cleared' || (fault === 'counts active' || fault === 'late count' && painted) && replies.length === 2)
     : Number(replies.length > 0 && fault !== 'no badge');
@@ -40,11 +52,28 @@ async function scenario(fault) {
     count: () => 1,
   };
   const page = {
+    context: () => ({
+      newCDPSession: target => {
+        assert.equal(target, page);
+        return {
+          send(method, params) {
+            assert.equal(method, 'Emulation.setFocusEmulationEnabled');
+            assert.deepEqual(params, { enabled: false });
+            disabled = true;
+          },
+          detach() { detached++; },
+        };
+      },
+    }),
     row: id => { assert.equal(id, data.direct); return recent; },
     select: id => { selected = id; },
     bringToFront() {},
-    evaluate: () => fault !== 'unfocused' && (fault !== 'lost focus' || !active()),
-    input: { fill: value => { draft = value; }, inputValue: () => fault === 'lost draft' ? '' : draft },
+    evaluateHandle: fn => {
+      const handle = fn();
+      watching = true;
+      return { evaluate: read => read(handle), dispose: () => { disposed++; } };
+    },
+    input: { fill: value => { draft = value; }, inputValue: () => (fault === 'lost draft' || fault === 'failed then blurred') ? '' : draft },
     item: id => ({
       waitFor: () => assert.equal(id, data.anchor),
       isVisible: () => id === data.anchor ? selected === data.other : active(),
@@ -70,6 +99,8 @@ async function scenario(fault) {
     assert.deepEqual([from, to, conversationId], [data.sender, [data.owner], data.legacy]);
     const messageId = 'm' + (1 + replies.length);
     const actual = fault === 'other sender' && active() ? 'foreign' : from;
+    if (!active() && fault === 'blur on first') blur();
+    if (active() && fault === 'hidden on second') hide();
     replies.push({ messageId, message, from: actual, to: data.owner, conversationId });
     return { messageId };
   };
@@ -89,6 +120,7 @@ async function scenario(fault) {
       }
     },
   });
+  assert.deepEqual([watching, disabled, disposed, detached], [true, true, 1, 1]);
   return [['action', 'outcome', 'recovery'].map(key => phases[key]).join(''), replies.length];
 }
 
@@ -103,6 +135,10 @@ for (const [description, verdict, sends] of [
   ['counts active', 'PPF', 2],
   ['late count', 'PPF', 2],
   ['lost focus', 'PPB', 1],
+  ['blur on first', 'PBB', 1],
+  ['hidden on second', 'PPB', 2],
+  ['blur while waiting', 'PPB', 2],
+  ['failed then blurred', 'PFB', 2],
   ['mixed bell', 'PPF', 2],
   ['other sender', 'PPF', 2],
   ['duplicate active', 'PPF', 2],

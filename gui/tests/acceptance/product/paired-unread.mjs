@@ -82,7 +82,7 @@ async function totals(lab, expected, before, active) {
   console.log('chat totals', lab.pair.role, 'backend', ...backend, 'visible', view?.counts, 'total', view?.total);
   assert.deepEqual(backend, expected);
   assert.ok(matches(view));
-  return view.total;
+  return view;
 }
 
 async function checkContext(lab, space, before, bellCount) {
@@ -114,9 +114,9 @@ await pairedProduct('F27.02', async lab => {
   const { page } = session;
   const writes = () => session.count('conversations.read.mark');
   const originalWrites = writes();
-  let initialTotal;
+  let initialView;
   await step('action', async () => {
-    initialTotal = await totals(lab, [1, 1]);
+    initialView = await totals(lab, [1, 1]);
     await checkContext(lab, space, before, bellCount);
     assert.equal(writes(), originalWrites);
   });
@@ -131,7 +131,7 @@ await pairedProduct('F27.02', async lab => {
       assert.equal(response.status(), 200);
       assert.equal(writes(), originalWrites + 1);
       assert.equal((await read(lab))[1]?.lastReadMessageId, ids[1]);
-      await totals(lab, [1, 0], initialTotal, groups[1]);
+      await totals(lab, [1, 0], initialView, groups[1]);
       await checkContext(lab, space, before, bellCount);
     });
   } else {
@@ -140,7 +140,7 @@ await pairedProduct('F27.02', async lab => {
       const synced = await until(() => read(lab), items => items[1]?.lastReadMessageId === ids[1], 90000);
       assert.equal(synced[1]?.lastReadMessageId, ids[1]);
       assert.equal(writes(), originalWrites);
-      await totals(lab, [1, 0], initialTotal);
+      await totals(lab, [1, 0], initialView);
       await checkContext(lab, space, before, bellCount);
     });
   }
@@ -156,7 +156,7 @@ await pairedProduct('F27.02', async lab => {
     assert.equal(synced[1]?.lastReadMessageId, ids[1]);
     const revision = await positionVersion(member, space);
     assert.ok(revision && revision !== originalVersion);
-    await totals(lab, [1, 0], initialTotal);
+    await totals(lab, [1, 0], initialView);
     const current = await read(lab);
     assert.equal(current[1]?.lastReadMessageId, ids[1]);
     assert.notEqual(current[0]?.lastReadMessageId, ids[0]);

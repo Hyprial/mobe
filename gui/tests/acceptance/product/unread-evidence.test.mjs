@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test, vi } from 'vitest';
-import { chatTotals, pairedCounts, unreadChats } from './unread-state.mjs';
+import { chatTotals, pairedCounts, sidebarCounts, unreadChats } from './unread-state.mjs';
 
 const ids = ['one', 'two'];
 const counts = [1, 1];
@@ -18,7 +18,7 @@ function session(badges, total, replies = items) {
   document.body.replaceChildren(root);
   const render = () => {
     for (const el of [root, ...root.querySelectorAll('*')]) {
-      el.checkVisibility = () => !el.closest('[hidden]');
+      el.checkVisibility = () => !el.closest('[hidden], [style*="opacity:0"]');
       Object.defineProperty(el, 'innerText', { configurable: true, get: () => el.textContent });
       el.getBoundingClientRect = () => ({ width: 100, height: 24 });
     }
@@ -121,15 +121,15 @@ test('only a hidden or absent zero total is valid after both groups were read', 
 });
 
 test('paired windows preserve unrelated counts and only B selects the second conversation', () => {
-  const initial = { counts, total: 3, selected: [] };
-  const synced = { counts: [1, 0], total: 2, selected: [] };
+  const initial = { counts, total: 3, selected: [], others: [['three', 1]] };
+  const synced = { ...initial, counts: [1, 0], total: 2 };
   const opened = { ...synced, selected: ['two'] };
   assert.equal(pairedCounts(initial, counts), true);
-  assert.equal(pairedCounts(synced, [1, 0], 3), true);
-  assert.equal(pairedCounts(opened, [1, 0], 3, 'two'), true);
-  assert.equal(pairedCounts(synced, [1, 0], 3, 'two'), false);
-  assert.equal(pairedCounts(opened, [1, 0], 3, 'one'), false);
-  assert.equal(pairedCounts({ ...opened, selected: ids }, [1, 0], 3, 'two'), false);
+  assert.equal(pairedCounts(synced, [1, 0], initial), true);
+  assert.equal(pairedCounts(opened, [1, 0], initial, 'two'), true);
+  assert.equal(pairedCounts(synced, [1, 0], initial, 'two'), false);
+  assert.equal(pairedCounts(opened, [1, 0], initial, 'one'), false);
+  assert.equal(pairedCounts({ ...opened, selected: ids }, [1, 0], initial, 'two'), false);
 });
 
 for (const [label, delta] of Object.entries({
@@ -143,17 +143,18 @@ for (const [label, delta] of Object.entries({
   'unconfirmed read': { counts: [1, null] },
 })) {
   test('paired windows reject ' + label, () => {
-    assert.equal(pairedCounts({ counts: [1, 0], total: 2, selected: [], ...delta }, [1, 0], 3), false);
+    const initial = { counts, total: 3, selected: [], others: [['third', 1]] };
+    assert.equal(pairedCounts({ ...initial, counts: [1, 0], total: 2, ...delta }, [1, 0], initial), false);
   });
 }
 
 test('the changed pair needs a valid original total even when its two rows look correct', () => {
-  assert.equal(pairedCounts({ counts, total: 1, selected: [] }, counts), false);
-  const changed = { counts: [1, 0], total: 1, selected: [] };
+  assert.equal(pairedCounts({ counts, total: 1, selected: [], others: [] }, counts), false);
+  const changed = { counts: [1, 0], total: 1, selected: [], others: [] };
   for (const missing of [null, undefined, 1, '2', NaN]) {
     assert.equal(pairedCounts(changed, [1, 0], missing), false);
   }
-  assert.equal(pairedCounts(changed, [1, 0], 2), true);
+  assert.equal(pairedCounts(changed, [1, 0], { ...changed, total: 2, counts }), true);
   assert.equal(pairedCounts(null, counts), false);
 });
 
@@ -162,3 +163,66 @@ test('an exit in progress cannot prove a cleared row', async () => {
   sample.root.querySelector('li').removeAttribute('data-object-id');
   assert.equal(await verify(sample, [0, 1]), false);
 });
+test('the entire count must be visible immediately before recent conversations', async () => {
+  const sample = session(counts, 2);
+  const label = sample.root.firstChild;
+  label.innerHTML = '<span>会话未读</span> · <span>2</span>';
+  assert.equal(await verify(sample), true);
+  label.innerHTML = '会话未读 · <span style="opacity:0">2</span>';
+  assert.equal(await verify(sample), false);
+  label.innerHTML = '<span style="opacity:0">会话未读</span> · 2';
+  assert.equal(await verify(sample), false);
+  label.textContent = '会话未读 · 2';
+  sample.root.append(label);
+  assert.equal(await verify(sample), false);
+});
+
+test('a transparent digit in an otherwise visible badge cannot prove a row count', async () => {
+  const sample = session(counts, 2);
+  sample.root.querySelector('[aria-hidden]').innerHTML = '<span style="opacity:0">1</span>';
+  assert.equal(await verify(sample), false);
+});
+
+test('selection belongs to the visible row button and cannot be supplied by a menu', async () => {
+  const sample = session([0, 1], 1, cleared);
+  const [first, second] = sample.root.querySelectorAll('li');
+  first.insertAdjacentHTML('beforeend', '<button hidden aria-current="true">menu</button>');
+  assert.equal(await verify(sample, [0, 1], 'one'), false);
+  first.firstChild.setAttribute('aria-current', 'true');
+  second.append(first.lastChild);
+  assert.equal(await verify(sample, [0, 1], 'one'), true);
+});
+
+async function pairedView(extra, original, selected, total) {
+  const sample = session(original ? counts : [1, 0], total);
+  const list = sample.root.querySelector('ul');
+  if (selected) list.lastChild.firstChild.setAttribute('aria-current', 'true');
+  const template = list.firstChild;
+  for (const [id, value] of extra) {
+    const row = template.cloneNode(true);
+    row.dataset.conversationId = id;
+    row.dataset.objectId = 'obj-' + id;
+    if (value) row.querySelector('[aria-hidden]').textContent = String(value);
+    else row.querySelector('.ui-list-row__badge').remove();
+    list.prepend(row);
+  }
+  return sidebarCounts(sample.page, ids);
+}
+
+for (const active of [undefined, 'two']) {
+  test('preserve unrelated unread identities on ' + (active ? 'the opener' : 'the observing window'), async () => {
+    const baseline = [['x', 1], ['y', 0]];
+    const first = await pairedView(baseline, true, false, 3);
+    assert.ok(pairedCounts(first, counts));
+    const matches = async (rows, total = 2) => pairedCounts(
+      await pairedView(rows, false, active, total), [1, 0], first, active,
+    );
+    assert.equal(await matches([...baseline].reverse()), true);
+    assert.equal(await matches([['x', 0], ['y', 1]]), false);
+    assert.equal(await matches([['x', 2], ['y', 0]]), false);
+    assert.equal(await matches([['x', 1], ['x', 0]]), false);
+    assert.equal(await matches([['y', 0]]), false);
+    assert.equal(await matches(baseline, 1), false);
+    assert.equal(pairedCounts(await pairedView(baseline, true, false, 2), counts), false);
+  });
+}
