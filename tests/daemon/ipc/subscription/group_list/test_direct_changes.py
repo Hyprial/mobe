@@ -1,5 +1,7 @@
 """First visible direct conversation notices (group-list-notice-2026-12-23 §10)."""
 
+import json
+
 import pytest
 
 from mobe.core.app.application.messaging.subscription import close_agent_directory, start_agent_directory
@@ -49,7 +51,8 @@ def test_first_incoming_user_conversation_notifies_the_bound_owner_after_recordi
         assert [row["lastMessageId"] for row in listed["conversations"]] == [receipt["messageId"]]
 
 
-def test_unreadable_direct_does_not_block_groups_and_recovers_once(golden_daemon, monkeypatch):
+@pytest.mark.parametrize("failure", ["read", "sources"])
+def test_unreadable_direct_does_not_block_groups_and_recovers_once(golden_daemon, monkeypatch, failure):
     groups = group_daemon(golden_daemon, monkeypatch)
     booted = RecordDaemon(groups.daemon, groups.app._conversation_recorder, groups.fs)
     peer = groups.address("alpha")
@@ -62,7 +65,13 @@ def test_unreadable_direct_does_not_block_groups_and_recovers_once(golden_daemon
     def flaky(space, name):
         if name == path:
             failed.append(name)
-            raise OSError("one unreadable document")
+            if failure == "read":
+                raise OSError("one unreadable document")
+            text, version = read(space, name)
+            blocks = json.loads(text)
+            for key, raw in blocks.items():
+                blocks[key] = json.dumps({**json.loads(raw), "sources": None})
+            return json.dumps(blocks), version
         return read(space, name)
 
     monkeypatch.setattr(groups.fs, "read_text", flaky)
@@ -76,6 +85,48 @@ def test_unreadable_direct_does_not_block_groups_and_recovers_once(golden_daemon
         monkeypatch.setattr(groups.fs, "read_text", read)
         assert watch.arrives() == 1
         groups.app._notify_replicated_history(path)
+        assert watch.count() == 0
+
+
+@pytest.mark.parametrize("warm", [False, True])
+def test_first_list_keeps_healthy_remote_direct_while_another_retries(golden_daemon, monkeypatch, warm):
+    booted = record_daemon(golden_daemon, monkeypatch)
+    app = booted.app
+    placement = app._conversation_placement
+    now = [0.0]
+    app._conversation_documents_for = placement
+    app._conversation_documents = ConversationDocuments(
+        fs=lambda: booted.fs, spaces=lambda fs: placement.read_spaces(fs, OWNER_PRINCIPAL),
+        index=None, clock=lambda: now[0], sweep_s=30.0,
+    )
+    if warm:
+        assert booted.listed(OWNER_PRINCIPAL)["conversations"] == []
+        now[0] = 31.0
+    missing = booted.send(OWNER_PRINCIPAL, ALPHA, "missing", "delayed")
+    healthy = booted.send(OWNER_PRINCIPAL, BETA, "remote", "visible")
+    booted.settle()
+    booted.forget(missing, healthy)
+    path = block_path(cell_of(OWNER_PRINCIPAL, ALPHA, "missing"))
+    read = booted.fs.read_text
+
+    def flaky(space, name):
+        if name == path:
+            raise OSError("one unreadable document")
+        return read(space, name)
+
+    monkeypatch.setattr(booted.fs, "read_text", flaky)
+    with watched(app, OWNER_PRINCIPAL) as watch:
+        for _ in range(2):
+            listed = booted.listed(OWNER_PRINCIPAL)
+            assert [row["lastMessageId"] for row in listed["conversations"]] == [healthy]
+            assert listed["recordAvailable"] is False
+        assert watch.count() == 0
+        monkeypatch.setattr(booted.fs, "read_text", read)
+        assert watch.arrives() == 1
+        listed = booted.listed(OWNER_PRINCIPAL)
+        assert listed["recordAvailable"] is True
+        assert sorted(row["lastMessageId"] for row in listed["conversations"]) == sorted([missing, healthy])
+        app._notify_replicated_history(path)
         assert watch.count() == 0
 
 

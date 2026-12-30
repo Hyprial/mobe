@@ -116,15 +116,15 @@ class ConversationDocuments:
         visibility.update(dict.fromkeys(unreadable))
         return visibility
 
-    def known_cells(self) -> dict[str, tuple[RecordEntry, ...]]:
-        """Every known conversation's entries without bodies; raises ``RecordUnavailable``."""
+    def known_cells(self, *, unreadable: set[str] | None = None) -> dict[str, tuple[RecordEntry, ...]]:
+        """Return bodyless entries. Supply a set to collect and omit failed cells."""
 
         with self._lock:
             fs, spaces = self._open()
             markers = self._index_markers()
             now = self._clock()
             if self._swept_at is None or now - self._swept_at >= self._sweep_s:
-                self._sweep(fs, spaces)
+                self._sweep(fs, spaces, unreadable=unreadable)
                 self._swept_at = now
             else:
                 changed = {
@@ -132,7 +132,12 @@ class ConversationDocuments:
                     if self._markers.get(cell_id) != marker
                 }
                 for cell_id in sorted(changed | self._pending_cells):
-                    self._list_cell(fs, spaces, cell_id)
+                    try:
+                        self._list_cell(fs, spaces, cell_id)
+                    except RecordUnavailable:
+                        if unreadable is None:
+                            raise
+                        self._defer_cell(fs, cell_id, unreadable)
             self._markers = markers
             return self._cached_cells()
 
@@ -192,11 +197,18 @@ class ConversationDocuments:
             except StorageError as error:
                 if error.code != "unknown-doc":
                     raise RecordUnavailable(str(error.code)) from error
+            except OSError as error:
+                raise RecordUnavailable(type(error).__name__) from error
         return self._refresh(fs, cell_id, found, with_bodies=with_bodies)
+
+    def _defer_cell(self, fs: Any, cell_id: str, unreadable: set[str]) -> None:
+        self._refresh(fs, cell_id, {})
+        self._pending_cells.add(cell_id)
+        unreadable.add(cell_id)
 
     def _sweep(self, fs: Any, spaces: Sequence[str], *, unreadable: set[str] | None = None) -> None:
         found = self._files_under(fs, spaces, self._base)
-        for cell_id in set(self._cells) - found.keys():
+        for cell_id in (self._cells.keys() | self._pending_cells) - found.keys():
             self._refresh(fs, cell_id, {})
         for cell_id, files in found.items():
             try:
@@ -204,7 +216,7 @@ class ConversationDocuments:
             except RecordUnavailable:
                 if unreadable is None:
                     raise
-                unreadable.add(cell_id)
+                self._defer_cell(fs, cell_id, unreadable)
 
     def _refresh(
         self, fs: Any, cell_id: str, files: dict[FileKey, str], *, with_bodies: bool = False
@@ -256,9 +268,12 @@ class ConversationDocuments:
             return None if error.code == ORGFS_CONTENT_PENDING else ((), EMPTY_OVERLAYS)
         except Exception as error:  # noqa: BLE001 - any OrgFS failure falls back to the queue
             raise RecordUnavailable(type(error).__name__) from error
-        text = str(content)
-        entries = tuple(parse_records(text).values())
-        overlays = parse_block_overlays(decode_blocks(text))
+        try:
+            text = str(content)
+            entries = tuple(parse_records(text).values())
+            overlays = parse_block_overlays(decode_blocks(text))
+        except (TypeError, ValueError, OverflowError, RecursionError) as error:
+            raise RecordUnavailable("invalid-block-document") from error
         self._light[key] = (
             str(read_version), tuple(dataclasses.replace(entry, body=b"") for entry in entries)
         )

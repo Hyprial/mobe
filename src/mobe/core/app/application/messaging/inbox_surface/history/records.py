@@ -20,10 +20,11 @@ Decision notes (plan §11.1, R13, R15; brief RM1):
   recorder with its placement right after, in
   ``_startup_adopt_domain_services``.  So after a restart the first read,
   before any new message, already reads the record on disk.
-- Every failure to read the record (no placement because the recorder
+- A directory failure (no placement because the recorder
   composition did not run, OrgFS not composed or failing, the placement
   closed) answers ``available`` False with no record data: the caller
-  answers from the queue and publishes ``recordAvailable`` false.  The
+  answers from the queue and publishes ``recordAvailable`` false. A single
+  failed document also lowers that flag but leaves healthy heads visible. The
   first failure after a success logs ``conversation.record_read_unavailable``
   and the first success after a failure logs
   ``conversation.record_read_resumed``, so a polling GUI does not flood the
@@ -90,14 +91,15 @@ def record_heads_for(
 
     from mobe.core.domain.messaging.conversations import record_heads, visible_messages
 
+    unreadable: set[str] = set()
     try:
-        cells = _documents(app, authority).known_cells()
+        cells = _documents(app, authority).known_cells(unreadable=unreadable)
     except Exception as error:  # noqa: BLE001 - the list answers from the queue
         _note(app, False, str(error) or type(error).__name__)
         return (), False
-    _note(app, True)
+    _note(app, not unreadable, "unreadable-conversation")
     visible = {cell_id: visible_messages(entries, keys) for cell_id, entries in cells.items()}
-    return record_heads(visible, keys=keys, thread_key=thread_key), True
+    return record_heads(visible, keys=keys, thread_key=thread_key), not unreadable
 
 
 def record_directory_for(app: Any, *, keys: Collection[str], authority: str) -> dict[str, bool | None]:
