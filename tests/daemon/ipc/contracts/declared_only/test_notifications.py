@@ -78,6 +78,29 @@ def test_completed_membership_is_deduplicated_paged_and_seen_across_restart(auth
     assert [item["unseen"] for item in reader.request("list")["items"]] == [True, False, False]
 
 
+def test_event_id_seen_is_single_row_and_idempotent(authority):
+    from mobe.core.app.application.messaging.notifications import member_joined
+
+    reader = Reader(authority)
+    member_joined(authority, org_name=None, org="group-first", member="user:first",
+                  added_at="2026-12-17T01:00:00Z")
+    member_joined(authority, org_name=None, org="group-second", member="user:second",
+                  added_at="2026-12-17T02:00:00Z")
+    items = reader.request("list")["items"]
+    target = next(item for item in items if item["target"]["org"] == "group-first")
+    assert reader.request("seen", eventId=target["id"]) == {"unseenCount": 1}
+    assert reader.request("seen", eventId=target["id"]) == {"unseenCount": 1}
+    states = {item["target"]["org"]: item["unseen"] for item in reader.request("list")["items"]}
+    assert states == {"group-second": True, "group-first": False}
+
+
+def test_seen_rejects_mixed_event_and_sequence_selectors(authority):
+    reader = Reader(authority)
+    with pytest.raises(DaemonRequestError) as error:
+        reader.request("seen", eventId="notification-1", throughSeq=1)
+    assert error.value.code == ipc_errors.INVALID_ARGUMENT
+
+
 def test_join_shows_the_admitted_member_and_org_name_but_targets_the_stable_key(authority, monkeypatch):
     observed = []
     record = org_admission.member_joined
