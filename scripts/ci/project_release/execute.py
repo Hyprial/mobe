@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -77,6 +78,24 @@ def python_executable() -> str:
     return str(ROOT / ".venv/bin/python")
 
 
+class _WorkspaceError(OSError):
+    """A validated failure remains a failure even when cleanup also fails."""
+
+    def __init__(self, rows: dict):
+        super().__init__("temporary storage setup or cleanup failed")
+        self.failures = {k: v for k, v in rows.items() if v["status"] == "FAIL"}
+
+
+@contextmanager
+def _workspace():
+    validated = {}
+    try:
+        with tempfile.TemporaryDirectory(prefix="product-") as directory:
+            yield Path(directory), validated
+    except OSError:
+        raise _WorkspaceError(validated) from None
+
+
 def run_file(
     path: str,
     cases: list[Case],
@@ -98,8 +117,7 @@ def run_file(
     }
     if pair is not None:
         job["pair"] = pair
-    with tempfile.TemporaryDirectory(prefix="product-") as directory:
-        root = Path(directory)
+    with _workspace() as (root, validated):
         scratch = root / "tmp"
         scratch.mkdir(mode=0o700)
         output = root / "results.json"
@@ -112,7 +130,7 @@ def run_file(
         env.update(
             {
                 "PATH": f"{binary}{os.pathsep}{env['PATH']}",
-                "HOME": directory,
+                "HOME": str(root),
                 "TMPDIR": str(scratch),
                 "MOBE_PRODUCT_REQUEST": json.dumps(job),
                 "MOBE_PRODUCT_RESULTS": str(output),
@@ -158,7 +176,8 @@ def run_file(
             with log.open("rb") as stream:
                 if any(SKIP.search(line) for line in stream):
                     return blocked("skipped or not run")
-            return decode(output, job)
+            validated.update(decode(output, job))
+            return validated
         except subprocess.TimeoutExpired:
             return blocked("timeout")
         except (OSError, TypeError, ValueError, KeyError):
@@ -172,7 +191,11 @@ def _checkpoint(folder: Path, name: str, data: dict) -> None:
 
 
 def run(cases: list[Case], sha: str, batch: str, work: Path) -> None:
-    """Run each ordinary adapter once. Only the coordinator updates the reports."""
+    """Run each ordinary adapter once. Only the coordinator updates reports.
+
+    After a storage error, drain submitted work without starting any more
+    scripts on the host or marking the batch complete.
+    """
     groups = defaultdict(list)
     for case in cases:
         if case.scope != "deferred" and case.test:
@@ -212,6 +235,7 @@ def run(cases: list[Case], sha: str, batch: str, work: Path) -> None:
 
     checkpoint()
     ping = start + HEARTBEAT
+    storage_failed = False
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         while todo or active:
             while todo and len(active) < WORKERS:
@@ -232,7 +256,18 @@ def run(cases: list[Case], sha: str, batch: str, work: Path) -> None:
             now = time.monotonic()
             for future in done:
                 path, ids, started = active.pop(future)
-                rows = future.result()
+                try:
+                    rows = future.result()
+                except OSError as error:
+                    storage_failed = True
+                    todo.clear()
+                    reason = "temporary storage setup or cleanup failed"
+                    rows = {
+                        code: {"status": "BLOCKED", "reason": reason} for code in ids
+                    }
+                    if isinstance(error, _WorkspaceError):
+                        rows.update(error.failures)
+                    print(f"::error::{path} {reason}", flush=True)
                 statuses = {code: row["status"] for code, row in rows.items()}
                 elapsed = round(now - started, 2)
                 results.update(rows)
@@ -252,3 +287,5 @@ def run(cases: list[Case], sha: str, batch: str, work: Path) -> None:
                     f"{len(scripts)}/{total} finished, running: {running}", flush=True
                 )
                 ping = now + HEARTBEAT
+    if storage_failed:
+        raise OSError("incomplete single-host run")

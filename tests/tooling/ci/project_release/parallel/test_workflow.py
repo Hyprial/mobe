@@ -47,9 +47,8 @@ def test_checkpoint_precedes_devices():
     ]
     (handoff,) = [s for s in steps if s.get("id") == "devices"]
     assert steps.index(run) < steps.index(checkpoint) < steps.index(handoff)
-    assert (
-        "always()" in checkpoint["if"] and "steps.product.outcome" in checkpoint["if"]
-    )
+    assert checkpoint["if"] == "always()"
+    assert "steps.product.outcome == 'success'" in handoff["if"]
     assert "github.run_attempt" in checkpoint["with"]["name"]
     assert {
         line.split("/")[-1] for line in checkpoint["with"]["path"].splitlines()

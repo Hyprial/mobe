@@ -196,7 +196,9 @@ jobs:
         id: product
         run: uv run --no-project --python 3.12 python -m scripts.ci.project_release run
       - name: Save single-host evidence and timings before device jobs
-        if: always() && (steps.product.outcome == 'success' || steps.product.outcome == 'failure')
+        id: single
+        if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: product-single-${{ github.run_id }}-${{ github.run_attempt }}
@@ -205,14 +207,18 @@ jobs:
             ${{ runner.temp }}/product-release/report/product-cases.json
             ${{ runner.temp }}/product-release/report/results.json
             ${{ runner.temp }}/product-release/report/timings.json
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
+      - name: Warn if the optional single-host diagnostic upload failed
+        if: always() && steps.single.outcome == 'failure'
+        run: echo "::warning::Single-host diagnostic upload failed. Check the final project-release report."
       - name: Check isolated sessions and prepare the verified batch for two hosts
         id: devices
+        if: success() && steps.product.outcome == 'success'
         run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs stage
       - name: Pass only the verified identity and sanitized results to both hosts
         id: handoff
-        if: steps.devices.outputs.digest != ''
+        if: success() && steps.devices.outcome == 'success' && steps.devices.outputs.digest != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: device-plan-${{ github.run_id }}-${{ github.run_attempt }}
