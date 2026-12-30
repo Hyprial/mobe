@@ -806,12 +806,14 @@ class OrgCellActor:
 
     def include_agent(
         self, agent_id: str, *, expected_space_id: str | None = None, actor: str | None = None,
+        management_check: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Remove ``(agent_id, directorySpace)`` from local exclusions."""
-        return self._change_agent_exclusion(agent_id, False, expected_space_id, actor)
+        return self._change_agent_exclusion(agent_id, False, expected_space_id, actor, management_check)
 
     def _change_agent_exclusion(
         self, agent_id: str, excluded: bool, expected_space_id: str | None, actor: str | None,
+        management_check: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         def _op() -> dict[str, Any]:
             if not isinstance(agent_id, str) or not is_agent_id_segment(agent_id):
@@ -826,6 +828,14 @@ class OrgCellActor:
                 raise OrgNetworkError(ipc_errors.SERVICE_UNAVAILABLE, "Carried Agent settings are awaiting adoption.")
             if excluded:
                 changed = store.exclude(agent_id, snapshot.space_id)
+            elif management_check is not None:
+                def authorize() -> None:
+                    current = org_ownership(self._app, self._org)
+                    if self._retired or not current.writable or current.space_id != expected_space_id:
+                        raise OrgNetworkError(ipc_errors.CALLER_NOT_AUTHORIZED, "Organization ownership changed.")
+                    management_check()
+
+                changed = store.include(agent_id, snapshot.space_id, authorize=authorize)
             else:
                 changed = store.include(agent_id, snapshot.space_id)
             registrar = getattr(self._app, "_agent_cell_registrar", None)

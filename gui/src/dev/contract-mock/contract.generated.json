@@ -4239,6 +4239,24 @@
           }
         ],
         "properties": {
+          "management": {
+            "additionalProperties": false,
+            "properties": {
+              "agentId": {
+                "pattern": "^a\\.[a-z2-7]{26}$",
+                "type": "string"
+              },
+              "orgId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "orgId",
+              "agentId"
+            ],
+            "type": "object"
+          },
           "name": {
             "minLength": 1,
             "type": "string"

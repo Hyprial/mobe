@@ -9,6 +9,7 @@ import pytest
 
 from mobe.core.domain.cells.kinds.org.cell_actor import close_org_cell_actors
 from mobe.core.app.application.wiring.services import _WiringServicesMixin
+from mobe.core.domain.cells.kinds.org.membership.context.settings import write_current
 from mobe.core.domain.cells.kinds.org.network import ipc, member_agents
 from mobe.core.domain.cells.kinds.org.network.member_agents import listing as listing_service
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
@@ -45,6 +46,7 @@ def listing(tmp_path, monkeypatch):
     app.agents.get = lambda name: next(
         (item for item in app.agents.list() if name in (item.actor, item.agent_id, item.uri)), None
     )
+    app.agents.find_destroy_plan = lambda _name: None
     app._agent_cell_registrar = SimpleNamespace(exclusions_changed=lambda _agent_id: None)
     monkeypatch.setattr(ipc, "ipc_org_list", lambda _app, _params: {"orgs": rows})
 
@@ -300,3 +302,157 @@ def test_listing_is_local_and_excludes_inactive_memberships(listing, action):
             call(action, org=selector)
         assert inactive.value.code == "ORG_SPACE_NOT_JOINED"
     assert store.path.read_bytes() == saved
+
+
+def managed_add(app, *, space_id=ALPHA, org_id=f"group-{ALPHA}", name=None, agent_id=AGENT_A):
+    params = {
+        "name": app.agents.get("worker").uri if name is None else name,
+        "org": space_id,
+        "management": {"orgId": org_id, "agentId": agent_id},
+    }
+    return METHOD_REGISTRY.invoke(app, "agent.org.add", params, trusted_message_origin="ipc")
+
+
+@pytest.mark.parametrize("phase", ["before_lookup", "before_write"])
+def test_unreadable_selection_blocks_management_without_writing(listing, monkeypatch, phase):
+    app, join, call, store = listing
+    join(ALPHA, "Team")
+    call("remove", org=ALPHA)
+    saved = store.path.read_bytes()
+    current = Path(app.mobe_home) / "state" / "org" / "current.json"
+    current.parent.mkdir(parents=True, exist_ok=True)
+    if phase == "before_lookup":
+        current.write_text("invalid", encoding="utf-8")
+    else:
+        read = OrgAgentExclusionStore._load_locked
+
+        def fail_before_write(self):
+            entries = read(self)
+            current.write_text("invalid", encoding="utf-8")
+            return entries
+
+        monkeypatch.setattr(OrgAgentExclusionStore, "_load_locked", fail_before_write)
+    with pytest.raises(DaemonRequestError) as refused:
+        managed_add(app)
+    assert refused.value.code == "SERVICE_UNAVAILABLE"
+    assert refused.value.data == {"retryable": True}
+    assert saved == store.path.read_bytes()
+
+
+def test_owner_management_requires_original_space_and_local_registration(listing):
+    app, join, call, store = listing
+    join(ALPHA, "Team")
+    join(BETA, "Team")
+    call("remove", org=ALPHA)
+    call("remove", org=BETA)
+    assert managed_add(app) == {
+        "org": "Team", "spaceId": ALPHA, "agentId": AGENT_A, "changed": True, "listed": True,
+    }
+    assert not managed_add(app)["changed"]
+    assert store.excluded_spaces(AGENT_A) == {BETA}
+
+
+@pytest.mark.parametrize("params", [
+    {"space_id": "Team"}, {"space_id": BETA}, {"org_id": f"group-{BETA}"},
+    {"name": "worker"}, {"agent_id": AGENT_B},
+])
+def test_management_rejects_mismatched_identifiers_even_for_an_owner(listing, params):
+    app, join, call, store = listing
+    join(ALPHA, "Team")
+    join(BETA, "Other")
+    call("remove", org=ALPHA)
+    call("remove", org=BETA)
+    saved = store.path.read_bytes()
+    with pytest.raises(DaemonRequestError) as failure:
+        managed_add(app, **params)
+    assert failure.value.code == "CALLER_NOT_AUTHORIZED"
+    assert saved == store.path.read_bytes()
+
+
+def test_management_cannot_add_an_internal_identity_or_change_settings_by_removal(listing):
+    app, join, call, store = listing
+    join(ALPHA, "Team")
+    call("remove", USER_AGENT_NAME, ALPHA)
+    with pytest.raises(DaemonRequestError) as refused:
+        managed_add(app, name=app.agents.get(USER_AGENT_NAME).uri, agent_id=USER_AGENT_ID)
+    assert refused.value.code == "CALLER_NOT_AUTHORIZED"
+    assert store.excluded_spaces(USER_AGENT_ID) == {ALPHA}
+    with pytest.raises(DaemonRequestError) as invalid:
+        METHOD_REGISTRY.invoke(app, "agent.org.remove", {
+            "name": app.agents.get("worker").uri, "org": ALPHA,
+            "management": {"orgId": f"group-{ALPHA}", "agentId": AGENT_A},
+        }, trusted_message_origin="ipc")
+    assert invalid.value.code == "INVALID_ARGUMENT"
+    assert store.excluded_spaces(AGENT_A) == set()
+
+
+def test_member_can_still_manage_their_own_listing_only_from_settings(listing):
+    app, join, call, store = listing
+    join(ALPHA, "Team")
+    call("remove", org=ALPHA)
+    listing_now = ipc.ipc_org_list(app, {})
+    listing_now["orgs"][0]["role"] = "member"
+    with pytest.raises(DaemonRequestError) as refused:
+        managed_add(app)
+    assert refused.value.code == "CALLER_NOT_AUTHORIZED"
+    assert store.excluded_spaces(AGENT_A) == {ALPHA}
+    assert call("add", org=ALPHA)["changed"]
+
+
+@pytest.mark.parametrize("change", ["owner", "device", "recreated", "missing", "destroying", "membership",
+                                    "switched", "carried", "deleted", "unreadable", "inactive"])
+def test_management_rechecks_under_the_exclusion_write_lock(listing, monkeypatch, change):
+    app, join, call, store = listing
+    join(ALPHA, "Team")
+    join(BETA, "Team")
+    call("remove", org=ALPHA)
+    saved = store.path.read_bytes()
+    worker = app.agents.get("worker")
+    read = OrgAgentExclusionStore._load_locked
+    reads = []
+
+    def change_before_commit(self):
+        entries = read(self)
+        reads.append(True)
+        if change == "owner":
+            app.owner = "other@example.test"
+        elif change == "device":
+            app.node_id = "other-device"
+        elif change == "recreated":
+            app.agents.get = lambda _key: _agent_obj(AGENT_B, "worker")
+        elif change == "missing":
+            app.agents.get = lambda _key: None
+        elif change == "destroying":
+            app.agents.find_destroy_plan = lambda name: object() if name == AGENT_A else None
+        elif change == "membership":
+            app.user_id = "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb"
+        elif change == "switched":
+            write_current(app.mobe_home, f"group-{BETA}")
+        elif change in ("deleted", "unreadable", "inactive"):
+            state = '{"state":"' + change + '"}' if change != "unreadable" else "broken"
+            app._require_orgfs_runtime().facade.write_text(ALPHA, "directory/org.json", state)
+        elif change == "carried":
+            carried = Path(app.mobe_home) / "agents" / worker.actor / TRANSFER_EXCLUSIONS_RELPATH
+            carried.parent.mkdir(parents=True)
+            carried.write_text("[]", encoding="utf-8")
+        return entries
+
+    monkeypatch.setattr(OrgAgentExclusionStore, "_load_locked", change_before_commit)
+    with pytest.raises(DaemonRequestError) as refused:
+        managed_add(app)
+    assert reads
+    assert refused.value.code in {"CALLER_NOT_AUTHORIZED", "ORG_SPACE_NOT_JOINED", "SERVICE_UNAVAILABLE"}
+    assert saved == store.path.read_bytes()
+
+
+@pytest.mark.parametrize("value", [None, {}, {"agentId": AGENT_A}, {"orgId": f"group-{ALPHA}"},
+                                   {"orgId": f"group-{ALPHA}", "agentId": AGENT_A, "role": "owner"}])
+def test_bad_management_condition_is_never_treated_as_ordinary_listing(listing, value):
+    app, join, call, store = listing
+    join(ALPHA, "Team")
+    call("remove", org=ALPHA)
+    params = {"name": app.agents.get("worker").uri, "org": ALPHA, "management": value}
+    with pytest.raises(DaemonRequestError) as failure:
+        METHOD_REGISTRY.invoke(app, "agent.org.add", params, trusted_message_origin="ipc")
+    assert failure.value.code == "INVALID_ARGUMENT"
+    assert store.excluded_spaces(AGENT_A) == {ALPHA}

@@ -140,6 +140,15 @@ and `agent.org.add` take `{name, org}`, where `org` is a display name or a
 shared by several organizations returns `INVALID_ARGUMENT` with the candidate
 space IDs. Clients with a selected organization should send its `spaceId`.
 
+The organization owner's management page sends `agent.org.add` with the exact
+local Agent URI in `name`, the original `spaceId` in `org` and the optional
+`management: {orgId, agentId}` condition. Both identifiers are required in
+that object. The daemon rechecks the original organization, owner, account,
+device and live Agent registration before committing the listing. A changed
+target or lost authority returns `CALLER_NOT_AUTHORIZED`. Refresh the original
+directory before a new confirmation. Personal listing settings omit this
+condition and retain the existing membership rules.
+
 These requests act only on an Agent in this device's registry and require a
 local operator: any local process of the same system user, including an Agent
 session ([d-agent-acts-as-user](../../docs/reference/decisions.md#d-agent-acts-as-user)).
