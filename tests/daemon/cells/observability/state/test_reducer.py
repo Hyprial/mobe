@@ -34,6 +34,22 @@ def test_precedence(changes, state, reason):
     assert row["coverage"]["permissionWait"] is changes.get("permission_supported", False)
 
 
+@pytest.mark.parametrize("kind,reason", [
+    ("trust", "trust-wait"), ("starting", "program-starting"), ("silent", "no-input-yet"), (None, "source-unavailable"),
+])
+def test_a_terminal_without_a_state_says_why_and_stays_unknown(kind, reason):
+    row = derive(known=False, terminal_observed=True, terminal_status_kind=kind)
+    assert (row["state"], row["baseState"], row["reason"]) == ("unknown", "unknown", reason)
+    assert (row["certainty"], row["observationHealth"]) == ("unknown", "unavailable")
+    stale = derive(known=False, terminal_observed=True, terminal_status_kind=kind, contact_current=False)
+    assert stale["reason"] == "carrier-stale"
+
+
+def test_a_reported_folder_question_is_a_block():
+    row = derive(terminal_observed=True, terminal_status="blocked", terminal_status_kind="trust")
+    assert (row["state"], row["reason"], row["certainty"]) == ("blocked", "trust-wait", "observed")
+
+
 def test_threshold_boundary_and_activity_do_not_clear_run_age():
     facts = RunFacts(source_epoch="e", known=True, running=True, open_count=1,
                      since_ms=100, since_monotonic_ms=100, activity_supported=True,

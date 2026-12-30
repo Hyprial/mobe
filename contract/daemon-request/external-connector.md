@@ -16,10 +16,10 @@
 | CLI | IPC 与字段 | 作用 |
 | --- | --- | --- |
 | `mobe agent connector prepare NAME --operation OP [--binding-version V] --json` | `agent.connector.prepare`，`name,operation,host[,version]` | `host` 为完整提案。新建省略版本，替换须带当前版本。未确认前不启动、不改身份或模型 |
-| `mobe agent start external --name NAME --connector-stdin --json` | `agent.start`，`name,harness=external,mode=interactive,connector` | `connector` 是确认对象或恢复对象。显式请求生效，不接受附加启动选项 |
+| `mobe agent start external --name NAME --connector-stdin --json` | `agent.start`，`name,harness=external,connector` | `connector` 是确认对象或恢复对象。显式请求生效，不接受附加启动选项 |
 | `mobe agent connector status NAME [--operation OP] --json` | `agent.connector.status`，`name[,operation]` | 当前状态或原操作的最后结果，只读。只有当前有效通信程序才给本机 `endpoint` |
 | `mobe agent connector release NAME --operation OP --binding-version V --json` | `agent.connector.release`，`name,operation,version` | 撤销指定绑定，按唯一句柄停止通信程序。保留外部 Bot、成员身份、来信和历史 |
-| `mobe agent start claude --name NAME --model GROUP/MODEL --connector-stdin --json` | `agent.start`，`name,harness,mode=interactive,model,connector` | 同机交还原生。可选 `claude`、`codex`、`pi`，使用已保存且通过预检的模型 |
+| `mobe agent start claude --name NAME --model GROUP/MODEL --connector-stdin --json` | `agent.start`，`name,harness,model,connector` | 同机交还原生。可选 `claude`、`codex`、`pi`，使用已保存且通过预检的模型 |
 
 **准备。** 下面是示例提案，不含公钥。`host` 指宿主安装实例，`subject` 指外部主体，`context` 指唯一获准入口，`execution` 指该入口当前可执行实例，`authorization` 是该授权的版本。各引用为 1 到 256 个可打印字符，两端无空白。宿主保证标识真实、换代不混用。能力表限 32 项，必须包含下列六项。旧协议、能力不齐、安装不可核实、主成员、当前设备或账号不符均拒绝。
 
@@ -37,9 +37,9 @@
 
 `accepted` 表示 daemon 接纳了启动操作。`running` 表示受管程序运行情况。只有 `status.state=online` 表示当前有可用的本人会话。`offline` 可保有通信端点，`stopped` 表示程序已停。`stopping`、`needs-recovery`、`unknown` 均须先按原操作号查询。`revoked`、`superseded` 和 `native` 不再允许该旧绑定续期。`unbound` 表示尚无绑定。不要用换号重试来处理超时，不要借用用户名义绕过拒绝。
 
-首次从原生程序切换时，一进入 `stopping` 就暂停该成员的原生派发、旧会话和自动恢复。新信照常入箱。Codex 预留投递和实际发送 `turn/start` 前分别复核许可。交接暂停与该成员的预留、发帧和重试授权互斥。若正在处理其中一项，交接可能返回 `SERVICE_UNAVAILABLE`，先按原号查证。暂停后不再发起新尝试，已发出的请求仍可按原尝试确认。
+首次从原生程序切换时，一进入 `stopping` 就暂停该成员的原生提醒、旧会话和自动恢复。新信照常入箱。交接暂停与该成员的终端提醒、重试授权互斥。写入固定提示前，daemon 复核该终端仍属于当前启动，且成员仍允许原生派发。若正在派发，交接可能返回 `SERVICE_UNAVAILABLE`，先按原号查证。其他成员仍可收信。
 
-同一成员的不同投递号可并行。旧信的重试授权不打断新信。同一投递的过期请求也不会中断已预留的新尝试。写帧前，收件箱记录必须仍属本次启动和本次尝试，且状态为 `unknown`。从开始预留到确认或本次调用退出，对该尝试申请重试会返回 `SERVICE_UNAVAILABLE`。发帧结束后即允许暂停，无须等待回执。编码、等待写入、发帧和等待回执共用一次 RPC 期限。写帧超时先终止写入并断开该连接，随后允许交接。结果未明保留原投递号和尝试次数，不能据此认定对方没有接收。
+交回原生程序使用上表的 `agent.start` 和已批准的模型，不传 `mode`。原生终端收到提示后通过 `harness_read` 主动取信。已向外部宿主预留的投递，无论是否已经确认接纳，都从原生终端的提醒和读取范围排除。原信与尝试记录保留，可按原号核对。其余待收的新信仍会触发提示。
 
 普通重启保留未用的单次重试授权。交接时只清除该成员未使用的授权，原投递和尝试编号保留为 `unknown`。交回同一原生程序也不会自动重投。操作者须先查证，再决定是否接受重复风险并重新授权。
 
@@ -53,7 +53,7 @@
 
 通信绑定操作只允许本机直接 IPC。桌面页面和配对设备的 `agent.start` 不接受 `connector` 参数或 `harness=external`，在派发前返回 `INVALID_ARGUMENT`。原生启动仍沿用原有权限。
 
-`prepare` 和 `release` 在写入前检查成员与本机终端。遇到 `TERMINAL_SOCKET_PATH_TOO_LONG` 请缩短测试或安装目录，`TERMINAL_HOST_UNAVAILABLE` 请先检查终端宿主，`MODEL_COMBINATION_UNSUPPORTED` 且 `phase=admission`、`reason=mode` 表示宿主不支持所需模式，`AGENT_EXISTS` 表示该名称正在删除。以上拒绝均不会提交新绑定或解除现有绑定。
+`prepare` 和 `release` 在写入前检查成员与本机终端。遇到 `TERMINAL_SOCKET_PATH_TOO_LONG` 请缩短测试或安装目录，`TERMINAL_HOST_UNAVAILABLE` 请先检查终端宿主，`AGENT_EXISTS` 表示该名称正在删除。以上拒绝均不会提交新绑定或解除现有绑定。
 
 ## 3. 受信宿主连接通信程序
 

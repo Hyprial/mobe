@@ -27,7 +27,6 @@ itself. A platform without unix sockets fails the connect with a plain
 from __future__ import annotations
 
 import base64
-from contextlib import nullcontext
 import hashlib
 import json
 import secrets
@@ -85,13 +84,10 @@ class _UnixWebSocket:
         )
         if expected not in response:
             raise ConnectionError("Codex app-server WebSocket accept mismatch")
-        self._timeout = timeout
-        self._closing = False
+        self.sock.settimeout(None)
         self._send_lock = threading.Lock()
 
-    def send_json(self, value: dict[str, object], *, admission=None, deadline=None) -> None:
-        if deadline is None:
-            deadline = time.monotonic() + self._timeout
+    def send_json(self, value: dict[str, object]) -> None:
         payload = encode_app_server_message(value)
         mask = secrets.token_bytes(4)
         masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
@@ -102,30 +98,8 @@ class _UnixWebSocket:
             header = bytes([0x81, 0x80 | 126]) + struct.pack("!H", length)
         else:
             header = bytes([0x81, 0x80 | 127]) + struct.pack("!Q", length)
-        frame = header + mask + masked
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not self._send_lock.acquire(timeout=remaining):
-            raise TimeoutError("Codex frame write deadline expired")
-        try:
-            if self._closing:
-                raise ConnectionError("Codex app-server connection was closed")
-            with admission if admission is not None else nullcontext():
-                self._write_frame(frame, deadline)
-        finally:
-            self._send_lock.release()
-
-    def _write_frame(self, frame: bytes, deadline: float) -> None:
-        """One synchronous write. Discard a possibly partial stream before releasing admission."""
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError("Codex frame write deadline expired")
-        self.sock.settimeout(remaining)
-        try:
-            self.sock.sendall(frame)
-            self.sock.settimeout(self._timeout)
-        except OSError:
-            self.shutdown(graceful=False)
-            raise
+        with self._send_lock:
+            self.sock.sendall(header + mask + masked)
 
     def recv_json(self) -> dict[str, object]:
         while True:
@@ -151,24 +125,16 @@ class _UnixWebSocket:
                     raise ConnectionError("Codex app-server returned non-object JSON")
                 return value
 
-    def shutdown(self, *, graceful: bool = True) -> None:
-        if self._closing:
-            return
-        self._closing = True
-        if graceful and self._send_lock.acquire(blocking=False):
+    def close(self, *, graceful: bool = True) -> None:
+        if graceful:
             try:
                 self.sock.sendall(bytes([0x88, 0x80, 0, 0, 0, 0]))
             except OSError:
                 pass
-            finally:
-                self._send_lock.release()
         try:
             self.sock.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
-
-    def close(self) -> None:
-        self._closing = True
         self.sock.close()
 
     def _read_until(self, marker: bytes) -> bytes:
@@ -181,13 +147,9 @@ class _UnixWebSocket:
         return bytes(data)
 
     def _recv_exact(self, length: int) -> bytes:
-        """A write deadline on the shared stream must not expire an idle reader or drop a prefix."""
         data = bytearray()
         while len(data) < length:
-            try:
-                chunk = self.sock.recv(length - len(data))
-            except TimeoutError:
-                continue
+            chunk = self.sock.recv(length - len(data))
             if not chunk:
                 raise ConnectionError("Codex app-server WebSocket closed unexpectedly")
             data.extend(chunk)
@@ -219,13 +181,12 @@ class CodexRpcConnection:
         return self._closed is not None
 
     def request(
-        self, method: str, params: object, request_id: int | str, *, admission=None
+        self, method: str, params: object, request_id: int | str
     ) -> dict[str, object]:
-        deadline = time.monotonic() + self.timeout
         self._socket.send_json(
-            {"method": method, "id": request_id, "params": params},
-            admission=admission, deadline=deadline,
+            {"method": method, "id": request_id, "params": params}
         )
+        deadline = time.monotonic() + self.timeout
         with self._response_cv:
             while request_id not in self._responses:
                 closed = self._closed
@@ -260,11 +221,8 @@ class CodexRpcConnection:
 
     def close(self, *, graceful: bool = True) -> None:
         self._fail(ConnectionError("Codex app-server connection closed by mobe"))
-        self._socket.shutdown(graceful=graceful)
-        try:
-            self._reader.join(timeout=_READER_JOIN_SECONDS)
-        finally:
-            self._socket.close()
+        self._socket.close(graceful=graceful)
+        self._reader.join(timeout=_READER_JOIN_SECONDS)
 
     def _fail(self, error: BaseException) -> None:
         with self._response_cv:
@@ -286,8 +244,6 @@ class CodexRpcConnection:
                 if isinstance(error, ConnectionError)
                 else ConnectionError(f"Codex app-server connection failed: {error}")
             )
-        finally:
-            self._socket.close()
 
     def _route(self, message: dict[str, object]) -> None:
         identifier = message.get("id")

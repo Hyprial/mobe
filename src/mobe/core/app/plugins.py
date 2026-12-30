@@ -70,7 +70,7 @@ _KINDS = PLUGIN_KINDS
 
 def _declared_plugin_kinds(harness: str) -> tuple[str | None, frozenset[str], str | None]:
     declared = support(
-        harness, headless=False, capability=Capability.PLUGIN_INJECTION
+        harness, capability=Capability.PLUGIN_INJECTION
     )
     if (
         declared is None

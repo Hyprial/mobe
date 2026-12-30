@@ -111,7 +111,7 @@ def test_interactive_launch_argv_is_the_exact_validated_layer(
     servers = inputs.expected_session_flags["mcp_servers"]
     assert isinstance(servers, dict) and set(servers) == {"mobe"}
     bridge = servers["mobe"]
-    assert isinstance(bridge, dict) and set(bridge) == {"command", "args", "env", "startup_timeout_sec", "tools"}
+    assert isinstance(bridge, dict) and set(bridge) == {"command", "args", "env", "startup_timeout_sec"}
     assert bridge["startup_timeout_sec"] == 120
     command = inputs.app_server_command(("codex",), "--listen", "test")
     app_server = command.index("app-server")
@@ -119,20 +119,20 @@ def test_interactive_launch_argv_is_the_exact_validated_layer(
     assert command[app_server + 1 :] == (*inputs.argv, "--listen", "test")
 
 
-def test_interactive_and_headless_pin_provider_session_contracts(
+def test_channel_and_member_terminal_pin_provider_session_contracts(
     tmp_path: Path,
 ) -> None:
     interactive = _inputs(tmp_path, "deepseek")
-    headless = build_codex_launch_inputs(
+    terminal = build_codex_launch_inputs(
         HarnessLaunchSpec(
             "codex",
-            "codex-headless",
-            True,
+            "codex-terminal",
+            False,
             model_provider="deepseek",
             model="deepseek-flash",
         ),
         {"DEEPSEEK_API_KEY": "not-a-real-provider-key"},
-        provider_session_flags=True,
+        member_terminal=True,
         allow_legacy_home_fallback=False,
     )
     # R&D ruling: loopback proved custom Codex starts require an ephemeral store.
@@ -165,17 +165,17 @@ def test_interactive_and_headless_pin_provider_session_contracts(
     }
 
     assert interactive.provider_argv == expected_provider_argv
-    assert headless.provider_argv == expected_provider_argv
+    assert terminal.provider_argv == expected_provider_argv
     assert (
         expected_provider_flags.intersection(interactive.expected_session_flags)
         == expected_provider_flags
     )
     assert (
-        expected_provider_flags.intersection(headless.expected_session_flags)
+        expected_provider_flags.intersection(terminal.expected_session_flags)
         == expected_provider_flags
     )
     assert _session_flags(interactive.provider_argv) == _session_flags(
-        headless.provider_argv
+        terminal.provider_argv
     )
     assert {
         key: interactive.expected_session_flags[key]
@@ -188,8 +188,7 @@ def test_interactive_and_headless_pin_provider_session_contracts(
 
 
 def test_injection_builder_rejects_incompatible_launch_modes(tmp_path: Path) -> None:
-    headless = HarnessLaunchSpec("codex", "codex-headless", True)
-    attended = HarnessLaunchSpec("codex", "codex-tui", False)
+    worker = HarnessLaunchSpec("jev", "codex-headless", True)
     channel = {
         "actor": ACTOR,
         "session_ref_file": tmp_path / "session-ref",
@@ -198,16 +197,7 @@ def test_injection_builder_rejects_incompatible_launch_modes(tmp_path: Path) -> 
     }
 
     with pytest.raises(ValueError, match="attended launch"):
-        build_codex_launch_inputs(headless, {}, interactive_channel=channel)
-    with pytest.raises(ValueError, match="selected automatically"):
-        build_codex_launch_inputs(
-            attended,
-            {},
-            provider_session_flags=True,
-            interactive_channel=channel,
-        )
-    with pytest.raises(ValueError, match="headless launch"):
-        build_codex_launch_inputs(attended, {}, provider_session_flags=True)
+        build_codex_launch_inputs(worker, {}, interactive_channel=channel)
 
 
 def test_extra_mcp_server_is_refused(tmp_path: Path) -> None:
@@ -307,12 +297,8 @@ def test_only_the_approved_wait_for_the_tool_server_is_accepted(tmp_path: Path, 
         )
 
 
-def test_the_launch_and_its_check_name_the_same_tools() -> None:
+def test_the_approved_wait_for_the_tool_server_is_pinned() -> None:
     assert launch_validation_module.CODEX_APPROVED_MCP_SETTINGS == {"startup_timeout_sec": 120}
-    given = launch_inputs_module.MOBE_MESSAGE_TOOLS
-    assert len(given) == 10 and frozenset(given) == launch_validation_module._CODEX_APPROVED_MCP_TOOLS
-
-
 def test_mobe_value_mismatch_is_refused(tmp_path: Path) -> None:
     native, cwd, initialize, config_read, account_read, skills, inputs = _responses_for(
         tmp_path, provider="openai"

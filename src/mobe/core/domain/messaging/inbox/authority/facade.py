@@ -956,14 +956,17 @@ class DeliveryCustodyFacade(MemberDeliveryReads):
 
         return self._coordinator.has_pending_work(recipient)
 
+    def has_pending_native_work(self, recipient: str) -> bool:
+        return self.has_pending_work(recipient) and self._reads.has_pending_work(recipient, native_only=True)
+
     def pending_recipient_counts(self) -> tuple[tuple[str, int], ...]:
         return self._reads.pending_recipient_counts()
 
     def pending_recipient_stats(self) -> tuple[tuple[str, int, int], ...]:
         return self._reads.pending_recipient_stats()
 
-    def unfetched_recipient_stats(self) -> tuple[tuple[str, int, int], ...]:
-        return self._reads.unfetched_recipient_stats()
+    def unfetched_recipient_stats(self, *, native_only: bool = False) -> tuple[tuple[str, int, int], ...]:
+        return self._reads.unfetched_recipient_stats(native_only=native_only)
 
     def has_fetched(self, message_id: str) -> bool:
         return self._reads.has_fetched(message_id)

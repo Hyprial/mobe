@@ -17,13 +17,10 @@ Decision record (S4 unified start, 2026-12-02; A8 merge 2026-12-03)
   would reach the caller without ``data.harness`` exactly when the Agent
   could not be restored (merge review, 2026-12-03; locked by
   ``neutral_codes/test_start_failure_harness_rollback.py``).
-
-Decision record (#2874, 2026-12-24)
-- New messages do not wake Claude in a terminal with a Magpie model (KP-478),
-  and nothing told the user.  A successful start says so in ``warnings``.
-- A binding on the launch spec is enough to know: ``admission.select`` refuses
-  the older kinds of binding for Claude, so only a Magpie one gets here.
-  Reading it again could fail a start that has succeeded.
+- #2542 (2026-12-25): only a session that the user named is promised, that is
+  continued or refused.  The daemon cannot check an agy session before the
+  launch, so a start that merely continues one says ``promise_session=False``
+  and the launch may open a new conversation.
 
 Decision record (#2930, 2026-12-25)
 - A terminal Codex that is too old is named in ``warnings``. A start that fails
@@ -52,11 +49,6 @@ from .preflight import check_models
 from .rollback import restore_agent, take_snapshots
 
 
-CLAUDE_NOT_WOKEN_NOTICE = (
-    "This Agent runs in a terminal with a Magpie model, so new messages do not wake it by themselves: "
-    "type in the terminal. To receive messages automatically, run it in the background."
-)
-
 _member_gate_lock = Lock()
 _member_gates = WeakValueDictionary()
 
@@ -70,14 +62,6 @@ def member_start_gate(app, member):
         return gate
 
 
-def start_warnings(spec, reported):
-    """What the answer of a start of *spec* warns about: what the start *reported*, and the notice above."""
-    warnings = [item for item in reported if isinstance(item, str) and item]
-    if spec.harness == "claude" and not spec.headless and spec.model_binding is not None:
-        warnings.append(CLAUDE_NOT_WOKEN_NOTICE)
-    return warnings
-
-
 def old_codex_warning(spec, command):
     """The sentence about an old Codex, for the *command* a terminal start of *spec* runs; empty without one."""
     if spec.harness != "codex" or spec.headless:
@@ -88,7 +72,9 @@ def old_codex_warning(spec, command):
     return [notice] if notice else []
 
 
-def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_pi_approval, needs_models=False):
+def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_pi_approval, existing_only=False,
+                 promise_session=True, needs_models=False):
+    """*existing_only* starts exactly the incarnation *agent* and never creates one."""
     key = MemberLaunchKey(spec.member or spec.name, spec.harness)
     before = app.desired_state.load()
     try:
@@ -100,8 +86,9 @@ def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_p
                     if agent is not None and row.name == agent.actor and (row.member or row.name) == key.member
                     and row.harness != key.harness)
     result = _start_claimed_member(app, agent, launch, create, spec, sources=sources,
-                                   retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval,
-                                   needs_models=needs_models)
+                                   existing_only=existing_only, retained=retained,
+                                   exclude_stored_pi_approval=exclude_stored_pi_approval,
+                                   promise_session=promise_session, needs_models=needs_models)
     if sources and result['running']:
         _retire_superseded_harnesses(app, sources, agent)
     return result
@@ -126,8 +113,8 @@ def _retire_superseded_harnesses(app, sources, agent):
         app._run_lifecycle_operation(LifecycleOperation.deactivate(f"member-handover:{uuid4().hex}", target))
 
 
-def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained, exclude_stored_pi_approval,
-                          needs_models):
+def _start_claimed_member(app, agent, launch, create, spec, *, sources, existing_only, retained,
+                          exclude_stored_pi_approval, promise_session, needs_models):
     from mobe.core.domain.cells.interface import begin_supervision
     from mobe.core.edge.api import invoke_registered_request
     from . import _with_harness
@@ -138,13 +125,15 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
                 ipc_errors.AGENT_NOT_FOUND, "Resume requires an existing Agent."
             )
         app._require_resumable_session(spec, spec.session_ref)
+    fenced = existing_only or spec.session_ref is not None
+    if fenced:
         create["includeResumeSnapshot"] = True
     try:
         if needs_models:
             check_models(app, agent, create)
-        if agent is not None:
+        if not existing_only and agent is not None:
             begin_supervision(app.agents, agent)
-        if spec.session_ref is None:
+        if not fenced:
             created = invoke_registered_request(app, "agent.create", create)
         else:
             created = app.agent_request(
@@ -168,7 +157,7 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
     try:
         fence = (
             {"expected_entity_token": agent.entity_token}
-            if snapshots is not None
+            if fenced
             else {}
         )
         if sources:
@@ -178,6 +167,8 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
             fence["retained_stopped_launch"] = retained
         if exclude_stored_pi_approval:
             fence["exclude_stored_pi_approval"] = True
+        if not promise_session:
+            fence["promise_session"] = False
         started = app._ipc_lifecycle_start("lifecycle.start", launch, **fence)
         if (
             spec.session_ref is not None
@@ -202,18 +193,19 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
         if updated is error:
             raise
         raise updated from error
-    if spec.harness in {"claude", "pi", "codex"} and not spec.headless:
+    if spec.harness in {"claude", "pi", "codex", "agy"} and not spec.headless:
         from mobe.core.app.terminals.members import started_member_refs
 
         started = {**started, **started_member_refs(app, spec)}
-    warnings = start_warnings(spec, started.get("warnings", ()))
+    warnings = [
+        item for item in started.get("warnings", ()) if isinstance(item, str) and item
+    ]
     warnings.extend(old_codex)
     return {
         "ok": True,
         "accepted": True,
         "running": started.get("readiness") != "unconfirmed",
         **({"warnings": warnings} if warnings else {}),
-        **({"mode": "interactive"} if not spec.headless else {}),
         **{
             key: started[key]
             for key in ("sessionRef", "harnessHandover", "terminal")

@@ -12,7 +12,7 @@ from dataclasses import replace
 
 import pytest
 
-from mobe.core.app.state_persistence import StatePersistenceAuthority
+from mobe.core.app.state_persistence import MarkHarnessStopped, StatePersistenceAuthority
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.runtime.ports import (
     EnsureHarnessCommand,
@@ -362,3 +362,26 @@ def test_restart_requires_the_original_resume_and_its_inverse(tmp_path, fault):
     with pytest.raises(DesiredStateError):
         store.apply_harness_lifecycle(LifecycleMutationRequest("undo", inverse, operation, token, command))
     assert store.load() == state
+
+
+def test_mark_harness_stopped_persists_and_publishes_through_state_persistence(tmp_path, actor_host):
+    path = tmp_path / "desired.json"
+    authority = StatePersistenceAuthority(DesiredStateStore(path), actor_host=actor_host)
+    desired = authority.desired
+    sibling = replace(ROW, member="reviewer", session_ref="other")
+    stopped = replace(ROW, status="stopped")
+    try:
+        assert desired.mark_harness_stopped("claude", "writer", "editor") is False
+        desired.upsert_harness(ROW)
+        desired.upsert_harness(sibling)
+        assert desired.mark_harness_stopped("claude", "writer", "editor") is True
+        assert set(authority.projection().desired.harnesses) == {stopped, sibling}
+        assert set(desired.load().harnesses) == {stopped, sibling}
+        assert authority.call_settled(
+            MarkHarnessStopped("state-harness-stopped-repeat", "claude", "writer", "editor")
+        ) is True
+        desired.expire_interrupted_lifecycle_receipts()
+        assert set(desired.load().harnesses) == {stopped, sibling}
+    finally:
+        assert authority.close()
+    assert DesiredStateStore(path).load().harnesses == (stopped, sibling)

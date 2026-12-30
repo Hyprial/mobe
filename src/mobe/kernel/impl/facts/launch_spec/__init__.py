@@ -61,6 +61,7 @@ from .args import (
 from .spec import (
     DECLARED_HARNESSES as DECLARED_HARNESSES,
     MEMBER_HARNESSES as MEMBER_HARNESSES,
+    WORKER_HARNESS as WORKER_HARNESS,
     _HARNESSES as _HARNESSES,
     DesiredStateError as DesiredStateError,
     HarnessLaunchSpec as HarnessLaunchSpec,

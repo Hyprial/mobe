@@ -728,12 +728,13 @@ class InboxReadProjection:
             ).fetchone()[0]
         )
 
-    def has_pending_work(self, recipient: str) -> bool:
+    def has_pending_work(self, recipient: str, *, native_only: bool = False) -> bool:
         """Whether inbox or custody owns unconsumed work for this recipient."""
 
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT EXISTS(SELECT 1 FROM inbox WHERE recipient=? AND consumed=0) "
+                "SELECT EXISTS(SELECT 1 FROM inbox WHERE recipient=? AND consumed=0 "
+                f"AND {NATIVE_INPUT if native_only else '1'}) "
                 "OR EXISTS(SELECT 1 FROM custody WHERE recipient=?)",
                 (recipient, recipient),
             ).fetchone()
@@ -754,7 +755,7 @@ class InboxReadProjection:
         return tuple((str(row["recipient"]), int(row["count"])) for row in rows)
 
     def unfetched_recipient_stats(
-        self, *, hold_ttl_ms: int = DEFAULT_HOLD_TTL_MS
+        self, *, hold_ttl_ms: int = DEFAULT_HOLD_TTL_MS, native_only: bool = False
     ) -> tuple[tuple[str, int, int], ...]:
         """Per-recipient depth and oldest arrival over mail NOBODY HAS TAKEN.
 
@@ -792,10 +793,11 @@ class InboxReadProjection:
 
         with self._connect() as connection:
             rows = connection.execute(
-                """SELECT recipient, COUNT(*) AS count,
+                f"""SELECT recipient, COUNT(*) AS count,
                           MIN(received_at_ms) AS oldest
                      FROM inbox
                     WHERE consumed = 0
+                      AND {NATIVE_INPUT if native_only else "1"}
                       AND fetched_at_ms IS NULL
                       AND expires_at_ms <= received_at_ms + ?
                       AND NOT EXISTS (

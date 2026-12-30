@@ -23,7 +23,15 @@ from pathlib import Path
 
 import pytest
 
-from mobe.kernel import DaemonRequestError
+from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
+from tests.daemon.cells.runtime.cell_runtime_support import uid_for
+from tests.support.members.model_binding import (
+    bind_launch,
+    bound_session_root,
+    configure_cells,
+    write_bound_session,
+)
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 NEUTRAL_CREDENTIAL_MISSING = "HARNESS_CREDENTIAL_MISSING"
 NEUTRAL_LAUNCH_UNTRUSTED = "HARNESS_LAUNCH_UNTRUSTED"
@@ -47,6 +55,7 @@ def _application(root: Path):
         state_dir=root,
         socket_path=root / "d.sock",
         owner="inventory-owner",
+        user_id=uid_for("user:inventory-owner"),
         node_id="inventory-node",
         **daemon_dependencies(),
     )
@@ -74,6 +83,7 @@ def app(monkeypatch, tmp_path):
     state_dir.mkdir()
     application = _application(state_dir)
     try:
+        assert configure_cells(application, monkeypatch) is not None
         yield application
     finally:
         application._close()
@@ -84,12 +94,15 @@ def app(monkeypatch, tmp_path):
 def test_neutral_code_keeps_its_harness_when_the_resume_rollback_fails(
     app, monkeypatch, tmp_path, code
 ) -> None:
-    from tests.daemon.lifecycle.primitives.test_resume import _pi_transcript
-
     before = app.agents.create("worker", model="prior")
-    agent_dir = tmp_path / "pi"
-    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent_dir))
-    _pi_transcript(agent_dir, tmp_path, "session-1")
+    spec = bind_launch(
+        app,
+        HarnessLaunchSpec(
+            "pi", before.actor, False, cwd=str(tmp_path), session_ref="session-1", status="stopped"
+        ),
+    )
+    app.desired_state.upsert_harness(spec)
+    write_bound_session(bound_session_root(app, spec), "pi", "session-1", tmp_path)
 
     def refuse(_method, params, **_fence):
         app.agents.rename(before.actor, "newer-name")
@@ -120,16 +133,19 @@ def test_failed_resume_restores_the_directory_a_plain_start_would_keep(
     app, monkeypatch, tmp_path
 ) -> None:
     """The ``cwd`` contract: a plain start keeps its selection, a resume undoes it."""
-    from tests.daemon.lifecycle.primitives.test_resume import _pi_transcript
-
     old = tmp_path / "old"
     new = tmp_path / "new"
     old.mkdir()
     new.mkdir()
     before = app.agents.create("worker", cwd=str(old))
-    agent_dir = tmp_path / "pi"
-    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent_dir))
-    _pi_transcript(agent_dir, new, "session-1")
+    spec = bind_launch(
+        app,
+        HarnessLaunchSpec(
+            "pi", before.actor, False, cwd=str(old), session_ref="session-1", status="stopped"
+        ),
+    )
+    app.desired_state.upsert_harness(spec)
+    write_bound_session(bound_session_root(app, spec), "pi", "session-1", new)
     seen = []
 
     def refuse(_method, params, **_fence):

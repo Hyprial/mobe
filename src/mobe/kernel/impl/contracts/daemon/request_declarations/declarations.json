@@ -1500,11 +1500,11 @@
        "actor": "agent:acme:node-1:worker",
        "boundAtMs": 1760000000000,
        "harness": "pi",
-       "runtime": "headless",
+       "runtime": "interactive",
        "sessionId": null
       },
       "requestedHarness": "claude",
-      "requestedRuntime": "headless"
+      "requestedRuntime": "interactive"
      },
      "message": "agent agent:acme:node-1:worker already has a live connector on pi"
     },
@@ -2173,13 +2173,12 @@
   ],
   "agent.model.configure": [
    {
-    "description": "A gateway catalog model is saved.",
+    "description": "Synthetic local receipt; process activation is unverified.",
     "kind": "success",
-    "name": "logical-selection",
+    "name": "read-back",
     "params": {
      "configuration": {
       "harness": "pi",
-      "mode": "headless",
       "model": "group/work"
      },
      "expectedBindingRevision": 0,
@@ -2195,63 +2194,8 @@
       "configuration": {
        "harness": "pi",
        "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-       "mode": "headless",
        "model": "group/work",
        "schemaVersion": 2
-      }
-     },
-     "cell": {
-      "cellId": "c.example",
-      "intentMatches": true,
-      "revision": 2
-     },
-     "cleanupPending": false,
-     "member": "member-example",
-     "ok": true,
-     "operation": {
-      "coordinationPhase": "applied",
-      "expectedBindingRevision": 0,
-      "expectedCellRevision": 1,
-      "observedCellRevision": 2,
-      "operationId": "configure-example",
-      "phase": "finalized",
-      "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-      "resultBindingRevision": 1
-     },
-     "runtime": "not-verified"
-    }
-   },
-   {
-    "description": "Synthetic local receipt; process activation is unverified.",
-    "kind": "success",
-    "name": "read-back",
-    "params": {
-     "configuration": {
-      "authKind": "connection",
-      "configRevision": 1,
-      "connectionRef": "example-connection",
-      "harness": "pi",
-      "mode": "headless",
-      "model": "hy4-flash"
-     },
-     "expectedBindingRevision": 0,
-     "expectedCellRevision": 1,
-     "name": "worker",
-     "operationId": "configure-example"
-    },
-    "result": {
-     "agentId": "a.example",
-     "binding": {
-      "bindingRef": "mb.example",
-      "bindingRevision": 1,
-      "configuration": {
-       "authKind": "connection",
-       "configRevision": 1,
-       "connectionRef": "example-connection",
-       "harness": "pi",
-       "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-       "mode": "headless",
-       "model": "hy4-flash"
       }
      },
      "cell": {
@@ -2295,12 +2239,8 @@
     "name": "foreign-caller",
     "params": {
      "configuration": {
-      "authKind": "connection",
-      "configRevision": 1,
-      "connectionRef": "example-connection",
       "harness": "pi",
-      "mode": "headless",
-      "model": "hy4-flash"
+      "model": "group/work"
      },
      "expectedBindingRevision": 0,
      "expectedCellRevision": 1,
@@ -2322,12 +2262,8 @@
     "name": "unreadable-binding",
     "params": {
      "configuration": {
-      "authKind": "connection",
-      "configRevision": 1,
-      "connectionRef": "example-connection",
       "harness": "pi",
-      "mode": "headless",
-      "model": "hy4-flash"
+      "model": "group/work"
      },
      "expectedBindingRevision": 0,
      "expectedCellRevision": 1,
@@ -2337,47 +2273,6 @@
    }
   ],
   "agent.model.status": [
-   {
-    "description": "Read back the saved logical binding.",
-    "kind": "success",
-    "name": "logical-bound",
-    "params": {
-     "name": "worker"
-    },
-    "result": {
-     "agentId": "a.example",
-     "binding": {
-      "bindingRef": "mb.example",
-      "bindingRevision": 1,
-      "configuration": {
-       "harness": "pi",
-       "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-       "mode": "headless",
-       "model": "group/work",
-       "schemaVersion": 2
-      }
-     },
-     "cell": {
-      "cellId": "c.example",
-      "intentMatches": true,
-      "revision": 2
-     },
-     "cleanupPending": false,
-     "member": "member-example",
-     "ok": true,
-     "operation": {
-      "coordinationPhase": "applied",
-      "expectedBindingRevision": 0,
-      "expectedCellRevision": 1,
-      "observedCellRevision": 2,
-      "operationId": "configure-example",
-      "phase": "finalized",
-      "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-      "resultBindingRevision": 1
-     },
-     "runtime": "not-verified"
-    }
-   },
    {
     "description": "Synthetic local receipt; process activation is unverified.",
     "kind": "empty",
@@ -2452,13 +2347,10 @@
       "bindingRef": "mb.example",
       "bindingRevision": 1,
       "configuration": {
-       "authKind": "connection",
-       "configRevision": 1,
-       "connectionRef": "example-connection",
        "harness": "pi",
        "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-       "mode": "headless",
-       "model": "hy4-flash"
+       "model": "group/work",
+       "schemaVersion": 2
       }
      },
      "cell": {
@@ -3492,11 +3384,11 @@
        "actor": "agent:example-owner:example-node:alpha",
        "boundAtMs": 1760000000000,
        "harness": "claude",
-       "runtime": "headless",
+       "runtime": "interactive",
        "sessionId": null
       },
       "requestedHarness": "claude",
-      "requestedRuntime": "headless"
+      "requestedRuntime": "interactive"
      },
      "message": "agent is already being served"
     },
@@ -21154,6 +21046,9 @@
                 "permission",
                 "question",
                 "auth",
+                "trust",
+                "starting",
+                "silent",
                 null
                ]
               },
@@ -21969,26 +21864,6 @@
      "code": "AGENT_EXISTS",
      "dataSchema": null,
      "description": "The Agent name is reserved for deletion."
-    },
-    {
-     "code": "MODEL_COMBINATION_UNSUPPORTED",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "phase": {
-        "const": "admission"
-       },
-       "reason": {
-        "const": "mode"
-       }
-      },
-      "required": [
-       "phase",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "The terminal mode is unavailable on this host."
     }
    ],
    "httpBinding": null,
@@ -22287,26 +22162,6 @@
      "code": "AGENT_EXISTS",
      "dataSchema": null,
      "description": "The Agent name is reserved for deletion."
-    },
-    {
-     "code": "MODEL_COMBINATION_UNSUPPORTED",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "phase": {
-        "const": "admission"
-       },
-       "reason": {
-        "const": "mode"
-       }
-      },
-      "required": [
-       "phase",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "The terminal mode is unavailable on this host."
     }
    ],
    "httpBinding": null,
@@ -22817,17 +22672,6 @@
        "string",
        "null"
       ]
-     },
-     "runtime": {
-      "description": "The legacy interactive marker; every other value is the headless runtime.",
-      "type": [
-       "string",
-       "number",
-       "boolean",
-       "null",
-       "array",
-       "object"
-      ]
      }
     },
     "required": [
@@ -22988,6 +22832,32 @@
          "null"
         ]
        },
+       "oldPrograms": {
+        "description": "Members whose program from before the update was ended at this daemon start, or may still run.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "result": {
+           "enum": [
+            "ended",
+            "not-ended",
+            "unknown"
+           ]
+          }
+         },
+         "required": [
+          "member",
+          "result"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
        "owner": {
         "minLength": 1,
         "type": "string"
@@ -23111,7 +22981,7 @@
         "type": "string"
        },
        "restoreStatus": {
-        "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+        "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. waiting-for-model: a managed Claude, Codex or Pi member for which no model was chosen yet; nothing starts it until then. Readers show an unknown value as it is.",
         "minLength": 1,
         "type": "string"
        },
@@ -23341,6 +23211,29 @@
          "null"
         ]
        },
+       "sessionInUse": {
+        "description": "Members that were not started, because another member has their conversation open.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "usedBy": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member",
+          "usedBy"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
        "sharedCredentials": {
         "items": {
          "additionalProperties": false,
@@ -23383,10 +23276,13 @@
        },
        "startupFailure": {
         "additionalProperties": false,
-        "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+        "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
         "properties": {
          "code": {
-          "const": "HARNESS_START_FAILED"
+          "enum": [
+           "HARNESS_START_FAILED",
+           "HARNESS_ARGS_INVALID"
+          ]
          },
          "failedAtMs": {
           "type": "integer"
@@ -23416,6 +23312,24 @@
        "uri": {
         "minLength": 1,
         "type": "string"
+       },
+       "waitingForModel": {
+        "description": "Members that wait until their user chose a model with agent.model.configure.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
        },
        "workerState": {
         "enum": [
@@ -24704,6 +24618,32 @@
          "null"
         ]
        },
+       "oldPrograms": {
+        "description": "Members whose program from before the update was ended at this daemon start, or may still run.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "result": {
+           "enum": [
+            "ended",
+            "not-ended",
+            "unknown"
+           ]
+          }
+         },
+         "required": [
+          "member",
+          "result"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
        "owner": {
         "minLength": 1,
         "type": "string"
@@ -24827,7 +24767,7 @@
         "type": "string"
        },
        "restoreStatus": {
-        "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+        "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. waiting-for-model: a managed Claude, Codex or Pi member for which no model was chosen yet; nothing starts it until then. Readers show an unknown value as it is.",
         "minLength": 1,
         "type": "string"
        },
@@ -25057,6 +24997,29 @@
          "null"
         ]
        },
+       "sessionInUse": {
+        "description": "Members that were not started, because another member has their conversation open.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "usedBy": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member",
+          "usedBy"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
        "sharedCredentials": {
         "items": {
          "additionalProperties": false,
@@ -25099,10 +25062,13 @@
        },
        "startupFailure": {
         "additionalProperties": false,
-        "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+        "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
         "properties": {
          "code": {
-          "const": "HARNESS_START_FAILED"
+          "enum": [
+           "HARNESS_START_FAILED",
+           "HARNESS_ARGS_INVALID"
+          ]
          },
          "failedAtMs": {
           "type": "integer"
@@ -25141,6 +25107,24 @@
        "userAgent": {
         "const": true,
         "description": "Present on the owner's user agent in an explicit inventory read."
+       },
+       "waitingForModel": {
+        "description": "Members that wait until their user chose a model with agent.model.configure.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
        },
        "workerState": {
         "enum": [
@@ -26166,6 +26150,32 @@
          "null"
         ]
        },
+       "oldPrograms": {
+        "description": "Members whose program from before the update was ended at this daemon start, or may still run.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "result": {
+           "enum": [
+            "ended",
+            "not-ended",
+            "unknown"
+           ]
+          }
+         },
+         "required": [
+          "member",
+          "result"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
        "owner": {
         "minLength": 1,
         "type": "string"
@@ -26289,7 +26299,7 @@
         "type": "string"
        },
        "restoreStatus": {
-        "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+        "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. waiting-for-model: a managed Claude, Codex or Pi member for which no model was chosen yet; nothing starts it until then. Readers show an unknown value as it is.",
         "minLength": 1,
         "type": "string"
        },
@@ -26519,6 +26529,29 @@
          "null"
         ]
        },
+       "sessionInUse": {
+        "description": "Members that were not started, because another member has their conversation open.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "usedBy": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member",
+          "usedBy"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
        "sharedCredentials": {
         "items": {
          "additionalProperties": false,
@@ -26561,10 +26594,13 @@
        },
        "startupFailure": {
         "additionalProperties": false,
-        "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+        "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
         "properties": {
          "code": {
-          "const": "HARNESS_START_FAILED"
+          "enum": [
+           "HARNESS_START_FAILED",
+           "HARNESS_ARGS_INVALID"
+          ]
          },
          "failedAtMs": {
           "type": "integer"
@@ -26594,6 +26630,24 @@
        "uri": {
         "minLength": 1,
         "type": "string"
+       },
+       "waitingForModel": {
+        "description": "Members that wait until their user chose a model with agent.model.configure.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
        },
        "workerState": {
         "enum": [
@@ -26862,6 +26916,32 @@
          "null"
         ]
        },
+       "oldPrograms": {
+        "description": "Members whose program from before the update was ended at this daemon start, or may still run.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "result": {
+           "enum": [
+            "ended",
+            "not-ended",
+            "unknown"
+           ]
+          }
+         },
+         "required": [
+          "member",
+          "result"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
        "owner": {
         "minLength": 1,
         "type": "string"
@@ -26985,7 +27065,7 @@
         "type": "string"
        },
        "restoreStatus": {
-        "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+        "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. waiting-for-model: a managed Claude, Codex or Pi member for which no model was chosen yet; nothing starts it until then. Readers show an unknown value as it is.",
         "minLength": 1,
         "type": "string"
        },
@@ -27215,6 +27295,29 @@
          "null"
         ]
        },
+       "sessionInUse": {
+        "description": "Members that were not started, because another member has their conversation open.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "usedBy": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member",
+          "usedBy"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
        "sharedCredentials": {
         "items": {
          "additionalProperties": false,
@@ -27257,10 +27360,13 @@
        },
        "startupFailure": {
         "additionalProperties": false,
-        "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+        "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
         "properties": {
          "code": {
-          "const": "HARNESS_START_FAILED"
+          "enum": [
+           "HARNESS_START_FAILED",
+           "HARNESS_ARGS_INVALID"
+          ]
          },
          "failedAtMs": {
           "type": "integer"
@@ -27299,6 +27405,24 @@
        "userAgent": {
         "const": true,
         "description": "Present on the owner's user agent in an explicit inventory read."
+       },
+       "waitingForModel": {
+        "description": "Members that wait until their user chose a model with agent.model.configure.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
        },
        "workerState": {
         "enum": [
@@ -27791,6 +27915,32 @@
          "null"
         ]
        },
+       "oldPrograms": {
+        "description": "Members whose program from before the update was ended at this daemon start, or may still run.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "result": {
+           "enum": [
+            "ended",
+            "not-ended",
+            "unknown"
+           ]
+          }
+         },
+         "required": [
+          "member",
+          "result"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
        "owner": {
         "minLength": 1,
         "type": "string"
@@ -27914,7 +28064,7 @@
         "type": "string"
        },
        "restoreStatus": {
-        "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+        "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. waiting-for-model: a managed Claude, Codex or Pi member for which no model was chosen yet; nothing starts it until then. Readers show an unknown value as it is.",
         "minLength": 1,
         "type": "string"
        },
@@ -28144,6 +28294,29 @@
          "null"
         ]
        },
+       "sessionInUse": {
+        "description": "Members that were not started, because another member has their conversation open.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "usedBy": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member",
+          "usedBy"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
        "sharedCredentials": {
         "items": {
          "additionalProperties": false,
@@ -28186,10 +28359,13 @@
        },
        "startupFailure": {
         "additionalProperties": false,
-        "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+        "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
         "properties": {
          "code": {
-          "const": "HARNESS_START_FAILED"
+          "enum": [
+           "HARNESS_START_FAILED",
+           "HARNESS_ARGS_INVALID"
+          ]
          },
          "failedAtMs": {
           "type": "integer"
@@ -28219,6 +28395,24 @@
        "uri": {
         "minLength": 1,
         "type": "string"
+       },
+       "waitingForModel": {
+        "description": "Members that wait until their user chose a model with agent.model.configure.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
        },
        "workerState": {
         "enum": [
@@ -29052,6 +29246,32 @@
           "null"
          ]
         },
+        "oldPrograms": {
+         "description": "Members whose program from before the update was ended at this daemon start, or may still run.",
+         "items": {
+          "additionalProperties": false,
+          "properties": {
+           "member": {
+            "minLength": 1,
+            "type": "string"
+           },
+           "result": {
+            "enum": [
+             "ended",
+             "not-ended",
+             "unknown"
+            ]
+           }
+          },
+          "required": [
+           "member",
+           "result"
+          ],
+          "type": "object"
+         },
+         "minItems": 1,
+         "type": "array"
+        },
         "owner": {
          "minLength": 1,
          "type": "string"
@@ -29175,7 +29395,7 @@
          "type": "string"
         },
         "restoreStatus": {
-         "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+         "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. waiting-for-model: a managed Claude, Codex or Pi member for which no model was chosen yet; nothing starts it until then. Readers show an unknown value as it is.",
          "minLength": 1,
          "type": "string"
         },
@@ -29405,6 +29625,29 @@
           "null"
          ]
         },
+        "sessionInUse": {
+         "description": "Members that were not started, because another member has their conversation open.",
+         "items": {
+          "additionalProperties": false,
+          "properties": {
+           "member": {
+            "minLength": 1,
+            "type": "string"
+           },
+           "usedBy": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "member",
+           "usedBy"
+          ],
+          "type": "object"
+         },
+         "minItems": 1,
+         "type": "array"
+        },
         "sharedCredentials": {
          "items": {
           "additionalProperties": false,
@@ -29447,10 +29690,13 @@
         },
         "startupFailure": {
          "additionalProperties": false,
-         "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+         "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
          "properties": {
           "code": {
-           "const": "HARNESS_START_FAILED"
+           "enum": [
+            "HARNESS_START_FAILED",
+            "HARNESS_ARGS_INVALID"
+           ]
           },
           "failedAtMs": {
            "type": "integer"
@@ -29480,6 +29726,24 @@
         "uri": {
          "minLength": 1,
          "type": "string"
+        },
+        "waitingForModel": {
+         "description": "Members that wait until their user chose a model with agent.model.configure.",
+         "items": {
+          "additionalProperties": false,
+          "properties": {
+           "member": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "member"
+          ],
+          "type": "object"
+         },
+         "minItems": 1,
+         "type": "array"
         },
         "workerState": {
          "enum": [
@@ -30083,54 +30347,16 @@
      "code": "MODEL_CONFIGURATION_INVALID",
      "dataSchema": {
       "additionalProperties": false,
-      "oneOf": [
-       {
-        "additionalProperties": false,
-        "properties": {
-         "phase": {
-          "const": "validate"
-         },
-         "reason": {
-          "enum": [
-           "invalid-connection",
-           "invalid-selection",
-           "operation-limit-setting"
-          ]
-         }
-        },
-        "required": [
-         "phase",
-         "reason"
-        ],
-        "type": "object"
-       },
-       {
-        "additionalProperties": false,
-        "properties": {
-         "phase": {
-          "const": "bind"
-         },
-         "reason": {
-          "const": "binding-format"
-         }
-        },
-        "required": [
-         "phase",
-         "reason"
-        ],
-        "type": "object"
-       }
-      ],
       "properties": {
        "phase": {
-        "maxLength": 512,
-        "minLength": 1,
-        "type": "string"
+        "const": "validate"
        },
        "reason": {
-        "maxLength": 512,
-        "minLength": 1,
-        "type": "string"
+        "enum": [
+         "invalid-connection",
+         "invalid-selection",
+         "operation-limit-setting"
+        ]
        }
       },
       "required": [
@@ -30182,32 +30408,8 @@
          "destroy-cleanup-pending",
          "operation-in-progress",
          "cell-outcome-unknown",
-         "coordination-unavailable"
-        ]
-       }
-      },
-      "required": [
-       "phase",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": ""
-    },
-    {
-     "code": "MODEL_AUTH_UNAVAILABLE",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "phase": {
-        "const": "authorize"
-       },
-       "reason": {
-        "enum": [
-         "missing",
-         "revoked",
-         "unreadable",
-         "ambiguous"
+         "coordination-unavailable",
+         "old-program-running"
         ]
        }
       },
@@ -30229,8 +30431,7 @@
        },
        "reason": {
         "enum": [
-         "runtime-option",
-         "mode"
+         "runtime-option"
         ]
        }
       },
@@ -30335,127 +30536,36 @@
           "type": "integer"
          },
          "configuration": {
-          "oneOf": [
-           {
-            "additionalProperties": false,
-            "properties": {
-             "authKind": {
-              "const": "connection"
-             },
-             "configRevision": {
-              "maximum": 9007199254740991,
-              "minimum": 1,
-              "type": "integer"
-             },
-             "connectionRef": {
-              "maxLength": 512,
-              "minLength": 1,
-              "type": "string"
-             },
-             "harness": {
-              "enum": [
-               "pi",
-               "claude",
-               "codex"
-              ]
-             },
-             "intentDigest": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-             },
-             "mode": {
-              "enum": [
-               "headless",
-               "interactive"
-              ]
-             },
-             "model": {
-              "maxLength": 512,
-              "minLength": 1,
-              "type": "string"
-             }
-            },
-            "required": [
-             "authKind",
-             "model",
-             "harness",
-             "mode",
-             "connectionRef",
-             "configRevision",
-             "intentDigest"
-            ],
-            "type": "object"
+          "additionalProperties": false,
+          "properties": {
+           "harness": {
+            "enum": [
+             "pi",
+             "claude",
+             "codex",
+             "jev"
+            ]
            },
-           {
-            "additionalProperties": false,
-            "properties": {
-             "harness": {
-              "const": "jev"
-             },
-             "intentDigest": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-             },
-             "mode": {
-              "const": "headless"
-             },
-             "model": {
-              "maxLength": 512,
-              "minLength": 1,
-              "type": "string"
-             },
-             "schemaVersion": {
-              "const": 2
-             }
-            },
-            "required": [
-             "harness",
-             "mode",
-             "model",
-             "schemaVersion",
-             "intentDigest"
-            ],
-            "type": "object"
+           "intentDigest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
            },
-           {
-            "additionalProperties": false,
-            "properties": {
-             "harness": {
-              "enum": [
-               "pi",
-               "claude",
-               "codex"
-              ]
-             },
-             "intentDigest": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-             },
-             "mode": {
-              "enum": [
-               "headless",
-               "interactive"
-              ]
-             },
-             "model": {
-              "maxLength": 512,
-              "minLength": 1,
-              "type": "string"
-             },
-             "schemaVersion": {
-              "const": 2
-             }
-            },
-            "required": [
-             "harness",
-             "mode",
-             "model",
-             "schemaVersion",
-             "intentDigest"
-            ],
-            "type": "object"
+           "model": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+           },
+           "schemaVersion": {
+            "const": 2
            }
-          ]
+          },
+          "required": [
+           "harness",
+           "model",
+           "schemaVersion",
+           "intentDigest"
+          ],
+          "type": "object"
          }
         },
         "required": [
@@ -30653,54 +30763,16 @@
      "code": "MODEL_CONFIGURATION_INVALID",
      "dataSchema": {
       "additionalProperties": false,
-      "oneOf": [
-       {
-        "additionalProperties": false,
-        "properties": {
-         "phase": {
-          "const": "validate"
-         },
-         "reason": {
-          "enum": [
-           "invalid-connection",
-           "invalid-selection",
-           "operation-limit-setting"
-          ]
-         }
-        },
-        "required": [
-         "phase",
-         "reason"
-        ],
-        "type": "object"
-       },
-       {
-        "additionalProperties": false,
-        "properties": {
-         "phase": {
-          "const": "bind"
-         },
-         "reason": {
-          "const": "binding-format"
-         }
-        },
-        "required": [
-         "phase",
-         "reason"
-        ],
-        "type": "object"
-       }
-      ],
       "properties": {
        "phase": {
-        "maxLength": 512,
-        "minLength": 1,
-        "type": "string"
+        "const": "validate"
        },
        "reason": {
-        "maxLength": 512,
-        "minLength": 1,
-        "type": "string"
+        "enum": [
+         "invalid-connection",
+         "invalid-selection",
+         "operation-limit-setting"
+        ]
        }
       },
       "required": [
@@ -30752,32 +30824,8 @@
          "destroy-cleanup-pending",
          "operation-in-progress",
          "cell-outcome-unknown",
-         "coordination-unavailable"
-        ]
-       }
-      },
-      "required": [
-       "phase",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": ""
-    },
-    {
-     "code": "MODEL_AUTH_UNAVAILABLE",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "phase": {
-        "const": "authorize"
-       },
-       "reason": {
-        "enum": [
-         "missing",
-         "revoked",
-         "unreadable",
-         "ambiguous"
+         "coordination-unavailable",
+         "old-program-running"
         ]
        }
       },
@@ -30799,8 +30847,7 @@
        },
        "reason": {
         "enum": [
-         "runtime-option",
-         "mode"
+         "runtime-option"
         ]
        }
       },
@@ -30955,104 +31002,27 @@
     "additionalProperties": false,
     "properties": {
      "configuration": {
-      "oneOf": [
-       {
-        "additionalProperties": false,
-        "properties": {
-         "authKind": {
-          "const": "connection"
-         },
-         "configRevision": {
-          "maximum": 9007199254740991,
-          "minimum": 1,
-          "type": "integer"
-         },
-         "connectionRef": {
-          "maxLength": 512,
-          "minLength": 1,
-          "type": "string"
-         },
-         "harness": {
-          "enum": [
-           "pi",
-           "claude",
-           "codex"
-          ]
-         },
-         "mode": {
-          "enum": [
-           "headless",
-           "interactive"
-          ]
-         },
-         "model": {
-          "maxLength": 512,
-          "minLength": 1,
-          "type": "string"
-         }
-        },
-        "required": [
-         "authKind",
-         "model",
-         "harness",
-         "mode",
-         "connectionRef",
-         "configRevision"
-        ],
-        "type": "object"
+      "additionalProperties": false,
+      "properties": {
+       "harness": {
+        "enum": [
+         "pi",
+         "claude",
+         "codex",
+         "jev"
+        ]
        },
-       {
-        "additionalProperties": false,
-        "properties": {
-         "harness": {
-          "const": "jev"
-         },
-         "mode": {
-          "const": "headless"
-         },
-         "model": {
-          "maxLength": 512,
-          "minLength": 1,
-          "type": "string"
-         }
-        },
-        "required": [
-         "harness",
-         "mode",
-         "model"
-        ],
-        "type": "object"
-       },
-       {
-        "additionalProperties": false,
-        "properties": {
-         "harness": {
-          "enum": [
-           "pi",
-           "claude",
-           "codex"
-          ]
-         },
-         "mode": {
-          "enum": [
-           "headless",
-           "interactive"
-          ]
-         },
-         "model": {
-          "maxLength": 512,
-          "minLength": 1,
-          "type": "string"
-         }
-        },
-        "required": [
-         "harness",
-         "mode",
-         "model"
-        ],
-        "type": "object"
+       "model": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
        }
-      ]
+      },
+      "required": [
+       "harness",
+       "model"
+      ],
+      "type": "object"
      },
      "expectedBindingRevision": {
       "maximum": 9007199254740991,
@@ -31116,127 +31086,36 @@
           "type": "integer"
          },
          "configuration": {
-          "oneOf": [
-           {
-            "additionalProperties": false,
-            "properties": {
-             "authKind": {
-              "const": "connection"
-             },
-             "configRevision": {
-              "maximum": 9007199254740991,
-              "minimum": 1,
-              "type": "integer"
-             },
-             "connectionRef": {
-              "maxLength": 512,
-              "minLength": 1,
-              "type": "string"
-             },
-             "harness": {
-              "enum": [
-               "pi",
-               "claude",
-               "codex"
-              ]
-             },
-             "intentDigest": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-             },
-             "mode": {
-              "enum": [
-               "headless",
-               "interactive"
-              ]
-             },
-             "model": {
-              "maxLength": 512,
-              "minLength": 1,
-              "type": "string"
-             }
-            },
-            "required": [
-             "authKind",
-             "model",
-             "harness",
-             "mode",
-             "connectionRef",
-             "configRevision",
-             "intentDigest"
-            ],
-            "type": "object"
+          "additionalProperties": false,
+          "properties": {
+           "harness": {
+            "enum": [
+             "pi",
+             "claude",
+             "codex",
+             "jev"
+            ]
            },
-           {
-            "additionalProperties": false,
-            "properties": {
-             "harness": {
-              "const": "jev"
-             },
-             "intentDigest": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-             },
-             "mode": {
-              "const": "headless"
-             },
-             "model": {
-              "maxLength": 512,
-              "minLength": 1,
-              "type": "string"
-             },
-             "schemaVersion": {
-              "const": 2
-             }
-            },
-            "required": [
-             "harness",
-             "mode",
-             "model",
-             "schemaVersion",
-             "intentDigest"
-            ],
-            "type": "object"
+           "intentDigest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
            },
-           {
-            "additionalProperties": false,
-            "properties": {
-             "harness": {
-              "enum": [
-               "pi",
-               "claude",
-               "codex"
-              ]
-             },
-             "intentDigest": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-             },
-             "mode": {
-              "enum": [
-               "headless",
-               "interactive"
-              ]
-             },
-             "model": {
-              "maxLength": 512,
-              "minLength": 1,
-              "type": "string"
-             },
-             "schemaVersion": {
-              "const": 2
-             }
-            },
-            "required": [
-             "harness",
-             "mode",
-             "model",
-             "schemaVersion",
-             "intentDigest"
-            ],
-            "type": "object"
+           "model": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+           },
+           "schemaVersion": {
+            "const": 2
            }
-          ]
+          },
+          "required": [
+           "harness",
+           "model",
+           "schemaVersion",
+           "intentDigest"
+          ],
+          "type": "object"
          }
         },
         "required": [
@@ -31382,7 +31261,8 @@
     ],
     "type": "object"
    },
-   "retry": "never"
+   "retry": "never",
+   "timeoutSeconds": 60
   },
   {
    "audience": [
@@ -31434,54 +31314,16 @@
      "code": "MODEL_CONFIGURATION_INVALID",
      "dataSchema": {
       "additionalProperties": false,
-      "oneOf": [
-       {
-        "additionalProperties": false,
-        "properties": {
-         "phase": {
-          "const": "validate"
-         },
-         "reason": {
-          "enum": [
-           "invalid-connection",
-           "invalid-selection",
-           "operation-limit-setting"
-          ]
-         }
-        },
-        "required": [
-         "phase",
-         "reason"
-        ],
-        "type": "object"
-       },
-       {
-        "additionalProperties": false,
-        "properties": {
-         "phase": {
-          "const": "bind"
-         },
-         "reason": {
-          "const": "binding-format"
-         }
-        },
-        "required": [
-         "phase",
-         "reason"
-        ],
-        "type": "object"
-       }
-      ],
       "properties": {
        "phase": {
-        "maxLength": 512,
-        "minLength": 1,
-        "type": "string"
+        "const": "validate"
        },
        "reason": {
-        "maxLength": 512,
-        "minLength": 1,
-        "type": "string"
+        "enum": [
+         "invalid-connection",
+         "invalid-selection",
+         "operation-limit-setting"
+        ]
        }
       },
       "required": [
@@ -31533,32 +31375,8 @@
          "destroy-cleanup-pending",
          "operation-in-progress",
          "cell-outcome-unknown",
-         "coordination-unavailable"
-        ]
-       }
-      },
-      "required": [
-       "phase",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": ""
-    },
-    {
-     "code": "MODEL_AUTH_UNAVAILABLE",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "phase": {
-        "const": "authorize"
-       },
-       "reason": {
-        "enum": [
-         "missing",
-         "revoked",
-         "unreadable",
-         "ambiguous"
+         "coordination-unavailable",
+         "old-program-running"
         ]
        }
       },
@@ -31580,8 +31398,7 @@
        },
        "reason": {
         "enum": [
-         "runtime-option",
-         "mode"
+         "runtime-option"
         ]
        }
       },
@@ -31679,127 +31496,36 @@
           "type": "integer"
          },
          "configuration": {
-          "oneOf": [
-           {
-            "additionalProperties": false,
-            "properties": {
-             "authKind": {
-              "const": "connection"
-             },
-             "configRevision": {
-              "maximum": 9007199254740991,
-              "minimum": 1,
-              "type": "integer"
-             },
-             "connectionRef": {
-              "maxLength": 512,
-              "minLength": 1,
-              "type": "string"
-             },
-             "harness": {
-              "enum": [
-               "pi",
-               "claude",
-               "codex"
-              ]
-             },
-             "intentDigest": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-             },
-             "mode": {
-              "enum": [
-               "headless",
-               "interactive"
-              ]
-             },
-             "model": {
-              "maxLength": 512,
-              "minLength": 1,
-              "type": "string"
-             }
-            },
-            "required": [
-             "authKind",
-             "model",
-             "harness",
-             "mode",
-             "connectionRef",
-             "configRevision",
-             "intentDigest"
-            ],
-            "type": "object"
+          "additionalProperties": false,
+          "properties": {
+           "harness": {
+            "enum": [
+             "pi",
+             "claude",
+             "codex",
+             "jev"
+            ]
            },
-           {
-            "additionalProperties": false,
-            "properties": {
-             "harness": {
-              "const": "jev"
-             },
-             "intentDigest": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-             },
-             "mode": {
-              "const": "headless"
-             },
-             "model": {
-              "maxLength": 512,
-              "minLength": 1,
-              "type": "string"
-             },
-             "schemaVersion": {
-              "const": 2
-             }
-            },
-            "required": [
-             "harness",
-             "mode",
-             "model",
-             "schemaVersion",
-             "intentDigest"
-            ],
-            "type": "object"
+           "intentDigest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
            },
-           {
-            "additionalProperties": false,
-            "properties": {
-             "harness": {
-              "enum": [
-               "pi",
-               "claude",
-               "codex"
-              ]
-             },
-             "intentDigest": {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-             },
-             "mode": {
-              "enum": [
-               "headless",
-               "interactive"
-              ]
-             },
-             "model": {
-              "maxLength": 512,
-              "minLength": 1,
-              "type": "string"
-             },
-             "schemaVersion": {
-              "const": 2
-             }
-            },
-            "required": [
-             "harness",
-             "mode",
-             "model",
-             "schemaVersion",
-             "intentDigest"
-            ],
-            "type": "object"
+           "model": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+           },
+           "schemaVersion": {
+            "const": 2
            }
-          ]
+          },
+          "required": [
+           "harness",
+           "model",
+           "schemaVersion",
+           "intentDigest"
+          ],
+          "type": "object"
          }
         },
         "required": [
@@ -33316,6 +33042,32 @@
          "null"
         ]
        },
+       "oldPrograms": {
+        "description": "Members whose program from before the update was ended at this daemon start, or may still run.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "result": {
+           "enum": [
+            "ended",
+            "not-ended",
+            "unknown"
+           ]
+          }
+         },
+         "required": [
+          "member",
+          "result"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
        "owner": {
         "minLength": 1,
         "type": "string"
@@ -33439,7 +33191,7 @@
         "type": "string"
        },
        "restoreStatus": {
-        "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
+        "description": "Restart-restore outcome worth showing. new-session: the earlier conversation of this Agent is not continued and a new one was opened. waiting-for-model: a managed Claude, Codex or Pi member for which no model was chosen yet; nothing starts it until then. Readers show an unknown value as it is.",
         "minLength": 1,
         "type": "string"
        },
@@ -33669,6 +33421,29 @@
          "null"
         ]
        },
+       "sessionInUse": {
+        "description": "Members that were not started, because another member has their conversation open.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "usedBy": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member",
+          "usedBy"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
        "sharedCredentials": {
         "items": {
          "additionalProperties": false,
@@ -33711,10 +33486,13 @@
        },
        "startupFailure": {
         "additionalProperties": false,
-        "description": "Latest compensated startup failure for this incarnation and configuration. Cleared by a later lifecycle operation; not process-liveness evidence.",
+        "description": "Latest failed start for this incarnation and configuration: a compensated operation, or saved arguments the program cannot be started with. Cleared by a later lifecycle operation; not process-liveness evidence.",
         "properties": {
          "code": {
-          "const": "HARNESS_START_FAILED"
+          "enum": [
+           "HARNESS_START_FAILED",
+           "HARNESS_ARGS_INVALID"
+          ]
          },
          "failedAtMs": {
           "type": "integer"
@@ -33744,6 +33522,24 @@
        "uri": {
         "minLength": 1,
         "type": "string"
+       },
+       "waitingForModel": {
+        "description": "Members that wait until their user chose a model with agent.model.configure.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
        },
        "workerState": {
         "enum": [
@@ -35812,7 +35608,39 @@
       "required": [],
       "type": "object"
      },
-     "description": "Interactive launches require native authentication or a gateway without injected credentials."
+     "description": "An Agent in a terminal cannot use a stored model key; choose a Magpie model for it, or use an Agent that is signed in."
+    },
+    {
+     "code": "MODEL_SESSION_BUSY",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "lastError": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "restoreError": {
+        "additionalProperties": false,
+        "properties": {
+         "code": {
+          "const": "RESUME_AGENT_RESTORE_FAILED"
+         },
+         "message": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "code",
+         "message"
+        ],
+        "type": "object"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": "Another member of this Agent has the conversation open; stop it, or start without sessionRef."
     },
     {
      "code": "TERMINAL_STILL_FINISHING",
@@ -36252,7 +36080,7 @@
       },
       "type": "object"
      },
-     "description": "The harness member is already running or belongs to another Agent. For a running headless member, the message names its harness and gives 'mobe agent stop <name>'. For a running interactive member, it suggests 'mobe agent tui attach'. A harness-bound create refusal may supply the live binding. If Agent restoration also failed, data includes restoreError."
+     "description": "The harness member is already running or belongs to another Agent. For a running Jev member, the message names its harness and gives 'mobe agent stop <name>'. For any other running member, it suggests 'mobe agent tui attach'. A harness-bound create refusal may supply the live binding. If Agent restoration also failed, data includes restoreError."
     },
     {
      "code": "LIFECYCLE_MANAGER_UNAVAILABLE",
@@ -37744,28 +37572,124 @@
      "code": "MODEL_CONFIGURATION_INCOMPLETE",
      "dataSchema": {
       "additionalProperties": false,
-      "dependentRequired": {
-       "phase": [
-        "reason"
-       ],
-       "reason": [
-        "phase"
-       ]
-      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "dependentRequired": {
+         "phase": [
+          "reason"
+         ],
+         "reason": [
+          "phase"
+         ]
+        },
+        "properties": {
+         "lastError": {
+          "type": "string"
+         },
+         "phase": {
+          "const": "bind"
+         },
+         "reason": {
+          "enum": [
+           "destroy-cleanup-pending",
+           "model-not-chosen",
+           "operation-in-progress",
+           "state-unreadable"
+          ],
+          "type": "string"
+         },
+         "restoreError": {
+          "additionalProperties": false,
+          "properties": {
+           "code": {
+            "const": "RESUME_AGENT_RESTORE_FAILED"
+           },
+           "message": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "code",
+           "message"
+          ],
+          "type": "object"
+         }
+        },
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "phase": {
+          "const": "bind"
+         },
+         "reason": {
+          "enum": [
+           "state-unreadable",
+           "destroy-cleanup-pending",
+           "operation-in-progress",
+           "cell-outcome-unknown",
+           "coordination-unavailable",
+           "old-program-running"
+          ]
+         },
+         "restoreError": {
+          "additionalProperties": false,
+          "properties": {
+           "code": {
+            "const": "RESUME_AGENT_RESTORE_FAILED"
+           },
+           "message": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "code",
+           "message"
+          ],
+          "type": "object"
+         }
+        },
+        "required": [
+         "phase",
+         "reason"
+        ],
+        "type": "object"
+       }
+      ],
       "properties": {
        "lastError": {
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "phase": {
-        "const": "bind"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "reason": {
-        "enum": [
-         "destroy-cleanup-pending",
-         "operation-in-progress",
-         "state-unreadable"
-        ],
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "restoreError": {
         "additionalProperties": false,
@@ -37787,33 +37711,128 @@
       },
       "type": "object"
      },
-     "description": "The Pi connection/session precondition refused this start without credential fallback."
+     "description": "The saved model of this member refused the start; nothing started."
     },
     {
      "code": "MODEL_CONFIGURATION_CONFLICT",
      "dataSchema": {
       "additionalProperties": false,
-      "dependentRequired": {
-       "phase": [
-        "reason"
-       ],
-       "reason": [
-        "phase"
-       ]
-      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "dependentRequired": {
+         "phase": [
+          "reason"
+         ],
+         "reason": [
+          "phase"
+         ]
+        },
+        "properties": {
+         "lastError": {
+          "type": "string"
+         },
+         "phase": {
+          "const": "bind"
+         },
+         "reason": {
+          "enum": [
+           "revision-mismatch",
+           "cell-intent-mismatch"
+          ],
+          "type": "string"
+         },
+         "restoreError": {
+          "additionalProperties": false,
+          "properties": {
+           "code": {
+            "const": "RESUME_AGENT_RESTORE_FAILED"
+           },
+           "message": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "code",
+           "message"
+          ],
+          "type": "object"
+         }
+        },
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "phase": {
+          "const": "bind"
+         },
+         "reason": {
+          "enum": [
+           "revision-mismatch",
+           "cell-revision-mismatch",
+           "cell-intent-mismatch",
+           "operation-digest-mismatch",
+           "operation-already-completed",
+           "agent-incarnation-changed"
+          ]
+         },
+         "restoreError": {
+          "additionalProperties": false,
+          "properties": {
+           "code": {
+            "const": "RESUME_AGENT_RESTORE_FAILED"
+           },
+           "message": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "code",
+           "message"
+          ],
+          "type": "object"
+         }
+        },
+        "required": [
+         "phase",
+         "reason"
+        ],
+        "type": "object"
+       }
+      ],
       "properties": {
        "lastError": {
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "phase": {
-        "const": "bind"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "reason": {
-        "enum": [
-         "revision-mismatch",
-         "cell-intent-mismatch"
-        ],
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "restoreError": {
         "additionalProperties": false,
@@ -37835,32 +37854,124 @@
       },
       "type": "object"
      },
-     "description": "The Pi connection/session precondition refused this start without credential fallback."
+     "description": "The saved model of this member refused the start; nothing started."
     },
     {
      "code": "MODEL_CONFIGURATION_INVALID",
      "dataSchema": {
       "additionalProperties": false,
-      "dependentRequired": {
-       "phase": [
-        "reason"
-       ],
-       "reason": [
-        "phase"
-       ]
-      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "dependentRequired": {
+         "phase": [
+          "reason"
+         ],
+         "reason": [
+          "phase"
+         ]
+        },
+        "properties": {
+         "lastError": {
+          "type": "string"
+         },
+         "phase": {
+          "const": "validate"
+         },
+         "reason": {
+          "enum": [
+           "invalid-connection"
+          ],
+          "type": "string"
+         },
+         "restoreError": {
+          "additionalProperties": false,
+          "properties": {
+           "code": {
+            "const": "RESUME_AGENT_RESTORE_FAILED"
+           },
+           "message": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "code",
+           "message"
+          ],
+          "type": "object"
+         }
+        },
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "phase": {
+          "const": "validate"
+         },
+         "reason": {
+          "enum": [
+           "invalid-connection",
+           "invalid-selection",
+           "operation-limit-setting"
+          ]
+         },
+         "restoreError": {
+          "additionalProperties": false,
+          "properties": {
+           "code": {
+            "const": "RESUME_AGENT_RESTORE_FAILED"
+           },
+           "message": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "code",
+           "message"
+          ],
+          "type": "object"
+         }
+        },
+        "required": [
+         "phase",
+         "reason"
+        ],
+        "type": "object"
+       }
+      ],
       "properties": {
        "lastError": {
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "phase": {
-        "const": "validate"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "reason": {
-        "enum": [
-         "invalid-connection"
-        ],
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "restoreError": {
         "additionalProperties": false,
@@ -37882,54 +37993,7 @@
       },
       "type": "object"
      },
-     "description": "The Pi connection/session precondition refused this start without credential fallback."
-    },
-    {
-     "code": "MODEL_SESSION_BUSY",
-     "dataSchema": {
-      "additionalProperties": false,
-      "dependentRequired": {
-       "phase": [
-        "reason"
-       ],
-       "reason": [
-        "phase"
-       ]
-      },
-      "properties": {
-       "lastError": {
-        "type": "string"
-       },
-       "phase": {
-        "const": "admission"
-       },
-       "reason": {
-        "enum": [
-         "session-reserved"
-        ],
-        "type": "string"
-       },
-       "restoreError": {
-        "additionalProperties": false,
-        "properties": {
-         "code": {
-          "const": "RESUME_AGENT_RESTORE_FAILED"
-         },
-         "message": {
-          "minLength": 1,
-          "type": "string"
-         }
-        },
-        "required": [
-         "code",
-         "message"
-        ],
-        "type": "object"
-       }
-      },
-      "type": "object"
-     },
-     "description": "The Pi connection/session precondition refused this start without credential fallback."
+     "description": "The saved model of this member refused the start; nothing started."
     },
     {
      "code": "MODEL_RESUME_MISMATCH",
@@ -37978,35 +38042,123 @@
       },
       "type": "object"
      },
-     "description": "The Pi connection/session precondition refused this start without credential fallback."
+     "description": "The saved model of this member refused the start; nothing started."
     },
     {
      "code": "MODEL_COMBINATION_UNSUPPORTED",
      "dataSchema": {
       "additionalProperties": false,
-      "dependentRequired": {
-       "phase": [
-        "reason"
-       ],
-       "reason": [
-        "phase"
-       ]
-      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "dependentRequired": {
+         "phase": [
+          "reason"
+         ],
+         "reason": [
+          "phase"
+         ]
+        },
+        "properties": {
+         "lastError": {
+          "type": "string"
+         },
+         "phase": {
+          "const": "admission"
+         },
+         "reason": {
+          "enum": [
+           "runtime-option",
+           "model-mismatch"
+          ],
+          "type": "string"
+         },
+         "restoreError": {
+          "additionalProperties": false,
+          "properties": {
+           "code": {
+            "const": "RESUME_AGENT_RESTORE_FAILED"
+           },
+           "message": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "code",
+           "message"
+          ],
+          "type": "object"
+         }
+        },
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "phase": {
+          "const": "admission"
+         },
+         "reason": {
+          "enum": [
+           "runtime-option"
+          ]
+         },
+         "restoreError": {
+          "additionalProperties": false,
+          "properties": {
+           "code": {
+            "const": "RESUME_AGENT_RESTORE_FAILED"
+           },
+           "message": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "code",
+           "message"
+          ],
+          "type": "object"
+         }
+        },
+        "required": [
+         "phase",
+         "reason"
+        ],
+        "type": "object"
+       }
+      ],
       "properties": {
        "lastError": {
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "phase": {
-        "const": "admission"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "reason": {
-        "enum": [
-         "mode",
-         "sdk-version",
-         "runtime-option",
-         "session-storage"
-        ],
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "restoreError": {
         "additionalProperties": false,
@@ -38028,7 +38180,7 @@
       },
       "type": "object"
      },
-     "description": "The Pi connection/session precondition refused this start without credential fallback."
+     "description": "The saved model of this member refused the start; nothing started."
     },
     {
      "code": "MODEL_AUTH_UNAVAILABLE",
@@ -38051,9 +38203,6 @@
        },
        "reason": {
         "enum": [
-         "missing",
-         "revoked",
-         "ambiguous",
          "unreadable"
         ],
         "type": "string"
@@ -38078,33 +38227,226 @@
       },
       "type": "object"
      },
-     "description": "The Pi connection/session precondition refused this start without credential fallback."
+     "description": "The saved model of this member refused the start; nothing started."
     },
     {
      "code": "SERVICE_UNAVAILABLE",
      "dataSchema": {
       "additionalProperties": false,
-      "dependentRequired": {
-       "phase": [
-        "reason"
-       ],
-       "reason": [
-        "phase"
-       ]
-      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "dependentRequired": {
+         "phase": [
+          "reason"
+         ],
+         "reason": [
+          "phase"
+         ]
+        },
+        "properties": {
+         "phase": {
+          "const": "admission"
+         },
+         "problem": {
+          "enum": [
+           "not-installed",
+           "not-running",
+           "unknown"
+          ]
+         },
+         "reason": {
+          "const": "gateway-unavailable"
+         },
+         "restoreError": {
+          "additionalProperties": false,
+          "properties": {
+           "code": {
+            "const": "RESUME_AGENT_RESTORE_FAILED"
+           },
+           "message": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "code",
+           "message"
+          ],
+          "type": "object"
+         }
+        },
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "oneOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "gatewayStatus": {
+            "maximum": 599,
+            "minimum": 100,
+            "type": "integer"
+           },
+           "phase": {
+            "const": "validate"
+           },
+           "reason": {
+            "const": "gateway-refused"
+           },
+           "restoreError": {
+            "additionalProperties": false,
+            "properties": {
+             "code": {
+              "const": "RESUME_AGENT_RESTORE_FAILED"
+             },
+             "message": {
+              "minLength": 1,
+              "type": "string"
+             }
+            },
+            "required": [
+             "code",
+             "message"
+            ],
+            "type": "object"
+           }
+          },
+          "required": [
+           "phase",
+           "reason",
+           "gatewayStatus"
+          ],
+          "type": "object"
+         },
+         {
+          "additionalProperties": false,
+          "properties": {
+           "phase": {
+            "const": "validate"
+           },
+           "problem": {
+            "enum": [
+             "not-installed",
+             "not-running",
+             "unknown"
+            ]
+           },
+           "reason": {
+            "const": "gateway-unavailable"
+           },
+           "restoreError": {
+            "additionalProperties": false,
+            "properties": {
+             "code": {
+              "const": "RESUME_AGENT_RESTORE_FAILED"
+             },
+             "message": {
+              "minLength": 1,
+              "type": "string"
+             }
+            },
+            "required": [
+             "code",
+             "message"
+            ],
+            "type": "object"
+           }
+          },
+          "required": [
+           "phase",
+           "reason"
+          ],
+          "type": "object"
+         }
+        ],
+        "properties": {
+         "gatewayStatus": {
+          "type": "integer"
+         },
+         "phase": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+         },
+         "problem": {
+          "enum": [
+           "not-installed",
+           "not-running",
+           "unknown"
+          ]
+         },
+         "reason": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+         },
+         "restoreError": {
+          "additionalProperties": false,
+          "properties": {
+           "code": {
+            "const": "RESUME_AGENT_RESTORE_FAILED"
+           },
+           "message": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "code",
+           "message"
+          ],
+          "type": "object"
+         }
+        },
+        "required": [
+         "phase",
+         "reason"
+        ],
+        "type": "object"
+       }
+      ],
       "properties": {
+       "gatewayStatus": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
+       },
        "phase": {
-        "const": "admission"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "problem": {
-        "enum": [
-         "not-installed",
-         "not-running",
-         "unknown"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
         ]
        },
        "reason": {
-        "const": "gateway-unavailable"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "restoreError": {
         "additionalProperties": false,
@@ -38132,25 +38474,116 @@
      "code": "TARGET_NOT_FOUND",
      "dataSchema": {
       "additionalProperties": false,
-      "dependentRequired": {
-       "phase": [
-        "reason"
-       ],
-       "reason": [
-        "phase"
-       ]
-      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "dependentRequired": {
+         "phase": [
+          "reason"
+         ],
+         "reason": [
+          "phase"
+         ]
+        },
+        "properties": {
+         "phase": {
+          "const": "admission"
+         },
+         "problem": {
+          "enum": [
+           "no-models"
+          ]
+         },
+         "reason": {
+          "const": "model-not-found"
+         },
+         "restoreError": {
+          "additionalProperties": false,
+          "properties": {
+           "code": {
+            "const": "RESUME_AGENT_RESTORE_FAILED"
+           },
+           "message": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "code",
+           "message"
+          ],
+          "type": "object"
+         }
+        },
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "phase": {
+          "const": "validate"
+         },
+         "problem": {
+          "const": "no-models"
+         },
+         "reason": {
+          "const": "model-not-found"
+         },
+         "restoreError": {
+          "additionalProperties": false,
+          "properties": {
+           "code": {
+            "const": "RESUME_AGENT_RESTORE_FAILED"
+           },
+           "message": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "code",
+           "message"
+          ],
+          "type": "object"
+         }
+        },
+        "required": [
+         "phase",
+         "reason"
+        ],
+        "type": "object"
+       }
+      ],
       "properties": {
        "phase": {
-        "const": "admission"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "problem": {
-        "enum": [
-         "no-models"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
         ]
        },
        "reason": {
-        "const": "model-not-found"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "restoreError": {
         "additionalProperties": false,
@@ -38173,6 +38606,72 @@
       "type": "object"
      },
      "description": "The model gateway refused admission of this gateway-bound launch; nothing started."
+    },
+    {
+     "code": "MODEL_OPERATION_CAPACITY_EXCEEDED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "phase": {
+        "const": "bind"
+       },
+       "reason": {
+        "enum": [
+         "operation-capacity"
+        ]
+       },
+       "restoreError": {
+        "additionalProperties": false,
+        "properties": {
+         "code": {
+          "const": "RESUME_AGENT_RESTORE_FAILED"
+         },
+         "message": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "code",
+         "message"
+        ],
+        "type": "object"
+       }
+      },
+      "required": [
+       "phase",
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "ORG_SOURCE_UNREACHABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "restoreError": {
+        "additionalProperties": false,
+        "properties": {
+         "code": {
+          "const": "RESUME_AGENT_RESTORE_FAILED"
+         },
+         "message": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "code",
+         "message"
+        ],
+        "type": "object"
+       }
+      },
+      "type": "object"
+     },
+     "description": "Saving the requested model failed because the Agent Cell's OrgFS source is unavailable; the start did not take effect."
     },
     {
      "code": "LOCAL_OPERATOR_REQUIRED",
@@ -38215,7 +38714,7 @@
     "additionalProperties": false,
     "properties": {
      "approve": {
-      "description": "Pi only: true strictly resolves the explicit existing absolute cwd and approves that canonical directory path for this launch and automatic restoration of its saved launch intent. It is not a one-shot permission. The Pi project guard still applies. False refuses before mutation even with stored --approve; omitted preserves existing stored-argument behavior. False does not revoke prior approval; stop removes the running desired intent. Does not edit harnessArgs.",
+      "description": "Pi only: true strictly resolves the explicit existing absolute cwd and approves that canonical directory path for this launch and automatic restoration of its saved launch intent. It is not a one-shot permission. The Pi project guard still applies. False refuses before mutation even with stored --approve and does not revoke prior approval. Omitted approves nothing new: Pi starts without the folder's own extensions, and warnings say how to approve it, unless args hold --approve, this member's saved launch was approved for the same folder and it still leads there, or it is the workspace mobe made for the Agent. agent.stop forgets the approval. An --approve in harnessArgs approves no named folder. Does not edit harnessArgs.",
       "type": "boolean"
      },
      "args": {
@@ -38343,14 +38842,6 @@
       "minLength": 1,
       "type": "string"
      },
-     "mode": {
-      "default": "headless",
-      "enum": [
-       "headless",
-       "interactive"
-      ],
-      "type": "string"
-     },
      "model": {
       "description": "Model id preference for this start.",
       "type": [
@@ -38429,9 +38920,6 @@
        "notice"
       ],
       "type": "object"
-     },
-     "mode": {
-      "const": "interactive"
      },
      "ok": {
       "const": true
@@ -89460,124 +89948,275 @@
      "code": "MODEL_CONFIGURATION_INCOMPLETE",
      "dataSchema": {
       "additionalProperties": false,
-      "dependentRequired": {
-       "phase": [
-        "reason"
-       ],
-       "reason": [
-        "phase"
-       ]
-      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "dependentRequired": {
+         "phase": [
+          "reason"
+         ],
+         "reason": [
+          "phase"
+         ]
+        },
+        "properties": {
+         "lastError": {
+          "type": "string"
+         },
+         "phase": {
+          "const": "bind"
+         },
+         "reason": {
+          "enum": [
+           "destroy-cleanup-pending",
+           "model-not-chosen",
+           "operation-in-progress",
+           "state-unreadable"
+          ],
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "phase": {
+          "const": "bind"
+         },
+         "reason": {
+          "enum": [
+           "state-unreadable",
+           "destroy-cleanup-pending",
+           "operation-in-progress",
+           "cell-outcome-unknown",
+           "coordination-unavailable",
+           "old-program-running"
+          ]
+         }
+        },
+        "required": [
+         "phase",
+         "reason"
+        ],
+        "type": "object"
+       }
+      ],
       "properties": {
        "lastError": {
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "phase": {
-        "const": "bind"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "reason": {
-        "enum": [
-         "destroy-cleanup-pending",
-         "operation-in-progress",
-         "state-unreadable"
-        ],
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        }
       },
       "type": "object"
      },
-     "description": "The Pi connection/session precondition refused this start without credential fallback."
+     "description": ""
     },
     {
      "code": "MODEL_CONFIGURATION_CONFLICT",
      "dataSchema": {
       "additionalProperties": false,
-      "dependentRequired": {
-       "phase": [
-        "reason"
-       ],
-       "reason": [
-        "phase"
-       ]
-      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "dependentRequired": {
+         "phase": [
+          "reason"
+         ],
+         "reason": [
+          "phase"
+         ]
+        },
+        "properties": {
+         "lastError": {
+          "type": "string"
+         },
+         "phase": {
+          "const": "bind"
+         },
+         "reason": {
+          "enum": [
+           "revision-mismatch",
+           "cell-intent-mismatch"
+          ],
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "phase": {
+          "const": "bind"
+         },
+         "reason": {
+          "enum": [
+           "revision-mismatch",
+           "cell-revision-mismatch",
+           "cell-intent-mismatch",
+           "operation-digest-mismatch",
+           "operation-already-completed",
+           "agent-incarnation-changed"
+          ]
+         }
+        },
+        "required": [
+         "phase",
+         "reason"
+        ],
+        "type": "object"
+       }
+      ],
       "properties": {
        "lastError": {
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "phase": {
-        "const": "bind"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "reason": {
-        "enum": [
-         "revision-mismatch",
-         "cell-intent-mismatch"
-        ],
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        }
       },
       "type": "object"
      },
-     "description": "The Pi connection/session precondition refused this start without credential fallback."
+     "description": ""
     },
     {
      "code": "MODEL_CONFIGURATION_INVALID",
      "dataSchema": {
       "additionalProperties": false,
-      "dependentRequired": {
-       "phase": [
-        "reason"
-       ],
-       "reason": [
-        "phase"
-       ]
-      },
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "dependentRequired": {
+         "phase": [
+          "reason"
+         ],
+         "reason": [
+          "phase"
+         ]
+        },
+        "properties": {
+         "lastError": {
+          "type": "string"
+         },
+         "phase": {
+          "const": "validate"
+         },
+         "reason": {
+          "enum": [
+           "invalid-connection"
+          ],
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "phase": {
+          "const": "validate"
+         },
+         "reason": {
+          "enum": [
+           "invalid-connection",
+           "invalid-selection",
+           "operation-limit-setting"
+          ]
+         }
+        },
+        "required": [
+         "phase",
+         "reason"
+        ],
+        "type": "object"
+       }
+      ],
       "properties": {
        "lastError": {
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "phase": {
-        "const": "validate"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        },
        "reason": {
-        "enum": [
-         "invalid-connection"
-        ],
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        }
       },
       "type": "object"
      },
-     "description": "The Pi connection/session precondition refused this start without credential fallback."
-    },
-    {
-     "code": "MODEL_SESSION_BUSY",
-     "dataSchema": {
-      "additionalProperties": false,
-      "dependentRequired": {
-       "phase": [
-        "reason"
-       ],
-       "reason": [
-        "phase"
-       ]
-      },
-      "properties": {
-       "lastError": {
-        "type": "string"
-       },
-       "phase": {
-        "const": "admission"
-       },
-       "reason": {
-        "enum": [
-         "session-reserved"
-        ],
-        "type": "string"
-       }
-      },
-      "type": "object"
-     },
-     "description": "The Pi connection/session precondition refused this start without credential fallback."
+     "description": ""
     },
     {
      "code": "MODEL_RESUME_MISMATCH",
@@ -89609,13 +90248,13 @@
       },
       "type": "object"
      },
-     "description": "The Pi connection/session precondition refused this start without credential fallback."
+     "description": ""
     },
     {
      "code": "MODEL_COMBINATION_UNSUPPORTED",
      "dataSchema": {
       "additionalProperties": false,
-      "oneOf": [
+      "anyOf": [
        {
         "additionalProperties": false,
         "dependentRequired": {
@@ -89635,14 +90274,30 @@
          },
          "reason": {
           "enum": [
-           "mode",
-           "sdk-version",
            "runtime-option",
-           "session-storage"
+           "model-mismatch"
           ],
           "type": "string"
          }
         },
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "phase": {
+          "const": "admission"
+         },
+         "reason": {
+          "enum": [
+           "runtime-option"
+          ]
+         }
+        },
+        "required": [
+         "phase",
+         "reason"
+        ],
         "type": "object"
        },
        {
@@ -89694,7 +90349,6 @@
         ]
        }
       },
-      "required": [],
       "type": "object"
      },
      "description": ""
@@ -89720,9 +90374,6 @@
        },
        "reason": {
         "enum": [
-         "missing",
-         "revoked",
-         "ambiguous",
          "unreadable"
         ],
         "type": "string"
@@ -89730,13 +90381,26 @@
       },
       "type": "object"
      },
-     "description": "The Pi connection/session precondition refused this start without credential fallback."
+     "description": ""
     },
     {
      "code": "SERVICE_UNAVAILABLE",
      "dataSchema": {
       "additionalProperties": false,
-      "oneOf": [
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "lastError": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "lastError"
+        ],
+        "type": "object"
+       },
        {
         "additionalProperties": false,
         "dependentRequired": {
@@ -89762,27 +90426,97 @@
           "const": "gateway-unavailable"
          }
         },
-        "required": [
-         "phase",
-         "reason"
-        ],
         "type": "object"
        },
        {
         "additionalProperties": false,
+        "oneOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "gatewayStatus": {
+            "maximum": 599,
+            "minimum": 100,
+            "type": "integer"
+           },
+           "phase": {
+            "const": "validate"
+           },
+           "reason": {
+            "const": "gateway-refused"
+           }
+          },
+          "required": [
+           "phase",
+           "reason",
+           "gatewayStatus"
+          ],
+          "type": "object"
+         },
+         {
+          "additionalProperties": false,
+          "properties": {
+           "phase": {
+            "const": "validate"
+           },
+           "problem": {
+            "enum": [
+             "not-installed",
+             "not-running",
+             "unknown"
+            ]
+           },
+           "reason": {
+            "const": "gateway-unavailable"
+           }
+          },
+          "required": [
+           "phase",
+           "reason"
+          ],
+          "type": "object"
+         }
+        ],
         "properties": {
-         "lastError": {
+         "gatewayStatus": {
+          "type": "integer"
+         },
+         "phase": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+         },
+         "problem": {
+          "enum": [
+           "not-installed",
+           "not-running",
+           "unknown"
+          ]
+         },
+         "reason": {
+          "maxLength": 512,
           "minLength": 1,
           "type": "string"
          }
         },
         "required": [
-         "lastError"
+         "phase",
+         "reason"
         ],
         "type": "object"
        }
       ],
       "properties": {
+       "gatewayStatus": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
+       },
        "lastError": {
         "type": [
          "string",
@@ -89824,7 +90558,6 @@
         ]
        }
       },
-      "required": [],
       "type": "object"
      },
      "description": ""
@@ -89833,7 +90566,20 @@
      "code": "TARGET_NOT_FOUND",
      "dataSchema": {
       "additionalProperties": false,
-      "oneOf": [
+      "anyOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "lastError": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "lastError"
+        ],
+        "type": "object"
+       },
        {
         "additionalProperties": false,
         "dependentRequired": {
@@ -89857,22 +90603,24 @@
           "const": "model-not-found"
          }
         },
-        "required": [
-         "phase",
-         "reason"
-        ],
         "type": "object"
        },
        {
         "additionalProperties": false,
         "properties": {
-         "lastError": {
-          "minLength": 1,
-          "type": "string"
+         "phase": {
+          "const": "validate"
+         },
+         "problem": {
+          "const": "no-models"
+         },
+         "reason": {
+          "const": "model-not-found"
          }
         },
         "required": [
-         "lastError"
+         "phase",
+         "reason"
         ],
         "type": "object"
        }
@@ -89919,9 +90667,40 @@
         ]
        }
       },
-      "required": [],
       "type": "object"
      },
+     "description": ""
+    },
+    {
+     "code": "MODEL_OPERATION_CAPACITY_EXCEEDED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "phase": {
+        "const": "bind"
+       },
+       "reason": {
+        "enum": [
+         "operation-capacity"
+        ]
+       }
+      },
+      "required": [
+       "phase",
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "TARGET_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "ORG_SOURCE_UNREACHABLE",
+     "dataSchema": null,
      "description": ""
     },
     {
@@ -95063,7 +95842,7 @@
     {
      "code": "TELEPORT_RUNTIME_UNSUPPORTED",
      "dataSchema": null,
-     "description": "The agent or the target cannot take part in a teleport (no home, not headless, unsupported harness, pinned adapter, cwd outside the home); nothing changed. No data payload."
+     "description": "The agent or the target cannot take part in a teleport (Agents in a terminal cannot move yet, no home, unsupported harness, pinned adapter, cwd outside the home); nothing changed. No data payload."
     },
     {
      "code": "TELEPORT_SOURCE_CLEANUP_FAILED",

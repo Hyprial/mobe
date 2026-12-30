@@ -27,7 +27,7 @@ def supervised(operator, monkeypatch):
         return WorkerChannel(app.agents.require(spec.name).uri, spec.session_ref or str(uuid4()),
                              app.mobe_home, app.state_dir, {}, ())
 
-    launcher = HarnessLauncher(env={}, python_delivery_gate=None, recorded_codex_versions=(),
+    launcher = HarnessLauncher(env={}, python_delivery_gate=None,
                                interactive_connectors={"external": owner}, worker_channel_factory=channel)
     native = rig.launcher.start
 
@@ -44,7 +44,7 @@ def supervised(operator, monkeypatch):
 
 
 def external(rig, **options):
-    return {"name": "foo", "harness": "external", "mode": "interactive",
+    return {"name": "foo", "harness": "external",
             "connector": confirmation(rig, prepare(rig), **options)}
 
 

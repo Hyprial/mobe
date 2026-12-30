@@ -117,9 +117,6 @@ def current_launch(app, name, *, for_change=False):
 
 
 def source_for(app, name, *, stopping=None):
-    from mobe.core.app.application.model_binding.admission import require_terminal_support
-
-    require_terminal_support("interactive")
     with terminal_errors():
         validate_hc_socket_paths(app.mobe_home)
     require_agent_name_available(app, name)

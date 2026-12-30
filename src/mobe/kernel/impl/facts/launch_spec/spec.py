@@ -3,6 +3,10 @@
 依据 PY-BATCH-2026-10-01 任务书 §2.1：HarnessLaunchSpec 与 DesiredStateError 的唯一
 canonical 定义；_HARNESSES 与三个无状态私有校验 helper 按许可原文复制（daemon 侧
 desired_state 保留本地私有副本，避免扩大公共 API）。
+
+运行方式只由 harness 决定（#2464，2026-12-25）：jev 是 daemon 里的 worker，其他 harness
+都在终端里运行。``headless`` 只是这件事的读法，构造时传入的值不起作用；读到其他 harness
+带 ``headless: true`` 的旧请求时拒绝，不把它当成终端启动。
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from typing import Any, Self
 from .args import _HARNESS_ARG_OPTIONS
 
 DECLARED_HARNESSES = frozenset({"codex", "claude", "pi", "jev", "agy"})
+WORKER_HARNESS = "jev"
 MEMBER_HARNESSES = DECLARED_HARNESSES | {"external"}
 _HARNESSES = MEMBER_HARNESSES
 _LAUNCH_STATUSES = ("running", "failed", "stopped")
@@ -170,7 +175,7 @@ class _BindingSnapshot(Mapping[str, object]):
 class HarnessLaunchSpec:
     harness: str
     name: str
-    headless: bool
+    headless: bool = False
     args: tuple[str, ...] = ()
     ownership: str = "managed"
     nickname: str | None = None
@@ -244,8 +249,7 @@ class HarnessLaunchSpec:
                 raise DesiredStateError("Expected a fixed communication member")
         elif self.connector_version is not None:
             raise DesiredStateError("Unexpected connector version")
-        if not isinstance(self.headless, bool):
-            raise DesiredStateError("headless must be a boolean")
+        object.__setattr__(self, "headless", self.harness == WORKER_HARNESS)
         if self.status not in _LAUNCH_STATUSES:
             raise DesiredStateError(_STATUS_REQUIREMENT)
         if self.member is None:
@@ -258,6 +262,16 @@ class HarnessLaunchSpec:
             if not isinstance(ref, str) or not ref or len(ref) > 512 or ref != ref.strip() or any(ord(c) < 32 or ord(c) == 127 for c in ref) or type(revision) is not int or not 0 < revision < 2**63:
                 raise DesiredStateError("invalid modelBinding snapshot reference")
             object.__setattr__(self, "model_binding", _BindingSnapshot(ref, revision))
+
+    @property
+    def model_vendor(self) -> str | None:
+        return self.model_provider
+
+    def with_model_vendor(self, vendor: str | None) -> Self:
+        return replace(self, model_provider=vendor)
+
+    def without_model_vendor(self) -> Self:
+        return replace(self, model_provider=None)
 
     def with_default_args(self, stored: tuple[str, ...]) -> Self:
         """Apply stored defaults while retaining explicit launch precedence."""
@@ -309,9 +323,8 @@ class HarnessLaunchSpec:
             raise DesiredStateError(
                 f"{label}.ownership must be managed in desired state"
             )
-        raw_headless = record.get("headless")
-        if not isinstance(raw_headless, bool):
-            raise DesiredStateError(f"{label}.headless must be a boolean")
+        if record.get("headless") is True and harness != WORKER_HARNESS:
+            raise DesiredStateError(f"{label} has no terminal; every Agent except Jev runs in one")
         raw_turn_timeout = record.get("turnTimeoutSeconds")
         if raw_turn_timeout is not None and (
             not isinstance(raw_turn_timeout, (int, float))
@@ -347,7 +360,6 @@ class HarnessLaunchSpec:
         return cls(
             harness=str(harness),
             name=name,
-            headless=raw_headless,
             member=member,
             args=tuple(raw_args),
             ownership="managed",

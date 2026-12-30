@@ -10,13 +10,26 @@ and a matching private atomic-write temp file (`.claude.json.tmp.<pid>.<id>`)
 is ignored when the projected file set is compared. The seeded file must still
 exist and still be 0600; removing it or loosening its mode is refused.
 
-The controlled Pi loader must not pass its frozen projection as the storage
-location of a file-backed SettingsManager. It uses Pi's storage interface with
-memory-only writes and read-only inputs from the frozen projection and trusted
-project. Settings setters are effective for the current session. Resource reload
-and session replacement read those same approved inputs again; memory-only Pi
-preferences do not become a new config source. Pi's session transcript
-persistence is unaffected.
+Pi itself never gets its frozen projection as a settings folder, because a
+change made inside Pi would alter it. On non-gateway starts mobe does not write
+`settings.json` or `models.json` into `PI_CODING_AGENT_DIR`: Pi keeps its own
+native settings, model definitions, and retry defaults, while mobe validates
+projected `settings.json` and any existing native `models.json` read-only and
+passes instruction files, skills, extensions, prompts, themes, and system prompt
+via start arguments. A fresh Agent without `models.json` resolves Pi's built-in
+providers natively; custom non-gateway endpoints or custom model definitions are
+configured natively by the user in `PI_CODING_AGENT_DIR/models.json` (which Pi
+merges with its built-in models by ID, and mobe validates read-only for shape;
+on non-gateway starts carrying legacy `MOBE_OPENAI_BASE_URL`, mobe fails closed
+unless an explicit non-DeepSeek vendor/model selection will be passed to Pi via
+`argv` — refusing explicit or projected DeepSeek as well as implicit/missing
+selections without reading Pi's native `settings.json`, session transcripts, or
+`auth.json` — while explicit unrelated native providers, launches without
+`MOBE_OPENAI_BASE_URL`, and pinned gateway bindings remain unaffected).
+On pinned logical model bindings, `gateway_roots` writes only `models.json` and
+`settings.json` (`defaultProvider` / `defaultModel`) in the isolated binding
+directory without overriding Pi's retry defaults. The settings of an approved
+folder are read by Pi itself. Pi's session transcript persistence is unaffected.
 
 The readiness `config` check verifies an existing current-revision projection
 before reporting pass. Privacy or content violations produce `blocked`, the
@@ -88,8 +101,15 @@ does not make a credential-bearing or otherwise forbidden item acceptable.
   (`test_t03_unmapped_c_item_names_the_item_and_its_exact_move_target`,
   `test_t03_rejects_unmapped_or_credential_bearing_c_items`)
 - `tests/identity/agents/home/migration/p2/test_projection_modes.py`
-- `tests/daemon/harnesses/pi/configuration/test_pi_controlled_loader.py`
+- `tests/daemon/harnesses/codex/native_home/home_contracts/test_config_drift.py`
+- `tests/daemon/harnesses/pi/configuration/launch_trust/test_terminal_launch.py`
+- `tests/daemon/harnesses/pi/configuration/launch_trust/test_project_resources.py`
+- `tests/daemon/harnesses/pi/configuration/test_pi_real_start.py`
+- `tests/daemon/harnesses/pi/configuration/test_pi_runtime_roots.py`
 
-The real-SDK cases cover both absent and seeded settings, a session setter,
-reload, re-resolution, and explicit rebind after an actual legacy SDK write.
-They use isolated homes and do not need a model call or production credentials.
+The cases with the installed Pi cover cold-start built-in catalog resolution and
+unknown-provider refusal without `models.json`, user-configured native
+`models.json` conversation/extension/retry preservation without mobe disk
+writes, isolated gateway launch, and explicit rebind after an actual legacy SDK
+write. They use isolated homes and a local model endpoint, no production
+credentials.

@@ -220,7 +220,6 @@ def _configure_native(t):
         expectedCellRevision=row["cell"]["revision"],
         configuration={
             "harness": "claude",
-            "mode": "interactive",
             "model": "group/work",
         },
     )
@@ -251,6 +250,7 @@ def _interrupt(t, *, rotate):
     t.cli("start", "claude", "--name", "alpha", "--model", "group/work")
     started = t.d / "claude.started"
     lines = t.d / "claude.lines"
+    (t.d / "read-once").touch()
     until(lambda: "ack-ok" in started.read_text().splitlines())
     assert pilot in lines.read_text()
     host = t.hosts["alpha"]
@@ -269,7 +269,7 @@ def _interrupt(t, *, rotate):
         assert inbox() == ids
 
     assert not inbox()
-    request = dict(name="alpha", mode="interactive", harness="external")
+    request = dict(name="alpha", harness="external")
     try:
         t.rpc("agent.start", **request, connector=proof)
     except AssertionError as error:
@@ -279,7 +279,8 @@ def _interrupt(t, *, rotate):
     assert not (t.d / "interrupt-inventory").exists()
     original = send("first-pending")
     during = send("during")
-    time.sleep(2)
+    (t.d / "read-once").touch()
+    until(lambda: "read-refused" in started.read_text().splitlines())
     stopped({original, during})
     assert original not in lines.read_text() and during not in lines.read_text()
     t.stop()
@@ -289,7 +290,8 @@ def _interrupt(t, *, rotate):
         (t.d / "verified").write_bytes(successor.public + t.hosts["beta"].public)
     t.start()
     after = send("after")
-    time.sleep(2)
+    (t.d / "read-once").touch()
+    until(lambda: started.read_text().splitlines().count("read-refused") == 2)
     stopped({original, during, after})
     assert not any(item in lines.read_text() for item in (original, during, after))
     print("old member fenced, three pending across daemon restart")
@@ -396,6 +398,7 @@ def handover(t):
             for r in t.rpc("message.query", view="inbox", **{"from": ra})["entries"]
         }
 
+    (t.d / "read-once").touch()
     until(lambda: counts()[1] >= 1)
     print("before restart", counts())
     assert counts() == [0, 1]
@@ -410,6 +413,7 @@ def handover(t):
     assert t.status("alpha")["state"] == "native"
     with t.connect("beta") as b:
         third = ask(b, "send", "after", to=ra, message="after restart")["messageId"]
+        (t.d / "read-once").touch()
         until(
             lambda: any(third in json.dumps(frame) for frame in notifications()),
             timeout=24,

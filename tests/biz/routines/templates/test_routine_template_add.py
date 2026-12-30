@@ -97,8 +97,8 @@ policy:
     你被 routine 唤醒:{{reason}}
     【自驱任务】{{task.description}}
     (task {{task.uuid}},标签:{{task.tags}})
-    完成以下方给出的 `mobe workflow complete` 为准;⛔ 回复文字不算完成。
-    做不了使用下方的 `mobe workflow fail` 明确报告失败;回复文字不改变任务状态。
+    完成以调用工具 `workflow_complete` 为准,参数用下方给出的;⛔ 回复文字不算完成。
+    做不了就调用工具 `workflow_fail` 明确报告失败;回复文字不改变任务状态。
 limits:
   max_in_flight: 3
   circuit_breaker: {window_runs: 5, escalate_ratio: 1.0, action: "pause+alarm"}

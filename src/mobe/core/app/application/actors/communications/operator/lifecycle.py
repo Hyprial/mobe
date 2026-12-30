@@ -56,7 +56,7 @@ def connection_status(app, params):
 
 
 def _reply(running):
-    return {"ok": True, "accepted": True, "running": running, "mode": "interactive"}
+    return {"ok": True, "accepted": True, "running": running}
 
 
 def _enroll(app, name, selection):
@@ -96,7 +96,7 @@ def _launch(app, agent, choice, *, retained=None):
 
 
 def _start(app, name, params):
-    if set(params) != {"name", "harness", "mode", "connector"} or params["mode"] != "interactive":
+    if set(params) != {"name", "harness", "connector"}:
         raise denied()
     proof = params["connector"]
     if type(proof) is not dict:

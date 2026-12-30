@@ -3,10 +3,9 @@
 #   the old daemon stay as they are.  On the new daemon the retired entry is
 #   gone, so nothing after the upgrade registers a session by hand.
 # - The session agent the old daemon registered runs again on the new daemon
-#   the way production runs it: the old CLI's ``agent create --config``
-#   binds it to the credential-free fake Codex member's personality
-#   (``_fake_codex_member``) before ``session.register``, and on the new
-#   daemon ``agent start --headless`` mints a fresh session.  An agent that
+#   way: the old CLI's ``agent create --config`` binds it to a
+#   credential-free personality before ``session.register``, and on the new
+#   daemon ``agent start`` gives it a fresh session.  An agent that
 #   ``session.register`` created implicitly has no configuration binding,
 #   and ``agent config rebind`` only replaces an existing one
 #   (AGENT_CONFIG_REBIND_NO_BINDING), so the binding comes from creation on
@@ -15,10 +14,15 @@
 #   config directory must not contain, be contained by, or alias the cwd
 #   (the scenario root holds the personality).  Continuity is the same id
 #   address (whoami against the migrated identity) under a fresh generation,
-#   visible among the daemon's agents; headless members are not interactive
-#   sessions, so ``interactiveSessions`` is not where to look.
-# - The fake member's wrapper is on PATH from the start, because the new
-#   daemon is launched by the old CLI's upgrade from that environment.
+#   visible among the daemon's agents and not in ``interactiveSessions``.
+# - There is no real program in that agent's terminal
+#   (``_fake_terminal_agent.py``; #2464, 2026-12-25).  So this proves only that
+#   the id stays the same and that the agent can be registered and online
+#   again.  That a real program starts after an upgrade is proven nowhere yet:
+#   S10 acceptance item 9 puts a fake claude on PATH
+#   (docs/design/hc-terminal-backend-plan-2026-11-27.md).
+# - The fake terminals are installed from the start, because the new daemon is
+#   launched by the old CLI's upgrade from that environment.
 # - The post-upgrade driver send needs no session: the operator CLI sends
 #   ``--from`` the driver's id address on its own authority.
 # - The old Channel still registers with the name-form address, but the
@@ -62,8 +66,8 @@
 #   (S8b run 9 saw AGENT_CONFIG_REBIND_NOT_QUIESCENT there).  Only then does
 #   ``session-reregistered`` start the agent again.  The dry-run source is a
 #   private copy of the member personality (directories 700, files 600):
-#   rebind checks every entry of its staging tree, and the shared fake-member
-#   helper creates the personality with default modes.
+#   rebind checks every entry of its staging tree, and this
+#   scenario creates the personality with default modes.
 # - The held-open old Channel is refused, not carried over (t1rd ruling 3,
 #   2026-12-08): the post-S9 daemon has no ``session.register`` and keeps no
 #   shim for it.  The old child stays up and logs each refused daemon call as
@@ -117,7 +121,7 @@ from typing import Any
 import subprocess
 from pathlib import Path
 
-from _fake_codex_member import install_fake_codex, minted_session, start_arguments
+from _fake_terminal_agent import install_fake_terminals, start_arguments, started_session, stop_fake_terminals
 from _upgrade_continuity import attached
 def main(_entry: dict[str, Any], /):
     if len(_entry['sys'].argv) >= 2 and _entry['sys'].argv[1] == "--fake-worker":
@@ -219,8 +223,12 @@ def main(_entry: dict[str, Any], /):
         refused = _entry['refuse_unisolatable_daemon']("upgrade-continuity", env)
         if refused is not None:
             return refused
-        member_root = root / "member"
-        member_personality = install_fake_codex(member_root, env)
+        install_fake_terminals(home, root / "programs", env)
+        member_personality = root / "member" / "personality"
+        member_config = member_personality / "native" / "codex" / "config.toml"
+        member_config.parent.mkdir(parents=True)
+        member_config.write_text('cli_auth_credentials_store = "ephemeral"\nmodel = "fixture"\n')
+        member_config.chmod(0o600)
 
         executable = bin_dir / "mobe"
         # uv's tool layout: the installed package's own interpreter.
@@ -693,17 +701,14 @@ def main(_entry: dict[str, Any], /):
             )
 
             session_uri =identities[_entry['SESSION_ACTOR']]['current']['uri']
-            started_at = _entry['time'].time()
             started = _entry['mobe'](
                 executable, list(start_arguments(_entry['SESSION_ACTOR'], session_cwd)), env
             )
-            if started.get("running") is not True:
-                raise AssertionError(f"session agent did not start on the new daemon: {started}")
-            ref2 = minted_session(member_root, session_uri, after=started_at)
+            ref2 = started_session(started, home)
             who2 = _entry['ipc'](state, "identity.whoami",
                        {"actor": _entry['SESSION_ACTOR'], "sessionRef": ref2})
             if who2.get("sessionRegistered") is not True:
-                raise AssertionError(f"whoami did not confirm the minted session: {who2}")
+                raise AssertionError(f"whoami did not confirm the new session: {who2}")
             canonical_actor = who2.get("actor")
             if not isinstance(canonical_actor, str):
                 raise AssertionError(
@@ -716,9 +721,9 @@ def main(_entry: dict[str, Any], /):
                        for a in agents2):  # type: ignore[union-attr]
                 raise AssertionError(f"started session agent not visible: {agents2}")
             if ref2 == ref1:
-                raise AssertionError("the minted session must be a fresh generation")
+                raise AssertionError("the new session must be a fresh generation")
             report.add("PASS", "session-reregistered",
-                       f"{canonical_actor} started by the new daemon under a fresh minted session")
+                       f"{canonical_actor} started by the new daemon under a fresh session")
 
             assert old_channel is not None and old_channel_stop is not None
             _entry['stop_channel_client'](
@@ -818,6 +823,8 @@ def main(_entry: dict[str, Any], /):
                     _entry['mobe'](executable, ["daemon", "stop", "--json"], env, exits=(0, 1))
                 except Exception as error:  # noqa: BLE001
                     report.add("BLOCKED", "cleanup-daemon", str(error))
+            for problem in stop_fake_terminals(root):
+                report.add("BLOCKED", "cleanup-terminals", problem)
             if installed:
                 try:
                     _entry['run'](uv, "tool", "uninstall", "mobe", env=env)

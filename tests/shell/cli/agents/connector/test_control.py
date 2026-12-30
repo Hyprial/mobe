@@ -27,7 +27,7 @@ def calls(monkeypatch, tmp_path):
     def request(method, params, **kwargs):
         actions.append((method, params))
         if method == "agent.start":
-            return {"ok": True, "accepted": True, "mode": "interactive", "running": False}
+            return {"ok": True, "accepted": True, "running": False}
         return {"ok": True, "state": "offline", "operation": "open", "version": VERSION}
 
     monkeypatch.setattr(support, "_daemon_request", request)
@@ -63,14 +63,14 @@ def test_setup_queries_and_release_are_operator_actions(calls):
 def test_start_does_not_attach_a_viewer_or_add_native_options(calls, proof):
     data = answer(["start", "external", "--name", "assistant", "--connector-stdin"], proof)
     assert data["accepted"] and not data["running"] and "online" not in data
-    assert calls == [("agent.start", {"name": "assistant", "mode": "interactive",
+    assert calls == [("agent.start", {"name": "assistant",
                                      "harness": "external", "connector": proof})]
 
 
 def test_return_to_native_requires_a_saved_model_revision(calls):
     request = {"replace": True, "bindingRevision": 4, "version": VERSION, "operation": "transfer"}
     answer(["start", "pi", "--name", "assistant", "--model", "team/work", "--connector-stdin"], request)
-    assert calls == [("agent.start", {"name": "assistant", "mode": "interactive", "model": "team/work",
+    assert calls == [("agent.start", {"name": "assistant", "model": "team/work",
                                      "harness": "pi", "connector": request})]
 
 

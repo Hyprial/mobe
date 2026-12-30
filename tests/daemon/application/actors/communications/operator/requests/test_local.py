@@ -32,8 +32,8 @@ def test_only_ipc_can_manage_the_program(supervised, origin):
         ("agent.connector.status", {"name": "foo"}),
         ("agent.connector.release", {"name": "foo", "operation": "bye", "version": "a" * 32}),
         ("agent.start", launch),
-        ("agent.start", {"name": "foo", "mode": "interactive", "harness": "external"}),
-        ("agent.start", {"name": "foo", "harness": "pi", "mode": "interactive", "model": "pool/model",
+        ("agent.start", {"name": "foo", "harness": "external"}),
+        ("agent.start", {"name": "foo", "harness": "pi", "model": "pool/model",
                          "connector": {"replace": True, "version": "a" * 32,
                                        "bindingRevision": 2, "operation": "take-back"}}),
     ]:
@@ -53,7 +53,7 @@ def test_approve_query_and_release_over_ipc(supervised):
         assert spec.audience == ("local-operator",) and not spec.http_exposed
     signed = confirmation(rig, prepared)
     result = invoke(rig, "agent.start", {"name": "foo", "harness": "external",
-                                        "mode": "interactive", "connector": signed})
+                                        "connector": signed})
     assert result["accepted"] and "sessionRef" not in result
     def status():
         return invoke(rig, "agent.connector.status", {"name": "foo"})
@@ -91,11 +91,9 @@ def test_unapproved_installation_cannot_enrol_itself(operator):
 @pytest.mark.parametrize(("case", "code"), [
     ("long-path", "TERMINAL_SOCKET_PATH_TOO_LONG"),
     ("unavailable", "TERMINAL_HOST_UNAVAILABLE"),
-    ("unsupported", "MODEL_COMBINATION_UNSUPPORTED"),
     ("deleting", "AGENT_EXISTS"),
 ])
 def test_preflight_error_survives_the_registry(operator, monkeypatch, action, case, code):
-    from mobe.core.app.application.model_binding import admission
     from mobe.core.app.terminals.supervisor import environment
 
     rig = operator
@@ -110,15 +108,11 @@ def test_preflight_error_survives_the_registry(operator, monkeypatch, action, ca
             raise OSError("unavailable")
 
         monkeypatch.setattr(environment, "local_ipc_path_limit", fail_limit)
-    elif case == "unsupported":
-        monkeypatch.setattr(admission, "terminal_agents_supported", lambda: False)
     else:
         monkeypatch.setattr(rig.app.agents, "find_destroy_plan", lambda name: object() if name == "foo" else None)
 
     with pytest.raises(DaemonRequestError) as exc:
         invoke(rig, "agent.connector." + action, params)
     assert exc.value.code == code
-    if case == "unsupported":
-        assert exc.value.data == {"phase": "admission", "reason": "mode"}
     assert (rig.app.agents.get("foo") is None) == (action == "prepare")
     assert not rig.supervisor.rows

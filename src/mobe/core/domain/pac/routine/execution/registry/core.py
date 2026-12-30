@@ -30,6 +30,7 @@ from mobe.core.domain.pac.routine.contracts.ports import (
     PauseRoutineCommand,
     RecoverRoutinesCommand,
     RemoveRoutineCommand,
+    ReportRoutineFaultCommand,
     ReserveRoutineRemovalCommand,
     ResumeRoutineCommand,
     RoutineAddedProjection,
@@ -162,6 +163,8 @@ class _RegistryCore:
             self._resume(command)
         elif isinstance(command, RecoverRoutinesCommand):
             self._recover(command)
+        elif isinstance(command, ReportRoutineFaultCommand):
+            self._report_fault(command)
         elif isinstance(command, RoutineTimerElapsedCommand):
             self._timer(command)
         elif isinstance(command, RoutineSourceQueryCompleted):

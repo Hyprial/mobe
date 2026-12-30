@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+from mobe.kernel import HarnessLaunchSpec
+from tests.support.members.model_binding import bind_launch
 
 from .enumeration import (
     _CREATE_METHOD,
@@ -52,9 +54,10 @@ def test_destroy_retires_the_agents_members_only(
     for agent, member in [(worker, member) for member in members] + [(sibling, "other")]:
         directory = tmp_path / member
         directory.mkdir()
+        bind_launch(app, HarnessLaunchSpec("pi", agent.actor, member=member))
         response = _wire_af_unix(app, "agent.start", {
             "name": agent.actor, "member": member, "harness": "pi",
-            "mode": "headless", "cwd": str(directory), "approve": True,
+            "cwd": str(directory), "approve": True,
         })
         assert response.get("result", {}).get("running") is True, response
         row = next(r for r in app.desired_state.load().harnesses if r.member == member)
@@ -117,9 +120,10 @@ def test_member_stop_refusal_keeps_agent_and_requires_a_new_preview(
     app._inbox.pending_messages = lambda actor: ()
     worker = app.agents.create("worker")
     for member in ("author", "editor"):
+        bind_launch(app, HarnessLaunchSpec("pi", worker.actor, member=member))
         response = _wire_af_unix(app, "agent.start", {
             "name": worker.actor, "member": member, "harness": "pi",
-            "mode": "headless", "cwd": str(tmp_path), "approve": True,
+            "cwd": str(tmp_path), "approve": True,
         })
         assert response.get("result", {}).get("running") is True, response
 

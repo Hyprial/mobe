@@ -19,7 +19,7 @@ def _target(app, agent, request, version):
 
     name = agent.actor
     harness = request["harness"]
-    if harness not in {"claude", "pi", "codex"} or request["mode"] != "interactive":
+    if harness not in {"claude", "pi", "codex"}:
         raise denied()
     if not shutil.which(harness):
         raise DaemonRequestError(ipc_errors.HARNESS_BINARY_MISSING, "Install the selected program before switching")
@@ -32,7 +32,6 @@ def _target(app, agent, request, version):
             or requires_secret(app, agent, harness, logical=True)):
         raise denied()
     _, gateway = gateway_binding(app, {"name": name, "member": binding.member_id}, supports=launchable)
-    gateway.check_mode(binding.configuration)
     if binding.configuration.model not in gateway.require_models("admission"):
         refuse(ipc_errors.TARGET_NOT_FOUND, "model-not-found", "admission")
     return spec
@@ -42,7 +41,7 @@ def _take_over(app, name, params, deadline):
     from .lifecycle import _reply
 
     proof = params["connector"]
-    if (set(params) != {"name", "harness", "mode", "model", "connector"}
+    if (set(params) != {"name", "harness", "model", "connector"}
             or type(proof) is not dict or set(proof) != {"replace", "operation", "version", "bindingRevision"}
             or proof["replace"] is not True or type(proof["bindingRevision"]) is not int
             or not protocol.reference(proof["operation"]) or not protocol.reference(proof["version"])
@@ -53,7 +52,7 @@ def _take_over(app, name, params, deadline):
     subject, login = local_subject(app, member)
     store = Selections(app.state_dir)
     op, previous, revision = proof["operation"], proof["version"], proof["bindingRevision"]
-    target = protocol.fingerprint(request["harness"], request["mode"], request["model"], str(revision))
+    target = protocol.fingerprint(request["harness"], request["model"], str(revision))
     choice = store.lookup(subject, op)
     if choice:
         if (choice.intent.previous != previous or choice.intent.target != "native"

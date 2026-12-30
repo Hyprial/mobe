@@ -3,9 +3,11 @@
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.terminals.members import has_unread
 from mobe.core.domain.messaging.inbox.actor.errors import InboxAuthorityUnavailable
 from mobe.core.domain.messaging.inbox.batch.service import capture_batch
 from tests.daemon.inbox.authority.full_writer.support import _message
@@ -41,7 +43,13 @@ def test_native_recovery_never_sweeps_an_external_attempt_into_new_work(tmp_path
         if confirmed:
             assert confirm(facade, attempt())
     with opened(database) as facade:
+        app = SimpleNamespace(agents={})
+        assert facade.has_pending_work(ACTOR)
+        for taken in (False, True):
+            assert not has_unread(app, facade, ACTOR, taken=taken)
         assert facade.receive(_message("d3")).accepted
+        for taken in (False, True):
+            assert has_unread(app, facade, ACTOR, taken=taken)
         assert [m.message_id for m in facade.pending_messages(ACTOR)] == ["d2", "d3"]
         assert not reserve(facade, ("d2",), launch="native")["reserved"]
         assert not claim(facade, host=attempt("other"))

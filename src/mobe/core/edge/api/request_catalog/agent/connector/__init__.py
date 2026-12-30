@@ -68,11 +68,6 @@ _PREFLIGHT_ERRORS = (
     MethodError(ipc_errors.TERMINAL_SOCKET_PATH_TOO_LONG, description="The terminal socket path exceeds the platform limit."),
     MethodError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, description="The private terminal host is unavailable."),
     MethodError(ipc_errors.AGENT_EXISTS, description="The Agent name is reserved for deletion."),
-    MethodError(
-        ipc_errors.MODEL_COMBINATION_UNSUPPORTED,
-        data_schema=_object({"phase": {"const": "admission"}, "reason": {"const": "mode"}}),
-        description="The terminal mode is unavailable on this host.",
-    ),
 )
 
 

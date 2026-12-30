@@ -508,11 +508,6 @@ def test_workflow_and_pac_registry_handlers_remain_visible_to_network_gate() -> 
             } == expected
 
 
-def test_member_report_keeps_its_registry_edge() -> None:
-    report_entry = "mobe.core.edge.api.invoke_member_report"
-    assert REGISTRY_INVOKE in _repository_edges(report_entry)[report_entry]
-
-
 def test_registry_callback_paths_remain_auditable(tmp_path: Path, monkeypatch) -> None:
     callback = f"{WORKFLOW_CONTROL}._handle_workflow_remote_current"
     monkeypatch.setattr(GATE, "REGISTRY_HANDLERS", frozenset({callback}))
@@ -656,6 +651,7 @@ RETIRED_CASDOOR_BOUNDARIES = frozenset(
 )
 RETIRED_CASDOOR_ACL_REMOVAL = "6ec349eddb74f8b0df7a275fcf70f068d5289a403e818b2f80d571280ff65cbf"
 RETIRED_CASDOOR_ORGFS_REMOVAL = "a58f96979e553b634cb01d7c2eedb5151a86ef7a0b7db7850205b29371423438"
+RETIRED_HEADLESS_REMOTE_DIRECT = "6e1622f1e90fd0cc370e5684b053a2c8f0390546f905fe09eb768ad9f9389cd8"
 REVIEWED_CORE_LAYOUT_FINGERPRINTS = (
     "d56501ff9e37fe57f618f2c9cc7f67bd6e645181df2a13e9f942ca6848e62352",
     "6e1622f1e90fd0cc370e5684b053a2c8f0390546f905fe09eb768ad9f9389cd8",
@@ -727,10 +723,13 @@ def test_the_baseline_fingerprints_follow_the_reviewed_renames() -> None:
     resolution retired three same-name aliases: the CellMount ``owner.unbind``
     route to the forwarding sidecar and the teleport ``receiver.abort`` route
     to ``TeleportLink._ask``. Shallow runners verify the ordered fingerprints of
-    the 12 surviving identities. With pre-rename history, both mappings must
+    the 11 surviving identities. With pre-rename history, both mappings must
     reproduce all 17 reviewed fingerprints.  #1846 moved the OrgFS announce from
     ``StateSpaceSync.announce`` to ``RuntimeBinding._announce_all``: the same two
-    boundaries under a new caller, in the same places of the list.
+    boundaries under a new caller, in the same places of the list.  #2827
+    (``4a789b931d``) retired ``RemoteWorkflow._handle_direct``
+    (``6e1622f1…``) after headless/``REPORT_REGISTRY`` removal left it
+    unreachable from IPC.
     """
 
     rules = _rename_rules()
@@ -740,7 +739,12 @@ def test_the_baseline_fingerprints_follow_the_reviewed_renames() -> None:
         fingerprint for fingerprint in current_fingerprints
         if fingerprint not in NEW_REACHABILITY_FINGERPRINTS
     )
-    retired = {RETIRED_CASDOOR_ACL_REMOVAL, RETIRED_CASDOOR_ORGFS_REMOVAL, *RETIRED_TYPED_RECEIVER_ALIASES}
+    retired = {
+        RETIRED_CASDOOR_ACL_REMOVAL,
+        RETIRED_CASDOOR_ORGFS_REMOVAL,
+        RETIRED_HEADLESS_REMOTE_DIRECT,
+        *RETIRED_TYPED_RECEIVER_ALIASES,
+    }
     assert RETIRED_TYPED_RECEIVER_ALIASES <= set(REVIEWED_CORE_LAYOUT_FINGERPRINTS)
 
     assert len(PRE_RENAME_FINGERPRINTS) == len(REVIEWED_CORE_LAYOUT_FINGERPRINTS) == 17

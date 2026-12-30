@@ -24,6 +24,17 @@ def _channel(app, agent, spec, channel):
 
 
 class ConnectedMember(MemberProcess):
+    def __init__(self, connector, supervisor, observed, spec, token, channel, endpoint):
+        super().__init__(connector, supervisor, observed, spec, token, channel, None)
+        self.relay = self._make_relay(endpoint)
+
+    def _listen(self):
+        self.relay.start()
+
+    def _unlisten(self):
+        self.prompts.close()
+        self.relay.close()
+
     def _make_relay(self, endpoint):
         app = self.connector.app
         self.prompts = Prompts(
@@ -88,7 +99,6 @@ class ConnectedMember(MemberProcess):
                         contact_current=not self._closed and self.relay.online())
 
     def _release(self, *, cleanup):
-        self.prompts.close()
         super()._release(cleanup=False)
 
 
@@ -141,7 +151,7 @@ def start_member(owner, supervisor, key, spec, row, token, channel, agent, diges
         if not wanted():
             raise PermissionError("Obsolete launch")
         active = replace(spec, session_ref=ref, status="running")
-        process = ConnectedMember(owner, supervisor, observed, active, token, channel, None, endpoint)
+        process = ConnectedMember(owner, supervisor, observed, active, token, channel, endpoint)
         process.launch_binding = binding
         return owner._register(process)
     except BaseException:

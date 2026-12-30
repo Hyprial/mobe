@@ -78,7 +78,7 @@ def terminal(machine):
         launcher = HarnessLauncher(
             env={"MAGPIE_API_KEY": "not-inherited"},
             child_environment_factory=forbidden, worker_channel_factory=lambda _: channel,
-            python_delivery_gate=None, recorded_codex_versions=(),
+            python_delivery_gate=None,
             interactive_connectors={"external": owner},
         )
         try:
@@ -188,3 +188,19 @@ def test_a_live_hc_process_is_not_actor_presence(terminal, connected):
         check(connected)
         app._bound_grantor = lambda _: None
         check(False)
+
+
+def test_a_message_never_starts_a_stopped_external_member_or_its_saved_model(terminal, monkeypatch):
+    from mobe.core.app.terminals.members import start_ended_member
+    from mobe.core.app.application.model_binding import waiting
+
+    app, agent, spec, *_ = terminal
+    state = app.desired_state.load()
+    state.harnesses = (replace(spec, status="stopped"),)
+    app._canonical_harness_uri = lambda *_: agent.uri
+    seen = []
+    app.start_agent = lambda params, **kwargs: seen.append(params)
+    app._log = forbidden
+    monkeypatch.setattr(waiting, "chosen_program", lambda *_: "claude")
+    start_ended_member(app, agent.uri)
+    assert seen == []

@@ -1,9 +1,15 @@
-"""The per-request worker-status snapshot and local presence projection."""
+"""The per-request worker-status snapshot and local presence projection.
+
+A failed start shows a general text, because its error may carry the output of
+a program.  ``_OWN_START_REASONS`` are the reasons that mobe wrote itself and
+that the user has to act on (#2542, #2827); they are shown as they are.
+"""
 
 from __future__ import annotations
 
 from __future__ import annotations
 import contextlib
+import re
 import time
 from mobe.core.edge.adapters.platform.spec import is_adapter_provider
 from collections import defaultdict
@@ -19,6 +25,9 @@ from mobe.kernel import HarnessLaunchSpec, ipc_errors
 if TYPE_CHECKING:
     pass
 
+_OWN_START_REASONS = re.compile(
+    r"(?:Pi \S+ is too old for mobe|The saved conversation cannot be continued).*", re.DOTALL
+)
 
 
 class _WorkerStatusSnapshot:
@@ -100,7 +109,10 @@ class _WorkerSnapshotMixin:
         return {"runState": rows[actor]} if actor in rows else {}
 
     def _startup_failure_field(self, agent):
-        """The newer one of a failed start and a refused restore after a daemon restart."""
+        """A refused start first; else the newer one of a failed start and a refused restore after a daemon restart."""
+        token, refusal = getattr(self, "_refused_starts", {}).get(agent.actor, (None, None))
+        if refusal is not None and token == agent.entity_token:
+            return {"startupFailure": dict(refusal)}
         failed = _WorkerSnapshotMixin._failed_start_field(self, agent)
         snapshot = self._current_worker_snapshot()
         if not self.__dict__.get("_not_restored") or snapshot is None or snapshot.desired is None:
@@ -132,13 +144,11 @@ class _WorkerSnapshotMixin:
                 or target.harness.model_provider != agent.provider
         ):
             return {}
-        from mobe.core.edge.adapters.harness.pi.interface import OLD_PI_VERSION_TEXT, PI_VERSION_TEXT
-
         message = "Harness did not become ready; check its configuration."
         if "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
-        elif PI_VERSION_TEXT in error or OLD_PI_VERSION_TEXT in error:
-            message = PI_VERSION_TEXT
+        elif reason := _OWN_START_REASONS.search(error):
+            message = reason[0]
         return {"startupFailure": {"operationId": operation.operation_id,
                 "code": ipc_errors.HARNESS_START_FAILED, "message": message, "failedAtMs": failed_at}}
 

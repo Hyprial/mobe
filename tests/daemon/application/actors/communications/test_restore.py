@@ -49,7 +49,6 @@ def machine(tmp_path, monkeypatch):
                                find_destroy_plan=lambda _: None),
         desired_state=SimpleNamespace(load=lambda: DesiredState(harnesses=(row,))),
     )
-    monkeypatch.setattr(admission, "require_terminal_support", lambda _: None)
     monkeypatch.setattr(admission, "status", forbidden)
     monkeypatch.setattr(facts, "status", forbidden)
     return app, record, row, models, store, choice
@@ -124,7 +123,7 @@ def test_unapproved_launch_or_recovery_blocked_before_model_access(machine, chan
 def test_no_document_can_make_an_execution_member_a_connector():
     document = StructureMember("alice", "harness", kind="external")
     local = LocalMemberLaunchFacts("agent", "alice", harness="codex", cwd="/work",
-                                   command=("/bin/true",), headless=False)
+                                   command=("/bin/true",))
     spec, reason = resolve_member_desired_spec("agent", document, local)
     assert not spec and reason
     spec, reason = resolve_member_desired_spec("agent", document, replace(local, harness="external"))

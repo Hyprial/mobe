@@ -110,7 +110,7 @@ def release(
 
 def start_program(name, harness, model):
     services = get_services()
-    params = {"name": name, "harness": harness, "mode": "interactive"}
+    params = {"name": name, "harness": harness}
     if harness in {"claude", "codex", "pi"} and model and model.strip():
         params["model"] = model
     elif harness != "external" or model is not None:

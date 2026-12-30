@@ -280,7 +280,7 @@ def test_fast_failures_stop_after_the_budget() -> None:
         start_timeout_seconds=5.0,
         failure_budget=3,
     )
-    spec = HarnessLaunchSpec("codex", "refused", True)
+    spec = HarnessLaunchSpec("jev", "refused", True)
     summary = supervisor.restore((spec,))
     assert summary.failed == 1
     assert launcher.attempts == 1
@@ -293,14 +293,14 @@ def test_fast_failures_stop_after_the_budget() -> None:
     # settlement.  The budget machinery for non-restore kinds is unchanged
     # and stays pinned by tests/test_harness_actor.py (explicit start
     # timeout) and the projection budget tests.
-    assert "codex:refused" in supervisor._failed
-    assert supervisor.drain_failed_events() == ("codex:refused",)
+    assert "jev:refused" in supervisor._failed
+    assert supervisor.drain_failed_events() == ("jev:refused",)
     assert supervisor.drain_failed_events() == ()  # drained once
 
     for _ in range(3):
         supervisor.reconcile()
     assert launcher.attempts == 1
-    assert "no such binary" in supervisor.last_errors["codex:refused"]
+    assert "no such binary" in supervisor.last_errors["jev:refused"]
     supervisor.stop()
 
 

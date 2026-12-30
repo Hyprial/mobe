@@ -1,27 +1,45 @@
-"""Production member terminal launch, adoption, and daemon observation."""
+"""Production member terminal launch, adoption, and daemon observation.
 
-from contextlib import nullcontext
+A saved conversation that is missing is replaced by a new one, never silently (#2542): the name goes into
+``app._new_conversations``, which ``agent.list`` shows as ``restoreStatus: new-session``, and the log names the old
+reference. Claude, Pi and agy keep the reference; Codex names its new session itself. A session that the start request
+names is never replaced: ``app._promised_sessions`` holds it from the request until its program is live.
+
+One Pi conversation is open in one member at a time (#2827): two programs with one session file lose turns. The check
+and the claim happen under one lock; a claim lives in memory only until the program runs, then the live terminal is the
+record. A program that still runs after a daemon restart is taken over as it is.
+"""
+
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from threading import Lock
 from uuid import UUID, uuid4
 
-from mobe.core.app.composition.cells.member_rows.rows import live_member_digest
+from mobe.core.app.application.messaging.subscription import notify_agent_directory
+from mobe.core.app.composition.cells.member_rows import live_member_digest, member_start_text
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts, launch_member_name
 from mobe.core.app.plugins import selects_operator_skill
 from mobe.core.domain.cells.ports import MemberTurnSet
-from mobe.core.runtime.harness import reconcile_snapshot
+from mobe.core.runtime.harness import reconcile_snapshot, withheld_services_text
 from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
 from mobe.kernel import (
-    DaemonRequestError, hc_core_root, ipc_errors, process_birth_identity,
+    DaemonRequestError, ipc_errors, process_birth_identity,
     process_parent_pid, read_private_file,
 )
 
 from .. import HcTransportError
-from ..members import launch_resource_token, member_launch_binding, member_supervisor
+from ..agents import HcAgentTerminals
+from ..members import (
+    active_launch_operation, has_unread, launch_resource_token, member_launch_binding, member_supervisor,
+    message_reader, pi_session_holder, refuse_session_in_use, start_ended_member,
+)
+from ..notices import AgentNotices
+from ..old_codex import NOT_CONFIRMED, end_old_codex
 from ..supervisor import HcNotWantedError, terminal_user_folders
-from .prepare import prepare_launch
-from .process import MemberProcess
+from .prepare import SavedSessionUnusable, has_saved_session, prepare_launch
+from .process import MemberProcess, trust_warnings
 
 
 def _row(state, spec):
@@ -46,9 +64,29 @@ class MemberTerminalConnector:
         self.desired = app.desired_state
         self.supervisor_for = supervisor_for
         self.observe = observe
+        self.notices = AgentNotices(
+            lambda: HcAgentTerminals(self.supervisor_for(app)), pending=self._unread,
+            unread=lambda address: has_unread(app, self.inbox, address, taken=False),
+            start=partial(start_ended_member, app), changed=partial(notify_agent_directory, app),
+            refused=self._notice_refused)
         self._processes = set()
+        self._fresh = set()
         self._guard = Lock()
+        self._claims = {}
+        self._claiming = Lock()
         self._closed = False
+
+    def message_arrived(self, address):
+        if not self._closed and address.startswith('agent:'):
+            self.notices.arrived(message_reader(self.app, address))
+
+    def _notice_refused(self, address, text):
+        self.app._log('warn', 'daemon', 'member.terminal.notice_refused', actor=address, error=text[:300])
+
+    def _unread(self, address):
+        """Before a restore is done the entry may not be known; ``announce_unread`` follows it."""
+        restored = getattr(self.app, '_restore_done', None)
+        return (restored is None or restored.is_set()) and has_unread(self.app, self.inbox, address)
 
     def automatic_restore_allowed(self, spec):
         from mobe.core.app.application.actors.communications import allowed, native_allowed
@@ -57,7 +95,7 @@ class MemberTerminalConnector:
             return False
         if spec.harness != 'external' and not native_allowed(self.app, spec):
             return False
-        if spec.headless or spec.harness not in {'claude', 'pi', 'codex', 'external'}:
+        if spec.headless or spec.harness not in {'claude', 'pi', 'codex', 'agy', 'external'}:
             return True
         try:
             row = _row(self.desired.load(), spec)
@@ -67,9 +105,35 @@ class MemberTerminalConnector:
             return False
         if row.harness == 'external':
             return allowed(self.app, self.app.agents.get(spec.name), row)
-        return True
+        from mobe.core.app.application.model_binding.waiting import waits_for_model
+
+        return not waits_for_model(self.app, spec)
 
     def __call__(self, spec, channel, launch, gateway):
+        with ExitStack() as held:
+            process = self._start(spec, channel, launch, gateway, held)
+        self.note_withheld(process, getattr(launch, 'withheld_services', ()))
+        return process
+
+    @contextmanager
+    def _claim_session(self, supervisor, agent_id, spec, session_ref):
+        claim, own = (agent_id, session_ref), spec.member or spec.name
+        with self._claiming:
+            with self._guard:
+                running = [process.spec for process in self._processes]
+            holder = self._claims.get(claim) or pi_session_holder(
+                self.app, spec, session_ref, supervisor=supervisor, running=running)
+            if holder is not None:
+                refuse_session_in_use(self.app, spec, session_ref, holder)
+            self._claims[claim] = own
+        try:
+            yield
+            self.app.__dict__.setdefault('_refused_for_session', {}).pop((agent_id, own), None)
+        finally:
+            with self._claiming:
+                del self._claims[claim]
+
+    def _start(self, spec, channel, launch, gateway, held):
         from mobe.core.app.application.actors.communications import native_allowed
 
         if channel is None:
@@ -86,6 +150,8 @@ class MemberTerminalConnector:
             raise RuntimeError('Member launch no longer owns its lifecycle resource')
         row = _row(state, spec)
         supervisor = self.supervisor_for(app)
+        if not end_old_codex(app, key.agent_id, key.member, spec.harness):
+            raise RuntimeError(NOT_CONFIRMED)
         if spec.harness == 'external':
             from .external.member import start_member
 
@@ -106,7 +172,32 @@ class MemberTerminalConnector:
         decision = reconcile_snapshot(key, 'running', snapshot)
         if decision.action == 'defer':
             raise RuntimeError('Cannot verify the current member terminal')
-        session_ref = spec.session_ref or (row.session_ref if row else None)
+        operation_id = active_launch_operation(state, spec, token)
+        fresh_entry = None if operation_id is None else getattr(app, '_fresh_start_sessions', {}).get(operation_id)
+        fresh_replaced = None
+        if (
+            decision.action != 'adopt'
+            and spec.session_ref is None
+            and fresh_entry is not None
+            and fresh_entry[:4] == (spec.harness, spec.name, spec.member or spec.name, agent.entity_token)
+            and (row is None or row.session_ref in (None, fresh_entry[4]))
+        ):
+            fresh_replaced = fresh_entry[4]
+        fresh_start = fresh_replaced is not None
+        if (
+            not fresh_start
+            and decision.action != 'adopt'
+            and operation_id is not None
+            and spec.harness == 'pi'
+            and spec.session_ref is None
+            and row is not None
+            and row.session_ref is not None
+        ):
+            raise DaemonRequestError(
+                ipc_errors.HARNESS_START_FAILED,
+                'Cannot confirm whether this Pi start replaces the existing conversation; nothing was started.',
+            )
+        session_ref = None if fresh_start else (spec.session_ref or (row.session_ref if row else None))
         binding = None if decision.action == 'adopt' else member_launch_binding(app, state, spec, token)
         prepared = None
         observed = None
@@ -124,31 +215,37 @@ class MemberTerminalConnector:
         else:
             launch_id = uuid4()
             directory = app.state_dir / f'{spec.harness}-member-{launch_id.hex}'
-        endpoint = hc_core_root(app.mobe_home) / ('m-' + launch_id.hex[:20])
         native_ref = session_ref or channel.session_ref
         running_spec = replace(spec, session_ref=native_ref, status='running')
         if observed is None:
+            if spec.harness == 'pi':
+                held.enter_context(self._claim_session(supervisor, agent.agent_id, spec, native_ref))
             environment = dict(gateway if launch is None else launch.environment.for_exec())
             cwd = Path(spec.cwd or app._agent_session_domains.agent.resolve_workspace_path(spec.name))
             digest = _launch_digest(app, agent, spec, channel)
             context = getattr(launch, 'runtime_context', None)
+            model_launch = launch if getattr(launch, 'model_execution', None) is not None else None
+            continues = session_ref is not None and (spec.harness == 'agy' or has_saved_session(
+                app, spec, session_ref, context=context or channel.runtime_context, environment=environment, cwd=cwd))
             prepared = prepare_launch(
                 spec, key=key, channel=channel, context=context or channel.runtime_context, environment=environment,
-                cwd=cwd, session_ref=native_ref, mode='resume' if session_ref else 'fresh', digest=digest,
-                endpoint=endpoint, launch_id=launch_id, directory=directory,
-                gateway_launch=launch if getattr(launch, 'model_execution', None) is not None else None,
+                cwd=cwd, session_ref=native_ref, mode='resume' if continues else 'fresh', digest=digest,
+                launch_id=launch_id, directory=directory,
+                gateway_launch=model_launch,
                 operator_skill=selects_operator_skill(agent),
+                start_text=member_start_text(app, agent, launch_member_name(agent, spec)), log=app._log,
             )
             terminal_environment = {**environment, **prepared.environment}
             terminal_environment.update(terminal_user_folders(terminal_environment, app.mobe_home))
             if 'MOBE_WORKER_SESSION_REF_FILE' in prepared.environment:
                 terminal_environment.pop('MOBE_WORKER_SESSION_REF', None)
             try:
+                self.require_promised(spec, session_ref, continues and getattr(prepared, 'continues', True))
                 custody = nullcontext() if context is None else app._agent_runtime_launch_custody(context)
                 with custody:
                     terminal = supervisor.ensure_running_and_run_terminal(
                         prepared.argv, agent_id=key.agent_id, member=key.member, role=key.role,
-                        spec_digest=digest, launch_id=launch_id, cwd=str(cwd), keep=False,
+                        spec_digest=digest, launch_id=launch_id, cwd=str(prepared.cwd), keep=False,
                         env=terminal_environment, wanted=lambda: not app.stop_event.is_set() and native_allowed(app, spec),
                     )
             except HcNotWantedError:
@@ -167,9 +264,18 @@ class MemberTerminalConnector:
         try:
             if observed.evidence is not TerminalEvidence.LIVE:
                 raise RuntimeError('Member program did not reach a live terminal')
-            process = MemberProcess(self, supervisor, observed, running_spec, token, channel, directory, endpoint)
+            process = MemberProcess(self, supervisor, observed, running_spec, token, channel, directory)
             process.launch_binding = binding
-            self._register(process)
+            process.launch_warnings = tuple(getattr(prepared, 'startup_warnings', ()))
+            process.trust_warnings = trust_warnings(spec, getattr(prepared, 'trust_question_expected', None))
+            if prepared is not None:
+                self.note_conversation(
+                    spec,
+                    fresh_replaced if fresh_start else session_ref,
+                    continues and getattr(prepared, 'continues', True),
+                    fresh_operation_id=operation_id if fresh_start else None,
+                )
+            self._register(process, decision.action != 'adopt')
         except BaseException:
             if process is not None:
                 process.detach()
@@ -190,7 +296,40 @@ class MemberTerminalConnector:
                     self.app._log('warn', 'daemon', 'member.terminal.cleanup_deferred', member=record.key.member,
                                   errorType=type(error).__name__)
 
-    def _register(self, process):
+    def require_promised(self, spec, session_ref, continues):
+        """A session that the running start request names is continued or refused, never replaced."""
+        promised = getattr(self.app, '_promised_sessions', {}).get((spec.name, spec.member or spec.name))
+        if promised is not None and promised == session_ref and not continues:
+            raise SavedSessionUnusable(
+                f'The conversation {session_ref} is no longer there, and no new one was started.')
+
+    def note_conversation(self, spec, session_ref, continued, *, fresh_operation_id=None):
+        """Remember whether this start had to leave the saved conversation behind."""
+        member_key = (spec.name, spec.member or spec.name)
+        getattr(self.app, '_promised_sessions', {}).pop(member_key, None)
+        if fresh_operation_id is not None:
+            getattr(self.app, '_fresh_start_sessions', {}).pop(fresh_operation_id, None)
+        names = self.app.__dict__.setdefault('_new_conversations', set())
+        if session_ref is None or continued:
+            names.discard(spec.name)
+            return
+        names.add(spec.name)
+        self.app._log('warn', 'daemon', 'member.terminal.new_conversation', member=spec.member or spec.name,
+                      harness=spec.harness, previousSessionRef=session_ref)
+
+    def note_withheld(self, process, services):
+        """Say in the start warnings and the log which stored service keys this Agent did not get."""
+        if services:
+            spec = process.spec
+            process.add_start_note(withheld_services_text(services))
+            self.app._log('info', 'daemon', 'member.terminal.keys_not_given', member=spec.member or spec.name,
+                          harness=spec.harness, services=list(services))
+
+    def _register(self, process, fresh=False):
+        if fresh:
+            self._fresh.add(process.binding.actor)
+        else:
+            self._fresh.discard(process.binding.actor)
         process.bind_if_confirmed()
         with self._guard:
             if self._closed:
@@ -198,38 +337,29 @@ class MemberTerminalConnector:
             self._processes.add(process)
         return process
 
-    def open_turns(self, agent_id, member, *, paired=False):
+    def open_turns(self, agent_id, member):
         key = MemberTerminalKey(agent_id, member, 'tui')
         supervisor = self.supervisor_for(self.app)
-        if paired:
-            from ..supervisor.pair import observe_pair
-
-            pair = observe_pair(supervisor, key)
-            if pair.action != 'adopt':
-                ended = pair.tui or pair.server
-                return MemberTurnSet(launch_id=ended.launch_id if ended else None,
-                                     complete=pair.action == 'retain-stopped')
-            live = pair.tui
-        else:
-            rows = supervisor.member_snapshot(key)
-            decision = reconcile_snapshot(key, 'running', rows)
-            if decision.action in ('retain-stopped', 'relaunch'):
-                ended = next((r.launch_id for r in rows if r.ref == decision.observed_ref), None)
-                return MemberTurnSet(launch_id=ended, complete=True)
-            if decision.action != 'adopt':
-                return MemberTurnSet()
-            live = next(r for r in rows if r.key == key and r.ref == decision.observed_ref)
+        rows = supervisor.member_snapshot(key)
+        decision = reconcile_snapshot(key, 'running', rows)
+        if decision.action in ('retain-stopped', 'relaunch'):
+            ended = next((r.launch_id for r in rows if r.ref == decision.observed_ref), None)
+            return MemberTurnSet(launch_id=ended, complete=True)
+        if decision.action != 'adopt':
+            return MemberTurnSet()
+        live = next(r for r in rows if r.key == key and r.ref == decision.observed_ref)
         with self._guard:
             processes = [p for p in self._processes if p.observed == live]
         if len(processes) == 1:
             process = processes[0]
             if process.spec.harness == "external":
                 return MemberTurnSet(launch_id=live.launch_id, complete=True)
-            turns = process.relay.open_turns()
-            if (turns.launch_id == live.launch_id and turns.source_version[0] == self.app.epoch
+            turns = process.open_turns()
+            if (turns.launch_id == live.launch_id
+                    and (turns.source_version is None or turns.source_version[0] == self.app.epoch)
                     and process.matches_current_launch(existing=True)
                     and process_birth_identity(process.pid) == process.binding.process_identity
-                    and process.relay.open_turns() == turns):
+                    and process.open_turns() == turns):
                 return turns
         return MemberTurnSet(launch_id=live.launch_id)
 
@@ -238,6 +368,15 @@ class MemberTerminalConnector:
             matches = [p for p in self._processes if p.spec.harness == 'external'
                        and p.worker_channel.actor == actor]
         return matches[0] if len(matches) == 1 else None
+
+    def stop_observed(self, observed):
+        """End one identified program; when that fails it is watched as before."""
+        with self._guard:
+            process = next((p for p in self._processes if p.observed.launch_id == observed.launch_id), None)
+        if process is None:
+            self.supervisor_for(self.app).stop_member_terminal(observed)
+        else:
+            process.stop()
 
     def owns_peer(self, pid: int) -> bool:
         with self._guard:

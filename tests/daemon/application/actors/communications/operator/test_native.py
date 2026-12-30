@@ -38,7 +38,7 @@ def configured(supervised, monkeypatch, tmp_path):
     app.handle("agent.model.configure", {
         "name": "foo", "operationId": "select-native", "expectedBindingRevision": 0,
         "expectedCellRevision": revision,
-        "configuration": {"harness": "claude", "mode": "interactive", "model": "group/work"},
+        "configuration": {"harness": "claude", "model": "group/work"},
     }, _trusted_message_origin="ipc")
     return rig
 
@@ -48,7 +48,7 @@ def binding(app):
 
 
 def takeover(version):
-    return {"name": "foo", "mode": "interactive", "harness": "claude", "model": "group/work",
+    return {"name": "foo", "harness": "claude", "model": "group/work",
             "connector": {"replace": True, "operation": "native", "version": version, "bindingRevision": 1}}
 
 

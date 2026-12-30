@@ -25,12 +25,12 @@ def release(rig, version, op="withdraw"):
 
 def switch(rig, version, operation="switch"):
     offer = prepare(rig, operation=operation, version=version, context="replacement", authorization="next")
-    return {"name": "foo", "harness": "external", "mode": "interactive",
+    return {"name": "foo", "harness": "external",
             "connector": confirmation(rig, offer)}
 
 
 def resume(rig, version):
-    return rig.app.start_agent({"name": "foo", "harness": "external", "mode": "interactive",
+    return rig.app.start_agent({"name": "foo", "harness": "external",
                                 "connector": {"resume": True, "version": version}})
 
 
@@ -247,7 +247,7 @@ def test_stopped_external_member_cannot_be_claimed_by_an_implicit_native_start(s
     rig = supervised
     start(rig)
     rig.app.lifecycle_down({"target": "foo"})
-    params = {"name": "foo", "mode": "interactive", "harness": "claude"}
+    params = {"name": "foo", "harness": "claude"}
     with pytest.raises(DaemonRequestError):
         rig.app.start_agent(params)
     with pytest.raises(DaemonRequestError):

@@ -15,8 +15,7 @@ def test_shared_worker_vocabulary_matches_capabilities():
     from mobe.kernel import DECLARED_HARNESSES as shared, MEMBER_HARNESSES
 
     assert shared is DECLARED_HARNESSES
-    assert shared == {name for name, headless in _DECLARATIONS if headless}
-    assert MEMBER_HARNESSES == {name for name, _ in _DECLARATIONS}
+    assert MEMBER_HARNESSES == set(_DECLARATIONS)
     assert MEMBER_HARNESSES - shared == {"external"}
 
 
@@ -53,7 +52,8 @@ def test_adapter_row_is_not_agent_runtime_custody(kind):
 
 
 @pytest.mark.parametrize("kind", ["lark", *sorted(DECLARED_HARNESSES)])
-def test_adapter_row_does_not_enter_agent_stranded_sweep(kind):
+def test_only_a_worker_the_daemon_drives_enters_the_stranded_sweep(kind):
+    """An adapter has no Agent inbox; a terminal program settles its own messages."""
     queried, acked = [], []
     message = SimpleNamespace(message_id="m", intent="event")
 
@@ -76,9 +76,7 @@ def test_adapter_row_does_not_enter_agent_stranded_sweep(kind):
     count = _BridgeResultsMixin._settle_stranded_rows(
         bridge, (HarnessLaunchSpec(harness=kind, name="sprite", headless=True),)
     )
-    expected = (0, [], []) if kind == "lark" else (
-        1, ["agent:op:node:sprite"], [("agent:op:node:sprite", "m")]
-    )
+    expected = (1, ["agent:op:node:sprite"], [("agent:op:node:sprite", "m")]) if kind == "jev" else (0, [], [])
     assert (count, queried, acked) == expected
 
 

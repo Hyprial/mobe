@@ -15,7 +15,6 @@ Every credential is a fixed test sentinel; no real key is read or written.
 """
 
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import os
@@ -270,84 +269,6 @@ def test_pi_provider_environment_leaves_a_builtin_config_default_alone(
         registry.close()
 
 
-def test_pi_rpc_process_refuses_a_config_default_launch_without_a_credential(
-    tmp_path: Path,
-) -> None:
-    """R1: the same check refuses the resident worker before it can be ready.
-
-    A fresh session must never appear ready with ``model.provider=unknown``
-    because no credential was checked: the process driver resolves the
-    effective provider (C default here) and refuses at composition time.
-    """
-
-    from mobe.core.runtime.harness.model_provider import (
-        AgentProviderCredentialMissing,
-    )
-    from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
-
-    registry, mobe_home, _repository, cwd, context = _deepseek_config_context(
-        tmp_path
-    )
-    try:
-        channel, complete = _complete_launch(
-            registry, mobe_home, context, tmp_path
-        )
-        with pytest.raises(AgentProviderCredentialMissing):
-            PiRpcProcess(
-                replace(_deepseek_spec(cwd), model_provider=None, model=None),
-                worker_channel=channel,
-                complete_launch=complete,
-            actor_host_fallback=standalone_actor_host_registry)
-    finally:
-        registry.close()
-
-
-def test_pi_rpc_process_carries_the_local_provider_endpoint_into_p2_loader(
-    tmp_path: Path,
-) -> None:
-    from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
-
-    registry, mobe_home, _repository, cwd, context = _p2_pi_context(tmp_path)
-    process = None
-    try:
-        _grant_deepseek(registry, mobe_home)
-        context = resolve_agent_runtime_context(
-            registry=registry,
-            agent_name="worker",
-            harness="pi",
-            cwd=str(cwd),
-            tool_profile=TEST_TOOL_PROFILE,
-        )
-        assert context is not None
-        channel, complete = _complete_launch(
-            registry, mobe_home, context, tmp_path
-        )
-        complete = replace(
-            complete,
-            environment=type(complete.environment)(
-                tuple(
-                    {
-                        **complete.environment.for_exec(),
-                        "MOBE_OPENAI_BASE_URL": "http://127.0.0.1:54321/v1",
-                    }.items()
-                )
-            ),
-        )
-        process = PiRpcProcess(
-            _deepseek_spec(cwd),
-            worker_channel=channel,
-            complete_launch=complete,
-        actor_host_fallback=standalone_actor_host_registry)
-
-        assert process._provider_environment["MOBE_OPENAI_BASE_URL"] == (
-            "http://127.0.0.1:54321/v1"
-        )
-    finally:
-        if process is not None:
-            process.stop()
-        registry.close()
-
-
 def test_pi_provider_environment_prefers_the_granted_launch_key(
     tmp_path: Path,
 ) -> None:
@@ -487,36 +408,14 @@ def test_p2_pi_complete_environment_carries_a_granted_credential(
         registry.close()
 
 
-@pytest.mark.skipif(
-    NODE is None or PI is None,
-    reason="the real node and installed Pi SDK are required",
-)
-def test_pi_spawn_environment_merges_the_provider_credential(
-    tmp_path: Path,
-) -> None:
-    """The carrier hands the resolved key to the pi process, keeping the rest."""
+@pytest.mark.parametrize(("args", "expected"), [
+    (("--approve",), ("deepseek", "one")), (("--offline",), (None, None)), (("--no-approve",), (None, None)),
+])
+def test_the_settings_of_a_folder_choose_the_model_only_with_approval(tmp_path: Path, args, expected) -> None:
+    from mobe.core.runtime.harness.model_provider import pi_effective_model_selection
 
-    from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
-
-    registry, mobe_home, _repository, cwd, context = _p2_pi_context(tmp_path)
-    try:
-        channel, complete = _complete_launch(
-            registry, mobe_home, context, tmp_path
-        )
-        client = PiRpcClient(
-            _deepseek_spec(cwd),
-            "pi-cred-session",
-            command=(PI or "pi",),
-            worker_channel=channel,
-            complete_launch=complete,
-            provider_environment={"DEEPSEEK_API_KEY": SENTINEL_KEY},
-        )
-        spawn = client._spawn_environment()
-        assert spawn is not None
-        assert spawn["DEEPSEEK_API_KEY"] == SENTINEL_KEY
-        # Nothing else is replaced by the credential merge.
-        frozen = complete.environment.for_exec()
-        assert frozen.items() <= spawn.items()
-        assert spawn["PI_CODING_AGENT_DIR"] == str(context.roots.native_root)
-    finally:
-        registry.close()
+    (tmp_path / ".pi").mkdir()
+    (tmp_path / ".pi" / "settings.json").write_text(
+        json.dumps({"defaultProvider": "deepseek", "defaultModel": "one"}), encoding="utf-8")
+    spec = replace(_deepseek_spec(tmp_path), model_provider=None, model=None, args=args)
+    assert pi_effective_model_selection(spec) == expected

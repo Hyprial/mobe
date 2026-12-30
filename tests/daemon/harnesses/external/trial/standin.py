@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -40,7 +41,7 @@ def main():
             "-P",
             "-m",
             "mobe.core.edge.api.mcp.entry",
-            "claude-channel",
+            "agent-channel",
         ]
         with (here / "mcperr").open("a") as err:
             proc = subprocess.Popen(
@@ -74,36 +75,45 @@ def main():
             assert init.get("result")
             note("initialized")
             say("notifications/initialized", {})
-            for raw in proc.stdout:
-                item = json.loads(raw)
-                note(item.get("method", "result"))
-                if item.get("method") == "notifications/claude/channel":
-                    out.write(raw)
-                    out.flush()
-                    permit = here / "permit"
-                    if permit.is_file() and permit.read_text() in raw:
-                        permit_id = permit.read_text()
-                        permit.unlink()
-                        say(
-                            "tools/call",
-                            {
-                                "name": "harness_ack",
-                                "arguments": {"messageId": permit_id},
-                            },
-                            id=21,
-                        )
-                elif item.get("id") == 21:
-                    note(
-                        "ack-error"
-                        if "error" in item or item["result"].get("isError")
-                        else "ack-ok"
-                    )
-                elif item.get("method") == "ping":
-                    proc.stdin.write(
-                        json.dumps({"jsonrpc": "2.0", "id": item["id"], "result": {}})
-                        + "\n"
-                    )
-                    proc.stdin.flush()
+
+            def call(index, name, args):
+                say("tools/call", {"name": name, "arguments": args}, id=index)
+                for raw in proc.stdout:
+                    item = json.loads(raw)
+                    if item.get("method") == "ping":
+                        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": item["id"], "result": {}}) + "\n")
+                        proc.stdin.flush()
+                    elif item.get("id") == index:
+                        if "error" in item or item["result"].get("isError"):
+                            if name == "harness_read" and "STALE_SESSION" not in raw:
+                                raise RuntimeError("unexpected read failure")
+                            return None
+                        return item["result"]["structuredContent"]
+                raise RuntimeError("MCP exited")
+
+            read = here / "read-once"
+            permit = here / "permit"
+            index = 0
+            while proc.poll() is None:
+                if not read.is_file():
+                    time.sleep(0.1)
+                    continue
+                read.unlink()
+                index += 2
+                result = call(index, "harness_read", {})
+                if result is None:
+                    note("read-refused")
+                    continue
+                assert result["format"] == "inbox-batch-v1"
+                ids = [item["messageId"] for item in result["items"]]
+                out.write(json.dumps(ids) + "\n")
+                out.flush()
+                note("read-ok")
+                if permit.is_file() and permit.read_text() in ids:
+                    permit_id = permit.read_text()
+                    permit.unlink()
+                    answer = call(index + 1, "harness_ack", {"messageId": permit_id})
+                    note("ack-error" if answer is None else "ack-ok")
 
 
 if __name__ == "__main__":

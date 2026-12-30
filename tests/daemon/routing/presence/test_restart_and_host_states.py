@@ -23,20 +23,19 @@ import pytest
 
 from tests.daemon.terminals.fake_hc.server import _FakeError
 
-from .restart_world import SETTLE_SECONDS, World, stand_in_for_the_codex_pair
+from .restart_world import SETTLE_SECONDS, World
 
 HOST_STATES = ("absent", "starting", "empty")
 PROGRAMS = ("claude", "pi", "codex")
 
 
 @pytest.fixture
-def make_world(tmp_path_factory, monkeypatch):
+def make_world(tmp_path_factory):
     built: list[World] = []
 
     def make(member: str = "editor", harness: str = "claude", others: tuple[str, ...] = ()) -> World:
-        world = World(tmp_path_factory.mktemp("hc"), member, harness, others)
+        world = World(tmp_path_factory.mktemp("hc"), member, harness, others, save_models=True)
         built.append(world)
-        stand_in_for_the_codex_pair(monkeypatch, world)
         return world
 
     yield make
@@ -54,6 +53,18 @@ def _run_once(world: World) -> None:
 def _delete(world: World) -> None:
     preview = world.app.handle("agent.destroy.preview", {"name": "writer"})
     world.app.handle("agent.destroy", {"operationId": preview["operationId"]})
+
+
+def _use_fixture_claude(world: World, monkeypatch) -> None:
+    program = world.row.command[0]
+    real_which = shutil.which
+    programs = {"claude": program, program: program}
+
+    def which(name: str, *args, **kwargs) -> str | None:
+        candidate = programs.get(name)
+        return real_which(candidate or name, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "which", which)
 
 
 @pytest.mark.parametrize("harness", PROGRAMS)
@@ -98,10 +109,11 @@ def test_a_stopped_agent_starts_by_hand_after_a_power_cut(make_world, monkeypatc
     for a sign-in and one of Pi for an approval, which this world does not have.
     """
     world = make_world()
-    monkeypatch.setattr(shutil, "which", lambda name: {"claude": world.row.command[0]}[name])
+    _use_fixture_claude(world, monkeypatch)
     _run_once(world)
     world.save_the_conversation()
     world.app.handle("agent.stop", {"name": "writer"})
+    world.start_host()
     world.leave_only_the_socket_file()
     world.reopen()
     world.restart_daemon()
@@ -144,7 +156,7 @@ def test_a_host_that_answers_is_not_asked_more_and_not_waited_for(make_world) ->
 
 def test_an_agent_without_a_terminal_does_not_wait_for_the_host(make_world) -> None:
     world = make_world(others=("background",))
-    background = world.add_agent("background", headless=True)
+    background = world.add_agent("background", background=True)
     world.put_host_in_state("empty")
     world.host.silent = True
     world.app._start_runtime()
@@ -290,34 +302,10 @@ def test_a_restore_that_failed_before_the_stop_stays_failed(make_world) -> None:
     assert seen["stored"] == "failed" and not seen["running"] and seen["starts"] == 0, seen
 
 
-def test_a_daemon_that_stops_between_the_two_programs_of_codex_leaves_none(make_world) -> None:
-    world = make_world(harness="codex")
-    world.put_host_in_state("empty")
-    supervisor = world.app._member_terminal_supervisor
-    ensure = supervisor.ensure_running
-
-    def stops_before_the_second(**options):
-        client = ensure(**options)
-        if world.starts():
-            world.app.stop_event.set()
-        return client
-
-    supervisor.ensure_running = stops_before_the_second
-    world.begin_restart()
-    assert world.wait(world.app.stop_event.is_set), world.measure("the second program was not asked for")
-    world.wait_until_the_start_is_settled()
-    world.app._restore_thread.join(30)
-    run = [frame["params"]["labels"]["mobe.role"] for frame in tuple(world.host.frames) if frame["method"] == "terminal.run"]
-    left = world.records() if world.host.socket_alive else []
-    seen = world.measure("stopped between the two programs", run=run, left=left, folders=world.prepared_folders())
-    assert run == ["app-server"] and not left, seen
-    assert not world.prepared_folders() and seen["stored"] == "running", seen
-
-
 def _stopped_by_the_user(make_world, monkeypatch, host: str) -> World:
     """The next start by hand is an ordinary one, because no restore stands for the Agent."""
     world = make_world()
-    monkeypatch.setattr(shutil, "which", lambda name: {"claude": world.row.command[0]}[name])
+    _use_fixture_claude(world, monkeypatch)
     _run_once(world)
     world.save_the_conversation()
     world.app.handle("agent.stop", {"name": "writer"})

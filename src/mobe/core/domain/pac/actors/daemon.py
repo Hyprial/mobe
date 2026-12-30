@@ -109,16 +109,11 @@ class DaemonActorRuntime:
             != ()
         )
         if spec is None:
-            return RuntimeObservation(
-                False,
-                pinned=pinned,
-                interactive_online=self._interactive_online(agent, None),
-            )
+            return RuntimeObservation(False, pinned=pinned)
         actor = self.application._canonical_harness_uri(actor_name, spec)
         running = self.application._managed_worker_running(actor)
         return RuntimeObservation(
             pinned=pinned,
-            interactive_online=self._interactive_online(agent, actor),
             present=running is True,
             identity_marker=pac_worker_marker(spec.nickname),
             harness=spec.harness,
@@ -128,36 +123,6 @@ class DaemonActorRuntime:
             # absent, or the harness reconciler can start it again indefinitely.
             retirement_pending=running is not True,
         )
-
-    def _interactive_online(self, agent: Any, actor: str | None) -> bool:
-        """Whether a person may hold a live interactive session on this agent.
-
-        Read from the agent record, not the worker spec: cleanup completes
-        only after the spec is deactivated, so GC and the destroy recheck
-        always observe a spec-less worker.  Fails closed: a session registry
-        or presence that cannot answer counts as in use.
-        """
-
-        names = {
-            name
-            for name in (actor, getattr(agent, "uri", None), getattr(agent, "actor", None))
-            if isinstance(name, str) and name
-        }
-        if not names:
-            return False
-        try:
-            matched = names & set(self.application._interactive_member_actors())
-        except Exception:  # noqa: BLE001 - unknown session state is in use
-            return True
-        if not matched:
-            return False
-        presence = getattr(self.application, "_presence", None)
-        if presence is None:
-            return True
-        try:
-            return any(bool(presence.actor_online(name)) for name in matched)
-        except Exception:  # noqa: BLE001 - unknown presence is in use
-            return True
 
     @staticmethod
     def _launch_spec(
@@ -171,7 +136,7 @@ class DaemonActorRuntime:
         candidate = HarnessLaunchSpec(
             harness=launch.harness,
             name=actor_name,
-            headless=True,
+            headless=False,
             args=launch.args,
             cwd=launch.cwd,
             nickname=marker,
@@ -192,11 +157,7 @@ class DaemonActorRuntime:
         self.application._prepare_managed_agent_home(self.application.agents.get(actor_name))
         if launch.cwd_policy == "create" and launch.cwd is not None:
             Path(launch.cwd).mkdir(parents=True, exist_ok=True)
-        self.application._run_lifecycle_operation(
-            LifecycleOperation.create(
-                operation_id, self.application._lifecycle_spec(spec)
-            )
-        )
+        self.application._start_workflow_agent(spec, operation_id)
         return self.observe(actor_name)
 
     def _interruption_reason(self, identity_marker: str) -> str:

@@ -38,8 +38,7 @@ def test_local_choice_traverses_projections_and_only_manages_its_terminal():
     assert {k for k, v in capabilities.items() if v.level != SupportLevel.UNSUPPORTED} == {
         Capability.SESSION_LIFECYCLE,
     }
-    with pytest.raises(KeyError):
-        declare("external", headless=True)
+    assert declare("external") == capabilities
 
 
 @pytest.mark.parametrize("overrides", (
