@@ -111,7 +111,7 @@ function sidebar(root, ids) {
     const fragment = text => {
       if (!text.data.trim()) return text.data;
       const area = textBox(text.parentElement, button);
-      if (!area?.hit) return '';
+      if (!area?.hit) return null;
       for (const { index, 0: char } of text.data.matchAll(/\S/gu)) {
         range.setStart(text, index);
         range.setEnd(text, index + char.length);
@@ -121,26 +121,42 @@ function sidebar(root, ids) {
         const upper = box.top + box.height / 4, lower = box.bottom - box.height / 4;
         if (!box.width || !box.height || box.left < area.left - 0.5 || box.right > area.right + 0.5 ||
             upper < area.top || lower > area.bottom || !button && box.bottom > area.bottom + 0.5 ||
-            !xs.every(x => [upper, box.y + box.height / 2, lower].every(y => document.elementFromPoint(x, y) === area.hit))) return '';
+            !xs.every(x => [upper, box.y + box.height / 2, lower].every(y => document.elementFromPoint(x, y) === area.hit))) return null;
         if (observe && area.hit !== text.parentElement) {
           const target = text.parentElement;
           if (!through.has(target)) through.set(target, []);
           through.get(target).push({ left: box.left, right: box.right, upper, lower });
         }
-        if (/\d/.test(char)) {
+        if (/[\d+]/.test(char)) {
           if (previous && (box.left < previous.right - 0.5 || upper >= previous.bottom || lower <= previous.top)) ordered = false;
           previous = box;
         }
       }
       return text.data;
     };
-    const readChildren = parent => [...parent.childNodes].map(child => {
-      if (child.nodeType === 3) return fragment(child);
-      if (!(child instanceof HTMLElement) || (!button && child.matches(controls)) || !visible(child)) return '';
-      return readChildren(child);
-    }).join('');
+    const readChildren = parent => {
+      let content = '';
+      for (const child of parent.childNodes) {
+        if (child.nodeType !== 3) {
+          if (!(child instanceof HTMLElement) || (!button && child.matches(controls))) continue;
+          if (!visible(child)) {
+            if (/[\d+]/.test(child.textContent)) return null;
+            continue;
+          }
+        }
+        const part = child.nodeType === 3 ? fragment(child) : readChildren(child);
+        if (part === null) return null;
+        content += part;
+      }
+      return content;
+    };
     const value = readChildren(node);
     return ordered ? value : null;
+  };
+  const badgeCount = (text, full) => {
+    if (!/^[1-9]\d*$/.test(full)) return null;
+    const count = Number(full);
+    return Number.isSafeInteger(count) && text === (count > 99 ? '99+' : full) ? count : null;
   };
   const read = button => {
     const badges = button.querySelectorAll('.ui-list-row__badge');
@@ -148,7 +164,13 @@ function sidebar(root, ids) {
     const mark = one(badges);
     const number = mark && one(mark.querySelectorAll(':scope > [aria-hidden="true"]'));
     const text = number && visibleText(number, button, true)?.trim();
-    return /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : null;
+    if (!text) return null;
+    const labels = mark.querySelectorAll('.ui-visually-hidden');
+    if ([...mark.childNodes].some(part => part !== number && part !== labels[0] && part.textContent.trim())) return null;
+    if (!labels.length) return badgeCount(text, text);
+    if (labels.length !== 1 || labels[0].parentElement !== mark || labels[0] === number) return null;
+    const full = labels[0].textContent.match(/^，([1-9]\d*) 条未读$/);
+    return full ? badgeCount(text, full[1]) : null;
   };
   const mainCount = () => {
     const cards = root.querySelectorAll('[data-mobe-card]');
@@ -161,9 +183,7 @@ function sidebar(root, ids) {
     if (!badges.length) return announced ? null : 0;
     const badge = one(badges);
     if (!badge || !card.matches('button') || !announced) return null;
-    const number = Number(announced[1]);
-    const text = visibleText(badge, card, true)?.trim();
-    return Number.isSafeInteger(number) && text === (number > 99 ? '99+' : announced[1]) ? number : null;
+    return badgeCount(visibleText(badge, card, true)?.trim(), announced[1]);
   };
   const main = mainCount();
   if (main === null) return null;

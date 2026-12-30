@@ -480,6 +480,88 @@ test('the paired baseline includes the separate main assistant, even above the d
   }
 });
 
+for (const target of ['total', 'row', 'other row']) {
+  for (const clipped of ['first', 'last']) {
+    test('never shorten a split ' + target + ' with a partially clipped ' + clipped + ' digit', async () => {
+      const extra = target === 'other row';
+      const sample = session(counts, extra ? 3 : 2);
+      const head = sample.root.firstChild;
+      if (extra) {
+        const third = sample.root.querySelector('li').cloneNode(true);
+        third.dataset.conversationId = 'third';
+        third.dataset.objectId = 'other';
+        sample.root.querySelector('ul').append(third);
+      }
+      const node = target === 'total' ? head : sample.root.querySelectorAll('[aria-hidden]')[extra ? 2 : 0];
+      const text = target === 'total' ? '2' : '1';
+      const prefix = target === 'total' ? '会话未读 · ' : '';
+      const digits = clipped === 'first' ? ['3', text] : [text, '3'];
+      node.innerHTML = prefix + digits.map((digit, i) =>
+        '<span data-left="' + (10 + i * 7) + '">' + digit + '</span>').join('');
+      const affected = node.children[clipped === 'first' ? 0 : 1];
+      const accepted = async () => pairedCounts(await sidebarCounts(sample.page, ids), counts);
+      assert.equal(await accepted(), false);
+      affected.dataset.slit = 'true';
+      assert.equal(await accepted(), false);
+      delete affected.dataset.slit;
+      affected.style.color = 'transparent';
+      assert.equal(await accepted(), false);
+      affected.remove();
+      assert.equal(await accepted(), true);
+    });
+  }
+}
+
+function withOtherCount(second, count) {
+  const sample = session([1, second], 1 + second + count);
+  const extra = sample.root.querySelector('li').cloneNode(true);
+  extra.dataset.conversationId = 'extra';
+  extra.dataset.objectId = 'other';
+  const mark = extra.querySelector('.ui-list-row__badge');
+  const visual = mark.querySelector('[aria-hidden]');
+  visual.textContent = count > 99 ? '99+' : String(count);
+  const full = document.createElement('span');
+  full.className = 'ui-visually-hidden';
+  full.textContent = '，' + count + ' 条未读';
+  mark.append(full);
+  sample.root.querySelector('ul').append(extra);
+  return { ...sample, mark, visual, full };
+}
+
+for (const count of [99, 100, 102]) {
+  test('pairing keeps an unchanged conversation with ' + count + ' unread across the display cap', async () => {
+    const before = await sidebarCounts(withOtherCount(1, count).page, ids);
+    assert.ok(pairedCounts(before, counts));
+    assert.deepEqual(before.others, [['extra', count]]);
+    const sample = withOtherCount(0, count);
+    const matches = async () => pairedCounts(await sidebarCounts(sample.page, ids), [1, 0], before);
+    assert.ok(await matches());
+    sample.full.textContent = '，' + (count + 1) + ' 条未读';
+    assert.equal(await matches(), false);
+    sample.full.textContent = '，' + count + ' 条未读';
+    sample.visual.textContent = count > 99 ? String(count) : '99+';
+    assert.equal(await matches(), false);
+    sample.visual.textContent = count > 99 ? '99+' : '99';
+    assert.ok(await matches());
+  });
+}
+
+for (const [name, change] of Object.entries({
+  missing: ({ full }) => full.remove(),
+  outside: ({ full, mark }) => mark.after(full),
+  conflicting: ({ visual }) => visual.after('3'),
+  duplicate: ({ full, mark }) => mark.append(full.cloneNode(true)),
+  nested: ({ full, mark }) => mark.appendChild(document.createElement('span')).append(full),
+  padded: ({ full }) => full.textContent = '，0102 条未读',
+  low: ({ full }) => full.textContent = '，99 条未读',
+  unsafe: ({ full }) => full.textContent = '，9007199254740993 条未读',
+  clipped: ({ visual }) => visual.dataset.slit = 'true',
+})) test('a capped ordinary row requires its own full count, rejecting ' + name, async () => {
+  const sample = withOtherCount(1, 102);
+  change(sample);
+  assert.equal(await sidebarCounts(sample.page, ids), null);
+});
+
 for (const target of ['total', 'row', 'other after reconnect', 'assistant']) {
   for (const through of [false, true]) {
     test('a central vertical sliver cannot prove the ' + target + ' count, pointer-transparent=' + through, async () => {

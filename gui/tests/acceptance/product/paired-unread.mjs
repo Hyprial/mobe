@@ -73,23 +73,26 @@ async function delivery({ member, groups, creator }, issued) {
   return { marker, ids };
 }
 
-async function read({ member, groups }) {
+async function unreadItems({ member, groups }) {
   const { items } = await member.call('conversations.unread.list', { conversationIds: groups });
-  return orderedUnread(groups, items);
+  assert.ok(Array.isArray(items));
+  return items;
 }
 
-function positions(items) {
-  return items.map(({ lastReadMessageId: id }) => {
-    assert.ok(id === null || typeof id === 'string' && id.trim().length > 0);
-    return id;
-  });
+async function read(lab) {
+  return orderedUnread(lab.groups, await unreadItems(lab));
+}
+
+function position({ lastReadMessageId: id }) {
+  return id === null || (typeof id === 'string' && id.trim().length > 0) ? id : undefined;
 }
 
 function checkPositions(items, ids, before) {
-  const [first, second] = positions(items);
+  const [first, second] = items.map(position);
   assert.equal(second, ids[1]);
+  assert.notEqual(first, undefined);
   assert.notEqual(first, ids[0]);
-  if (before) assert.equal(first, before[0]);
+  if (before?.[0] !== undefined) assert.equal(first, before[0]);
 }
 
 async function totals(lab, expected, before, active) {
@@ -134,8 +137,9 @@ await pairedProduct('F27.02', async lab => {
   const writes = () => session.count('conversations.read.mark');
   const originalWrites = writes();
   let initialView, initialPositions;
+  let complete = false;
   const verifyLater = async (phase, verify) => {
-    if (initialView && initialPositions) return step(phase, verify);
+    if (complete) return step(phase, verify);
     try {
       await verify();
     } catch (error) {
@@ -148,12 +152,20 @@ await pairedProduct('F27.02', async lab => {
     await checkContext(lab, space, before, bellCount);
   };
   await step('action', async () => {
-    const original = positions(await read(lab));
-    original.forEach((position, i) => assert.notEqual(position, ids[i]));
-    initialPositions = original;
+    const items = await unreadItems(lab);
+    initialPositions = groups.map(id => {
+      const matching = items.filter(item => item?.conversationId === id);
+      return matching.length === 1 ? position(matching[0]) : undefined;
+    });
+    orderedUnread(groups, items);
     const { view, rows } = await totals(lab, [1, 1]);
-    assert.deepEqual(positions(rows), initialPositions);
     initialView = view;
+    initialPositions.forEach((position, i) => {
+      assert.notEqual(position, undefined);
+      assert.notEqual(position, ids[i]);
+    });
+    assert.deepEqual(rows.map(position), initialPositions);
+    complete = true;
     await checkContext(lab, space, before, bellCount);
     assert.equal(writes(), originalWrites);
   });

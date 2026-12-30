@@ -66,6 +66,11 @@ async function scenario(role, faults) {
         { conversationId: 'first', unreadCount: 1, lastReadMessageId: first },
       ];
       if (faulty('missing')) delete items[1].lastReadMessageId;
+      if (faulty('second missing')) delete items[0].lastReadMessageId;
+      if (faulty('second malformed')) items[0].lastReadMessageId = '';
+      if (faulty('second absent')) items.shift();
+      if (faulty('second duplicate')) items.push({ ...items[0] });
+      if (faulty('second bad count')) items[0].unreadCount = -1;
       return { items };
     },
     async ipc(method, { path }) {
@@ -93,6 +98,22 @@ for (const role of ['A', 'B']) {
     ['FFB', 'before surplus', 'synced surplus'],
     ['FBF', 'before surplus', 'reloaded moved'],
     ['FBB', 'before missing'],
+    ['FBB', 'before second missing'],
+    ['FFB', 'before second absent', 'synced moved'],
+    ['FBF', 'existing', 'before second absent', 'reloaded moved'],
+    ['FFB', 'existing', 'before second duplicate', 'synced moved'],
+    ['FBF', 'before second bad count', 'reloaded moved'],
+    ['FFB', 'before second missing', 'synced moved'],
+    ['FBF', 'before second missing', 'reloaded moved'],
+    ['FFF', 'before second missing', 'synced moved', 'reloaded moved'],
+    ['FFB', 'existing', 'before second missing', 'synced moved'],
+    ['FBF', 'existing', 'before second missing', 'reloaded moved'],
+    ['FFB', 'before second malformed', 'synced moved'],
+    ['FBF', 'before second malformed', 'reloaded moved'],
+    ['FFB', 'before second missing', 'synced missing'],
+    ['FBF', 'before second missing', 'reloaded missing'],
+    ['FFB', 'before second missing', 'synced miss'],
+    ['FBF', 'before second missing', 'reloaded miss'],
     ['FFB', 'before missing', 'synced miss'],
     ['PFP', 'synced moved'],
     ['PPF', 'reloaded moved'],
