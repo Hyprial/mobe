@@ -109,6 +109,9 @@ it('requires contiguous after ranges and accepts a complete retry of the same ra
   const middle = page('after', 'one', 'three', 'middle', 'complete', 'two');
   const final = page('after', 'two', 'three', 'new');
   const gap = page('after', 'unrelated', 'four', 'new');
+  const loop = page('after', 'two', 'three', 'unconfirmed', 'complete', 'one');
+  expect(historyReady([start, middle, loop, end], 'g', 'new')).toBe(false);
+  expect(historyReady([start, middle, loop, final], 'g', 'new')).toBe(true);
   expect(historyReady([start, middle, structuredClone(middle), final], 'g', 'new')).toBe(true);
   expect(historyReady([start, middle, final, structuredClone(middle)], 'g', 'new')).toBe(true);
   expect(historyReady([start, middle, gap, final], 'g', 'new')).toBe(true);
@@ -165,4 +168,41 @@ it.each([
     'F13.03': ({ probe }) => probeHistory(probe, visible, () => reads, 'g', ['old'], 'new', 30),
   });
   expect(report.results['F13.03']).toEqual({ history: expected });
+});
+
+it.each(['missing', 'empty page', 'empty cursor', 'numeric cursor', 'stalled', 'invalid head'])(
+  'rejects an invalid continuation (%s) until the original cursor is read again', kind => {
+    const page = (mode, cursor, headCursor, nextCursor, messageId) => ({
+      method: 'conversations.history', params: { conversationId: 'g', mode, cursor },
+      answer: { ok: true, result: { conversationId: 'g', mode, ok: true, recordAvailable: true,
+        entries: [{ conversationId: 'g', messageId }], pageCompleteness: 'complete', headCursor, nextCursor,
+        nextOlderCursor: null } },
+    });
+    const start = page('tail', undefined, 'A', null, 'first');
+    const broken = page('after', 'A', 'C', 'C', 'unconfirmed');
+    const result = broken.answer.result;
+    if (kind === 'missing') delete result.nextCursor;
+    if (kind === 'empty page') result.entries = [];
+    if (kind === 'empty cursor') result.nextCursor = '';
+    if (kind === 'numeric cursor') result.nextCursor = 7;
+    if (kind === 'stalled') result.nextCursor = 'A';
+    if (kind === 'invalid head') result.headCursor = 7;
+    const last = page('after', 'C', 'D', null, 'new');
+    const retry = page('after', 'A', 'D', null, 'new');
+    expect(historyReady([start, broken, last], 'g', 'new')).toBe(false);
+    expect(historyReady([start, broken, last, retry], 'g', 'new')).toBe(true);
+    expect(historyReady([start, broken, retry], 'g', 'unconfirmed')).toBe(false);
+    result.conversationId = 'wrong';
+    expect(() => historyReady([start, broken, retry], 'g', 'new')).toThrow();
+  },
+);
+
+it('fails the probe for a hidden message even on a page without a continuation field', async () => {
+  const reads = [{ method: 'conversations.history', params: { conversationId: 'g', mode: 'after', cursor: 'A' },
+    answer: { ok: true, result: { ok: true, conversationId: 'g', mode: 'after', headCursor: 'C',
+      entries: [{ conversationId: 'g', messageId: 'old' }] } } }];
+  const report = await evaluate({ cases: { 'F13.03': ['history'] } }, {
+    'F13.03': ({ probe }) => probeHistory(probe, async () => ['new'], () => reads, 'g', ['old'], 'new', 30),
+  });
+  expect(report.results['F13.03']).toEqual({ history: 'FAIL' });
 });

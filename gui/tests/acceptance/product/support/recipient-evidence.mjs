@@ -83,6 +83,14 @@ export function currentPreview(calls, group) {
   return read.answer.result.items.find(row => row.conversationId === group)?.preview;
 }
 
+function validHistoryCursors(result, params) {
+  const token = value => typeof value === 'string' && value.length > 0;
+  if (result.headCursor != null && !token(result.headCursor)) return false;
+  if (result.nextCursor === null) return true;
+  return params.mode === 'after' && token(result.nextCursor) && result.nextCursor !== params.cursor &&
+    result.entries.length > 0;
+}
+
 export function historyReady(calls, group, current) {
   const reads = calls.filter(c => c.method === 'conversations.history' && c.params.conversationId === group);
   for (const { answer } of reads) {
@@ -109,16 +117,16 @@ export function historyReady(calls, group, current) {
     }
     const valid = answer.ok === true && result?.ok === true && result.conversationId === group &&
       result.recordAvailable === true && result.pageCompleteness === 'complete' &&
-      result.mode === params.mode && (after || result.nextCursor === null) &&
+      result.mode === params.mode && Array.isArray(result.entries) && validHistoryCursors(result, params) &&
       (params.mode === 'tail' ? result.nextOlderCursor === null : result.nextOlderCursor == null) &&
-      Array.isArray(result.entries) && result.entries.every(row => row.conversationId === group);
+      result.entries.every(row => row.conversationId === group);
     const end = result?.nextCursor ?? result?.headCursor;
     if (after && (!started || !cursor || params.cursor !== cursor)) {
       if (valid && end && ranges.get(params.cursor) === end) continue;
       pending = true;
       continue;
     }
-    if (!valid) {
+    if (!valid || (after && result.nextCursor && ranges.has(result.nextCursor))) {
       pending = true;
       continue;
     }
