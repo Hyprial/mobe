@@ -1,5 +1,6 @@
 import type { ConversationMessage } from '../../../state/gui-view-model';
 import type { HistoryPage } from './message-read-api';
+import type { ConnectedChatEntry } from './connected-chat-types';
 import {
   applyHistoryPage, EMPTY_HISTORY_PROGRESS, historyNeedsRetry, nextHistoryQuery, TAIL_HISTORY_QUERY,
   type HistoryProgress, type HistoryQuery,
@@ -11,6 +12,15 @@ type ReadPage = (...query: HistoryQuery) => Promise<HistoryPage>;
 export interface HistoryWindow {
   readonly pages: readonly HistoryPage[];
   readonly progress: HistoryProgress;
+}
+
+export function restoreHistory(kept: ConnectedChatEntry, sent: readonly ConversationMessage[]): Partial<ConnectedChatEntry> {
+  const { operation: _operation, pendingMessage: _pending, notice: _notice, ...history } = kept;
+  const ids = new Set(history.messages.map(row => row.id));
+  return {
+    ...history, loadingMore: false,
+    messages: [...history.messages, ...sent.filter(row => !ids.has(row.id))],
+  };
 }
 
 interface HistoryRead {
