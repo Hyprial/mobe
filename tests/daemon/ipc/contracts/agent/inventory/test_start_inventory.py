@@ -103,6 +103,23 @@ def test_agent_start_rejects_running_member_with_stopped_fence(app):
     assert response["error"]["code"] == "AGENT_ALREADY_RUNNING"
 
 
+def test_agent_start_rejects_failed_member_with_stopped_fence(app):
+    from mobe.kernel import HarnessLaunchSpec
+
+    agent = app.agents.create("fenced-failed-member")
+    app.desired_state.upsert_harness(HarnessLaunchSpec("claude", agent.actor, True, status="failed"))
+    response = app.handle(
+        "agent.start",
+        {
+            "name": agent.actor,
+            "harness": "claude",
+            "expectedAgent": {"uri": agent.uri, "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+            "expectedStopped": True,
+        },
+    )
+    assert response["error"]["code"] == "AGENT_VERSION_CONFLICT"
+
+
 @pytest.mark.parametrize('harness', ['pi', 'claude'])
 def test_member_start_creates_and_routes_the_agent_identity(app, pinned_binary, lifecycle_host, tmp_path, harness):
     from contextlib import ExitStack

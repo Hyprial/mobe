@@ -228,15 +228,18 @@ class _AgentStartMixin:
         if params.get("expectedStopped") is True:
             desired_before = self.desired_state.load()
             member_name = requested_member or name
-            if any(
-                item.status == "running"
-                for item in desired_before.harnesses
-                if item.name == name and (item.member or name) == member_name
-            ):
-                raise DaemonRequestError(
-                    ipc_errors.AGENT_ALREADY_RUNNING,
-                    "Agent member is already running",
-                )
+            member_state = next(
+                (
+                    item.status
+                    for item in desired_before.harnesses
+                    if item.name == name and (item.member or name) == member_name
+                ),
+                None,
+            )
+            if member_state not in (None, "stopped"):
+                code = ipc_errors.AGENT_ALREADY_RUNNING if member_state == "running" else ipc_errors.AGENT_VERSION_CONFLICT
+                message = "Agent member is already running" if member_state == "running" else "Agent member is not stopped"
+                raise DaemonRequestError(code, message)
         if params.get("approve", True) is True:
             restored = self._bring_back(params, name, requested_harness, requested_member or name)
             if restored is not None:
