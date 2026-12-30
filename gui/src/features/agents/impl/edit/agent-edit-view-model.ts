@@ -207,6 +207,7 @@ export interface AgentEditViewModel {
     readonly cwd: string;
     readonly cwdVisible: boolean;
     readonly cwdEditable: boolean;
+    readonly sessionRef: string | null;
     readonly startAfterCreate: boolean | null;
     readonly runState: string | null;
   };
@@ -288,6 +289,7 @@ export interface AgentEditSource {
   readonly agentDirectory?: readonly AgentDirectoryRow[] | null;
   readonly routes: Readonly<Record<string, readonly string[]>>;
   readonly cwd: string;
+  readonly sessionRef?: string | null;
   readonly cwdVisible?: boolean;
   readonly baseCwd?: string;
   readonly cwdEditable?: boolean;
@@ -507,6 +509,9 @@ function diffExtra(source: AgentEditSource): DiffExtra {
     cwd: create || (source.cwdEditable ?? false)
       ? [create ? '' : source.baseCwd ?? '', source.cwd.trim()]
       : undefined,
+    session: !create && source.cwdEditable
+      ? { label: '启动方式', value: source.sessionRef ? `恢复现有会话 · ${source.sessionRef}` : '普通启动（新会话）' }
+      : undefined,
     models: Object.entries(source.modelEdits ?? {}).flatMap(([ref, selection]) => selection ? [{
       label: ref === selfRef ? '默认 harness 的模型' : `成员 ${ref} 的模型`,
       value: `${harnessKindLabel(selection.harness)} · ${selection.model.trim() || '未填写'}`,
@@ -594,6 +599,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
       cwd: source.cwd,
       cwdVisible: source.cwdVisible ?? true,
       cwdEditable: source.cwdEditable ?? create,
+      sessionRef: create ? null : source.sessionRef ?? null,
       startAfterCreate: create && refs.length > 0 ? source.startAfterCreate : null,
       runState: create ? null : source.runState,
     },

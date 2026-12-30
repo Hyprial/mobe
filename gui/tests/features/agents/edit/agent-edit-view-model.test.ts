@@ -125,7 +125,7 @@ describe('agent edit view model', () => {
       'lead → helper · 完成后交给',
     ]);
     expect(model.basics.responsibility).toBe('整理周报');
-    expect(model.run).toEqual({ cwd: '~/work/research', cwdVisible: true, cwdEditable: false, startAfterCreate: null, runState: '运行中 · 本机' });
+    expect(model.run).toEqual({ cwd: '~/work/research', cwdVisible: true, cwdEditable: false, sessionRef: null, startAfterCreate: null, runState: '运行中 · 本机' });
   });
 
   it('marks the registered harness as the default display name', () => {
@@ -362,7 +362,7 @@ describe('agent edit view model', () => {
     expect(empty.title).toBe('创建 Agent');
     expect(empty.revision).toBeNull();
     expect(empty.dirty).toBe(false);
-    expect(empty.run).toEqual({ cwd: '', cwdVisible: true, cwdEditable: true, startAfterCreate: null, runState: null });
+    expect(empty.run).toEqual({ cwd: '', cwdVisible: true, cwdEditable: true, sessionRef: null, startAfterCreate: null, runState: null });
     const named = create({ displayName: 'Ops', draft: draftFromCell(cell()), review: true });
     expect(named.run.startAfterCreate).toBe(true);
     expect(named.review).toMatchObject({ kind: 'diff', from: null });

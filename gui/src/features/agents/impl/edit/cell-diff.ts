@@ -40,6 +40,7 @@ export interface DiffExtra {
   readonly image?: 'uploaded' | 'removed';
   readonly cwd?: readonly [string, string];
   readonly models?: readonly DiffLine[];
+  readonly session?: DiffLine;
 }
 
 export interface DiffNames {
@@ -148,6 +149,7 @@ export function diffGroups(
     members: [
       ...memberLines(before, draft, names),
       ...(extra.models ?? []),
+      ...(extra.session ? [extra.session] : []),
       ...(extra.cwd && extra.cwd[0] !== extra.cwd[1]
         ? [{ label: '工作目录', value: `${text(extra.cwd[0])} → ${text(extra.cwd[1])}` }]
         : []),
