@@ -41,6 +41,7 @@ import {
   useOrgDomain,
 } from '../../features/org';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
+import { presentPendingNotification } from '../../features/notifications';
 import {
   ContactsScreen,
   LoginExpiredNotice,
@@ -101,6 +102,7 @@ function OrgOverviewRoute({ ctx, route }: {
           onOpenSettings={() => ctx.shell.navigate({ page: 'settings' })}
         />
       )}
+      onMembersPresented={() => presentPendingNotification(JSON.stringify({ page: 'org', orgId: route.orgId, tab: 'members' }))}
     />
   );
 }

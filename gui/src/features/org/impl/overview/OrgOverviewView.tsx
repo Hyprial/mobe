@@ -10,7 +10,7 @@
  * - Optional `notice` slot (#2671, 2026-12-24) lets `OrgOverviewRoute` compose a route-level notice (such as
  *   `LoginExpiredNotice`) at the top of `.org-overview__body` without coupling `features/org` to `features/account`.
  */
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
 import { Button, EmptyState, ErrorState, LoadingState, Notice, Tabs } from '../../../../components/primitives';
 import { ShellPage } from '../../../../components/shell';
@@ -140,11 +140,18 @@ function Body({ controller }: { readonly controller: OrgOverviewController }): R
 export interface OrgOverviewViewProps {
   readonly controller: OrgOverviewController;
   readonly notice?: ReactNode;
+  readonly onMembersPresented?: (orgId: string) => void;
+  readonly expectedOrgId?: string;
 }
 
-export function OrgOverviewView({ controller, notice }: OrgOverviewViewProps) {
+export function OrgOverviewView({ controller, notice, onMembersPresented, expectedOrgId }: OrgOverviewViewProps) {
   const { model } = controller;
   const org = model.org;
+  useEffect(() => {
+    if (model.tab === 'members' && model.org?.id === expectedOrgId && model.people !== null && expectedOrgId) {
+      onMembersPresented?.(expectedOrgId);
+    }
+  }, [expectedOrgId, model.org, model.people, model.tab, onMembersPresented]);
   return (
     <ShellPage
       title={org ? <Title org={org} /> : '组织'}
@@ -172,8 +179,10 @@ export interface OrgOverviewScreenProps {
   readonly access: OrgPageAccess;
   readonly avatarPorts?: AvatarPorts;
   readonly notice?: ReactNode;
+  readonly onMembersPresented?: (orgId: string) => void;
+  readonly expectedOrgId?: string;
 }
 
-export function OrgOverviewScreen({ shell, route, access, avatarPorts, notice }: OrgOverviewScreenProps) {
-  return <OrgOverviewView controller={useOrgOverview(shell, route, access, avatarPorts)} notice={notice} />;
+export function OrgOverviewScreen({ shell, route, access, avatarPorts, notice, onMembersPresented }: OrgOverviewScreenProps) {
+  return <OrgOverviewView controller={useOrgOverview(shell, route, access, avatarPorts)} notice={notice} onMembersPresented={onMembersPresented} expectedOrgId={route.orgId} />;
 }

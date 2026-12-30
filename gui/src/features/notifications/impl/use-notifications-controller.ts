@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { GuiRoute } from '../../../state/routes';
 import type { NotificationsPort } from './notifications-api';
-import { notificationsStoreFor, useNotificationsState } from './notifications-store';
+import { notificationsStoreFor, registerPendingNotification, useNotificationsState } from './notifications-store';
 import {
   NOTIFICATIONS_COPY,
   noticeRoute,
@@ -84,6 +84,7 @@ export function useNotificationsController(input: NotificationsControllerInput):
     onOpenItem: (id) => {
       const route = routes.get(id);
       if (!route) return;
+      registerPendingNotification(JSON.stringify(route), id, (eventId) => { void store.markSeen(eventId); });
       navigate(route);
       if (mode === 'popover') closePopover();
     },
