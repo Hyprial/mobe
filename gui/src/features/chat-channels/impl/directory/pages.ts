@@ -19,6 +19,12 @@ export function newestSessions(entries: ConversationPage['entries']) {
   return [...newest.values()].sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs);
 }
 
+export function mergeGroups(previous: readonly GroupHead[], confirmed: readonly GroupHead[]) {
+  const groups = new Map(previous.map(group => [group.conversationId, group]));
+  for (const group of confirmed) groups.set(group.conversationId, group);
+  return [...groups.values()].sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs);
+}
+
 export async function readDirectoryPages(
   list: (cursor?: string, kinds?: readonly ConversationKind[]) => Promise<ConversationPage>,
   includeGroups: boolean | undefined,

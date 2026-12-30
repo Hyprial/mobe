@@ -37,7 +37,7 @@ import { HistoryQueue, historyErrorCode, temporaryHistoryError, type HistoryRefr
 import { refreshHistory, restoreHistory } from './history-read';
 import { appendReceipt, matchesPendingReceipt, pendingMessage } from './pending-message';
 import { TemporaryHumanTargets } from './directory/people';
-import { documentKey, newestSessions, readDirectoryPages } from './directory/pages';
+import { documentKey, mergeGroups, newestSessions, readDirectoryPages } from './directory/pages';
 import { DirectoryNotices } from './directory/notices';
 import { sendSessionsFromMessages } from './send-session-selection';
 import { DirectDrafts, clearAcceptedDraft, type RecapDraft } from './composer-draft';
@@ -289,7 +289,8 @@ export class ConnectedChatController {
     for (const session of dir.sessions) {
       this.documents.set(documentKey(session.peer, session.conversationId), session.documentId);
       this.tabDrafts.listed(session.peer, session.conversationId);
-      if (source !== 'lookup' && !selected.has(session.peer) && (!partial || !this.conversations.has(session.peer))) {
+      const canSelect = partial ? !this.conversations.has(session.peer) : source !== 'lookup';
+      if (canSelect && !selected.has(session.peer)) {
         this.conversations.set(session.peer, session.conversationId);
       }
       selected.add(session.peer);
@@ -297,10 +298,9 @@ export class ConnectedChatController {
     if (partial) {
       this.update({
         groupsUnknown: true,
-        ...(source === 'refresh' ? {
-          sessions: newestSessions([...this.snapshot.sessions, ...dir.sessions]),
-          conversationTargetIds: [...this.conversations.keys()],
-        } : {}),
+        sessions: newestSessions([...this.snapshot.sessions, ...dir.sessions]),
+        groups: mergeGroups(this.snapshot.groups, dir.groups),
+        conversationTargetIds: [...this.conversations.keys()],
       });
       return;
     }
