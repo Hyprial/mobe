@@ -146,17 +146,17 @@ def test_host_failure_cannot_supply_a_missing_single_receipt(reason):
     assert row["status"] == "FAIL" and row["reason"] == "双机操作失败"
     assert row["single"] == ("BLOCKED" if reason else "NOT_RUN")
     assert data["e2e"] == data["verdict"] == "BLOCKED"
-    pair, local = [
-        line
-        for line in report.markdown(data).splitlines()
-        if line.startswith("| F27.02 |")
-    ]
+    lines = report.markdown(data).splitlines()
+    pair, local = [line for line in lines if line.startswith("| F27.02 |")]
+    header = next(line for line in lines if "| 单机断言回执 |" in line)
+    column = [cell.strip() for cell in header.split("|")].index("单机断言回执")
     expected = "受阻" if reason else "未跑"
     assert f"| F27.02 | {expected} | 通过 | 失败 | 失败 | 双机操作失败 |" in pair
     assert "B 失败 `outcome`" in pair
     assert "| 未读 | 失败 |" in local
     assert "双机操作失败" not in local
-    assert f"单机{expected}" in local and "无断言回执" in local
+    link = f" · 原始结果见同批 `results.json` 中的 `{case.code}`" if reason else ""
+    assert local.split("|")[column].strip() == f"单机{expected} · 无断言回执{link}"
     assert ("`results.json`" in local) == bool(reason)
     assert single == original
 
