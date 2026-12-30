@@ -486,22 +486,63 @@ describe('Agent panel on fake ports', () => {
     expect(shell.notify).not.toHaveBeenCalled();
   });
 
-  it('deduplicates runtime actions and ignores an answer after the panel closes', async () => {
+  it.each([
+    { on: true, dispatched: true, unknown: false },
+    { on: false, dispatched: true, unknown: false },
+    { on: true, dispatched: true, unknown: true },
+    { on: true, dispatched: false, unknown: false },
+  ])('refreshes only the shared directory after close ($on, $dispatched, $unknown)', async ({ on, dispatched, unknown }) => {
     let finish: (outcome: RuntimeActionOutcome) => void = () => {};
     const runtime = vi.fn(() => new Promise<RuntimeActionOutcome>((resolve) => { finish = resolve; }));
-    const list = vi.fn(async () => [row('offline')]);
-    const input = { agentId: 'worker', ports: { list, runtime, ...launchPorts() }, shell: fakeShell(), avatar: { look: null, image: null } };
+    const list = vi.fn(async () => [row(on ? 'offline' : 'online')]);
+    const input = { agentId: 'worker', ports: { list, runtime, ...launchPorts() }, shell: fakeShell(),
+      sessionIdentity: 'original', onRuntimeChange: vi.fn(), avatar: { look: null, image: null } };
     const { result, unmount } = renderHook(() => useAgentPanelController(input));
     await waitFor(() => expect(result.current.actions.onToggle).toBeDefined());
     act(() => {
-      result.current.actions.onToggle?.(true);
-      result.current.actions.onToggle?.(true);
+      result.current.actions.onToggle?.(on);
+      result.current.actions.onToggle?.(on);
     });
     await waitFor(() => expect(runtime).toHaveBeenCalledTimes(1));
     unmount();
-    await act(async () => { finish({ tone: 'status', text: '启动已受理。', dispatched: true }); });
+    await act(async () => {
+      finish({ tone: unknown ? 'error' : 'status', text: unknown ? '结果未知' : '操作已返回', dispatched, awaitingObservation: unknown });
+    });
+    expect(input.onRuntimeChange).toHaveBeenCalledTimes(dispatched ? 1 : 0);
     expect(input.shell.toast).not.toHaveBeenCalled();
+    expect(input.shell.notify).not.toHaveBeenCalled();
     expect(list).toHaveBeenCalledTimes(1);
+    expect(runtime).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not send a late stop result to another session or its panel', async () => {
+    let finish!: (outcome: RuntimeActionOutcome) => void;
+    const runtime = vi.fn(() => new Promise<RuntimeActionOutcome>(resolve => { finish = resolve; }));
+    const ports = { list: vi.fn(async () => [row('online')]), runtime, ...launchPorts() };
+    const original = { agentId: 'worker', ports, sessionIdentity: 'first', shell: fakeShell(),
+      onRuntimeChange: vi.fn(), avatar: { look: null, image: null } };
+    const next = { ...original, sessionIdentity: 'second', shell: fakeShell(), onRuntimeChange: vi.fn() };
+    const { result, rerender } = renderHook(input => useAgentPanelController(input), { initialProps: original });
+    await waitFor(() => expect(result.current.actions.onToggle).toBeDefined());
+    act(() => { result.current.actions.onToggle?.(false); });
+    expect(runtime).toHaveBeenCalledTimes(1);
+    rerender(next);
+    await act(async () => { finish({ tone: 'status', text: '已停止', dispatched: true }); });
+    expect(next.onRuntimeChange).not.toHaveBeenCalled();
+    expect(next.shell.toast).not.toHaveBeenCalled();
+    expect(runtime).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])('invalidates the shared Agent directory only for dispatched starts (%s)', async dispatched => {
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched });
+    const reload = vi.fn();
+    const list = vi.fn(async () => [row('offline', { main: true })]);
+    mount({ list, runtime, ...launchPorts() }, { onRuntimeChange: reload });
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    await act(async () => { fireEvent.click(toggle); });
+    expect(runtime).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledTimes(dispatched ? 1 : 0);
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
   });
 
   it('starts the agent, toasts the outcome and follows the reread row', async () => {
@@ -520,6 +561,35 @@ describe('Agent panel on fake ports', () => {
     expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'lead', harness: 'claude' });
     expect(shell.toast).toHaveBeenCalledWith('启动已受理，运行中。');
     expect(screen.getByText('运行中 · 本机')).toBeTruthy();
+  });
+
+  it.each([true, false])('keeps stop locked until the latest panel read settles (older first: %s)', async olderFirst => {
+    let finishOlder!: () => void;
+    let finishLatest!: () => void;
+    const older = new Promise<AgentDirectoryRow[]>(resolve => { finishOlder = () => resolve([row('online')]); });
+    const latest = new Promise<AgentDirectoryRow[]>(resolve => { finishLatest = () => resolve([row('offline')]); });
+    const list = vi.fn<NonNullable<AgentPanelPorts['list']>>()
+      .mockResolvedValueOnce([row('online')]).mockReturnValueOnce(older).mockReturnValueOnce(latest);
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const input = { agentId: 'worker', ports: { list, runtime }, shell: fakeShell(),
+      avatar: { look: null, image: null }, onRuntimeChange: vi.fn() };
+    const view = render(<Panel {...input} liveRun={JSON.stringify(row('online').runState)} />);
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    await act(async () => { fireEvent.click(toggle); });
+    expect(input.onRuntimeChange).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(2);
+    view.rerender(<Panel {...input} liveRun={JSON.stringify(row('offline').runState)} />);
+    expect(list).toHaveBeenCalledTimes(3);
+    if (olderFirst) await act(async () => { finishOlder(); });
+    expect(toggle).toBeDisabled();
+    fireEvent.click(toggle);
+    expect(runtime).toHaveBeenCalledExactlyOnceWith('stop', 'worker');
+    await act(async () => { finishLatest(); });
+    expect(toggle).toBeEnabled();
+    expect(toggle).not.toBeChecked();
+    if (!olderFirst) await act(async () => { finishOlder(); });
+    expect(toggle).not.toBeChecked();
+    expect(runtime).toHaveBeenCalledTimes(1);
   });
 
   it('stops the Agent once and uses its reread state and working directory', async () => {
