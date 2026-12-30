@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { recentConversation } from '../support/browser.mjs';
 import { bubble, button, group, ids, submit, token } from './support/chat.mjs';
 import { fixture } from './support/fixture-3178.mjs';
-import { entries } from './support/replies.mjs';
-import { assertCurrentMembership, currentPreview, evidence, historyReady, verifiedEmptySearch } from './support/recipient-evidence.mjs';
+import { currentPreview, evidence, probeHistory, verifiedEmptySearch } from './support/recipient-evidence.mjs';
 import { run, Unavailable } from './support/runtime.mjs';
 
 async function search(page, keyword, conversation, expected) {
@@ -94,15 +93,7 @@ await run({
       await search(page, key, info.group, false);
       assert.ok(!(await recent.innerText()).includes(key));
     });
-    await probe('history', async () => {
-      if (!current) throw new Unavailable();
-      const read = () => entries(calls.slice(since), info.group).map(row => row.messageId);
-      await evidence(() => {
-        for (const id of [before, old, outside]) assert.ok(!read().includes(id));
-        return historyReady(calls.slice(since), info.group, current);
-      }, 'new membership history');
-      assertCurrentMembership(await ids(page), read(), [before, old, outside], current);
-    });
+    await probeHistory(probe, () => ids(page), () => calls.slice(since), info.group, [before, old, outside], current);
     await step('saved', async () => {
       const open = button(page, '已保存');
       if (!saved || !await open.isVisible()) throw new Unavailable();

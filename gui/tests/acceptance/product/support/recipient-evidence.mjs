@@ -85,7 +85,13 @@ export function currentPreview(calls, group) {
 
 export function historyReady(calls, group, current) {
   const reads = calls.filter(c => c.method === 'conversations.history' && c.params.conversationId === group);
+  for (const { answer } of reads) {
+    if (!answer?.ok || !answer.result?.ok) continue;
+    assert.equal(answer.result.conversationId, group);
+    for (const row of answer.result.entries ?? []) assert.equal(row.conversationId, group);
+  }
   if (reads.some(c => !c.answer)) return false;
+  const ranges = new Map();
   let cursor;
   let pending = false;
   let found = false;
@@ -98,26 +104,48 @@ export function historyReady(calls, group, current) {
       found = false;
       pending = false;
       cursor = undefined;
+      ranges.clear();
       if (params.cursor || (params.mode !== undefined && params.mode !== 'tail')) continue;
-    } else if (!started || !cursor || params.cursor !== cursor) {
-      started = false;
-      continue;
     }
     const valid = answer.ok === true && result?.ok === true && result.conversationId === group &&
       result.recordAvailable === true && result.pageCompleteness === 'complete' &&
       result.mode === params.mode && (after || result.nextCursor === null) &&
       (params.mode === 'tail' ? result.nextOlderCursor === null : result.nextOlderCursor == null) &&
       Array.isArray(result.entries) && result.entries.every(row => row.conversationId === group);
+    const end = result?.nextCursor ?? result?.headCursor;
+    if (after && (!started || !cursor || params.cursor !== cursor)) {
+      if (valid && end && ranges.get(params.cursor) === end) continue;
+      pending = true;
+      continue;
+    }
     if (!valid) {
       pending = true;
       continue;
     }
+    if (after && end) ranges.set(params.cursor, end);
     started = true;
     pending = result.nextCursor !== null;
     if (result.entries.some(row => row.messageId === current)) found = true;
     if (!after || result.entries.length || pending) cursor = result.nextCursor ?? result.headCursor ?? cursor;
   }
   return started && !pending && found;
+}
+
+export function probeHistory(probe, visible, read, group, hidden, current, timeout) {
+  return probe('history', async () => {
+    await evidence(async () => {
+      const shown = await visible();
+      const calls = read();
+      const history = calls.filter(c => c.method === 'conversations.history' &&
+        c.params.conversationId === group && c.answer?.ok)
+        .flatMap(c => c.answer.result?.entries ?? []).map(row => row.messageId);
+      for (const id of hidden) assert.ok(id && !shown.includes(id) && !history.includes(id));
+      const ready = historyReady(calls, group, current);
+      if (!current || !ready || !shown.includes(current)) return false;
+      assertCurrentMembership(shown, history, hidden, current);
+      return true;
+    }, 'new membership history', timeout);
+  });
 }
 
 export function verifiedEmptySearch(status, query, keyword) {

@@ -5,7 +5,7 @@ import { checkJourneys } from './support/registration.mjs';
 
 import {
   acceptedPost, assertCurrentMembership, currentPreview, firstReply, hasTopic,
-  evidence, historyReady, readTopics, repliesFor, verifyRecipients, verifiedEmptySearch,
+  evidence, historyReady, probeHistory, readTopics, repliesFor, verifyRecipients, verifiedEmptySearch,
 } from './support/recipient-evidence.mjs';
 
 describe('conversation release coverage', () => checkJourneys({
@@ -65,7 +65,8 @@ it('requires a complete current read and waits for all pending ranges', () => {
   const call = { method: 'conversations.history', params, answer: { ok: true, result } };
   expect(historyReady([call], 'g', 'new')).toBe(true);
   expect(historyReady([call, { ...call, answer: undefined }], 'g', 'new')).toBe(false);
-  for (const patch of [{ conversationId: 'x' }, { recordAvailable: false }, { mode: 'older' },
+  expect(() => historyReady([{ ...call, answer: { ok: true, result: { ...result, conversationId: 'x' } } }], 'g', 'new')).toThrow();
+  for (const patch of [{ recordAvailable: false }, { mode: 'older' },
     { pageCompleteness: 'syncing' }, { nextOlderCursor: 'x' }, { nextCursor: 'x' }, { entries: [] }]) {
     expect(historyReady([{ ...call, answer: { ok: true, result: { ...result, ...patch } } }], 'g', 'new')).toBe(false);
   }
@@ -106,6 +107,13 @@ it('requires contiguous after ranges and accepts a complete retry of the same ra
   expect(historyReady([start, page('after', 'unrelated', 'two', 'new')], 'g', 'new')).toBe(false);
   expect(historyReady([start, page('after', 'one', 'two', 'new', 'syncing'), end], 'g', 'new')).toBe(true);
   const middle = page('after', 'one', 'three', 'middle', 'complete', 'two');
+  const final = page('after', 'two', 'three', 'new');
+  const gap = page('after', 'unrelated', 'four', 'new');
+  expect(historyReady([start, middle, structuredClone(middle), final], 'g', 'new')).toBe(true);
+  expect(historyReady([start, middle, final, structuredClone(middle)], 'g', 'new')).toBe(true);
+  expect(historyReady([start, middle, gap, final], 'g', 'new')).toBe(true);
+  expect(historyReady([start, middle, gap, { ...final, answer: { ...final.answer, result: {
+    ...final.answer.result, entries: [] } } }], 'g', 'new')).toBe(false);
   expect(historyReady([start, middle], 'g', 'first')).toBe(false);
   expect(historyReady([start, middle, page('after', 'two', 'three', 'new')], 'g', 'new')).toBe(true);
   expect(historyReady([start, middle, page('after', 'three', 'four', 'new')], 'g', 'new')).toBe(false);
@@ -134,4 +142,27 @@ it('blocks only missing evidence and preserves the initial result', async () => 
     await probe('history', () => evidence(() => { throw new Error('contradiction'); }, 'history'));
   } });
   expect(result.results.sample).toEqual({ action: 'PASS', preview: 'BLOCKED', history: 'FAIL' });
+});
+
+it.each([
+  ['visible old row', 'syncing', 'FAIL'],
+  ['wrong conversation', 'complete', 'FAIL'],
+  ['wrong entry', 'complete', 'FAIL'],
+  ['unlinked old row', 'syncing', 'FAIL'],
+  ['no evidence', 'syncing', 'BLOCKED'],
+  ['complete', 'complete', 'PASS'],
+])('classifies the F13.03 history probe with %s', async (scenario, pageCompleteness, expected) => {
+  const params = { mode: 'tail', conversationId: 'g' };
+  const result = { ...params, conversationId: scenario === 'wrong conversation' ? 'other' : 'g',
+    ok: true, recordAvailable: true, pageCompleteness, nextCursor: null, nextOlderCursor: null,
+    entries: [{ conversationId: scenario === 'wrong entry' ? 'other' : 'g', messageId: 'new' }] };
+  const reads = [{ method: 'conversations.history', params, answer: { ok: true, result } }];
+  if (scenario === 'unlinked old row') reads.push({ ...reads[0], params: { ...params, mode: 'after', cursor: 'gap' },
+    answer: { ok: true, result: { ...result, mode: 'after', entries: [{ conversationId: 'g', messageId: 'old' }] } } });
+  if (scenario === 'wrong conversation') reads.unshift({ ...reads[0], answer: undefined });
+  const visible = async () => scenario === 'visible old row' ? ['old', 'new'] : ['new'];
+  const report = await evaluate({ cases: { 'F13.03': ['history'] } }, {
+    'F13.03': ({ probe }) => probeHistory(probe, visible, () => reads, 'g', ['old'], 'new', 30),
+  });
+  expect(report.results['F13.03']).toEqual({ history: expected });
 });
