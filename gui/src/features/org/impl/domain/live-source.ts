@@ -382,6 +382,8 @@ function detailFor(
   });
   return {
     people,
+    seatConflict: !spaceOwner && selfOwner?.trim() && members && !members.identityError
+      ? members.rows.filter(row => sameUser(row.user, selfOwner)).length !== 1 : undefined,
     rosterScope: spaceId && spaceOwner && selfOwner && network?.self?.deviceId
       ? { spaceId, spaceOwner, selfOwner, deviceId: network.self.deviceId } : undefined,
     pendingRoster: members?.identityError === 'ROSTER_ROLLBACK' && spaceId && spaceOwner && selfOwner
