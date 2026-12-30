@@ -214,8 +214,8 @@ def test_default_interactive_member_handover(app, pinned_binary, lifecycle_host,
     supervisor = Supervisor()
     from mobe.core.app.terminals import members
 
-    monkeypatch.setattr(members, 'member_supervisor', lambda _: supervisor)
-    connector = MemberTerminalConnector(app, inbox=SimpleNamespace(has_pending_work=lambda _: False),
+    monkeypatch.setattr(app, '_member_terminal_supervisor', supervisor, raising=False)
+    connector = MemberTerminalConnector(app, inbox=SimpleNamespace(has_pending_native_work=lambda _: False),
                                         drain_member_turns=lambda: None, supervisor_for=members.member_supervisor)
 
     def channel(spec):
@@ -903,6 +903,7 @@ def test_immediate_codex_resume_after_member_exit(app, pinned_binary, tmp_path, 
     from mobe.core.app.terminals import members
     from mobe.kernel import HarnessLaunchSpec
     from tests.daemon.harnesses.actors.authority.support import _Process
+    from tests.daemon.harnesses.interactive.claude_connector.test_production import Supervisor
 
     monkeypatch.setattr(app, '_clock', lambda: 100.0)
     monkeypatch.setenv('HOME', str(tmp_path))
@@ -925,7 +926,7 @@ def test_immediate_codex_resume_after_member_exit(app, pinned_binary, tmp_path, 
         app.desired_state.upsert_harness(row)
     before = liveness.binding(uri)
     if incumbent == 'live':
-        monkeypatch.setattr(members, 'member_supervisor', lambda _: SimpleNamespace(member_snapshot=lambda _: ()))
+        monkeypatch.setattr(app, '_member_terminal_supervisor', Supervisor(), raising=False)
         monkeypatch.setattr(members, 'reconcile_snapshot', lambda *_: SimpleNamespace(action='adopt', observed_ref='t1'))
         assert members.restore_member(app, app.desired_state.load(), row)
     else:

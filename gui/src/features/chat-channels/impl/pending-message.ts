@@ -1,6 +1,14 @@
 import type { ConversationMessage } from '../../../state/gui-view-model';
 
+import type { ConnectedChatEntry } from './connected-chat-types';
+
 let nextIntent = 0;
+
+export function matchesPendingReceipt(entry: ConnectedChatEntry | undefined, key: string, conversationId: string): boolean {
+  return !!entry && !entry.historyRevoked && entry.operation?.status === 'unknown'
+    && entry.operation.requestId === key
+    && (entry.conversationId === null || entry.conversationId === conversationId);
+}
 
 export function pendingMessage(targetId: string, authorId: string, text: string): ConversationMessage {
   return {

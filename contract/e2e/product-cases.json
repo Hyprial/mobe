@@ -168,11 +168,11 @@
         {"section": "私聊与最近会话", "cases": [
           {"id": "F07.03", "name": "从名册发私聊", "test": "gui/tests/acceptance/product/direct.mjs", "also": ["no-refresh", "draft", "roundtrip", "roster", "add-member", "group-exchange", "history-before", "denial", "zero-writes", "history-kept"]},
           {"id": "F10.01", "name": "从最近会话返回", "test": null},
-          {"id": "F10.02", "name": "新建真人私聊", "test": null},
+          {"id": "F10.02", "name": "新建真人私聊", "test": "gui/tests/acceptance/product/private-reply.mjs", "also": ["cancel", "roundtrip", "isolation"]},
           {"id": "F10.03", "name": "给指定 Agent 发消息", "test": null},
           {"id": "F10.04", "name": "再开一个对话", "test": null},
           {"id": "F10.07", "name": "置顶与取消置顶", "test": null},
-          {"id": "F10.08", "name": "标为未读以便稍后处理", "test": null}
+          {"id": "F10.08", "name": "标为未读以便稍后处理", "test": "gui/tests/acceptance/product/group-read.mjs", "also": ["visible", "independent"]}
         ]},
         {"section": "群内问答和定位", "cases": [
           {"id": "G11", "name": "双向发送普通消息", "test": null},
@@ -185,7 +185,7 @@
         {"section": "消息与输入", "cases": [
           {"id": "F12.01", "name": "保留编辑中的消息", "test": null},
           {"id": "F12.02", "name": "发送与重试文字", "test": null},
-          {"id": "F12.03", "name": "引用原消息", "test": null},
+          {"id": "F12.03", "name": "引用原消息", "test": "gui/tests/acceptance/product/quote-reply.mjs", "also": ["target", "cancel", "replace", "manual"]},
           {"id": "F12.04", "name": "区分文字和真正提及", "test": null},
           {"id": "F12.05", "name": "添加或移除附件", "test": null},
           {"id": "F12.08", "name": "保存与取消保存消息", "test": null},

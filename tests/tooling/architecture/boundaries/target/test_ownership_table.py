@@ -87,3 +87,13 @@ def test_an_unknown_circle_or_submodule_is_red(module):
     path = f"src/mobe/{module.replace('.', '/')}.py"
     report = GATE.judge({path: "VALUE = 1\n"})
     assert any(row["kind"] == "unmapped-product-file" and row["path"] == path for row in report["others"])
+
+
+def test_fixed_member_program_is_a_harness_adapter_and_not_a_public_api():
+    base = "mobe.core.edge.adapters.harness."
+    for suffix in ("", ".__main__"):
+        kind, owner = rules.classify(base + "external" + suffix)
+        assert kind == "owned"
+        assert owner.path == "edge.adapters.harness.external"
+        assert not GATE.mrules.is_new_face(base + "external" + suffix)
+    assert rules.classify(base + "arbitrary.__main__")[0] == "unmapped"
