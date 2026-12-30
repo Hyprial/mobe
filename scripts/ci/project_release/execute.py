@@ -8,7 +8,8 @@ account data, screenshots, issuer URLs or exception messages are uploaded.
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import json
 import os
 from pathlib import Path
@@ -16,9 +17,13 @@ import re
 import secrets
 import subprocess
 import tempfile
+import time
 
 from .catalog import Case, ROOT, unique
-from . import device_lab, paired
+from . import device_lab, fixtures, paired
+
+WORKERS = 4
+HEARTBEAT = 60
 
 SKIP = re.compile(
     rb"(?i)\b(?:not[_ -]?run|skipped|xfail(?:ed)?|xpass(?:ed)?|todo)\b|#\s*skip\b"
@@ -95,17 +100,20 @@ def run_file(
         job["pair"] = pair
     with tempfile.TemporaryDirectory(prefix="product-") as directory:
         root = Path(directory)
+        scratch = root / "tmp"
+        scratch.mkdir(mode=0o700)
         output = root / "results.json"
         binary = ROOT / ".venv/bin"
         env = {
             k: os.environ[k]
-            for k in ("PATH", "TMPDIR", "MOBE_BROWSER_EXECUTABLE", "LANG")
+            for k in ("PATH", "MOBE_BROWSER_EXECUTABLE", "LANG")
             if k in os.environ
         }
         env.update(
             {
                 "PATH": f"{binary}{os.pathsep}{env['PATH']}",
                 "HOME": directory,
+                "TMPDIR": str(scratch),
                 "MOBE_PRODUCT_REQUEST": json.dumps(job),
                 "MOBE_PRODUCT_RESULTS": str(output),
                 "MOBE_PRODUCT_PACKAGES": str(work),
@@ -117,6 +125,15 @@ def run_file(
                 "PYTHONDONTWRITEBYTECODE": "1",
             }
         )
+        relay = work / "test-tools" / "mobe-tailcat-labrelay"
+        if (
+            pair is None
+            and relay.is_file()
+            and not relay.is_symlink()
+            and os.access(relay, os.X_OK)
+        ):
+            env.update(fixtures.go_cache(work))
+            env["MOBE_TAILCAT_LABRELAY"] = str(relay)
         if pair is not None:
             try:
                 lab = device_lab.locate(work, pair, cases[0].code)
@@ -148,16 +165,90 @@ def run_file(
             return blocked("invalid or missing evidence")
 
 
+def _checkpoint(folder: Path, name: str, data: dict) -> None:
+    temporary = folder / (name + ".tmp")
+    temporary.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(folder / name)
+
+
 def run(cases: list[Case], sha: str, batch: str, work: Path) -> None:
+    """Run each ordinary adapter once. Only the coordinator updates the reports."""
     groups = defaultdict(list)
     for case in cases:
         if case.scope != "deferred" and case.test:
             groups[case.test].append(case)
+    ordinary = [c for c in cases if c.scope not in {"deferred", "team"}]
+    mapped = sum(bool(c.test) for c in ordinary)
+    team = next((c.test for c in cases if c.scope == "team"), None)
+    todo = deque(sorted(groups.items(), key=lambda item: item[0] != team))
+    total = len(todo)
+    active = {}
     results = {}
-    out = work / "report" / "results.json"
-    for path, items in groups.items():
-        print(f"Testing {path} ({len(items)})", flush=True)
-        results.update(run_file(path, items, sha, batch, work))
-        out.write_text(json.dumps(results, indent=2))
-    if not groups:
-        out.write_text("{}")
+    scripts = []
+    start = time.monotonic()
+    print(
+        f"Single-host scripts: {total}, workers: {min(total, WORKERS)}, "
+        f"mapped product IDs: {mapped}/{len(ordinary)}, team: {team or 'none'}",
+        flush=True,
+    )
+
+    def checkpoint():
+        ordered = {c.code: results[c.code] for c in cases if c.code in results}
+        _checkpoint(work / "report", "results.json", ordered)
+        _checkpoint(
+            work / "report",
+            "timings.json",
+            {
+                "sha": sha,
+                "batch": batch,
+                "workers": min(total, WORKERS),
+                "total": total,
+                "mapped_ids": mapped,
+                "required_ids": len(ordinary),
+                "scripts": scripts,
+                "seconds": round(time.monotonic() - start, 2),
+            },
+        )
+
+    checkpoint()
+    ping = start + HEARTBEAT
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        while todo or active:
+            while todo and len(active) < WORKERS:
+                path, items = todo.popleft()
+                ids = [c.code for c in items]
+                print(
+                    f"Starting {total - len(todo)}/{total} {path} {','.join(ids)}",
+                    flush=True,
+                )
+                started = time.monotonic()
+                future = pool.submit(run_file, path, items, sha, batch, work)
+                active[future] = (path, ids, started)
+            done, _ = wait(
+                active,
+                timeout=max(0, ping - time.monotonic()),
+                return_when=FIRST_COMPLETED,
+            )
+            now = time.monotonic()
+            for future in done:
+                path, ids, started = active.pop(future)
+                rows = future.result()
+                statuses = {code: row["status"] for code, row in rows.items()}
+                elapsed = round(now - started, 2)
+                results.update(rows)
+                scripts.append({"path": path, "seconds": elapsed, "results": statuses})
+                checkpoint()
+                detail = " ".join(f"{k}={v}" for k, v in statuses.items())
+                print(
+                    f"Finished {len(scripts)}/{total} {path} {elapsed}s {detail}",
+                    flush=True,
+                )
+            if active and (not done or now >= ping):
+                running = " | ".join(
+                    f"{path} {','.join(ids)} {int(now - since)}s"
+                    for path, ids, since in active.values()
+                )
+                print(
+                    f"{len(scripts)}/{total} finished, running: {running}", flush=True
+                )
+                ping = now + HEARTBEAT
