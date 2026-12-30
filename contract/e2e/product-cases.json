@@ -219,7 +219,7 @@
           {"id": "F15.02", "name": "核对首答", "test": "gui/tests/acceptance/product/assistant-answer.mjs", "also": ["reverse"]},
           {"id": "F15.03", "name": "建群失败后改用手动操作", "test": null},
           {"id": "F15.05", "name": "重置主助手", "test": "gui/tests/acceptance/product/reset-main.mjs", "also": ["cancel", "access", "context", "setup", "configuration", "history"]},
-          {"id": "F15.06", "name": "停用和重新启用个人助手", "test": null},
+          {"id": "F15.06", "name": "停用和重新启用个人助手", "test": "gui/tests/acceptance/product/main-toggle.mjs", "also": ["stopped", "independent", "draft", "resume"]},
           {"id": "F15.07", "name": "查看进度和停止任务", "test": null},
           {"id": "F15.08", "name": "只批准一次发布动态", "test": null}
         ]},
