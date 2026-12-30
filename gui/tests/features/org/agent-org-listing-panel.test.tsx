@@ -153,6 +153,8 @@ it('sends one write on a double click and rereads after an unknown outcome', asy
   expect(screen.getByText('未列出')).toBeVisible();
   await act(async () => reread.resolve({ kind: 'ok', value: [row] }));
   expect(await screen.findByRole('button', { name: '移出清单：Example team' })).toBeEnabled();
+  expect(screen.getByText('保存结果待核实，已重新读取清单。')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '重试保存' })).toBeNull();
   expect(toast).not.toHaveBeenCalled();
   expect(setListed).toHaveBeenCalledTimes(1);
 });
@@ -188,7 +190,7 @@ it('explains a missing listing when reading back an unconfirmed write', async ()
   expect(screen.getByText('保存结果未确认。')).toBeVisible();
   expect(screen.getByRole('button', { name: '放回清单：Example team' })).toBeDisabled();
   fireEvent.click(readAgain);
-  expect(await screen.findByText('未收到保存结果，已重新读取清单。')).toBeVisible();
+  expect(await screen.findByText('保存结果待核实，已重新读取清单。')).toBeVisible();
   expect(setListed).toHaveBeenCalledTimes(1);
   expect(toast).not.toHaveBeenCalled();
 });
@@ -353,7 +355,7 @@ describe('while the active organizations change', () => {
     expect(list).toHaveBeenCalledTimes(2);
     rendered.rerender(view(snapshot(summary('two'), summary('four'))));
     await act(async () => {});
-    expect(await screen.findByText('未收到保存结果，已重新读取清单。')).toBeVisible();
+    expect(await screen.findByText('保存结果待核实，已重新读取清单。')).toBeVisible();
     expect(list).toHaveBeenCalledTimes(3);
     await act(async () => check.resolve({ kind: 'ok', value: [unlisted, other] }));
     expect(screen.queryByText('Example team')).toBeNull();

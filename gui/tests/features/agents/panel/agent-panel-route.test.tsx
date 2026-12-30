@@ -46,7 +46,7 @@ function methodNames(invoke: { readonly mock: { readonly calls: readonly (readon
 describe('agents route module in the shell', () => {
   const agentId = 'a.' + 'b'.repeat(26);
   const uri = 'agent:acme:node-1:' + agentId;
-  async function directory(created = true) {
+  async function directory(created = true, target?: { id: string; spaceId: string; owner: string }) {
     const { connection } = await connectContractMock({ scenario: 'success' });
     const { client } = connection;
     const receipt = await client.agent.create({ name: 'worker' });
@@ -66,7 +66,7 @@ describe('agents route module in the shell', () => {
     const find = vi.spyOn(client.conversations, 'find').mockResolvedValue({ conversationId: null });
     const start = vi.spyOn(client.agent, 'start');
     const send = vi.spyOn(client.message, 'send');
-    const path = [{ type: 'navigate', page: 'agent-create' }] as const;
+    const path = [{ type: 'navigate', page: 'agent-create', ...(target ? { directory: target } : {}) }] as const;
     const capabilities = { ...createConnectedGuiCapabilities(connection), chatSession: { actor: 'user:acme', generation: 'one' } };
     const view = render(<Harness chat capabilities={capabilities} path={path} />);
     const form = await screen.findByRole('region', { name: '创建 Agent' });
@@ -74,6 +74,39 @@ describe('agents route module in the shell', () => {
     return { ...view, path, capabilities, create, read, other, list, start, send, find, targets,
       submit: () => fireEvent.click(within(form).getByRole('button', { name: '创建' })) };
   }
+
+  it.each(['返回创建 Agent', '完成'])('preserves the original directory across the new avatar page via %s', async back => {
+    const target = { id: 'group-original', spaceId: 'space-original', owner: 'original@example.invalid' };
+    const world = await directory(true, target);
+    fireEvent.click(screen.getByRole('button', { name: '更换头像' }));
+    if (back === '完成') fireEvent.click(await screen.findByRole('button', { name: '圆角三角' }));
+    fireEvent.click(await screen.findByRole('button', { name: back }));
+    const form = await screen.findByRole('region', { name: '创建 Agent' });
+    expect(latest?.route).toEqual({ page: 'agent-create', directory: target });
+    expect(world.create).not.toHaveBeenCalled();
+    fireEvent.change(within(form).getByLabelText(/^名字/), { target: { value: 'worker' } });
+    fireEvent.click(within(form).getByRole('button', { name: '创建' }));
+    expect(await screen.findByText(/未能确认新 Agent 已列入原组织名录/)).toBeVisible();
+    expect(world.create).toHaveBeenCalledTimes(1);
+    expect(world.start).not.toHaveBeenCalled();
+  });
+
+  it('does not reuse the directory after leaving creation and opening a fresh draft', async () => {
+    const target = { id: 'group-original', spaceId: 'space-original', owner: 'original@example.invalid' };
+    const world = await directory(true, target);
+    fireEvent.click(screen.getByRole('button', { name: '更换头像' }));
+    fireEvent.click(await screen.findByRole('button', { name: '返回创建 Agent' }));
+    const form = await screen.findByRole('region', { name: '创建 Agent' });
+    fireEvent.click(within(form).getByRole('button', { name: /返回/ }));
+    const toolbar = await screen.findByRole('toolbar', { name: '工具' });
+    fireEvent.click(within(toolbar).getByRole('button', { name: '新建' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '创建 Agent' }));
+    fireEvent.click(await screen.findByRole('button', { name: '更换头像' }));
+    fireEvent.click(await screen.findByRole('button', { name: '返回创建 Agent' }));
+    await screen.findByRole('region', { name: '创建 Agent' });
+    expect(latest?.route).toEqual({ page: 'agent-create' });
+    expect(world.create).not.toHaveBeenCalled();
+  });
 
   it('returns from optional setup to the unsubmitted Agent draft', async () => {
     const { create, start, send } = await directory();
