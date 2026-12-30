@@ -67,13 +67,14 @@ function layout(root) {
   for (const node of root.querySelectorAll('*')) {
     node.checkVisibility = () => !node.closest('[hidden],.transparent');
     const part = node.parentElement.matches('.agent-panel__path');
-    const left = part ? next : 0;
+    const index = [...root.querySelectorAll('label,dt,input,dd')].indexOf(node);
+    const left = part ? next : (index + 1) * 135;
     if (part) next += 42;
     const width = node.matches('.zero') ? 0 : part ? 40 : 120;
     node.getBoundingClientRect = () => ({
       width, height: 18, left, right: left + width, top: 0, bottom: 18,
     });
-    if (part) boxes.set(node, node.getBoundingClientRect());
+    if (part || index >= 0 && !node.querySelector('.agent-panel__path')) boxes.set(node, node.getBoundingClientRect());
   }
   const path = root.querySelector('.agent-panel__path');
   if (path?.classList.contains('reverse')) {
@@ -122,13 +123,27 @@ test('a clipped end or visually reversed path cannot confirm the path in the pan
   assert.equal(shown(panel.replace('__path"', '__path reverse"'), { details: true }), false);
 });
 
-function editor({ local = field, outside = '', initial = cwd, result = 'restore' } = {}) {
+function editor({ local = field, outside = '', initial = cwd, result = 'restore', stage, change } = {}) {
   const form = document.createElement('div');
   form.innerHTML = '<section aria-label="本机运行">' + local + '</section>' + outside
     + '<button>放弃改动</button>';
   document.body.appendChild(form);
   const target = form.querySelector('input');
   target.value = initial;
+  function apply(when) {
+    if (stage !== when) return;
+    if (change === 'label') form.querySelector('label').classList.add('clipped');
+    if (change === 'input') target.classList.add('clipped');
+    if (change === 'name') target.setAttribute('aria-label', '日志目录');
+    if (change === 'reference') {
+      const label = document.createElement('span');
+      label.textContent = '日志目录';
+      label.id = 'different-name';
+      form.append(label);
+      target.setAttribute('aria-labelledby', label.id);
+    }
+  }
+  apply('initial');
   const writes = [];
   const locate = scope => ({
     getByRole(role, { name, exact }) {
@@ -137,7 +152,7 @@ function editor({ local = field, outside = '', initial = cwd, result = 'restore'
       const node = nodes[0];
       const fieldHandle = {
         node,
-        fill(value) { writes.push(node.id); node.value = value; },
+        fill(value) { writes.push(node.id); node.value = value; apply('editing'); },
         inputValue: () => node.value,
         dispose() {},
       };
@@ -153,6 +168,7 @@ function editor({ local = field, outside = '', initial = cwd, result = 'restore'
         },
         click() {
           target.value = result === 'wrong' ? '/wrong' : cwd;
+          apply('restored');
           if (result === 'hidden') target.hidden = true;
           if (result === 'replace') {
             const copy = target.cloneNode();
@@ -192,4 +208,18 @@ test.each(['restore', 'hidden', 'replace', 'wrong'])('the same visible control m
   const { form, writes } = editor({ result });
   assert.equal(await discardWorkspace(form, cwd, '/alternate'), result === 'restore');
   assert.deepEqual(writes, ['path']);
+});
+
+for (const stage of ['initial', 'editing', 'restored']) {
+  test.each(['input', 'label', 'name', 'reference'])('a visible and unambiguous control is required during ' + stage + ' (%s)', async change => {
+    const { form, writes } = editor({ stage, change });
+    assert.equal(await discardWorkspace(form, cwd, '/alternate'), false);
+    assert.deepEqual(writes, stage === 'initial' ? [] : ['path']);
+  });
+}
+
+test('a clipped label or input cannot stand in for the visible edit form', () => {
+  assert.equal(shown(field.replace('<label', '<label class="clipped"')), false);
+  assert.equal(shown(field.replace('<input', '<input class="clipped"')), false);
+  assert.equal(shown(field.replace('<input', '<input aria-label="日志目录"')), false);
 });

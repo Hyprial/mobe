@@ -9,6 +9,10 @@ export function showsWorkspace(region, { cwd, details = false, editor }) {
     const rect = node.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   }
+  function exposed(node) {
+    const box = node.getBoundingClientRect();
+    return document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2) === node;
+  }
   function ordered(path) {
     const walker = document.createTreeWalker(path, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
@@ -42,9 +46,14 @@ export function showsWorkspace(region, { cwd, details = false, editor }) {
         document.getElementById(id)?.textContent.trim() === title)));
   if (label.localName === 'label') {
     const field = label.control;
-    return !details && named.length === 1 && named[0] === field
-      && (!editor || editor === field) && field.localName === 'input' && field.type === 'text'
-      && field.value === cwd;
+    if (details || named.length !== 1 || named[0] !== field || (editor && editor !== field) ||
+      field.localName !== 'input' || field.type !== 'text' || field.value !== cwd) return false;
+    const refs = field.getAttribute('aria-labelledby')?.trim().split(/\s+/) ?? [];
+    const name = refs.map(id => document.getElementById(id)?.textContent.trim()).filter(Boolean).join(' ')
+      || field.getAttribute('aria-label')?.trim();
+    if (name && name !== title) return false;
+    field.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    return exposed(field) && ordered(label);
   }
   if (editor || named.length) return false;
   const row = label.nextElementSibling;
@@ -52,19 +61,25 @@ export function showsWorkspace(region, { cwd, details = false, editor }) {
   const paths = details ? row.querySelectorAll('.agent-panel__path') : [row];
   if (paths.length !== 1) return false;
   const [path] = paths;
-  return visible(path) && [...path.querySelectorAll('*')].every(visible)
+  path.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  return ordered(label) && visible(path) && [...path.querySelectorAll('*')].every(visible)
     && path.textContent === cwd && (!details || ordered(path));
 }
 
 export async function discardWorkspace(form, cwd, alternate) {
   const run = form.getByRole('region', { name: '本机运行', exact: true });
-  const field = run.getByRole('textbox', { name: '工作目录', exact: true });
+  const directory = () => run.getByRole('textbox', { name: '工作目录', exact: true });
+  const field = directory();
   const editable = await field.count() === 1 && await field.isVisible() && await field.isEditable();
   console.log('F18.01 existing directory editable', editable);
   if (!editable) return false;
   const editor = await field.elementHandle();
   try {
-    const matches = value => run.evaluate(showsWorkspace, { cwd: value, editor });
+    const matches = async value => {
+      const current = directory();
+      return await current.count() === 1 && await current.evaluate((node, pair) => node === pair.editor, { editor })
+        && await run.evaluate(showsWorkspace, { cwd: value, editor });
+    };
     if (!await matches(cwd)) return false;
     await editor.fill(alternate);
     if (!await matches(alternate)) return false;
