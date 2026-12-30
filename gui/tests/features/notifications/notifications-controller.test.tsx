@@ -47,6 +47,8 @@ describe('the notifications controller', () => {
     expect(view.calls.some((call) => call.method === 'notifications.seen')).toBe(false);
     const first = view.current().model.items[0];
     act(() => view.current().actions.onOpenItem?.(first.id));
+    expect(view.calls.some((call) => call.method === 'notifications.seen')).toBe(false);
+    act(() => view.current().actions.onTargetPresented?.(first.id));
     await waitFor(() => expect(view.calls.find((call) => call.method === 'notifications.seen')?.params).toEqual({ eventId: first.id }));
     expect(view.current().model.items[0].unseen).toBe(false);
     expect(view.current().model.items.slice(1).some((item) => item.unseen)).toBe(true);

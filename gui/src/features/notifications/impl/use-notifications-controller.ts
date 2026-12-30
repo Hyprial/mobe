@@ -84,10 +84,10 @@ export function useNotificationsController(input: NotificationsControllerInput):
     onOpenItem: (id) => {
       const route = routes.get(id);
       if (!route) return;
-      void store.markSeen(id);
       navigate(route);
       if (mode === 'popover') closePopover();
     },
+    onTargetPresented: (id) => { void store.markSeen(id); },
     onShowAll: mode === 'popover'
       ? () => {
         navigate({ page: 'notifications' });

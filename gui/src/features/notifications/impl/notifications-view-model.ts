@@ -28,6 +28,7 @@ export interface NotificationsViewModel {
 
 export interface NotificationsActions {
   readonly onOpenItem?: (id: string) => void;
+  readonly onTargetPresented?: (id: string) => void;
   readonly onShowAll?: () => void;
   readonly onLoadMore?: () => void;
   readonly onRetry?: () => void;
