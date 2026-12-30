@@ -151,6 +151,7 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
   useEffect(() => {
     const currentOrg = model.org;
     const readable = model.people?.some((person) => person.isMe) === true;
+    const rowsMatchSpace = model.people?.every((person) => person.spaceId === currentOrg?.spaceId) === true;
     if (
       model.status === 'ready'
       && model.tab === 'members'
@@ -160,6 +161,7 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
       && model.people !== null
       && model.membersReadStatus === 'ready'
       && readable
+      && rowsMatchSpace
       && controller.identityIssue === undefined
       && expectedOrgId
     ) {

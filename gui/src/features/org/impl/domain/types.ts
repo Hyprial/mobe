@@ -34,7 +34,7 @@ export type OrgLifecycle = 'active' | 'creating' | 'partial' | 'sync-problem' | 
  */
 export interface InvitePreview {
   readonly name: string;
-  readonly spaceId: string;
+  readonly spaceId?: string;
   readonly operationId: string;
   readonly expiresAtMs: number;
 }
@@ -64,6 +64,7 @@ export type SyncState = 'synced' | 'syncing' | 'unknown';
 
 export interface OrgPerson {
   readonly id: string;
+  readonly spaceId?: string;
   readonly displayName: string;
   readonly account: string;
   readonly role: OrgRole;

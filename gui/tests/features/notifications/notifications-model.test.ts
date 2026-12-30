@@ -223,6 +223,26 @@ describe('notifications adapter and store', () => {
     expect(store.get().unseenCount).toBe(0);
   });
 
+  it('does not let a list started before single-seen confirmation restore the old row', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const port: NotificationsPort = {
+      list: async (params) => {
+        if (params.cursor !== undefined) await gate;
+        return { status: 'ok', value: { items: THREE, nextCursor: params.cursor === undefined ? 'next' : null } };
+      },
+      seen: async () => ({ status: 'ok', value: { unseenCount: THREE.length - 1 } }),
+      status: async () => ({ status: 'ok', value: { unseenCount: THREE.length - 1 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    const staleLoad = store.loadMore();
+    await store.markSeen(THREE[0].id);
+    release();
+    await staleLoad;
+    expect(store.get().items.find((item) => item.id === THREE[0].id)?.unseen).toBe(false);
+  });
+
   it('polls the badge every 15 s while visible and stops while hidden', async () => {
     vi.useFakeTimers();
     const status = vi.fn(async () => ({ status: 'ok' as const, value: { unseenCount: 2 } }));

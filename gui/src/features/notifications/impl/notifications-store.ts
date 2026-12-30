@@ -140,11 +140,17 @@ function createStore(port: NotificationsPort): NotificationsStore {
   };
 
   let seenThroughSeq: number | null = null;
+  const confirmedSeenIds = new Set<string>();
+  let seenMutationGeneration = 0;
 
   const applySeenBoundary = (items: readonly NoticeItem[]): readonly NoticeItem[] => (
     seenThroughSeq === null
       ? items
       : items.map((item) => (item.seq <= seenThroughSeq! && item.unseen ? { ...item, unseen: false } : item))
+  );
+
+  const applyConfirmedSeen = (items: readonly NoticeItem[]): readonly NoticeItem[] => (
+    applySeenBoundary(items).map((item) => confirmedSeenIds.has(item.id) && item.unseen ? { ...item, unseen: false } : item)
   );
 
   const refreshStatus = async () => {
@@ -168,7 +174,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
       return false;
     }
     const { items, nextCursor } = outcome.value;
-    const visibleItems = applySeenBoundary(items);
+    const visibleItems = applyConfirmedSeen(items);
     set({ status: visibleItems.length === 0 ? 'empty' : 'ready', items: visibleItems, nextCursor });
     return true;
   };
@@ -188,7 +194,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
       return outcome;
     }
     const known = new Set(state.items.map((item) => item.id));
-    const added = applySeenBoundary(outcome.value.items).filter((item) => !known.has(item.id));
+    const added = applyConfirmedSeen(outcome.value.items).filter((item) => !known.has(item.id));
     set({ loadingMore: false, items: [...state.items, ...added], nextCursor: outcome.value.nextCursor });
     return outcome;
   };
@@ -197,15 +203,23 @@ function createStore(port: NotificationsPort): NotificationsStore {
     if (state.status !== 'ready') return;
     const item = state.items.find((candidate) => candidate.id === eventId);
     if (!item?.unseen) return;
+    const mutation = ++seenMutationGeneration;
+    listGeneration += 1;
+    statusGeneration += 1;
     const outcome = await port.seen({ eventId });
     if (outcome.status !== 'ok') {
       await refreshStatus();
       return;
     }
+    confirmedSeenIds.add(eventId);
+    if (mutation !== seenMutationGeneration) {
+      set({ items: applyConfirmedSeen(state.items) });
+      return;
+    }
     statusGeneration += 1;
     set({
       unseenCount: outcome.value.unseenCount,
-      items: state.items.map((candidate) => (candidate.id === eventId ? { ...candidate, unseen: false } : candidate)),
+      items: applyConfirmedSeen(state.items),
     });
   };
 
@@ -216,7 +230,9 @@ function createStore(port: NotificationsPort): NotificationsStore {
     const throughSeq = Math.max(...state.items.map((item) => item.seq));
     if (!Number.isSafeInteger(throughSeq)) return;
     const ids = new Set(snapshot.map((item) => item.id));
+    const mutation = ++seenMutationGeneration;
     listGeneration += 1;
+    statusGeneration += 1;
     set({ markingAllSeen: true });
     const outcome = await port.seen({ throughSeq });
     if (outcome.status !== 'ok') {
@@ -224,12 +240,17 @@ function createStore(port: NotificationsPort): NotificationsStore {
       set({ markingAllSeen: false });
       return;
     }
+    if (mutation !== seenMutationGeneration) {
+      set({ markingAllSeen: false, items: applyConfirmedSeen(state.items) });
+      return;
+    }
     statusGeneration += 1;
     seenThroughSeq = Math.max(seenThroughSeq ?? 0, throughSeq);
+    for (const id of ids) confirmedSeenIds.add(id);
     set({
       markingAllSeen: false,
       unseenCount: outcome.value.unseenCount,
-      items: applySeenBoundary(state.items).map((item) => (ids.has(item.id) ? { ...item, unseen: false } : item)),
+      items: applyConfirmedSeen(state.items),
     });
   };
 

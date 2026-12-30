@@ -44,6 +44,7 @@ export interface StatCard {
 
 export interface PersonRow {
   readonly id: string;
+  readonly spaceId?: string;
   readonly owner: string;
   readonly name: string;
   readonly subtitle: string;
@@ -144,6 +145,7 @@ function card(key: StatCard['key'], count: number | null, label: string, note?: 
 export function personRow(person: OrgPerson): PersonRow {
   return {
     id: person.id,
+    spaceId: person.spaceId,
     owner: person.account,
     name: person.displayName,
     subtitle: person.role === 'owner' ? '所有者' : '成员',
