@@ -157,7 +157,8 @@ function GroupPanelRoute({ ctx, conversationId, startAdding }: { ctx: Ctx; conve
 
 function PersonPanelRoute({ ctx, userId }: { readonly ctx: Ctx; readonly userId: string }) {
   const view = usePersonPanel({ userId, capabilities: ctx.capabilities, ports: ctx.ports, openPanel: ctx.shell.openPanel });
-  return <PersonPanel {...view} />;
+  const chat = usePageAvailable('chat');
+  return <PersonPanel {...view} chatShell={chat && ctx.capabilities.chatSession && ctx.capabilities.chatSend ? ctx.shell : undefined} />;
 }
 
 function useChatEntryAvailable({ capabilities }: AvailabilityContext<ConversationPorts>): boolean {
