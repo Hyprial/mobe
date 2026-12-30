@@ -10,6 +10,11 @@ A ``pendingSessionAgentEffects`` key is ignored like any unknown key.
 that its program ended by itself and no daemon ran on long enough afterwards to
 call that final.  It stands beside the status and is written with it.  Records of
 older versions have no mark, and older versions ignore it: such a stop is final.
+
+A connector resume stages the exact confirmed stop and its attempt on the
+resource until successful launch or rollback. The inverse stages its own
+attempt until the runtime acknowledges shutdown. The receipt alone cannot
+distinguish these cases from other starts and removals.
 """
 
 from __future__ import annotations
@@ -38,6 +43,7 @@ from mobe.kernel import MemberLaunchKey
 SCHEMA_VERSION = 3
 
 UNCONFIRMED_END = "unconfirmedEnd"
+CONNECTOR_STOP_ATTEMPT = "connectorStopAttempt"
 
 
 SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4)
@@ -355,6 +361,10 @@ def _endpoint_list(value: object, label: str) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _harness_map(state: DesiredState) -> dict[MemberLaunchKey, HarnessLaunchSpec]:
+    return {MemberLaunchKey(row.member or row.name, row.harness): row for row in state.harnesses}
+
+
 def _resource_map(
     state: DesiredState,
 ) -> dict[tuple[str, str], StoredLifecycleResource]:
@@ -394,6 +404,51 @@ def harness_receipt_in_flight(state: DesiredState, resource: StoredLifecycleReso
         and item.provenance.resource_token == resource.resource_token and not item.completed
         for item in state.lifecycle_receipts
     )
+
+
+def _check_connector_source(
+    state: DesiredState, resource: StoredLifecycleResource | None, current: HarnessLaunchSpec | None,
+    version: str | None, *, status: str, expected: str | None,
+) -> None:
+    """Check the stop being resumed or the launch being compensated before any reconciliation."""
+    if (current is None or current.status != status or current.connector_version != version
+            or resource is None or not resource.active or resource.payload != current.to_json()
+            or expected != (resource.resource_token if status == "running" else None)
+            or harness_receipt_in_flight(state, resource)):
+        raise StoppedHarnessSuperseded("The connector launch changed before the operation.")
+
+
+def _stage_connector_stop(
+    resource: StoredLifecycleResource, stopped: HarnessLaunchSpec, attempt: str,
+) -> StoredLifecycleResource:
+    """Do not confuse a pending resume or its inverse with an ordinary removal."""
+    return replace(resource, payload={**stopped.to_json(), CONNECTOR_STOP_ATTEMPT: attempt})
+
+
+def _retained_connector_stop(
+    state: DesiredState, receipt: StoredLifecycleReceipt, resource: StoredLifecycleResource | None,
+    *, compensated: bool,
+) -> StoredLifecycleResource | None:
+    """Only a failed start or its completed inverse can hand the exact stop back."""
+    owner = receipt.provenance
+    if (receipt.completed or not owner.changed or resource is None
+            or resource.resource_token != owner.resource_token
+            or resource.payload.get(CONNECTOR_STOP_ATTEMPT) != receipt.attempt_token):
+        return None
+    if compensated:
+        if owner.created_by_operation or resource.active or receipt.expected_resource_token != owner.resource_token:
+            return None
+    elif not owner.created_by_operation or not resource.active or receipt.expected_resource_token is not None:
+        return None
+    if any(item.domain == "harness" and item.resource_key == receipt.resource_key
+           and not item.completed and item is not receipt for item in state.lifecycle_receipts):
+        return None
+    for row in state.harnesses:
+        if (row.harness == "external" and row.status == "stopped"
+                and receipt.resource_key == f"harness:external:{row.member or row.name}"
+                and resource.payload == {**row.to_json(), CONNECTOR_STOP_ATTEMPT: receipt.attempt_token}):
+            return _reconcile_resource(None, "harness", receipt.resource_key, True, row.to_json())
+    return None
 
 
 def _with_external_resource(

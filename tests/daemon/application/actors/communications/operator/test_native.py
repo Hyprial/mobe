@@ -195,14 +195,89 @@ def ended_member(rig):
     return stopped, launch_resource_token(state, stopped)
 
 
-def expired_stop(rig, monkeypatch):
+def confirmed_end(rig):
     row, token = ended_member(rig)
     assert token and rig.app.desired_state.confirm_terminal_end(token)
+    return row
+
+
+def assert_stopped_resource(app, row):
+    state = app.desired_state.load()
+    assert state.harnesses == (row,)
+    assert not any(r.domain == "harness" and not r.completed for r in state.lifecycle_receipts)
+    resource, = [r for r in state.lifecycle_resources if r.resource_key == "harness:external:foo"]
+    assert resource.active and resource.payload == row.to_json()
+
+
+@pytest.mark.parametrize("failure", ["launch", "managed-route"])
+def test_retained_stop_after_launch_or_route_failure_can_retry(retained, monkeypatch, failure):
+    from mobe.core.app.lifecycle_manager.vocabulary import LifecycleStepFailed
+
+    rig = retained
+    app = rig.app
+    row = confirmed_end(rig)
+    version = row.connector_version
+    manager = app._lifecycle_manager._effects_engine
+    perform = manager._perform
+    observed = []
+
+    def fail_launch(spec):
+        observed.append("launch")
+        raise RuntimeError("communication program failed")
+
+    def fail_route(operation_id, ordinal, step, direction):
+        if step.name == "route.managed.ensure" and direction == "forward":
+            observed.append("managed-route")
+            raise LifecycleStepFailed("managed route failed")
+        return perform(operation_id, ordinal, step, direction)
+
     with monkeypatch.context() as patch:
-        patch.setattr(rig.app._communication_offers, "resolve", lambda _: None)
+        if failure == "launch":
+            patch.setattr(rig.launcher, "start", fail_launch)
+        else:
+            patch.setattr(manager, "_perform", fail_route)
+        with pytest.raises(DaemonRequestError):
+            resume(rig, version)
+    assert observed and set(observed) == {failure}
+    assert not rig.supervisor.rows
+    assert len(rig.supervisor.launches) == 1 + int(failure == "managed-route")
+    assert_stopped_resource(app, row)
+    assert resume(rig, version)["accepted"]
+    with connected(rig) as (active, _):
+        assert active.reachable() and status(rig)["version"] == version
+
+
+def expired_stop(rig, monkeypatch, stage="entry"):
+    row = confirmed_end(rig)
+    start_program = rig.launcher.start
+    terminal = rig.supervisor.ensure_running_and_run_terminal
+    checks = []
+
+    def missing(host):
+        checks.append(host)
+        return None
+
+    def unavailable(spec):
+        patch.setattr(rig.app._communication_offers, "resolve", missing)
+        return start_program(spec)
+
+    def withdrawn(*args, **kwargs):
+        result = terminal(*args, **kwargs)
+        patch.setattr(rig.app._communication_offers, "resolve", missing)
+        return result
+
+    with monkeypatch.context() as patch:
+        if stage == "entry":
+            patch.setattr(rig.app._communication_offers, "resolve", missing)
+        elif stage == "before-hc":
+            patch.setattr(rig.launcher, "start", unavailable)
+        else:
+            patch.setattr(rig.supervisor, "ensure_running_and_run_terminal", withdrawn)
         with pytest.raises(DaemonRequestError):
             resume(rig, row.connector_version)
-    assert rig.app.desired_state.load().harnesses == (row,)
+    assert checks and not rig.supervisor.rows
+    assert len(rig.supervisor.launches) == 1 + int(stage == "hc-receipt")
+    assert_stopped_resource(rig.app, row)
     failed = status(rig)
     assert failed["state"] == "needs-recovery" and failed["version"] == row.connector_version
     with pytest.raises(DaemonRequestError):
@@ -211,13 +286,14 @@ def expired_stop(rig, monkeypatch):
     return row
 
 
+@pytest.mark.parametrize("stage", ["entry", "before-hc", "hc-receipt"])
 @pytest.mark.parametrize("target", ["new-approval", "release", "native"])
-def test_retained_external_stop_after_failed_resume_accepts_a_new_decision(retained, monkeypatch, target):
+def test_retained_external_stop_after_failed_resume_accepts_a_new_decision(retained, monkeypatch, target, stage):
     rig = retained
     app = rig.app
     identity = app.agents.require("foo").uri
     model = binding(app)["binding"]
-    stopped = expired_stop(rig, monkeypatch)
+    stopped = expired_stop(rig, monkeypatch, stage)
     version = stopped.connector_version
     if target == "new-approval":
         request = switch(rig, version)
@@ -225,7 +301,7 @@ def test_retained_external_stop_after_failed_resume_accepts_a_new_decision(retai
         with connected(rig) as (replacement, _):
             assert replacement.reachable()
             assert status(rig)["version"] == request["connector"]["version"] != version
-        assert len(rig.supervisor.launches) == 2
+        assert len(rig.supervisor.launches) == 2 + int(stage == "hc-receipt")
     elif target == "release":
         assert release(rig, version)["state"] == "revoked"
         assert not app.desired_state.load().harnesses and not rig.supervisor.rows
@@ -240,7 +316,7 @@ def test_retained_external_stop_after_failed_resume_accepts_a_new_decision(retai
         resume(rig, version)
     assert app.agents.require("foo").uri == identity
     assert binding(app)["binding"] == model
-    assert len(rig.supervisor.removed) == 1
+    assert len(rig.supervisor.removed) == 1 + int(stage == "hc-receipt")
 
 
 def test_retained_stop_requires_final_confirmation_before_changing_members(retained):

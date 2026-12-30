@@ -47,6 +47,8 @@
 
 通信程序自行退出后，`stopped` 可能暂时早于 daemon 的结束确认。确认前，准备、恢复、撤销和移交会返回 `SERVICE_UNAVAILABLE`。先只读核对原操作和版本。若确认结束后仍保留同一成员、同一绑定版本的停止记录，显式恢复时安装核验失败也会进入 `needs-recovery`。此时旧批准失效。没有未决操作或存活终端且能核实该记录时，操作者可重新批准、撤销或切回已配置的原生程序。
 
+若恢复已进入启动流程，通信程序启动失败后须等回滚完成。若程序已启动，后续路由配置失败，还须确认这次启动的程序已经停妥。两种情况都要核对原停止记录和本次操作。安装资格仍有效时，可用原版本显式恢复。安装核验失败时，仍须重新批准、撤销或切回原生。缺少原记录、记录不符或结束未确认时，不能推断回滚成功。
+
 通信绑定操作只允许本机直接 IPC。桌面页面和配对设备的 `agent.start` 不接受 `connector` 参数或 `harness=external`，在派发前返回 `INVALID_ARGUMENT`。原生启动仍沿用原有权限。
 
 `prepare` 和 `release` 在写入前检查成员与本机终端。遇到 `TERMINAL_SOCKET_PATH_TOO_LONG` 请缩短测试或安装目录，`TERMINAL_HOST_UNAVAILABLE` 请先检查终端宿主，`MODEL_COMBINATION_UNSUPPORTED` 且 `phase=admission`、`reason=mode` 表示宿主不支持所需模式，`AGENT_EXISTS` 表示该名称正在删除。以上拒绝均不会提交新绑定或解除现有绑定。
