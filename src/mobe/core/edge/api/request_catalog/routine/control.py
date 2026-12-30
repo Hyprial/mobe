@@ -19,11 +19,11 @@ from ..address_errors import AGENT_ADDRESS_RETIRED_ERROR
 from ..agent.lifecycle import _STOP_ERRORS
 from ..agent.start import (
     _HARNESS_ARGS_ERROR_DATA,
-    _gateway_launch_errors,
     _model_launch_errors,
     _start_launch_data_schema,
     _start_launch_errors,
     _start_lifecycle_errors,
+    _union_error_data,
 )
 from . import control_schemas as schemas
 
@@ -84,12 +84,19 @@ def _add_model_errors() -> tuple[MethodError, ...]:
         {"phase": {"const": "admission"}, "reason": {"const": "model-mismatch"}},
         ("phase", "reason"),
     )
-    return tuple(
-        MethodError(error.code, schemas.object_union(dict(error.data_schema), mismatch))
-        if error.code == ipc_errors.MODEL_COMBINATION_UNSUPPORTED
-        and error.data_schema is not None
-        else error
-        for error in _model_launch_errors()
+    errors = []
+    for error in _model_launch_errors():
+        schema = error.data_schema or {}
+        branches = schema.get("anyOf", [schema])
+        if error.code in {ipc_errors.SERVICE_UNAVAILABLE, ipc_errors.TARGET_NOT_FOUND}:
+            schema = _union_error_data(_LAUNCH_DETAIL, *branches)
+        elif error.code == ipc_errors.MODEL_COMBINATION_UNSUPPORTED:
+            schema = _union_error_data(*branches, mismatch)
+        errors.append(MethodError(error.code, schema))
+    return (
+        *errors,
+        MethodError(ipc_errors.TARGET_NOT_AUTHORIZED),
+        MethodError(ipc_errors.ORG_SOURCE_UNREACHABLE),
     )
 
 
@@ -101,17 +108,6 @@ ADD_LIFECYCLE_ERRORS = (
     ),
     *(MethodError(error.code, _LAUNCH_DETAIL) for error in _start_launch_errors()),
     *_add_model_errors(),
-    *(
-        MethodError(
-            error.code,
-            schemas.object_union(
-                {**dict(error.data_schema), "required": ["phase", "reason"]},
-                _LAUNCH_DETAIL,
-            ),
-        )
-        for error in _gateway_launch_errors()
-        if error.data_schema is not None
-    ),
     MethodError("AGENT_ERROR", _LAUNCH_DETAIL),
     MethodError(ipc_errors.AGENT_NOT_FOUND, _LAUNCH_DETAIL),
     MethodError(ipc_errors.AGENT_EXISTS, _LAUNCH_DETAIL),

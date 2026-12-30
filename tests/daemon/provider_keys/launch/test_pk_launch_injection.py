@@ -137,12 +137,24 @@ def test_an_environment_collision_with_a_legacy_grant_fails_closed(harness, gate
     from mobe.identity import SecretResolutionError
 
     gate("owner-keys")
-    harness.legacy_private_grant("deepseek", "SHARED_API_KEY")
-    harness.service.answer = (frozenset({"openai"}), (harness.held("openai", "SHARED_API_KEY"),))
+    harness.legacy_private_grant("deepseek", "DEEPSEEK_API_KEY")
+    harness.service.answer = (frozenset({"openai"}), (harness.held("openai", "DEEPSEEK_API_KEY"),))
     with pytest.raises(SecretResolutionError) as caught:
         _compose(harness, app=harness.app)
     assert (caught.value.category, caught.value.phase) == ("invalid", "owner-key")
     assert OWNER_VALUE not in str(caught.value) and PRIVATE_VALUE not in str(caught.value)
+
+
+def test_non_model_private_grant_is_withheld_from_terminal_launch(harness, gate):
+    gate("owner-keys")
+    harness.legacy_private_grant("deepseek", "SHARED_API_KEY")
+    harness.service.answer = (frozenset({"openai"}), (harness.held("openai", "OPENAI_API_KEY"),))
+    launch = _compose(harness, app=harness.app)
+    environment = launch.environment.for_exec()
+    assert "SHARED_API_KEY" not in environment
+    assert "deepseek.json" in launch.withheld_services
+    assert environment["OPENAI_API_KEY"] == OWNER_VALUE
+    assert launch.grants == (("openai", 4),)
 
 
 def test_a_collision_is_refused_before_any_legacy_value_is_read(harness, gate):
@@ -190,3 +202,11 @@ def test_the_receipt_writing_call_runs_once_per_launch_and_never_for_foreign_own
     assert launch_resolver(harness.app, registry=harness.registry)(foreign.actor) is None
     assert [call[0] for call in harness.service.calls] == ["launch_secrets"]
     assert harness.resolved == [("worker", None)]
+
+
+def test_a_held_service_key_is_named_and_not_given(harness, gate):
+    gate("owner-keys")
+    harness.service.answer = (frozenset({"forgejo"}), (harness.held("forgejo", "FORGEJO_TOKEN"),))
+    launch = _compose(harness, app=harness.app)
+    assert launch.withheld_services == ("forgejo",) and launch.grants == ()
+    assert OWNER_VALUE not in repr(launch) and "FORGEJO_TOKEN" not in launch.environment.for_exec()

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { chatPage } from '../support/browser.mjs';
 import { delay } from '../support/home.mjs';
+import { verifyReader } from './shared-post.mjs';
 import { button, product } from './journey.mjs';
 import { room } from './post-room.mjs';
 import { field, submit } from './publication.mjs';
@@ -63,6 +64,6 @@ await product('F25.08', async ({ check, block }) => {
         await context.clearPermissions();
       }
     });
-    block('recovery', 'Permission loss on a shared source requires F26.04');
   });
+  await verifyReader('link', check, block);
 });

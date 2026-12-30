@@ -47,10 +47,15 @@ def parse_member_terminal_labels(labels: Mapping[str, str]) -> dict[str, str] | 
 
 
 def reconcile_orphan_terminals(
-    terminals: Iterable[Any], active_launch_rows: Iterable[Any]
+    terminals: Iterable[Any],
+    active_launch_rows: Iterable[Any],
+    *,
+    preserved_terminals: Iterable[tuple[str, str, str, str, str]] = (),
+    core_id: str | None = None,
 ) -> tuple[str, ...]:
     """Return live labeled terminal addresses absent from active launch rows."""
     active = {_launch_identity(row) for row in active_launch_rows}
+    preserved = frozenset(preserved_terminals)
     orphaned: list[str] = []
     for terminal in terminals:
         labels = _value(terminal, "labels")
@@ -58,6 +63,15 @@ def reconcile_orphan_terminals(
         address = _value(terminal, "address")
         state = _value(terminal, "state")
         if identity is not None and (identity["agent_id"], identity["member"]) in active:
+            continue
+        launch_id = labels.get("mobe.launch_id") if isinstance(labels, Mapping) else None
+        if (
+            identity is not None
+            and core_id
+            and isinstance(address, str)
+            and isinstance(launch_id, str)
+            and (identity["agent_id"], identity["member"], core_id, address, launch_id) in preserved
+        ):
             continue
         if identity is not None and isinstance(address, str) and state == "live":
             orphaned.append(address)

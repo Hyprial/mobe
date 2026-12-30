@@ -2,12 +2,15 @@
 from dataclasses import replace
 from types import SimpleNamespace
 
+import pytest
+
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from .fixtures import migrated_state as DesiredState
 from mobe.core.runtime.harness.capabilities import worker_spec
 from mobe.core.app.state_persistence.ports import _Projection
+from mobe.core.engine.teleport.errors import TELEPORT_REBUILDING_MESSAGE
 from mobe.core.engine.teleport.wiring import source_ops
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import DaemonRequestError, HarnessLaunchSpec, ipc_errors
 
 
 def specs():
@@ -36,4 +39,7 @@ def test_source_resolvers_ignore_adapter():
     assert source_ops.resolve_source_target(desired, name="sprite").harness == "pi"
     app = SimpleNamespace(desired_state=SimpleNamespace(load=lambda: desired),
                           agents=SimpleNamespace(local_actor=lambda a: a))
-    assert source_ops.desired_spec(app, "sprite", None).harness == "pi"
+    with pytest.raises(DaemonRequestError) as refused:
+        source_ops.desired_spec(app, "sprite", None)
+    assert (refused.value.code, str(refused.value)) == (
+        ipc_errors.INVALID_ARGUMENT, TELEPORT_REBUILDING_MESSAGE)

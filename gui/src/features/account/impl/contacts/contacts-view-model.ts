@@ -5,7 +5,8 @@
  *   source the member group is not drawn.
  * - Agents are the local `agent.list` rows merged with every organisation's Agent directory (the agents
  *   feature's `mergeOrganizationAgents`). The subtitle is 「Agent · <role> · 运行中 / 已停用 / 状态未确认」; an empty
- *   role is left out. An Agent being deleted shows 正在删除 instead of its run label.
+ *   role is left out. An Agent being deleted shows 正在删除 instead of its run label. While the program waits for the
+ *   user, the notice under the row says so in full and the run label is left out; a starting one reads 正在启动 (#2907).
  * - Members are the viewed organisation's people (the same organisation the pill shows). A member's name is the
  *   `identity.users.list` display name for its owner when there is one, else the owner segment unless that is an account id. A detail whose
  *   member list could not be settled is 状态未确认, not an empty list.
@@ -15,6 +16,7 @@
  */
 import { readableName, unnamedPerson } from '../../../../lib/user-address';
 import { avatarKey, type AvatarKey } from '../../../avatar';
+import type { WaitingAgent } from '../../../agents';
 import type { OrgDetail, OrgSummary } from '../../../org';
 import { agentStatusLabel, type ManagedAgentView } from '../../../../state/agent-selectors';
 import type { ObjectPanelSubject } from '../../../../state/routes';
@@ -31,6 +33,7 @@ export interface ContactRow {
   readonly remote?: { readonly owner: string; readonly device: string };
   /** null: there is no address to write to; undefined: the address is not confirmed. */
   readonly messageTarget: string | null | undefined;
+  readonly waiting?: WaitingAgent;
 }
 
 export interface ContactsGroup {
@@ -50,6 +53,7 @@ export interface ContactsAgentsInput {
   readonly views: readonly ManagedAgentView[];
   /** `a.<id>` → deliverable chat target; null when the targets have not been read. */
   readonly targets: ReadonlyMap<string, string> | null;
+  readonly waiting?: readonly WaitingAgent[];
 }
 
 export interface ContactsOrgInput {
@@ -80,11 +84,13 @@ const RUN_LABELS: Record<ManagedAgentView['availability'], string> = {
 function agentRows(input: ContactsAgentsInput): readonly ContactRow[] {
   return input.views.map((view) => {
     const agentId = view.agentId ?? view.id;
+    const waiting = view.remote || view.deleting ? undefined : input.waiting?.find((item) => item.agentId === agentId);
+    const runLabel = waiting ? waiting.text : agentStatusLabel(view, RUN_LABELS[view.availability] ?? CONTACTS_UNKNOWN);
     return {
       id: agentId,
       kind: 'agent',
       name: view.displayName,
-      subtitle: ['Agent', view.role.trim() || null, agentStatusLabel(view, RUN_LABELS[view.availability] ?? CONTACTS_UNKNOWN)]
+      subtitle: ['Agent', view.role.trim() || null, waiting?.needsUser ? null : runLabel]
         .filter((part): part is string => part !== null)
         .join(' · '),
       avatarKey: avatarKey({ kind: 'agent', agentId }),
@@ -94,6 +100,7 @@ function agentRows(input: ContactsAgentsInput): readonly ContactRow[] {
         device: view.host || CONTACTS_UNKNOWN,
       } } : {}),
       messageTarget: input.targets ? input.targets.get(agentId) ?? null : undefined,
+      ...(waiting?.needsUser ? { waiting } : {}),
     };
   });
 }

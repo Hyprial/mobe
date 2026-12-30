@@ -1,19 +1,14 @@
 #!/usr/bin/env python3
-# S8b (2026-12-07, t1rd ruling A applied to the remaining runners): the
-# coordinator was a bare URI given a borrowed interactive binding through the
-# retired ``session.register``.  After S9 the only formal entry that mints a
-# write session is ``agent start``, so the coordinator is a created agent
-# started as a daemon-managed headless member on the fake codex in plain
-# ``complete`` mode (turns end, no flag is touched), using the E2E-016 member
-# helpers.  The template is still derived explicitly, the PAC-journal wake is
-# still read back by body (pending row, or turn the member took), and the
-# runner still makes the one explicit completion with the minted session.
+# Decisions (#2464, 2026-12-25):
+# - The coordinator is a real Pi in a terminal, and only its model is scripted (_workflow_agents.py). The wake is what
+#   its own harness_read returned. The model leaves it alone, so the runner makes the one explicit completion under the
+#   session that ``agent start`` printed.
+# - Without Pi or Magpie the result is BLOCKED.
 """Real PAC-journal source over managed workflow requests and a started coordinator."""
 
 from __future__ import annotations
 
 from pathlib import Path
-import runpy
 import sys
 import tempfile
 
@@ -24,31 +19,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mobe.core.domain.pac.routine.templates import render_template
 from mobe.kernel import TIERS
 from _daemon_runner import IsolatedDaemon, mobe_executable, short_temp_root
+from _terminal_agents import stopped_afterwards
+from _workflow_agents import create_worker, missing_prerequisites, start_worker, working_model
 
 ROUTINE = "pac-template-e2e"
 ACTOR_NAME = "coordinator"
 
 
 def main() -> int:
+    if missing := missing_prerequisites():
+        print(f"RESULT BLOCKED ROUTINE-TEMPLATE-PAC {'; '.join(missing)}", flush=True)
+        return 2
     root = Path(
         tempfile.mkdtemp(prefix="pac-journal-e2e-", dir=short_temp_root())
     ).resolve()
     daemon = IsolatedDaemon(mobe_executable(), root, "routine-template-pac-e2e")
-    helpers = runpy.run_path(str(Path(__file__).with_name("run-selfdrive-routine.py")))
-    helpers["install_member_harness"](daemon)
-    started = False
-    try:
-        started = True
+    with working_model(daemon) as model:
+        run(root, daemon, model)
+    print(
+        f"RESULT PASS ROUTINE-TEMPLATE-PAC managed assignment, exact URI, explicit flag, cleanup=PASS root={root}"
+    )
+    return 0
+
+
+def run(root, daemon, model) -> None:
+    with stopped_afterwards(daemon):
         daemon.start()
-        workspace = root / "workspace"
-        workspace.mkdir(mode=0o700)
-        actor = daemon.command(
-            "agent", "create", "--name", ACTOR_NAME,
-            "--config", str(helpers["personality"](daemon)),
-            "--cwd", str(workspace), "--json",
-        )["agent"]["uri"]
-        helpers["start_member"](daemon, ACTOR_NAME, workspace)
-        session = helpers["worker_session"](daemon, actor)
+        actor = create_worker(daemon, ACTOR_NAME)
+        model.left_alone.add(actor)
+        session = start_worker(daemon, ACTOR_NAME, root / "workspace")
         document = yaml.safe_load(
             render_template(
                 "selfdrive",
@@ -95,13 +94,8 @@ def main() -> int:
             r["graphId"] for r in generated["runs"] if r["routineName"] == ROUTINE
         )
         def wake_body():
-            for item in helpers["pending"](daemon, actor, session):
-                if item.get("conversationId") != f"pac-{wake_graph}":
-                    continue
-                body = helpers["body_text"](daemon, item["messageId"], actor, session)
-                if graph in body and "你被 routine 唤醒:" in body:
-                    return body
-            return None
+            return next((m["body"] for m in model.received(actor) if m.get("conversationId") == f"pac-{wake_graph}"
+                         and graph in m["body"] and "你被 routine 唤醒:" in m["body"]), None)
 
         wake = daemon.wait(wake_body, lambda body: body is not None)
         assert actor in wake and "idle for" in wake
@@ -124,14 +118,6 @@ def main() -> int:
         )
         assert daemon.command("routine", "remove", ROUTINE, "--json")["removed"]
         daemon.command("workflow", "cancel", graph, "--json")
-    finally:
-        if started:
-            daemon.stop()
-            daemon.wait_stopped()
-    print(
-        f"RESULT PASS ROUTINE-TEMPLATE-PAC managed assignment, exact URI, explicit flag, cleanup=PASS root={root}"
-    )
-    return 0
 
 
 if __name__ == "__main__":

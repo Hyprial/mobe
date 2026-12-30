@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from .documents import DesiredState
+from .retired_runs import remember_replaced_sessions
 import json
 import os
 import tempfile
@@ -47,6 +48,16 @@ class _DesiredStateStoreIoMixin:
         original, state = self._read_import_document(self.versioned_path)
         self._sqlite_shadow.write_document(state.to_json(), migration_backup=original)
         self.versioned_path.rename(self._archive_path(self.versioned_path))
+
+    def _end_retired_runs(self) -> None:
+        """Rewrite the rows of runs without a terminal once.
+
+        Reading them converted is not enough: lifecycle admission writes single
+        rows, so an old unfinished receipt would stay in the database.
+        """
+
+        if remember_replaced_sessions(self.state_db):
+            self.save(self.load())
 
     @classmethod
     def _count_unimported_connectors(cls, state_dir: Path) -> int:

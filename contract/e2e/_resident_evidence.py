@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 from mobe.kernel import ipc_errors
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _daemon_runner import artifacts_root
+from _daemon_runner import artifacts_root, short_temp_root
 
 MAX_OUTPUT_BYTES = 1024 * 1024
 MAX_INPUT_BYTES = 16 * 1024 * 1024
@@ -172,7 +172,7 @@ def resident_root(failed):
     if threading.current_thread() is threading.main_thread():
         previous = signal.signal(signal.SIGTERM, terminated)
     try:
-        with tempfile.TemporaryDirectory(prefix="mobe-e2e-006-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="mobe-e2e-006-", dir=short_temp_root()) as temporary:
             root = Path(temporary)
             with failure_evidence(root, failed):
                 yield root

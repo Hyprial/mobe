@@ -2,7 +2,6 @@
 
 import json
 
-import pytest
 from typer.testing import CliRunner
 
 import mobe.cli.runtime.entry  # noqa: F401
@@ -10,9 +9,7 @@ from mobe.cli.commands.common import support
 from mobe.cli.commands.common.root import app
 from mobe.cli.commands.common.services import get_services
 
-NOTICE = "new messages do not wake it by themselves"
-
-pytestmark = pytest.mark.usefixtures("terminal_agents")
+NOTICE = "NO_PROXY was not passed to the Agent"
 
 
 def _start(monkeypatch, *options):

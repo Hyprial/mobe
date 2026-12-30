@@ -50,8 +50,10 @@ an interrupted TERM grace still escalates to KILL and confirms process exit.
    Start A with a protocol-v8 forwarding fixture and one fixed slot. Create a
    separate personal space and invite B through the public OrgFS CLI before B
    starts, so A's mesh and liveliness observer are already active. Create a bounded set of
-   64 local agents and start each one with `agent start codex --headless` on
-   the deterministic fake codex, so their liveliness replay
+   64 local agents and start each one with `agent start agy --json`. Each daemon
+   uses the fake hc core of `tests/daemon/terminals/fake_hc`, so every Agent has a
+   terminal but no program runs in it: this scenario needs Agents that are online,
+   not Agents that answer. Their liveliness replay
    exercises callback-channel pressure while remaining below the fixed
    transport's 4096-entry handoff capacity. Preserve every returned official
    `a.<id>` URI and verify all 64 identities against the public agent list.
@@ -59,7 +61,7 @@ an interrupted TERM grace still escalates to KILL and confirms process exit.
    liveliness and lists as offline.
 2. Start B with its own private Unix listener and publish an explicit leased
    roster connecting the two nodes through daemon-selected slots.
-   Start a real headless member on B the same way and require A's public
+   Start one Agent on B the same way and require A's public
    `targets` output to report it online. Join B to A's orgfs space and require
    product-visible membership plus an A-authored orgfs update reaching B.
 3. Require the first leased peer to bind slot 0 without a redial. Write an

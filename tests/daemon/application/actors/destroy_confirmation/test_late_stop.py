@@ -5,6 +5,7 @@ is an end: a pid can name an earlier child of the same process, and an identity 
 be read says nothing.
 """
 
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from subprocess import Popen
 from threading import Event, Thread
@@ -14,7 +15,6 @@ import pytest
 
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.lifecycle_manager import LifecycleOperation
-from mobe.core.edge.adapters.harness.agent_sdk import ClaudeAgentSdkProcess
 from mobe.core.edge.api.request_catalog.agent.destroy.specs import ERROR_CODES
 from mobe.core.runtime.harness.streaming import StreamingTurnProcess
 from mobe.error.domain import DomainCommandError
@@ -26,7 +26,6 @@ from tests.daemon.application.actors.destroy_confirmation.test_slow_start import
     slow as slow,
 )
 from tests.daemon.cells.actor.actor_support import wait_until
-from tests.daemon.harnesses.agent_sdk.test_agent_sdk_force_stop import _IdleClient, _spec
 
 STARTING = "The Agent was not deleted: it is still starting. Wait until the start has ended, then delete it again."
 UNCONFIRMED = (
@@ -115,6 +114,26 @@ def test_the_deletion_completes_once_the_clean_up_stopped_the_late_process(slow,
     late.refused()
     late.end()
     slow.finish()
+
+
+class _IdleClient:
+    """In-memory TurnClient that connects instantly and never spawns a worker."""
+
+    async def __aenter__(self) -> "_IdleClient":
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
+
+    async def query(self, prompt: str) -> None:
+        return None
+
+    async def receive_response(self) -> AsyncIterator[object]:
+        if False:
+            yield None
+
+    async def interrupt(self) -> None:
+        return None
 
 
 class _Client(_IdleClient):
@@ -242,6 +261,7 @@ def test_the_deletion_completes_once_a_later_stop_worked(slow, real):
 
 
 def test_automatic_starts_resume_once_a_later_stop_worked(slow, real):
+    slow.app.desired_state.upsert_harness(slow.spec)
     slow.now += 1000.0
     real.look()
     assert slow.starts == 1
@@ -354,6 +374,7 @@ def test_the_deletion_stays_refused_without_a_confirmed_end(slow, monkeypatch, k
 
 def test_automatic_starts_wait_for_the_end_of_the_late_process(slow, monkeypatch):
     late = _Late(slow, monkeypatch)
+    slow.app.desired_state.upsert_harness(slow.spec)
     slow.now += 1000.0
     for _ in range(3):
         slow.client.reconcile()
@@ -392,41 +413,6 @@ def test_the_start_slot_is_freed_with_the_late_process(slow, monkeypatch):
     finally:
         for start in others:
             inflight.pop(start)
-
-
-def test_a_late_program_stopped_before_it_was_spawned_does_not_block_the_deletion(slow, monkeypatch, actor_host):
-    returned, processes, errors = Event(), [], []
-    launch = slow.launch
-
-    def launch_unspawned(_spec_of_member):
-        processes.append(ClaudeAgentSdkProcess(_spec(), client_factory=_IdleClient, actor_host=actor_host))
-        assert returned.wait(10)
-        return processes[0]
-
-    def start():
-        try:
-            slow.client.start(slow.spec)
-        except DomainCommandError as error:
-            errors.append(error.code)
-
-    slow.launch = launch_unspawned
-    with monkeypatch.context() as short:
-        short.setattr(slow.harness, "_start_timeout_seconds", 0.2)
-        starter = Thread(target=start)
-        starter.start()
-        starter.join(10)
-    slow.launch = launch
-    try:
-        assert not starter.is_alive() and errors == ["HARNESS_START_TIMEOUT"]
-        returned.set()
-        wait_until(lambda: not slow.harness.has_inflight_start("worker"), timeout=10)
-        assert not processes[0].running
-        assert processes[0].liveness().state is ProcessLivenessState.UNKNOWN
-        slow.finish()
-    finally:
-        returned.set()
-        for process in processes:
-            process.stop()
 
 
 def test_a_refused_deletion_says_that_the_agent_is_still_starting(slow):

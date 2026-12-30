@@ -275,6 +275,18 @@ class _GenerationOpsMixin:
         name = self.registry.native_actor(command.name)
         self.registry._refuse_planned_names(name)
         existing = self.registry.get(name)
+        if command.expected_entity_token is not None:
+            if (
+                not command.reuse_existing
+                or existing is None
+                or existing.entity_token != command.expected_entity_token
+            ):
+                self._reject(
+                    command,
+                    ipc_errors.AGENT_INCARNATION_MISMATCH,
+                    "Agent changed before reuse",
+                )
+                return
         if existing is not None:
             if not command.reuse_existing:
                 # Preserve the registry's typed duplicate-identity error and

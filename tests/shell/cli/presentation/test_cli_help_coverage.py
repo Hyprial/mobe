@@ -28,7 +28,7 @@ from mobe.cli.commands.common.root import app
 #: gained help text along with their derived defaults (58 -> 54).
 #: R11: the ``mcp`` channel servers left the CLI tree, so their undocumented
 #: parameters no longer exist (54 -> 42).
-_UNDOCUMENTED_BUDGET = 17
+_UNDOCUMENTED_BUDGET = 16
 
 #: Parameters click contributes itself; they are not ours to document.
 _INHERITED = frozenset({"help", "version"})

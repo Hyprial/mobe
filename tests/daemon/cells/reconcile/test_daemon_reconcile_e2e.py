@@ -13,15 +13,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from mobe.core.domain.cells.model import CellMember
-from mobe.core.domain.cells.reconcile.policy import MemberLaunchPolicies, protocol_version
+from mobe.core.domain.cells.reconcile.policy import MemberLaunchPolicies
 from mobe.core.domain.cells.reconcile import (
     CELL_MEMBER_ENSURE,
     CELL_MEMBER_STOP,
     CellReconcileState,
+    MemberTurnSet,
     ReconcileMemberPhase,
 )
 from mobe.core.app.composition.actors import ActorHostRegistry
 from mobe.core.app.composition.cells import cell_runtime, close_cell_runtime
+from mobe.core.app.composition.cells.reconcile import CellReconcileStartBarrier, nudge_member_reconcile
 from mobe.core.app.composition.events import CorrelatedDomainEvents
 from mobe.core.app.composition.harness_ports import HarnessPortClient
 from mobe.core.runtime.agent.desired_state import DesiredState, DesiredStateStore
@@ -35,15 +37,16 @@ from mobe.kernel import HarnessLaunchSpec
 from tests.support.identity.cell_runtime import AgentDirectoryReads
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
+from tests.support.members.launch_digests import LaunchDigests, launch_digests as launch_digests
+from tests.support.members.model_binding import Provider, bind_launch, select_model
 
 
 class _FakeManagedProcess:
-    def __init__(self, spec: HarnessLaunchSpec, ready: dict[str, object] | None = None) -> None:
+    def __init__(self, spec: HarnessLaunchSpec) -> None:
         self.spec = spec
         self.running = True
         self.pid = 4242
         self.stops = 0
-        self.last_ready = ready
 
     def wait_ready(self, *, timeout: float = 5.0) -> bool:
         return self.running
@@ -54,25 +57,17 @@ class _FakeManagedProcess:
 
 
 class _RecordingLauncher:
-    """Acknowledges the member policy it launched with, as the claude worker does."""
+    """Records each launch with the policy it got."""
 
     def __init__(self, policies: MemberLaunchPolicies) -> None:
         self._lock = threading.Lock()
         self._policies = policies
+        self.digests = LaunchDigests()
         self.started: list[tuple[HarnessLaunchSpec, _FakeManagedProcess]] = []
 
     def start(self, spec: HarnessLaunchSpec) -> _FakeManagedProcess:
-        launch = self._policies.policy_for(spec)
-        ready: dict[str, object] = {"type": "ready"}
-        if launch is not None:
-            ready["authority"] = {
-                "enabled": True,
-                "protocol": protocol_version(),
-                "policyDigest": launch.digest,
-                "version": launch.version,
-            }
-        process = _FakeManagedProcess(spec, ready)
-        self._policies.record_launch_process(spec, process)
+        self.digests.record(spec, self._policies.policy_for(spec))
+        process = _FakeManagedProcess(spec)
         with self._lock:
             self.started.append((spec, process))
         return process
@@ -124,30 +119,7 @@ def test_daemon_composition_revision_changes_add_update_and_remove_members(
         machine="mac",
         entity_token=uuid.uuid4().hex,
     )
-    desired_store.save(
-        DesiredState(
-            harnesses=(
-                HarnessLaunchSpec(
-                    harness="claude",
-                    name="worker",
-                    member="w1",
-                    headless=True,
-                    cwd=str(workdir),
-                    command=("/usr/bin/claude",),
-                    model="sonnet",
-                ),
-                HarnessLaunchSpec(
-                    harness="claude",
-                    name="worker",
-                    member="w2",
-                    headless=True,
-                    cwd=str(workdir),
-                    command=("/usr/bin/claude",),
-                    model="haiku",
-                ),
-            )
-        )
-    )
+    barrier = CellReconcileStartBarrier(opened=False)
 
     fs = LocalOrgFs(author="user:alice", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry))
     fs.create_space(org_space_name("group-acme"))
@@ -160,10 +132,14 @@ def test_daemon_composition_revision_changes_add_update_and_remove_members(
         user_issuer="",
         state_db=state_db,
         desired_state=desired_store,
+        model_provider=Provider(("sonnet", "opus", "haiku")),
+        _cell_reconcile_barrier=barrier,
         agents=_AgentDirectory(worker),
         _actor_hosts=actor_hosts,
         _harnesses=harnesses,
         _cell_member_policies=policies,
+        launch_digests=launcher.digests,
+        _member_terminal_connector=SimpleNamespace(open_turns=lambda *_args: MemberTurnSet(complete=True)),
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=fs),
         _log=lambda _level, _component, event, **fields: logged.append((event, fields)),
     )
@@ -173,7 +149,13 @@ def test_daemon_composition_revision_changes_add_update_and_remove_members(
         assert runtime is not None
         coordinator = getattr(app, "_cell_reconcile_coordinator", None)
         assert coordinator is not None
+        registrar = getattr(app, "_agent_cell_registrar", None)
+        assert registrar is not None
 
+        for member, model in (("w1", "sonnet"), ("w2", "haiku")):
+            row = HarnessLaunchSpec("claude", "worker", member=member, cwd=str(workdir), command=("/usr/bin/claude",))
+            desired_store.upsert_harness(bind_launch(app, row, model))
+            assert registrar.settle(worker.actor)["state"] == "recorded"
         cell = runtime.lookup(worker.cell_id)
         assert cell is not None
         rev1 = runtime.update(
@@ -186,6 +168,7 @@ def test_daemon_composition_revision_changes_add_update_and_remove_members(
             expect_revision=cell.revision,
         )
         runtime.run_once()
+        barrier.open()
 
         wait_until(
             lambda: (snap := coordinator.snapshot(rev1.cell_id)) is not None
@@ -196,6 +179,10 @@ def test_daemon_composition_revision_changes_add_update_and_remove_members(
         assert any(spec.member == "w1" and spec.model == "sonnet" for spec, _ in launcher.started)
         assert coordinator.begin_work(rev1.cell_id, "w1", "work-1") is True
 
+        barrier.close()
+        select_model(app, {"name": "worker", "member": "w1"}, "claude", "opus")
+        cell = runtime.lookup(rev1.cell_id)
+        assert cell is not None
         rev2 = runtime.update(
             rev1.cell_id,
             members=(CellMember("w1", "harness"), CellMember("w2", "harness")),
@@ -206,9 +193,11 @@ def test_daemon_composition_revision_changes_add_update_and_remove_members(
                     "w2": {"kind": "claude", "model": "haiku", "allow": ["Read"]},
                 },
             },
-            expect_revision=rev1.revision,
+            expect_revision=cell.revision,
         )
         runtime.run_once()
+        assert not barrier.open()
+        nudge_member_reconcile(app, "worker")
 
         wait_until(
             lambda: (snap := coordinator.snapshot(rev1.cell_id)) is not None
@@ -305,7 +294,6 @@ def test_app_local_member_facts_fails_closed_when_agent_missing_with_cross_agent
                     harness="claude",
                     name="other",
                     member="w1",
-                    headless=True,
                     cwd=str(workdir),
                     command=("/usr/bin/claude",),
                     model="opus",

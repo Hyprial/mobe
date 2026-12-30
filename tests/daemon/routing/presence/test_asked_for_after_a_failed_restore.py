@@ -12,19 +12,17 @@ before it checks anything (use ``-rA`` to see them in a pass).
 from __future__ import annotations
 
 import time
-from dataclasses import replace
 from threading import Event, Thread
 from uuid import uuid4
 
 import pytest
 
 from mobe.core.app.application import restore
-from mobe.core.app.application.actors.agent_start.orchestrator import CLAUDE_NOT_WOKEN_NOTICE
 from mobe.core.app.terminals import HcAcquisitionError, members
 from mobe.core.runtime.harness.runtime import launcher
 from mobe.kernel import DaemonRequestError
 
-from .restart_world import SETTLE_SECONDS, World, stand_in_for_the_codex_pair
+from .restart_world import SETTLE_SECONDS, World
 
 SHORT_ROUND_SECONDS = 12.0
 HOLD_SECONDS = 30.0
@@ -39,9 +37,8 @@ def make_world(tmp_path_factory, monkeypatch):
     built: list[World] = []
 
     def make(harness: str = "claude", others: tuple[str, ...] = ()) -> World:
-        world = World(tmp_path_factory.mktemp("hc"), "editor", harness, others)
+        world = World(tmp_path_factory.mktemp("hc"), "editor", harness, others, save_models=True)
         built.append(world)
-        stand_in_for_the_codex_pair(monkeypatch, world)
         world.host_can_start = False
         return world
 
@@ -120,10 +117,61 @@ def test_a_start_by_hand_that_refuses_to_approve_the_folder_starts_nothing(make_
 
 def test_a_start_by_hand_with_its_own_conversation_starts_it(make_world) -> None:
     world = _not_restored(make_world())
+    world.save_the_conversation()
     answer = world.start_by_hand(sessionRef=world.session)
     world.wait(world.running)
     seen = world.measure("start by hand with the saved conversation", answer=answer)
     assert answer["ok"] and seen["running"] and seen["starts"] == 1, seen
+
+
+@pytest.mark.parametrize("harness", ["claude", "pi", "codex"])
+def test_a_start_by_hand_that_names_a_missing_conversation_starts_nothing(make_world, harness) -> None:
+    """The user named it, so it is continued or refused; the Agent stays as it was and can still continue it later."""
+    world = _not_restored(make_world(harness))
+    world.lose_the_conversation()
+    before, saved = world.host_starts, world.app.desired_state.load().harnesses
+    refused = world.start_by_hand(sessionRef=world.session)
+    time.sleep(SETTLE_SECONDS)
+    seen = world.measure("start by hand names a missing conversation", answer=refused)
+    assert not refused["ok"] and refused["code"] == "RESUME_SESSION_NOT_FOUND", seen
+    assert world.session in refused["error"] and "nothing was started" in refused["error"], seen
+    assert seen["starts"] == 0 and not seen["running"] and seen["hostStarts"] == before, seen
+    assert world.app.desired_state.load().harnesses == saved, seen
+    assert seen["agentList"][0].get("restoreStatus") != "new-session", seen
+    world.save_the_conversation()
+    answer = world.start_by_hand(sessionRef=world.session)
+    world.wait(world.running)
+    seen = world.measure("the conversation is there again", answer=answer)
+    assert answer["ok"] and seen["running"] and seen["starts"] == 1, seen
+    assert world.session in world.starts()[0], seen
+    assert seen["agentList"][0].get("restoreStatus") != "new-session", seen
+
+
+@pytest.mark.parametrize("harness", ["claude", "pi", "codex"])
+def test_a_start_by_hand_that_names_no_conversation_opens_a_new_one(make_world, harness) -> None:
+    """Claude and Pi get the saved id for the new conversation as well; Codex names it itself."""
+    world = _not_restored(make_world(harness))
+    world.lose_the_conversation()
+    answer = world.start_by_hand()
+    world.wait(world.running)
+    seen = world.measure("start by hand, the conversation is missing", answer=answer)
+    assert answer["ok"] and seen["running"] and seen["starts"] == 1, seen
+    assert (world.session in world.starts()[0]) is (harness != "codex"), seen
+    assert "--resume" not in world.starts()[0].splitlines(), seen
+    assert seen["agentList"][0]["restoreStatus"] == "new-session", seen
+
+
+def test_a_start_by_hand_says_which_member_has_the_conversation_open(make_world) -> None:
+    world = _not_restored(make_world("pi"))
+    world.start_host()
+    world.run_another_member("reviewer")
+    refused = world.start_by_hand()
+    time.sleep(SETTLE_SECONDS)
+    seen = world.measure("start by hand, another member has the conversation", answer=refused)
+    assert seen["agentList"][0]["sessionInUse"] == [{"member": world.member, "usedBy": "reviewer"}], seen
+    assert not refused["ok"] and refused["code"] == "HARNESS_START_FAILED", seen
+    assert "in use by member reviewer" in refused["error"], seen
+    assert seen["starts"] == 0 and not seen["running"], seen
 
 
 @pytest.mark.parametrize("end", ["stopped", "deleted"])
@@ -214,7 +262,7 @@ def test_a_start_by_hand_that_waits_for_a_free_start_thread_says_so(make_world) 
     supervisor.ensure_running_and_run_terminal = run_terminal
     runtime._start_admission_width = 1
     second = Thread(target=lambda: world._answer("agent.start", {
-        "name": "second", "harness": "claude", "mode": "interactive", "member": "second"}))
+        "name": "second", "harness": "claude", "member": "second"}))
     second.start()
     try:
         assert busy.wait(HOLD_SECONDS), world.measure("the other start is not under way")
@@ -259,23 +307,17 @@ def test_a_start_by_hand_that_takes_longer_than_the_answer_says_so(make_world, m
     assert seen["running"] and seen["starts"] == 1, seen
 
 
-def test_an_early_answer_also_tells_what_is_not_used_and_that_messages_do_not_wake_it(make_world, monkeypatch) -> None:
-    """Both are known from the saved launch.  The case ends before the start, for which the binding would have to exist."""
+def test_an_early_answer_also_tells_what_is_not_used(make_world, monkeypatch) -> None:
     monkeypatch.setattr(members, "_BY_HAND_SECONDS", SHORT_ANSWER_SECONDS)
     world = make_world()
-    storage, bound = world.app._state_persistence, replace(
-        world.row, model="group/work", model_binding={"bindingRef": "binding", "bindingRevision": 1})
-    now = storage.projection()
-    storage.settled_desired.compare_and_save(
-        replace(now.desired, schema_version=4, harnesses=(bound,)), expected_version=now.version)
     _not_restored(world)
     world.host_is_installed.clear()
     answer = world.start_by_hand(effort="high")
     world.app.stop_event.set()
-    print("MEASURED", {"moment": "an early answer for a bound Claude", "answer": answer, "starts": len(world.starts())})
+    print("MEASURED", {"moment": "an early answer", "answer": answer, "starts": len(world.starts())})
     assert answer["ok"] and answer["running"] is False and not world.starts(), answer
-    still, not_woken, not_used = answer["warnings"]
-    assert "still being started" in still and not_woken == CLAUDE_NOT_WOKEN_NOTICE, answer
+    still, not_used = answer["warnings"]
+    assert "still being started" in still, answer
     assert "not used: effort" in not_used, answer
 
 
@@ -316,6 +358,7 @@ def test_a_daemon_that_stops_while_the_start_waits_for_the_host_starts_nothing(m
         start.start()
     start.join(HOLD_SECONDS)
     seen = world.measure(f"the daemon stops during a start by {request_}", folders=world.prepared_folders())
+    assert request_ == "by-hand" or world.answers[-1]["answer"]["ok"], seen
     assert seen["starts"] == 0 and not seen["running"] and not world.prepared_folders(), seen
     assert seen["stored"] == "running", seen
     world.reopen()

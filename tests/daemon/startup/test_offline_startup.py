@@ -314,9 +314,13 @@ def test_stopping_during_the_search_ends_it(offline, monkeypatch) -> None:
 
 
 def test_two_local_agents_exchange_messages_while_offline(offline, monkeypatch, root) -> None:
-    from mobe.core.runtime.harness.runtime import launcher
+    from mobe.core.app.composition.cells import cell_runtime
+    from mobe.core.app.terminals.connector import MemberTerminalConnector
+    from mobe.kernel import HarnessLaunchSpec
     from tests.daemon.harnesses.actors.authority.support import _Process
     from tests.daemon.ipc.contracts.agent.inventory.enumeration import _wire_af_unix
+    from tests.support.members.model_binding import Provider, bind_launch
+    from tests.support.runtime.environment import UNIT_USER_ID
 
     daemon = offline("signed-in")
     app = daemon.app
@@ -327,9 +331,12 @@ def test_two_local_agents_exchange_messages_while_offline(offline, monkeypatch, 
             super().__init__()
             self.worker_channel = channels[spec.name] = worker_channel
 
-    monkeypatch.setattr(launcher, "PiRpcProcess", Process)
+    monkeypatch.setattr(MemberTerminalConnector, "__call__", lambda _connector, spec, channel, *_launch: Process(spec, worker_channel=channel))
     monkeypatch.setattr(shutil, "which", lambda name: str(root / name))
+    app.user_id = UNIT_USER_ID
+    app.model_provider = Provider()
     app._start_runtime()
+    assert cell_runtime(app) is not None
     assert app._forwarding_status_json()["state"] == "waiting-network"
     source, work = root / "source", root / "work"
     source.mkdir()
@@ -339,8 +346,9 @@ def test_two_local_agents_exchange_messages_while_offline(offline, monkeypatch, 
         agent = app.agents.create(
             name, config={"sources": [{"path": str(source), "required": True}], "discovery": "explicit-only"},
         )
+        bind_launch(app, HarnessLaunchSpec("pi", agent.actor, False))
         answer = _wire_af_unix(app, "agent.start", {
-            "name": agent.actor, "harness": "pi", "mode": "headless", "cwd": str(work), "approve": True,
+            "name": agent.actor, "harness": "pi", "cwd": str(work), "approve": True,
         })
         assert answer.get("result", {}).get("running") is True, answer
         names.append(agent.actor)
