@@ -98,6 +98,7 @@ export interface ChatTabs {
 
 export interface ChatActions extends RecapActions {
   readonly tabs?: ChatTabs;
+  readonly messageScope?: string;
   readonly assistantOwner?: string;
   readonly onCreateAssistant?: (task: 'todo' | 'packing') => void;
   readonly onSend?: (draft: string, options?: ComposerSendOptions) => void;
