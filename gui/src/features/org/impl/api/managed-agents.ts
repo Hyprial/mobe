@@ -15,6 +15,7 @@ interface Candidate {
   readonly uri: string;
   readonly name: string;
   readonly machine: string;
+  readonly selectionRevision: string;
   readonly actor: string;
 }
 
@@ -43,8 +44,12 @@ export function createManagedAgents(client: OrgBackendClient, access?: MethodAcc
   const api = createOrgRequestApi(client);
   const registrations = async (target: DirectoryTarget, signal: AbortSignal) => {
     signal.throwIfAborted();
-    const orgs = await api.listOrgs(signal);
+    const orgs = await api.listOrgs(signal, { includeSelectionRevision: true });
     signal.throwIfAborted();
+    const { selectionRevision } = orgs;
+    if (typeof selectionRevision !== 'string' || !selectionRevision.trim()) {
+      throw new Error('Cannot confirm the original organization selection');
+    }
     const rows = orgs.orgs.filter(row => row.org === target.id || row.spaceId === target.spaceId);
     const org = rows[0];
     if (!orgs.ok || rows.length !== 1 || org.org !== target.id || org.spaceId !== target.spaceId
@@ -70,7 +75,7 @@ export function createManagedAgents(client: OrgBackendClient, access?: MethodAcc
         throw new Error('Cannot identify the local Agent');
       }
       seen.add(agentId);
-      candidates.push({ agentId, uri, machine, actor, name: agent.displayName || actor });
+      candidates.push({ agentId, uri, machine, actor, selectionRevision, name: agent.displayName || actor });
     }
     return { candidates, label: org.name || org.org };
   };
@@ -105,7 +110,8 @@ export function createManagedAgents(client: OrgBackendClient, access?: MethodAcc
         const current = await registrations(target, signal);
         label = current.label;
         const match = current.candidates.find(row => row.agentId === selected.agentId);
-        if (!match || match.uri !== selected.uri || match.machine !== selected.machine || match.actor !== selected.actor) {
+        if (!match || match.uri !== selected.uri || match.machine !== selected.machine || match.actor !== selected.actor
+          || match.selectionRevision !== selected.selectionRevision) {
           return 'changed';
         }
         if (await listed(target, selected, label, signal)) return 'already-listed';
@@ -113,11 +119,13 @@ export function createManagedAgents(client: OrgBackendClient, access?: MethodAcc
         return 'changed';
       }
       if (signal.aborted) return 'changed';
-      const { agentId, uri } = selected;
+      const { agentId, uri, selectionRevision } = selected;
       const { spaceId } = target;
       let confirmed = false;
       try {
-        const result = await listing.add({ name: uri, org: spaceId, management: { orgId: target.id, agentId } });
+        const result = await listing.add({
+          name: uri, org: spaceId, management: { orgId: target.id, agentId, selectionRevision },
+        });
         confirmed = result.agentId === agentId && result.spaceId === spaceId && result.org === label && result.listed === true;
       } catch {
         confirmed = false;

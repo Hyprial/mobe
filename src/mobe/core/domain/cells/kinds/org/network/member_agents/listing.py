@@ -16,7 +16,7 @@ from mobe.identity import AgentError
 from mobe.kernel import DaemonRequestError, ipc_errors, parse_agent_uri
 
 from . import _chat_directory_for_listing as chat_directory_for_app
-from .exclusions import OrgAgentExclusionStore
+from .exclusions import OrgAgentExclusionStore, OrgAgentExclusionSyncError
 
 
 def _directory_unavailable() -> DaemonRequestError:
@@ -121,7 +121,9 @@ def _management_check(
     return validate
 
 
-def agent_org_listing(app: Any, params: Mapping[str, Any], *, listed: bool | None) -> dict[str, Any]:
+def agent_org_listing(
+    app: Any, params: Mapping[str, Any], *, listed: bool | None, on_changed: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     """Return or persist listing preferences using the local organization actors."""
     name = params["name"].strip()
     selector = params.get("org", "").strip()
@@ -153,7 +155,7 @@ def agent_org_listing(app: Any, params: Mapping[str, Any], *, listed: bool | Non
             if (
                 listed is not True or org is None or org.get("role") != "owner"
                 or params["org"] != org["spaceId"] or params["name"] != agent.uri
-                or condition["agentId"] != agent.agent_id
+                or condition["agentId"] != agent.agent_id or condition["selectionRevision"] != current.revision
             ):
                 raise _management_denied()
             check = _management_check(app, agent, org, store, identity, current)
@@ -166,6 +168,8 @@ def agent_org_listing(app: Any, params: Mapping[str, Any], *, listed: bool | Non
             with _org_actors(app).use_org(org["org"]) as actor:
                 change = actor.include_agent if listed else actor.exclude_agent
                 result = change(agent.agent_id, expected_space_id=org["spaceId"], actor=agent.actor)
+        if result["changed"] and on_changed is not None:
+            on_changed()
         return {"agentId": agent.agent_id, **_row(org, listed), "changed": result["changed"]}
     except OrgNetworkError as error:
         if error.code in (ipc_errors.ORG_SPACE_NOT_JOINED, ipc_errors.CALLER_NOT_AUTHORIZED):
@@ -173,6 +177,13 @@ def agent_org_listing(app: Any, params: Mapping[str, Any], *, listed: bool | Non
         if error.code == ipc_errors.ORG_ACTOR_TIMEOUT:
             raise DaemonRequestError(error.code, str(error)) from error
         raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, str(error), {"retryable": True}) from error
+    except OrgAgentExclusionSyncError as error:
+        if on_changed is not None:
+            on_changed()
+        raise DaemonRequestError(
+            ipc_errors.SERVICE_UNAVAILABLE, "Could not confirm the listing change. Check the original directory.",
+            {"retryable": True},
+        ) from error
     except (OSError, ValueError) as error:
         raise DaemonRequestError(
             ipc_errors.SERVICE_UNAVAILABLE,

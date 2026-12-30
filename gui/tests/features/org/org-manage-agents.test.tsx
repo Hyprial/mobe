@@ -10,6 +10,8 @@ const owner = 'user:test@example.invalid';
 const machine = 'd.' + '1'.repeat(32);
 const spaceId = '10000000-0000-4000-8000-000000000001';
 const org = 'group-' + spaceId;
+const selectionRevision = '10000000-0000-4000-8000-000000000002';
+const nextRevision = '10000000-0000-4000-8000-000000000003';
 const target = { org, spaceId, role: 'owner', name: '研发', current: true } as const;
 const agentId = 'a.' + 'a'.repeat(26);
 const name = 'agent:test@example.invalid:' + machine + ':' + agentId;
@@ -22,7 +24,7 @@ function setup(overrides: Record<string, OrgHandler> = {}) {
   return orgPortDouble((method, params) => {
     if (overrides[method]) return overrides[method](method, params);
     switch (method) {
-      case 'org.list': return orgList([target]);
+      case 'org.list': return { ...orgList([target]), selectionRevision };
       case 'org.network': return {
         orgs: [org], unavailableOrgs: [], dataProblems: [], directory: { [org]: [] },
         self: { deviceId: machine, owner },
@@ -99,12 +101,59 @@ it('rechecks the target, sends a single conditional add, then reads back the ori
   fireEvent.click(submit);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(writes(port)).toEqual([{ method: 'agent.org.add', params: {
-    name, org: spaceId, management: { orgId: org, agentId },
+    name, org: spaceId, management: { orgId: org, agentId, selectionRevision },
   } }]);
   expect(screen.getByRole('button', { name: '添加 Agent' })).toHaveFocus();
   const cut = port.calls.findIndex(call => call.method === 'agent.org.add');
   expect(port.calls.slice(0, cut).filter(call => call.method === 'agent.org.list')).toHaveLength(2);
+  expect(port.calls.slice(0, cut).filter(call => call.method === 'org.list'
+    && call.params.includeSelectionRevision === true)).toHaveLength(2);
   expect(port.calls.slice(cut + 1)).toContainEqual({ method: 'agent.org.list', params: { name } });
+});
+
+it.each(['away', 'away and back', 'missing revision'])('invalidates the original confirmation on %s', async change => {
+  let changed = false;
+  const port = setup({
+    'org.list': () => ({
+      ...orgList([{ ...target, current: !changed || change !== 'away' }]),
+      selectionRevision: !changed ? selectionRevision : change === 'missing revision' ? undefined : nextRevision,
+    }),
+  });
+  const submit = await select(port);
+  changed = true;
+  fireEvent.click(submit);
+  await waitFor(() => expect(screen.queryByRole('button', { name: '确认添加' })).toBeNull());
+  expect(writes(port)).toEqual([]);
+  expect(await screen.findByText(/重新核对/)).toBeInTheDocument();
+});
+
+it('does not read candidates without a selection revision', async () => {
+  const port = setup({ 'org.list': () => orgList([target]) });
+  const api = createOrgLiveSourceForPort(port).managedAgents!;
+  await expect(api.candidates({ id: org, spaceId, owner }, new AbortController().signal)).rejects.toThrow();
+  expect(port.calls.map(call => call.method)).toEqual(['org.list']);
+  expect(writes(port)).toEqual([]);
+});
+
+it('carries the original revision through a switch during the final candidate read', async () => {
+  let checked = false;
+  let revision = selectionRevision;
+  const port = setup({
+    'org.list': () => ({ ...orgList([{ ...target, current: false }]), selectionRevision: revision }),
+    'agent.org.list': () => {
+      if (checked) revision = nextRevision;
+      return { agentId, orgs: [listing(false)] };
+    },
+    'agent.org.add': () => { throw new Error('confirmation expired'); },
+  });
+  const submit = await select(port);
+  checked = true;
+  fireEvent.click(submit);
+  expect(await screen.findByText(/未收到确认/)).toBeInTheDocument();
+  expect(revision).toBe(nextRevision);
+  expect(writes(port)).toEqual([{ method: 'agent.org.add', params: {
+    name, org: spaceId, management: { orgId: org, agentId, selectionRevision },
+  } }]);
 });
 
 it('does not offer an owner operation to a member', async () => {
@@ -116,7 +165,7 @@ it('does not offer an owner operation to a member', async () => {
 
 it('cancels the open dialog upon loss of ownership', async () => {
   let owns = true;
-  const port = setup({ 'org.list': () => orgList([{ ...target, role: owns ? 'owner' : 'member' }]) });
+  const port = setup({ 'org.list': () => ({ ...orgList([{ ...target, role: owns ? 'owner' : 'member' }]), selectionRevision }) });
   await select(port);
   owns = false;
   await act(async () => { await refreshOrgList(); });
@@ -153,8 +202,8 @@ it('does not repeat an add when another window listed the original Agent first',
 it.each(['owner', 'space', 'device', 'identity', 'ambiguous', 'deleting'])('stops a stale confirmation after a change to %s', async kind => {
   let changed = false;
   const port = setup({
-    'org.list': () => orgList([{ ...target, role: changed && kind === 'owner' ? 'member' : 'owner',
-      spaceId: changed && kind === 'space' ? 'other' : spaceId }]),
+    'org.list': () => ({ selectionRevision, ...orgList([{ ...target, role: changed && kind === 'owner' ? 'member' : 'owner',
+      spaceId: changed && kind === 'space' ? 'other' : spaceId }]) }),
     'org.network': () => ({ orgs: [org], unavailableOrgs: [], dataProblems: [], directory: { [org]: [] }, self: {
       deviceId: changed && kind === 'device' ? 'other' : machine, owner,
     } }),
@@ -180,6 +229,8 @@ it.each([true, false])('after a lost response reads the original listing (%s) wi
   expect(await screen.findByText(/未收到确认/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '确认添加' })).toBeNull();
   expect(screen.queryByText(/添加成功/)).toBeNull();
+  expect(screen.getByText(/添加结果待核实/)).toBeInTheDocument();
+  if (listed) expect(screen.getByText(/已在目标名录/)).toBeInTheDocument();
   const cut = port.calls.findIndex(call => call.method === 'agent.org.add');
   expect(port.calls.slice(cut + 1)).toContainEqual({ method: 'agent.org.list', params: { name } });
   expect(writes(port)).toHaveLength(1);
@@ -238,7 +289,7 @@ it.each(['owner', 'account', 'network', 'cancelled'])('stops before reading loca
   const port = setup({
     'org.list': () => {
       if (kind === 'cancelled') controller.abort();
-      return orgList([{ ...target, role: kind === 'owner' ? 'member' : 'owner' }]);
+      return { ...orgList([{ ...target, role: kind === 'owner' ? 'member' : 'owner' }]), selectionRevision };
     },
     'org.network': () => ({
       orgs: kind === 'network' ? ['another'] : [org], dataProblems: [], unavailableOrgs: [],

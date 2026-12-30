@@ -137,7 +137,7 @@ export function AgentDirectory({ target, name, onCreate }: DirectoryProps) {
           ) : null}
           {view.kind === 'unknown' || view.kind === 'unknown-listed' ? (
             <Notice tone="warning">{view.kind === 'unknown-listed'
-              ? '未收到确认。重新读取时，这个 Agent 已在目标名录中。'
+              ? '未收到确认，添加结果待核实。重新读取时，这个 Agent 已在目标名录中。'
               : '未收到确认，添加结果待核实。请先刷新原组织的名录。'}</Notice>
           ) : null}
           {view.kind === 'choose' && onCreate ? (

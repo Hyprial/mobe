@@ -64,6 +64,7 @@ import type {
   OrgInviteResult,
   OrgJoinResult,
   OrgLeaveResult,
+  OrgListParams,
   OrgListResult,
   OrgNetworkResult,
   OrgPublishResult,
@@ -169,7 +170,7 @@ export interface OrgRepairApplied {
 }
 
 export interface OrgRequestApi {
-  listOrgs(signal?: AbortSignal): Promise<OrgListResult>;
+  listOrgs(signal?: AbortSignal, params?: OrgListParams): Promise<OrgListResult>;
   fetchContext(options?: OrgFetchOptions): Promise<OrgContextSyncResult>;
   createOrg(name: string, spaceId: string, parent?: string): Promise<OrgCreateOutcome>;
   renameOrg(spaceId: string, name: string): Promise<{ readonly spaceId: string; readonly name: string }>;
@@ -725,8 +726,8 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
   }
 
   return {
-    async listOrgs(signal) {
-      return checkList(await client.org.list({}, { signal }));
+    async listOrgs(signal, params = {}) {
+      return checkList(await client.org.list(params, { signal }));
     },
     async fetchContext(options = {}) {
       const timeoutSeconds = options.timeoutSeconds ?? 2;
