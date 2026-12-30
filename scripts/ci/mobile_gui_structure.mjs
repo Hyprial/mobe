@@ -144,6 +144,12 @@ const METHOD_STATUS = `(method: string): MethodAvailability => {
     return Object.freeze({ available: false, code: 'METHOD_NOT_FOUND', reason: __diagnostic__ });
   }
   if (!declared.callable) {
+    if (declared.state === 'incompatible') {
+      return Object.freeze({ available: false, code: 'METHOD_INCOMPATIBLE', reason: __diagnostic__ });
+    }
+    if (declared.state === 'available' && declared.mutates && verifiedWrites !== null && !verifiedWrites.has(method)) {
+      return Object.freeze({ available: false, code: 'WRITE_METHOD_UNVERIFIED', reason: __diagnostic__ });
+    }
     return Object.freeze({ available: false, code: 'METHOD_NOT_CALLABLE', reason: __diagnostic__ });
   }
   return Object.freeze({ available: true });
