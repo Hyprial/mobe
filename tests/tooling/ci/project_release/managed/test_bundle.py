@@ -91,6 +91,44 @@ def plan(tmp_path):
     return cli.read(tmp_path / "report/identity.json")
 
 
+def test_scheduled_whole_run_uses_one_admitted_native_set(tmp_path, build, monkeypatch):
+    job, records, *_ = build
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setenv("GITHUB_SHA", SHA)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    monkeypatch.setenv("MOBE_PRODUCT_DAILY_PAIR", "enabled")
+    monkeypatch.setenv("PRODUCT_SUITE", "all")
+    job.update(head_sha=SHA, run_attempt=1)
+    for record in records:
+        record["workflow_run"]["head_sha"] = SHA
+    api = source.api
+
+    def select(control, target):
+        assert control == target == SHA
+        return {"version": "0.5.7", "gate": 123, "controller": control, "sha": target}
+
+    def current(path):
+        assert "/attempts/3/" not in path
+        return api(path.replace("/attempts/1/", "/attempts/3/"))
+
+    monkeypatch.setattr(source, "select_target", select)
+    monkeypatch.setattr(source, "api", current)
+    info = plan(tmp_path)
+    assert (
+        info["suite"] == "all"
+        and info["managed"]
+        and info["sha"] == info["controller"] == SHA
+    )
+    assert info["parts"]["wheels"]["run"] == "55/1"
+    for target in ("darwin/arm64", "linux/amd64"):
+        host = tmp_path / target
+        host.mkdir(parents=True)
+        packages.paired_wheel(host, info, target=target)
+        (path,) = (host / "wheels").iterdir()
+        verify_wheel(path, VERSION, target, SHA)
+        assert catalog.digest(path) == info["parts"]["wheels"]["files"][path.name]
+
+
 def test_reuses_one_verified_build_and_sends_each_host_its_native_wheel(
     tmp_path, build
 ):
