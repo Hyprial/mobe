@@ -58,6 +58,22 @@
 
 范围变更时，按产品确认逐项复核模块、编号和归属。清单加载和全量报告都会核对 [APPROVED_SCOPE](../../scripts/ci/project_release/catalog.py)。校验值取所有 `模块议题号|编号|full、partial 或 deferred` 行和 `3114|team|team` 行，按字典序排序后用换行符连接，末尾不加换行，对 UTF-8 字节计算 SHA-256。只有产品批准范围变更时才更新校验值和对应回归测试。
 
+### 如何核实一个通过的编号
+
+1. 打开 `summary.md`，按运行号、尝试号、测试提交和受测提交定位当次脚本与产品。点击编号所在行的入口，查看当时运行的代码。核对实装 CLI 摘要、同批 DMG、后台包集和 TestFlight 构建号。只有制品记录的端仍需实测。
+2. 逐项结果保留单机的通过、失败和受阻断言。双机表另列 A、B 两端回执和合并原因。三人协作单列，核对桌面入组、问答、撤权和手机接续。无回执时保留未测原因。
+3. `action`、`outcome`、`recovery` 仅表示脚本报告的操作、结果和恢复。Python 入口可以调用多个端，浏览器入口也不能代替 DMG 原生窗口。模块需要区分步骤时，在现有 `also` 逐项登记，例如 `browser.first-open`。脚本须对每个名字返回独立的实测结果，前置条件不足填 `BLOCKED`，避免用重试覆盖首次失败。
+4. 在[产品日测看板](https://github.com/orgs/Hyprial/projects/2/views/2)按 [#3139 第四节](https://github.com/Hyprial/mobe/issues/3139) 和 [#3114 原型](https://github.com/Hyprial/mobe/issues/3114) 分端记录，保留未验证的步骤。界面、交互或结果有出入时，在原模块的缺陷单附上两端的版本、首次失败、修复 PR 和同批复验记录。
+
+[12 月 30 日反查](https://github.com/Hyprial/mobe/issues/3189#issuecomment-8219159771)中的四个例子说明了如何拆分证据。
+
+| 编号 | 需分别复验的操作 |
+|---|---|
+| [F01.03](https://github.com/Hyprial/mobe/issues/3432) | 浏览器重开、从应用图标重开、退出后重开、登录失效后重开。分别核对原目录与账号。 |
+| [F02.02](https://github.com/Hyprial/mobe/issues/3428) | 安装版与浏览器版分别核对欢迎页标题、字重、唯一入口、登录与重试。 |
+| [F18.01](https://github.com/Hyprial/mobe/issues/3376) | 保存后重开，再编辑已有目录并取消，核实原值保留、目录未共享。 |
+| [F24.01](https://github.com/Hyprial/mobe/issues/3462) | 发布后先从卡片、列表和详情首次读取同一帖，再单独验证重复确认和失去权限。 |
+
 ## 公共测试环境
 
 | 环境 | 启动条件 | 证明什么 |
