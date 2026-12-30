@@ -35,7 +35,7 @@ import {
 } from '../../../chat-channels';
 import { resolveViewedOrgId, useOrgDomain } from '../../../org';
 import { useGroupRoster } from '../members/use-group-roster';
-import { originalCreation, verifiedSeat } from './creation/confirmed';
+import { creationFor, originalCreation, verifiedSeat } from './creation/confirmed';
 import { useCreation } from './creation/use-creation';
 import { useSharedConnectedChat } from '../controller/shared-connected-chat';
 import { useSharedGroupAdmin } from '../controller/shared-group-admin';
@@ -252,9 +252,12 @@ export function useGroupNewController({
   const { controller: groupAdmin, snapshot: groupAdminState } = useSharedGroupAdmin(capabilities.groupAdmin, reportUnavailable);
   const original = originalCreation(groupAdmin, groupAdminState.create, scope);
   function restoreForm() {
-    const status = groupAdminState.create.status;
-    const saved = status === 'unknown' || (status === 'pending' && !draftScope)
-      ? null : readGroupDraft(capabilities.groupAdmin, draftScope, groupOrg, status !== 'pending');
+    const state = groupAdminState.create;
+    const unsettled = state.status === 'pending' || state.status === 'unknown';
+    const pending = unsettled && groupAdmin ? creationFor(groupAdmin).pending : undefined;
+    const otherScope = unsettled && pending && pending.key === state.idempotencyKey && pending.plan.scope !== scope;
+    const saved = original || (unsettled && !draftScope && !otherScope)
+      ? null : readGroupDraft(capabilities.groupAdmin, draftScope, groupOrg, !unsettled);
     const title = original?.title ?? saved?.title ?? '';
     const memberIds = original?.selected.map(row => row.id) ?? saved?.memberIds.filter(id =>
       !id.startsWith('user:') || (groupOrg && saved.orgId === groupOrg)) ?? [];

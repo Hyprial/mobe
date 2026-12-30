@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { TransportError } from '../../../src/client';
 import { createWebGuiCapabilities } from '../../../src/app/capabilities';
 import type { GroupAdminApi, GroupDetail, GroupMember } from '../../../src/features/chat-channels';
 import { OrgDomainProvider, UNWIRED_SNAPSHOT, createUnwiredGateway, type OrgDomainSource } from '../../../src/features/org';
@@ -25,7 +26,7 @@ const root: GroupDetail = {
   members: [seat(actor)],
 };
 
-function workspace(zhouVerified = true) {
+function workspace(zhouVerified = true, withSession = true) {
   const people = [person('alice', 'Alice', 'a'), person('zhou', '小周', zhouVerified ? 'b' : 'a'), person('lin', '小林', 'c')];
   const source: OrgDomainSource = {
     initial: {
@@ -59,7 +60,7 @@ function workspace(zhouVerified = true) {
   let finishLoading!: () => void;
   const open = (currentOrgId: string | null = 'first', account = actor, generation = 'one', loading = false) => {
     const capabilities = {
-      ...createWebGuiCapabilities(), groupAdmin, chatSession: { actor: account, generation },
+      ...createWebGuiCapabilities(), groupAdmin, ...(withSession ? { chatSession: { actor: account, generation } } : {}),
       chatTargets: async () => [{
         targetKind: 'agent', targetUri: agentUri, actor: agentUri, deliverable: true, agentId, displayName: 'Research',
       }],
@@ -203,6 +204,79 @@ async function expectDraft(name: string, selected: boolean) {
   expect.soft(screen.getByLabelText('群聊名称')).toHaveValue(name);
   expect.soft(agent).toHaveAttribute('aria-checked', String(selected));
 }
+
+it.each(['in place', 'on remount'])('keeps the other draft when dismissing an unknown creation %s', async mode => {
+  const work = workspace();
+  const page = work.open('other');
+  await chooseAgent('乙组草稿');
+  const person = () => screen.getByRole('switch', { name: /小周/ });
+  await waitFor(() => expect(person()).toBeEnabled());
+  fireEvent.click(person());
+  fireEvent(window, new Event('beforeunload'));
+  work.switchOrg('first');
+  await chooseAgent('甲组未决');
+  work.createGroup.mockRejectedValueOnce(new TransportError('network', 'DAEMON_UNAVAILABLE', 'lost', {
+    method: 'conversations.create', requestId: 'req-lost', status: 400, dispatch: 'unknown',
+    catalogDigest: 'd1', attempts: 1, startedAt: 1, durationMs: 4,
+  }));
+  fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
+  expect(await screen.findByText(/建群结果未知/)).toBeVisible();
+  if (mode === 'on remount') page.unmount();
+  else work.switchOrg('other');
+  const other = mode === 'on remount' ? work.open('other') : page;
+  const discard = await screen.findByRole('button', { name: '放弃' });
+  expect(screen.getByLabelText('群聊名称')).toBeDisabled();
+  expect(screen.queryByRole('button', { name: '重试建群' })).toBeNull();
+  fireEvent.click(discard);
+  async function verify() {
+    await expectDraft('乙组草稿', true);
+    await waitFor(() => expect(person()).toBeEnabled());
+    expect.soft(person()).toBeChecked();
+  }
+  await verify();
+  other.unmount();
+  const again = work.open('other');
+  await verify();
+  again.unmount();
+  workspace().open('other');
+  await verify();
+  expect(work.createGroup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: '甲组未决' }));
+  expect(work.addMember).not.toHaveBeenCalled();
+});
+
+it.each(['pending', 'unknown'])('keeps a connection-only draft opened during another organization’s %s creation', async status => {
+  const work = workspace(true, false);
+  const page = work.open('other');
+  await chooseAgent('本机乙组');
+  fireEvent(window, new Event('beforeunload'));
+  expect(window.history.state?.mobeGroupNewDrafts).toBeUndefined();
+  work.switchOrg('first');
+  await chooseAgent('本机甲组');
+  let loseReceipt!: () => void;
+  work.createGroup.mockImplementationOnce(() => new Promise((_, reject) => {
+    loseReceipt = () => reject(new TransportError('network', 'DAEMON_UNAVAILABLE', 'lost', {
+      method: 'conversations.create', requestId: 'req-local', status: 400, dispatch: 'unknown',
+      catalogDigest: 'd1', attempts: 1, startedAt: 1, durationMs: 4,
+    }));
+  }));
+  fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
+  await waitFor(() => expect(work.createGroup).toHaveBeenCalledOnce());
+  if (status === 'pending') work.switchOrg('other');
+  await act(async () => loseReceipt());
+  if (status === 'unknown') work.switchOrg('other');
+  const discard = await screen.findByRole('button', { name: '放弃' });
+  expect(screen.getByLabelText('群聊名称')).toBeDisabled();
+  expect(screen.queryByRole('button', { name: '重试建群' })).toBeNull();
+  fireEvent.click(discard);
+  await expectDraft('本机乙组', true);
+  page.unmount();
+  const again = work.open('other');
+  await expectDraft('本机乙组', true);
+  again.unmount();
+  workspace(true, false).open('other');
+  await expectDraft('', false);
+  expect(work.createGroup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: '本机甲组' }));
+});
 
 it('keeps the first organization draft and never restores it into the second before or after successful creation', async () => {
   const work = workspace();
