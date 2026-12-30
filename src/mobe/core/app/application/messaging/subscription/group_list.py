@@ -70,7 +70,6 @@ def _row(log: Any, group_id: str, member_id: str) -> Mapping[str, object] | None
 
 def _direct_rows(app: Any, member_id: str, cells: frozenset[str] | None) -> dict[str, Mapping[str, object] | None]:
     from mobe.core.app.composition.agent_directory import UNREADABLE
-    from mobe.core.domain.messaging.interface import RecordUnavailable
 
     from ..inbox_surface.history import _thread_key, conversation_authority
     from ..inbox_surface.history.records import record_heads_for, record_messages_for
@@ -79,7 +78,7 @@ def _direct_rows(app: Any, member_id: str, cells: frozenset[str] | None) -> dict
     if cells is None:
         heads, available = record_heads_for(app, keys=keys, authority=authority, thread_key=_thread_key(app))
         if not available:
-            raise RecordUnavailable("conversation list unavailable")
+            raise RuntimeError("conversation list unavailable")
         return {head.conversation_id: {"conversationId": head.conversation_id} for head in heads}
 
     rows: dict[str, Mapping[str, object] | None] = {}
