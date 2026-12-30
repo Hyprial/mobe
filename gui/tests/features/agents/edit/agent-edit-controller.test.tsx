@@ -1244,6 +1244,32 @@ it('invalidates the start when the confirmed host changes', async () => {
   expect(result.current.model.run.observedCwd).toBe('/work/old');
 });
 
+it('invalidates the start when the confirmed Agent incarnation changes', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: 100, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  let listCalls = 0;
+  const list = vi.fn(async () => {
+    listCalls += 1;
+    return listCalls >= 3 ? [{ ...row, createdAtMs: 200 }] : [row];
+  });
+  const start = vi.fn(async () => ({ accepted: true, running: false, warnings: [] }));
+  const { result } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list, start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  await act(async () => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(result.current.model.publish.state).toBe('idle'));
+  expect(start).not.toHaveBeenCalled();
+  expect(result.current.model.run.observedCwd).toBe('/work/old');
+});
+
 it('uses the daemon Pi binding and explicit approval instead of row harness hints', async () => {
   const cell = cellAt(1, { 'cell.members': { lead: { kind: 'pi' } } });
   const row: AgentDirectoryRow = {
