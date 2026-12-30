@@ -25,6 +25,7 @@ function session(badges, total, replies = items) {
     const rect = () => {
       const box = element.getBoundingClientRect();
       painted = element;
+      while (painted && getComputedStyle(painted).pointerEvents === 'none') painted = painted.parentElement;
       if (start === undefined) return box;
       return new DOMRect(box.x + start * 5, box.y, 5, box.height);
     };
@@ -84,6 +85,7 @@ async function verify(sample, expected = counts, active) {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   delete document.elementFromPoint;
   document.body.replaceChildren();
 });
@@ -357,4 +359,66 @@ test('read all digits in the order displayed, including other conversations afte
     sample.root.firstChild.innerHTML = '会话未读 · ' + digits(left, right).replace('>2<', '>3<');
     assert.equal(await matches(), valid);
   }
+});
+
+function intersections() {
+  const active = new Set();
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback) {
+      this.callback = callback;
+      active.add(this);
+    }
+    observe(target) {
+      const { left, top, width, height } = target.getBoundingClientRect();
+      const h = Number(target.closest('[data-intersection]')?.dataset.intersection ?? height);
+      const intersectionRect = new DOMRect(left, top + (height - h) / 2, width, h);
+      queueMicrotask(() => {
+        if (active.has(this)) this.callback([{ target, isIntersecting: true, intersectionRect }]);
+      });
+    }
+    disconnect() { active.delete(this); }
+  });
+  return active;
+}
+
+for (const where of ['badge', 'total', 'reconnected row']) {
+  test('a pointer-transparent ' + where + ' still requires a visible digit', async () => {
+    const active = intersections();
+    const sample = session([1, 0], 1);
+    const label = sample.root.firstChild;
+    label.innerHTML = '会话未读 · <span>1</span>';
+    let target = where === 'total' ? label.lastChild : sample.root.querySelector('.ui-list-row__badge');
+    const before = { counts, total: 3, others: [['third', 1]], selected: [] };
+    if (where === 'reconnected row') {
+      const extra = sample.root.querySelector('li').cloneNode(true);
+      extra.dataset.conversationId = 'third';
+      extra.dataset.objectId = 'object-3';
+      sample.root.querySelector('ul').append(extra);
+      target = extra.querySelector('.ui-list-row__badge');
+      label.lastChild.textContent = '2';
+    }
+    target.style.pointerEvents = 'none';
+    for (const height of [18, 0, 1, 18]) {
+      target.dataset.intersection = String(height);
+      const view = await sidebarCounts(sample.page, ids);
+      const good = where === 'reconnected row' ? pairedCounts(view, [1, 0], before) :
+        view?.total === 1 && view.counts[0] === 1;
+      assert.equal(good, height === 18);
+      assert.equal(active.size, 0);
+    }
+  });
+}
+
+test('missing or unfinished intersection evidence cannot confirm a pointer-transparent count', async () => {
+  const sample = session(counts, 2);
+  sample.root.querySelector('[aria-hidden]').style.pointerEvents = 'none';
+  vi.stubGlobal('IntersectionObserver', undefined);
+  assert.equal(await verify(sample), false);
+  const disconnect = vi.fn();
+  vi.stubGlobal('IntersectionObserver', class {
+    observe() {}
+    disconnect = disconnect;
+  });
+  assert.equal(await verify(sample), false);
+  assert.equal(disconnect.mock.calls.length, 1);
 });

@@ -103,7 +103,8 @@ function sidebar(root, ids) {
     }
     return { left, top, right, bottom, hit };
   };
-  const visibleText = (node, button) => {
+  const through = new Map();
+  const visibleText = (node, button, observe = false) => {
     const range = document.createRange();
     let previous;
     let ordered = true;
@@ -120,6 +121,11 @@ function sidebar(root, ids) {
         if (!box.width || !box.height || box.left < area.left - 0.5 || box.right > area.right + 0.5 ||
             upper < area.top || lower > area.bottom || !button && box.bottom > area.bottom + 0.5 ||
             ![upper, box.y + box.height / 2, lower].every(y => document.elementFromPoint(x, y) === area.hit)) return '';
+        if (observe && area.hit !== text.parentElement) {
+          const target = text.parentElement;
+          if (!through.has(target)) through.set(target, []);
+          through.get(target).push({ x, upper, lower });
+        }
         if (/\d/.test(char)) {
           if (previous && (box.left < previous.right - 0.5 || upper >= previous.bottom || lower <= previous.top)) ordered = false;
           previous = box;
@@ -140,7 +146,7 @@ function sidebar(root, ids) {
     if (!badges.length) return 0;
     const mark = one(badges);
     const number = mark && one(mark.querySelectorAll(':scope > [aria-hidden="true"]'));
-    const text = number && visibleText(number, button)?.trim();
+    const text = number && visibleText(number, button, true)?.trim();
     return /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : null;
   };
   const rows = [...nav.querySelectorAll('[data-conversation-id]')];
@@ -165,9 +171,30 @@ function sidebar(root, ids) {
     !node.contains(nav) && (node.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING) &&
     visible(node) && (visibleText(node) ?? node.textContent).trim().startsWith('会话未读'));
   const labels = candidates.filter(node => !candidates.some(parent => node !== parent && parent.contains(node)));
-  const label = labels.length === 1 && visibleText(labels[0])?.trim().match(/^会话未读 · ([1-9]\d*)$/);
+  const label = labels.length === 1 && visibleText(labels[0], null, true)?.trim().match(/^会话未读 · ([1-9]\d*)$/);
   const total = !labels.length ? 0 : label && Number.isSafeInteger(Number(label[1])) ? Number(label[1]) : null;
-  return { counts, total, selected, others };
+  const view = { counts, total, selected, others };
+  if (!through.size) return view;
+  if (typeof IntersectionObserver !== 'function') return null;
+  return new Promise(resolve => {
+    const finish = result => {
+      clearTimeout(timer);
+      observer.disconnect();
+      resolve(result);
+    };
+    const observer = new IntersectionObserver(entries => {
+      for (const { target, isIntersecting, intersectionRect: rect } of entries) {
+        const samples = through.get(target);
+        if (!samples) continue;
+        if (!isIntersecting || rect.width <= 0 || rect.height <= 0 || !samples.every(({ x, upper, lower }) =>
+          x >= rect.left && x <= rect.right && upper >= rect.top && lower <= rect.bottom)) return finish(null);
+        through.delete(target);
+      }
+      if (!through.size) finish(view);
+    });
+    const timer = setTimeout(() => finish(null), 1000);
+    for (const target of through.keys()) observer.observe(target);
+  });
 }
 
 export async function sidebarCounts(page, ids) {
