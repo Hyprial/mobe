@@ -119,36 +119,54 @@ export function sameRoot(detail: GroupDetail, id: string, owner: string) {
 }
 
 export async function addToCreatedGroup(
-  controller: GroupAdminController, plan: ConfirmedGroup, id: string, owner: string,
+  controller: GroupAdminController, plan: ConfirmedGroup, root: GroupDetail, owner: string,
   current: () => boolean, refresh: () => Promise<boolean>,
 ) {
   const people = plan.selected.filter(row => row.kind === 'user');
+  const id = root.conversationId;
   const expected = [owner, ...plan.local];
+  const conflict = (members: GroupDetail['members'], from: number) => people.slice(from).some(person =>
+    members.some(row => row.memberId === person.id || (person.reference && row.address === person.reference)));
+  if (conflict(root.members, 0)) return unfinished(people);
   const valid = (detail: GroupDetail | null) => detail && sameRoot(detail, id, owner) && detail.self === owner
     && detail.canManageMembers === true && detail.members.some(row => row.memberId === owner && row.manager)
     && expected.every(member => detail.members.some(row => row.memberId === member));
-  for (const [index, person] of people.entries()) {
-    const pending = people.slice(index).map(selectionLabel);
-    const ready = await refresh();
-    if (!current()) return unfinished(people.slice(index));
-    const before = ready ? await controller.loadMembers(id) : null;
-    if (!current()) return unfinished(people.slice(index));
-    if (!person.reference || !valid(before) || before?.members.some(row => row.memberId === person.id)) {
-      return `群聊已创建。无法确认以下成员的添加条件，请到群内管理成员核对：${pending.join('、')}。`;
+  let submitted = 0;
+  let conflicted = false;
+  const observe = () => {
+    const group = controller.getSnapshot().groups[id];
+    if (group?.status === 'ready' && conflict(group.detail.members, submitted)) conflicted = true;
+  };
+  const unsubscribe = controller.subscribe(observe);
+  try {
+    observe();
+    if (conflicted) return unfinished(people);
+    for (const [index, person] of people.entries()) {
+      const pending = people.slice(index).map(selectionLabel);
+      const ready = await refresh();
+      if (!current() || conflicted) return unfinished(people.slice(index));
+      const before = ready ? await controller.loadMembers(id) : null;
+      if (!current() || conflicted) return unfinished(people.slice(index));
+      if (!person.reference || !before || !valid(before) || conflict(before.members, index)) {
+        return `群聊已创建。无法确认以下成员的添加条件，请到群内管理成员核对：${pending.join('、')}。`;
+      }
+      submitted = index + 1;
+      const reply = await controller.addMember(id, person.reference, { id: person.id, name: person.name });
+      const included = reply?.conversationId === id && reply.members.some(row => row.memberId === person.id);
+      if (!included || !reply?.entryId) {
+        const verifying = controller.getSnapshot().addMembers[id]?.status === 'unknown';
+        const reason = included && reply?.entryId === null ? '已在群里，本次没有重复添加'
+          : verifying || reply !== null ? '添加结果未知' : '未能添加';
+        const rest = pending.length > 1 ? `尚未提交：${pending.slice(1).join('、')}。` : '';
+        if (!verifying && current()) await controller.loadMembers(id);
+        return `群聊已创建。${pending[0]} ${reason}。${rest}请到群内管理成员核对。`;
+      }
+      expected.push(person.id);
+      if (!current() || conflicted || conflict(reply.members, index + 1)) return unfinished(people.slice(index + 1));
     }
-    const reply = await controller.addMember(id, person.reference, { id: person.id, name: person.name });
-    const included = reply?.conversationId === id && reply.members.some(row => row.memberId === person.id);
-    if (!included || !reply?.entryId) {
-      const verifying = controller.getSnapshot().addMembers[id]?.status === 'unknown';
-      const reason = included && reply?.entryId === null ? '已在群里，本次没有重复添加'
-        : verifying || reply !== null ? '添加结果未知' : '未能添加';
-      const rest = pending.length > 1 ? `尚未提交：${pending.slice(1).join('、')}。` : '';
-      if (!verifying && current()) await controller.loadMembers(id);
-      return `群聊已创建。${pending[0]} ${reason}。${rest}请到群内管理成员核对。`;
-    }
-    expected.push(person.id);
-    if (!current()) return unfinished(people.slice(index + 1));
+    const after = await controller.loadMembers(id);
+    return current() && valid(after) ? undefined : '群聊已创建。请到群内管理成员核对最新名单。';
+  } finally {
+    unsubscribe();
   }
-  const after = await controller.loadMembers(id);
-  return current() && valid(after) ? undefined : '群聊已创建。请到群内管理成员核对最新名单。';
 }

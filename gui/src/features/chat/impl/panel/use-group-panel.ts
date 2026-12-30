@@ -386,16 +386,22 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       return memberView.current === scope && canManageRoot(current, id) && current?.self === detail?.self ? current : null;
     };
     let pending = request.kind === 'add' ? request.seeds : [];
+    let unsent = pending;
     let invalid = false;
-    const stillValid = () => {
+    const stillValid = (observed?: readonly GroupMember[]) => {
       if (invalid || memberView.current !== scope) return false;
-      if (!sameSeats(pending)) {
+      if (!sameSeats(pending) || observed?.some(row => unsent.some(seed =>
+        row.memberId === seed.id || row.address === (seed.reference ?? seed.id)))) {
         invalid = true;
         setSelected([]);
       }
       return !invalid;
     };
     const unsubscribe = pending.some(seed => seed.kind === 'user') ? subscribeSnapshot(stillValid) : undefined;
+    const unsubscribeGroup = pending.length ? controller.subscribe(() => {
+      const group = controller.getSnapshot().groups[id];
+      if (group?.status === 'ready') stillValid(group.detail.members);
+    }) : undefined;
     const refreshRoster = async () => {
       if (!groupOrg) return false;
       const prior = org.currentSnapshot().details[groupOrg];
@@ -417,20 +423,21 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
         const current = ready ? await readCurrent() : null;
         const candidate = eligibleNow.current.get(seed.id);
         const reference = seed.reference ?? seed.id;
-        if (!current || !sameCandidate(seed, candidate) || !stillValid()
-          || current.members.some(row => row.memberId === seed.id || row.address === reference)) {
+        if (!current || !sameCandidate(seed, candidate) || !stillValid(current.members)) {
           if (memberView.current === scope) setSelected([]);
           return;
         }
+        unsent = pending.slice(1);
         setAttempted({ id: seed.id, seed });
         const result = await controller.addMember(id, reference, { id: seed.id, name: seed.name });
-        if (memberView.current !== scope || !result || invalid) return;
+        if (!result || !stillValid(result.members)) return;
         setSelected(current => current.filter(row => row !== seed.id));
       }
       setAttempted(null);
       setAddQuery('');
       leaveAdd('manage');
     } finally {
+      unsubscribeGroup?.();
       unsubscribe?.();
       if (memberView.current === scope) setChecking(false);
     }
