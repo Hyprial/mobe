@@ -96,23 +96,25 @@ interface ReplyMention {
   id: string;
   token: string;
   start: number | null;
-  space: boolean;
+  space: number | null;
   manual: number[];
 }
 
-function moveMentions(mention: ReplyMention, before: string, after: string, caret = after.length): void {
+function moveMentions(
+  mention: ReplyMention, before: string, after: string, caret = after.length, replaced?: readonly [number, number],
+): void {
   const delta = after.length - before.length;
-  const prefixLimit = Math.max(0, caret - Math.max(0, delta));
+  const prefixLimit = Math.min(replaced?.[0] ?? before.length, Math.max(0, caret - Math.max(0, delta)));
   let left = 0;
   while (left < prefixLimit && left < before.length && before[left] === after[left]) left++;
   let right = before.length;
-  while (right > left && right + delta > left && before[right - 1] === after[right + delta - 1]) right--;
+  const suffixLimit = Math.max(left, replaced?.[1] ?? 0);
+  while (right > suffixLimit && right + delta > left && before[right - 1] === after[right + delta - 1]) right--;
   const move = (start: number, size: number) => start + size <= left ? start : start >= right ? start + delta : null;
   const size = mention.token.length;
   if (mention.start !== null) {
-    const space = move(mention.start + size, 1);
     mention.start = move(mention.start, size);
-    mention.space = mention.space && mention.start !== null && space === mention.start + size;
+    if (mention.space !== null) mention.space = move(mention.space, 1);
   }
   mention.manual = mention.manual.map(start => move(start, size))
     .filter((start): start is number => start !== null);
@@ -164,10 +166,10 @@ export class GroupSendController {
     this.update({ recapDrafts: { ...this.snapshot.recapDrafts, [groupId]: value } });
   };
 
-  setDraft = (groupId: string, value: string, caret?: number): void => {
+  setDraft = (groupId: string, value: string, caret?: number, replaced?: readonly [number, number]): void => {
     const target = this.snapshot.replyTargets[groupId];
     const auto = target && this.automaticMentions.get(target);
-    if (auto) moveMentions(auto, this.snapshot.drafts[groupId] ?? '', value, caret);
+    if (auto) moveMentions(auto, this.snapshot.drafts[groupId] ?? '', value, caret, replaced);
     this.port.draftStore?.save(['group', groupId], value, this.snapshot.recapDrafts[groupId]);
     const currentOp = this.snapshot.operations[groupId];
     const clearsOperation = currentOp !== undefined
@@ -197,7 +199,7 @@ export class GroupSendController {
       const draft = this.snapshot.drafts[groupId] ?? '';
       const token = `@${this.port.resolveMemberName?.(groupId, added) ?? added}`;
       const insert = !hasMentionToken(draft, token);
-      this.automaticMentions.set(target, { id: added, token, start: insert ? 0 : null, space: insert, manual: [] });
+      this.automaticMentions.set(target, { id: added, token, start: insert ? 0 : null, space: insert ? token.length : null, manual: [] });
       if (insert) this.setDraft(groupId, `${token} ${draft}`);
     }
     this.update({
@@ -215,7 +217,10 @@ export class GroupSendController {
     const target = this.snapshot.replyTargets[groupId];
     const auto = target && this.automaticMentions.get(target);
     if (auto?.start === start) auto.start = null;
-    if (auto?.id === memberId && !auto.manual.includes(start)) auto.manual.push(start);
+    if (auto) {
+      auto.manual = auto.manual.filter(offset => offset !== start);
+      if (auto.id === memberId) auto.manual.push(start);
+    }
     if (!this.snapshot.mentions[groupId]?.includes(memberId)) this.toggleMention(groupId, memberId);
   }
 
@@ -261,7 +266,10 @@ export class GroupSendController {
       this.automaticMentions.delete(target);
       const intact = (offset: number) => draft.startsWith(token, offset) && endsMention(draft, offset + token.length);
       if (start !== null && intact(start)) {
-        this.setDraft(groupId, draft.slice(0, start) + draft.slice(start + token.length + Number(space)));
+        const end = start + token.length;
+        const rest = space !== null && space >= end && !draft.slice(end, space).trim()
+          ? draft.slice(end, space) + draft.slice(space + 1) : draft.slice(end);
+        this.setDraft(groupId, draft.slice(0, start) + rest);
       }
       if (!manual.some(intact)) this.removeMention(groupId, id);
     }

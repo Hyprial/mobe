@@ -11,7 +11,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { ChatView, ConnectedRecents, useChatController, type ConversationPorts } from '../../src/features/chat';
 import { directNames, targetOf } from '../../src/features/chat-channels/impl/direct-targets';
-import { ConnectedChatController, type ChatSendApi, type MessageReadApi } from '../../src/features/chat-channels';
+import { ConnectedChatController, createChatSendApi, type ChatSendApi, type MessageReadApi } from '../../src/features/chat-channels';
 import type { HostLinkPort } from '../../src/features/settings';
 import type { GuiRoute } from '../../src/state/routes';
 
@@ -177,6 +177,54 @@ describe('direct heads the connection cannot address (#1487)', () => {
       expect(controller.getSnapshot().recoveryPending).toBe(false);
       expect(dispatch).toHaveBeenCalledTimes(1);
     }
+    controller.close();
+  });
+
+  it('coalesces a stored key and separates an abandoned lookup from its successor', async () => {
+    let key: string | null = null;
+    let seed = 0;
+    const callbacks: Array<() => void> = [];
+    const keyLookup = vi.fn(({ operationKey }: { operationKey: string }) => new Promise(resolve => {
+      const messageId = callbacks.length === 0 ? 'abandoned' : 'settled';
+      callbacks.push(() => resolve({ status: 'accepted', commandId: operationKey, conversationId: 'dc.bob', messageId }));
+    }));
+    const dispatch = vi.fn(async () => { throw new Error('lost response'); });
+    const api = createChatSendApi({ send: dispatch, keyLookup }, {
+      storage: { getItem: () => key, setItem: (_, value) => { key = value; }, removeItem: () => { key = null; } },
+      randomBytes: size => new Uint8Array(size).fill(++seed),
+    });
+    const controller = new ConnectedChatController({
+      targets: directory({ users: [listedBob] }), query: async () => [], conversations: read.conversations,
+      history: read.history, send: api, identity: 'user:owner',
+    });
+    await controller.start();
+    controller.select(BOB);
+    await waitFor(() => expect(controller.getSnapshot().entries[BOB]?.historyStatus).toBe('ready'));
+    await controller.send(BOB, 'old reply');
+    const oldKey = api.pendingOperationKey();
+    expect(oldKey).toBeTruthy();
+    const old = controller.recover();
+    expect(controller.recover()).toBe(old);
+    controller.abandon();
+    expect(api.pendingOperationKey()).toBeNull();
+    await controller.send(BOB, 'new reply');
+    const newKey = api.pendingOperationKey();
+    expect(newKey).toBeTruthy();
+    expect(newKey).not.toBe(oldKey);
+    const next = controller.recover();
+    expect(controller.recover()).toBe(next);
+    expect(keyLookup.mock.calls).toEqual([[{ operationKey: oldKey }], [{ operationKey: newKey }]]);
+    callbacks[0]();
+    await old;
+    expect(api.pendingOperationKey()).toBe(newKey);
+    expect(controller.getSnapshot().entries[BOB].operation).toMatchObject({ requestId: newKey, status: 'unknown' });
+    callbacks[1]();
+    await next;
+    expect(api.pendingOperationKey()).toBeNull();
+    const entry = controller.getSnapshot().entries[BOB];
+    expect(entry.operation).toMatchObject({ requestId: newKey, status: 'success' });
+    expect(entry.messages.filter(row => row.id === 'settled' || row.id === 'abandoned').map(row => row.id)).toEqual(['settled']);
+    expect(dispatch).toHaveBeenCalledTimes(2);
     controller.close();
   });
 

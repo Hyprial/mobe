@@ -101,7 +101,7 @@ export interface ChatActions extends RecapActions {
   readonly assistantOwner?: string;
   readonly onCreateAssistant?: (task: 'todo' | 'packing') => void;
   readonly onSend?: (draft: string, options?: ComposerSendOptions) => void;
-  readonly onDraftChange: (draft: string, caret?: number) => void;
+  readonly onDraftChange: (draft: string, caret?: number, replaced?: readonly [number, number]) => void;
   readonly onRecapDraftChange?: (draft: RecapDraft) => void;
   readonly onLoadOlder?: () => void;
   readonly onLatestVisible?: () => void;

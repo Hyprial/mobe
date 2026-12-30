@@ -675,9 +675,9 @@ function useChatProjection({
       if (groupSelected) groupSend?.setRecapDraft(groupSelected, draft);
       else if (directSelected) controller?.setRecapDraft(directSelected, draft);
     },
-    onDraftChange: (draft, caret) => {
+    onDraftChange: (draft, caret, replaced) => {
       if (groupSelected) {
-        groupSend?.setDraft(groupSelected, draft, caret);
+        groupSend?.setDraft(groupSelected, draft, caret, replaced);
         const kept = new Set(mentionsStillInDraft(draft, selectedMentions));
         selectedMentions.filter(mention => !kept.has(mention.id))
           .forEach(mention => groupSend?.removeMention(groupSelected, mention.id, 'edit'));

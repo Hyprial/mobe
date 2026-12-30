@@ -323,6 +323,57 @@ function acceptedPost() {
 }
 
 describe('ChatView composer @ mentions', () => {
+  describe.each(['cancel', 'replace'] as const)('editing before quote %s', action => {
+    function finish() {
+      fireEvent.click(screen.getByRole('button', {
+        name: action === 'cancel' ? '取消引用' : '回复：please check release',
+      }));
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    }
+
+    const reply = action === 'replace' ? { replyTo: 'm-owner-1' } : {};
+
+    it.each([false, true])('requires explicit reselection after choosing a longer name (reselect=%s)', async reselect => {
+      const post = acceptedPost();
+      const detail = makeDetail();
+      const getGroup = async () => ({ ...detail, members: detail.members.map(m =>
+        m.memberId === REVIEWER_ID ? { ...m, displayName: 'worker2' } : m) });
+      render(<MentionShell capabilities={makeCapabilities({ post, getGroup, reviewerName: 'worker2' })} />);
+      fireEvent.click(await screen.findByRole('button', { name: '回复：ready to tag' }));
+      const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '发消息' });
+      fireEvent.change(input, { target: { value: '@worker review @' } });
+      fireEvent.click(await screen.findByRole('option', { name: '提及 worker，Agent' }));
+      const before = '@worker review @worker';
+      input.setSelectionRange(before.length, before.length);
+      fireEvent.select(input);
+      fireEvent.click(await screen.findByRole('option', { name: '提及 worker2，Agent' }));
+      expect(input).toHaveValue(before + '2 ');
+      fireEvent.change(input, { target: { value: before + ' ', selectionStart: before.length, selectionEnd: before.length } });
+      if (reselect) fireEvent.click(await screen.findByRole('option', { name: '提及 worker，Agent' }));
+      finish();
+      await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith({
+        conversationId: GROUP_ID, message: 'review @worker ', ...reply, ...(reselect ? { mentions: [WORKER_ID] } : {}),
+      }));
+    });
+
+    it.each([
+      ['paste all', 0, 11, '@worker new', 11, '@worker new'],
+      ['replace suffix', 8, 11, '@worker new', 11, 'new'],
+      ['insert space', 7, 7, '@worker  old', 8, ' old'],
+    ] as const)('respects the prior selection on %s', async (_, start, end, value, caret, message) => {
+      const post = acceptedPost();
+      render(<MentionShell capabilities={makeCapabilities({ post })} />);
+      fireEvent.click(await screen.findByRole('button', { name: '回复：ready to tag' }));
+      const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '发消息' });
+      fireEvent.change(input, { target: { value: '@worker old' } });
+      input.setSelectionRange(start, end);
+      fireEvent(input, new InputEvent('beforeinput', { bubbles: true, inputType: start === end ? 'insertText' : 'insertFromPaste' }));
+      fireEvent.change(input, { target: { value, selectionStart: caret, selectionEnd: caret } });
+      finish();
+      await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith({ conversationId: GROUP_ID, message, ...reply }));
+    });
+  });
+
   it.each(['cancel', 'replace'] as const)('moves a manual mention past an inserted mention on quote %s', async action => {
     const post = acceptedPost();
     render(<MentionShell capabilities={makeCapabilities({ post })} />);
