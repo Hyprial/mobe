@@ -30,6 +30,7 @@ export interface NotificationsControllerInput {
   readonly toast: (message: string) => void;
   readonly sessionIdentity?: string | null;
   readonly navigationInstance?: number;
+  readonly resolveOrgTarget?: (orgId: string) => { readonly spaceId: string | null } | undefined;
   readonly now?: () => number;
 }
 
@@ -91,6 +92,9 @@ export function useNotificationsController(input: NotificationsControllerInput):
         JSON.stringify(route),
         id,
         (eventId) => { void store.markSeen(eventId); },
+        route.page === 'org' && route.orgId
+          ? { orgId: route.orgId, spaceId: input.resolveOrgTarget?.(route.orgId)?.spaceId ?? null }
+          : undefined,
       );
       navigate(route);
       if (mode === 'popover') closePopover();

@@ -56,6 +56,8 @@ interface PendingNotification {
   readonly sessionIdentity: string;
   readonly navigationInstance: number;
   readonly route: string;
+  readonly orgId?: string;
+  readonly spaceId?: string;
   readonly id: string;
   readonly present: (id: string) => void;
 }
@@ -68,16 +70,33 @@ export function registerPendingNotification(
   route: string,
   id: string,
   present: (id: string) => void,
+  target?: { readonly orgId: string; readonly spaceId: string | null },
 ): void {
+  console.log('register-target', JSON.stringify(target));
   pending = sessionIdentity
-    ? { sessionIdentity, navigationInstance, route, id, present }
+    ? {
+      sessionIdentity,
+      navigationInstance,
+      route,
+      orgId: target?.orgId,
+      spaceId: target?.spaceId ?? undefined,
+      id,
+      present,
+    }
     : null;
+}
+
+export interface MemberPresentationProof {
+  readonly orgId: string;
+  readonly spaceId: string;
+  readonly readable: boolean;
 }
 
 export function presentPendingNotification(
   sessionIdentity: string | null | undefined,
   navigationInstance: number,
   route: string,
+  proof?: MemberPresentationProof,
 ): void {
   if (
     !pending
@@ -85,6 +104,11 @@ export function presentPendingNotification(
     || pending.sessionIdentity !== sessionIdentity
     || pending.navigationInstance !== navigationInstance
     || pending.route !== route
+    || (pending.orgId !== undefined
+      && (!proof
+        || pending.orgId !== proof.orgId
+        || (pending.spaceId !== undefined && pending.spaceId !== proof.spaceId)
+        || !proof.readable))
   ) return;
   const current = pending;
   pending = null;

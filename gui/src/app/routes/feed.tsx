@@ -30,6 +30,7 @@ import {
 } from '../../features/notifications';
 import type { GuiRoute } from '../../state/routes';
 import { defineRouteModule, type RouteContext } from './types';
+import { useOrgDomain } from '../../features/org';
 
 export interface FeedPorts {
   readonly feed: FeedApi;
@@ -80,6 +81,7 @@ function FeedPage({ ctx, route }: { readonly ctx: FeedContext; readonly route: F
 function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode: 'popover' | 'page' }) {
   const notifyUnavailable = useNotifyUnavailable();
   const port = servedNotifications(ctx);
+  const orgSnapshot = useOrgDomain().snapshot;
   const { model, actions: connected } = useNotificationsController({
     port,
     mode,
@@ -89,6 +91,10 @@ function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode
     toast: ctx.shell.toast,
     sessionIdentity: ctx.state.sessionIdentity,
     navigationInstance: ctx.state.navigationInstance,
+    resolveOrgTarget: (orgId) => {
+      const org = orgSnapshot.orgs?.find((row) => row.id === orgId);
+      return org ? { spaceId: org.spaceId ?? null } : undefined;
+    },
   });
   const actions = port ? connected : {
     onRetry: () => notifyUnavailable('通知'),

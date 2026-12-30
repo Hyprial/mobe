@@ -11,6 +11,7 @@ export {
 } from './impl/notifications-api';
 export { useNotificationsBadge } from './impl/notifications-store';
 export { presentPendingNotification } from './impl/notifications-store';
+export type { MemberPresentationProof } from './impl/notifications-store';
 export {
   noticeRoute,
   type NotificationItemViewModel,

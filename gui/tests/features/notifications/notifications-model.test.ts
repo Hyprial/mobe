@@ -74,6 +74,17 @@ describe('notifications adapter and store', () => {
     expect(consumed).toEqual(['event-b']);
   });
 
+  it('requires the original organisation space and a readable member identity', () => {
+    const consumed: string[] = [];
+    const route = JSON.stringify({ page: 'org', orgId: 'org-a', tab: 'members' });
+    registerPendingNotification('account-a', 4, route, 'event-a', (id) => consumed.push(id), { orgId: 'org-a', spaceId: 'space-a' });
+    presentPendingNotification('account-a', 4, route, { orgId: 'org-a', spaceId: 'space-b', readable: true });
+    presentPendingNotification('account-a', 4, route, { orgId: 'org-a', spaceId: 'space-a', readable: false });
+    expect(consumed).toEqual([]);
+    presentPendingNotification('account-a', 4, route, { orgId: 'org-a', spaceId: 'space-a', readable: true });
+    expect(consumed).toEqual(['event-a']);
+  });
+
   it('refuses a method missing from the catalog without dispatch', async () => {
     const { connection, calls } = await connectFeedMock({ scenario: 'success' }, ['notifications.list']);
     const port = createNotificationsPortFromClient(connection.client, { access: connection.methodAccess });

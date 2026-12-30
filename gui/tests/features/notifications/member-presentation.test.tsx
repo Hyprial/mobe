@@ -14,7 +14,7 @@ import { orgBackendFor } from '../../support/org-backend';
 import { domainError, notServed, orgList, orgPortDouble } from '../../support/org/shell-harness';
 
 const org = 'group-mobe-dev';
-const spaceId = 'space-mobe-dev';
+const spaceId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const account = 'user:test@example.invalid';
 
 async function openMemberNotification() {
@@ -67,6 +67,7 @@ async function openMemberNotification() {
   render(<GuiCapabilitiesProvider value={capabilities}><Window /></GuiCapabilitiesProvider>);
   const seen = () => calls.filter(call => call.method === 'notifications.seen').map(call => call.params);
   const row = await screen.findByRole('button', { name: /bob joined group-mobe-dev/ });
+  await waitFor(() => expect(port.calls.some(call => call.method === 'orgfs.members')).toBe(true));
   expect(seen()).toEqual([]);
   fireEvent.click(row);
   await waitFor(() => expect(port.calls).toContainEqual({ method: 'orgfs.members', params: { spaceId } }));
@@ -77,6 +78,7 @@ async function openMemberNotification() {
 it('only acknowledges the original notification after rendering its members tab', async () => {
   const { show, seen } = await openMemberNotification();
   await act(async () => show({ members: [
+    { user: account, mode: 'ro', space_id: spaceId, added_by: account, added_at: '2026-12-09T09:30:00Z' },
     { user: 'user:visible-member', mode: 'ro', space_id: spaceId, added_by: account, added_at: '2026-12-09T09:31:00Z' },
   ] }));
   expect(await screen.findByText(/visible-member/)).toBeVisible();

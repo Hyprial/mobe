@@ -27,6 +27,7 @@ import {
   type OrgPageAccess,
 } from './use-org-overview-controller';
 import './org-overview.css';
+import type { MemberPresentationProof } from '../../../notifications';
 
 function Title({ org }: { readonly org: OverviewOrg }) {
   return (
@@ -140,7 +141,7 @@ function Body({ controller }: { readonly controller: OrgOverviewController }): R
 export interface OrgOverviewViewProps {
   readonly controller: OrgOverviewController;
   readonly notice?: ReactNode;
-  readonly onMembersPresented?: (orgId: string) => void;
+  readonly onMembersPresented?: (proof: MemberPresentationProof) => void;
   readonly expectedOrgId?: string;
 }
 
@@ -148,8 +149,25 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
   const { model } = controller;
   const org = model.org;
   useEffect(() => {
-    if (model.tab === 'members' && model.org?.id === expectedOrgId && model.people !== null && expectedOrgId) {
-      onMembersPresented?.(expectedOrgId);
+    const currentOrg = model.org;
+    const readable = model.people?.some((person) => person.isMe) === true;
+    if (
+      model.status === 'ready'
+      && model.tab === 'members'
+      && currentOrg !== null
+      && currentOrg.id === expectedOrgId
+      && currentOrg.spaceId
+      && model.people !== null
+      && readable
+      && controller.identityIssue === undefined
+      && expectedOrgId
+    ) {
+      const proof: MemberPresentationProof = {
+        orgId: expectedOrgId,
+        spaceId: currentOrg.spaceId,
+        readable,
+      };
+      onMembersPresented?.(proof);
     }
   }, [expectedOrgId, model.org, model.people, model.tab, onMembersPresented]);
   return (
@@ -179,7 +197,7 @@ export interface OrgOverviewScreenProps {
   readonly access: OrgPageAccess;
   readonly avatarPorts?: AvatarPorts;
   readonly notice?: ReactNode;
-  readonly onMembersPresented?: (orgId: string) => void;
+  readonly onMembersPresented?: (proof: MemberPresentationProof) => void;
   readonly expectedOrgId?: string;
 }
 
