@@ -1302,10 +1302,30 @@ it('keeps the draft and readback state when session restoration fails', async ()
     && result.current.model.review.groups.flatMap((group) => group.lines)).toContainEqual({ label: '启动方式', value: '恢复现有会话 · session-1' });
   await act(async () => { result.current.actions.onPublishAndStart?.(); });
   await waitFor(() => expect(result.current.model.publish.state).toBe('unknown'));
-  expect(result.current.model.publish.message).toContain('会话恢复失败：session unavailable');
+  expect(result.current.model.publish.message).toContain('启动结果待核实');
   expect(result.current.model.run.cwd).toBe('/work/new');
   expect(result.current.model.run.observedCwd).toBe('/work/old');
   expect(result.current.model.run.observedCellRevision).toBe(1);
+});
+
+it('reports confirmed restoration of the original directory separately', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: true, sessionRef: 'session-1', lastActiveAtMs: null,
+  };
+  const start = vi.fn(async () => { throw new AgentRequestError('RESUME_SESSION_NOT_FOUND', 'restore failed', 'dispatched'); });
+  const { result } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row], start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  await act(async () => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(result.current.model.publish.state).toBe('unknown'));
+  expect(result.current.model.publish.message).toContain('会话恢复失败，已恢复原目录');
 });
 
 it('reports an ordinary start failure with the daemon readback state', async () => {

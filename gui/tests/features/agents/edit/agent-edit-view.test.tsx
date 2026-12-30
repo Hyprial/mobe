@@ -283,6 +283,15 @@ describe('AgentEditView', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('已回读目录：/work/new，cell 版本：r4。');
   });
 
+  it.each([
+    ['新目录已保存，启动失败', '新目录 /work/new 已保留，但启动失败：daemon failed'],
+    ['会话恢复失败，已恢复原目录', '会话恢复失败，已恢复原目录：/work/old'],
+  ])('shows a distinct visible state for %s', (title, message) => {
+    inShell(<AgentEditView model={model({ review: true, publish: { state: 'unknown', message } })} actions={actions()} />);
+    expect(screen.getByRole('alert')).toHaveTextContent(title);
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+  });
+
   it('asks once on a confirmed old model request refusal and preserves the selected harness', async () => {
     const sent: unknown[] = [];
     const client = createGeneratedClient(new HttpTransport({

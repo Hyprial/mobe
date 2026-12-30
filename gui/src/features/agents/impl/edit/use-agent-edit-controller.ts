@@ -715,12 +715,13 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         const runtime = observed ? runStateOf(observed) ?? '状态未确认' : '状态未确认';
         const observedCwd = observed?.cwd ?? null;
         patch({ runState: runtime, observedCwd, observedCell: result?.cell ?? null });
-        const restoredOriginal = restoreError !== null && observedCwd !== null
+        const restoredOriginal = restoreError === null && before.hasLastSessionId === true
+          && sessionRef !== undefined && failure.dispatch !== 'unknown' && observedCwd !== null
           && observedCwd.trim() === (before.cwd ?? '').trim();
         const savedNewDirectory = restoreError === null && failure.dispatch !== 'unknown'
           && observedCwd !== null && observedCwd.trim() === selected.trim();
         const text = restoredOriginal
-          ? `会话恢复失败：${restoreError}。已恢复原目录：${observedCwd}。`
+          ? `会话恢复失败，已恢复原目录：${observedCwd}。${startFailureMessage(failure).text}`
           : savedNewDirectory
             ? `新目录 ${selected} 已保留，但启动失败：${startFailureMessage(failure).text}当前运行状态：${runtime}，实际目录：${observedCwd}。`
             : `启动结果待核实。当前运行状态：${runtime}，实际目录：${observedCwd ?? '未知'}。`;
@@ -745,12 +746,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       if (!after || afterResult?.cell === null || (after.cwd ?? '').trim() !== selected || after.startupFailure || sessionLost) {
         const reason = after?.startupFailure?.message ?? (sessionLost ? '已有会话未能保留' : afterResult?.cell === null ? 'cell 回读未确认' : '工作目录回读未确认');
         const runtime = after ? runStateOf(after) ?? '状态未确认' : '状态未确认';
-        const restoredOriginal = sessionLost && after?.cwd !== undefined && after?.cwd !== null
-          && (after.cwd ?? '').trim() === (before.cwd ?? '').trim();
-        const message = restoredOriginal
-          ? `会话恢复失败，已恢复原目录：${after?.cwd ?? '未知'}。${reason}当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。`
-          : sessionLost
-            ? `启动结果待核实。已有会话未能保留：${reason}当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。`
+        const message = sessionLost
+          ? `启动结果待核实。已有会话未能保留：${reason}当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。`
           : after?.startupFailure
             && (after.cwd ?? '').trim() === selected.trim()
             ? `新目录 ${after.cwd ?? selected} 已保留，但启动失败：${reason}当前运行状态：${runtime}，实际目录：${after.cwd ?? '未知'}。`

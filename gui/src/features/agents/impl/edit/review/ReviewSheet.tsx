@@ -33,8 +33,13 @@ function PublishState({ publish, onRefresh, observedCwd, observedCellRevision }:
     return <Notice tone="warning" role="alert" title="版本冲突" action={{ label: '刷新', onClick: onRefresh }}>{text}{readback ? <div>{readback}</div> : null}</Notice>;
   }
   if (publish.state === 'unknown') {
+    const title = publish.message?.startsWith('新目录 ')
+      ? '新目录已保存，启动失败'
+      : publish.message?.startsWith('会话恢复失败，已恢复原目录')
+        ? '会话恢复失败，已恢复原目录'
+        : '启动结果待核实';
     return (
-      <Notice tone="warning" role="alert" title="启动结果待核实" action={{ label: '刷新', onClick: onRefresh }}>
+      <Notice tone="warning" role="alert" title={title} action={{ label: '刷新', onClick: onRefresh }}>
         {publish.message ?? '请求已发出但没有收到结果，不会自动重发。刷新后核对 cell 当前版本。'}
         {readback ? <div>{readback}</div> : null}
       </Notice>
