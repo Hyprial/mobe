@@ -32,10 +32,12 @@ await product('F27.07', async ({ check }) => {
       }
     });
     await check('action', unchanged);
-    await page.setViewportSize({ width: 1366, height: 800 });
-    await dismiss(page);
-    await show(page, events.at(-1));
-    await check('outcome', unchanged);
+    await check('outcome', async () => {
+      await page.setViewportSize({ width: 1366, height: 800 });
+      await dismiss(page);
+      await show(page, events.at(-1));
+      await unchanged();
+    });
   });
   await noticeDesk(0, async ({ page, ipc, count }) => {
     await check('recovery', async () => {

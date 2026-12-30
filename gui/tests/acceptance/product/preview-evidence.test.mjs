@@ -257,3 +257,81 @@ for (const scroller of ['layer', 'root', 'list']) {
     assert.equal(await unreadPreview(root, ['A', 'B']), false);
   });
 }
+
+for (const scroller of ['layer', 'root', 'list']) {
+  for (const edge of ['top', 'bottom']) {
+    test(scroller + ' checks the visible part of a dot at the ' + edge + ' edge', async () => {
+      const { root, one, row, host, box, clipped, cropped } = arrange({ scroller });
+      const top = host.getBoundingClientRect().top + host.clientTop;
+      const bottom = top + host.clientHeight;
+      for (const height of [7, 3, 1]) {
+        const y = edge === 'top' ? top + height - 8 : bottom - height;
+        const start = Math.max(top, y);
+        row.getBoundingClientRect = () => box(10, y - 10, 160, 32);
+        cropped.set(row, box(10, Math.max(top, y - 10), 160, Math.min(bottom, y + 22) - Math.max(top, y - 10)));
+        cropped.set(one, box(18, start, 8, height));
+        assert.equal(await unreadPreview(root, ['A', 'B']), true);
+        clipped.add(one);
+        assert.equal(await unreadPreview(root, ['A', 'B']), false);
+        clipped.delete(one);
+        cropped.set(row, box(30, start, 140, height));
+        assert.equal(await unreadPreview(root, ['A', 'B']), false);
+        if (height > 1) {
+          cropped.set(row, box(10, start, 160, height));
+          cropped.set(one, box(18, start, 8, height - 1));
+          assert.equal(await unreadPreview(root, ['A', 'B']), false);
+        }
+      }
+      row.getBoundingClientRect = () => box(10, edge === 'top' ? top - 18 : bottom - 10, 160, 32);
+      clipped.add(one);
+      assert.equal(await unreadPreview(root, ['A', 'B']), true);
+    });
+  }
+}
+
+test('a missing row on reopen fails the result and the empty preview still runs', async () => {
+  const outcomes = {};
+  const seen = [];
+  const events = [{ id: 'B' }];
+  const handle = { evaluate: async () => true, dispose: async () => {} };
+  const popup = { evaluate: async () => true };
+  const page = { setViewportSize: async () => {}, mouse: { wheel: async () => {} } };
+  vi.doMock('../support/home.mjs', () => ({ waitFor: async check => assert.ok(await check()) }));
+  vi.doMock('./journey.mjs', () => ({
+    product: async (code, exercise) => {
+      assert.equal(code, 'F27.07');
+      await exercise({ check: async (step, run) => {
+        try {
+          await run();
+          outcomes[step] ??= 'PASS';
+          return true;
+        } catch (error) {
+          if (error.name !== 'TimeoutError') throw error;
+          outcomes[step] = 'FAIL';
+          return false;
+        }
+      } });
+    },
+    button: () => ({ count: async () => 0 }),
+  }));
+  vi.doMock('./notices.mjs', () => ({
+    noticeDesk: async (n, run) => run({ page, count: () => 0, fixture: { events: n ? events : [] } }),
+    snapshot: async () => [], settle: async () => [], badge: async () => {},
+    popup: () => popup, row: () => ({ hover: async () => {}, evaluateHandle: async () => handle }),
+    dismiss: async () => {},
+    show: async (_, item) => {
+      seen.push(item?.id ?? 'empty');
+      if (seen.length === 2) throw Object.assign(new Error('missing original row'), { name: 'TimeoutError' });
+    },
+  }));
+  try {
+    await import('./notice-preview.mjs');
+    assert.deepEqual(outcomes, { action: 'PASS', outcome: 'FAIL', recovery: 'PASS' });
+    assert.deepEqual(seen, ['B', 'B', 'empty']);
+  } finally {
+    vi.doUnmock('../support/home.mjs');
+    vi.doUnmock('./journey.mjs');
+    vi.doUnmock('./notices.mjs');
+    vi.resetModules();
+  }
+});

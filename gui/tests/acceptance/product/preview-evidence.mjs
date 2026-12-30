@@ -65,7 +65,7 @@ export async function unreadPreview(root, ids) {
   const inside = (point, bounds) => point.left >= bounds.left - 0.5 && point.right <= bounds.right + 0.5 &&
     point.top >= bounds.top - 0.5 && point.bottom <= bounds.bottom + 0.5;
   const layer = root.closest('.app-popover') ?? root;
-  const outsideScrollWindow = (row, rect) => {
+  const expectedMarker = (row, rect) => {
     let top = 0, bottom = root.ownerDocument.defaultView.innerHeight;
     for (let el = row.parentElement; layer.contains(el); el = el.parentElement) {
       if (el.scrollHeight <= el.clientHeight || !/^(auto|scroll)$/.test(getComputedStyle(el).overflowY)) continue;
@@ -73,7 +73,7 @@ export async function unreadPreview(root, ids) {
       top = Math.max(top, start);
       bottom = Math.min(bottom, start + el.clientHeight);
     }
-    return rect.top < top - 0.5 || rect.bottom > bottom + 0.5;
+    return { left: rect.left, right: rect.right, top: Math.max(top, rect.top), bottom: Math.min(bottom, rect.bottom) };
   };
   let confirmed = false;
   for (const [row, { dot, id }] of markers) {
@@ -83,11 +83,14 @@ export async function unreadPreview(root, ids) {
     const marker = entries.get(dot);
     const rect = marker.boundingClientRect;
     if (rect.width <= 0 || rect.height <= 0 || !inside(rect, frame.boundingClientRect)) return false;
-    if (outsideScrollWindow(row, rect)) continue;
-    if (!frame.isIntersecting || !inside(rect, frame.intersectionRect)) return false;
-    if (!marker.isIntersecting || marker.intersectionRatio < 0.5) return false;
-    const x = (rect.left + rect.right) / 2;
-    const y = (rect.top + rect.bottom) / 2;
+    const part = expectedMarker(row, rect);
+    if (part.bottom <= part.top) continue;
+    for (const entry of [frame, marker]) {
+      const area = entry.intersectionRect;
+      if (!entry.isIntersecting || area.width <= 0 || area.height <= 0 || !inside(part, area)) return false;
+    }
+    const x = (part.left + part.right) / 2;
+    const y = (part.top + part.bottom) / 2;
     const hit = root.ownerDocument.elementFromPoint(x, y);
     let target = dot;
     while (target !== row && getComputedStyle(target).pointerEvents === 'none') target = target.parentElement;
