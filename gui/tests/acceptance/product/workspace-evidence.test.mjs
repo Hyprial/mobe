@@ -66,7 +66,7 @@ function layout(root) {
   let next = 4;
   for (const node of root.querySelectorAll('*')) {
     node.checkVisibility = () => !node.closest('[hidden],.transparent');
-    const part = node.parentElement.matches('.agent-panel__path');
+    const part = node.parentElement.matches('.agent-panel__path,dd') && node.localName === 'span';
     const index = [...root.querySelectorAll('label,dt,input,dd')].indexOf(node);
     const left = part ? next : (index + 1) * 135;
     if (part) next += 42;
@@ -76,7 +76,7 @@ function layout(root) {
     });
     if (part || index >= 0 && !node.querySelector('.agent-panel__path')) boxes.set(node, node.getBoundingClientRect());
   }
-  const path = root.querySelector('.agent-panel__path');
+  const path = root.querySelector('.agent-panel__path,dd.reverse');
   if (path?.classList.contains('reverse')) {
     const [a, b] = path.children;
     const first = boxes.get(a);
@@ -121,6 +121,21 @@ test('a second same-name textbox cannot accompany the correctly labelled input',
 test('a clipped end or visually reversed path cannot confirm the path in the panel', () => {
   assert.equal(shown(panel.replace('<span>/work', '<span class="clipped">/work'), { details: true }), false);
   assert.equal(shown(panel.replace('__path"', '__path reverse"'), { details: true }), false);
+});
+
+const split = entry('<span>/local</span><span>/work</span>');
+
+test('the read-only working directory can use separate visible path fragments', () => {
+  assert.equal(shown(split), true);
+});
+
+test.each([
+  ['the entire row', readout.replace('<dd>', '<dd class="clipped">')],
+  ['the first segment', split.replace('<span>/local', '<span class="clipped">/local')],
+  ['the final segment', split.replace('<span>/work', '<span class="clipped">/work')],
+  ['the visual order', split.replace('<dd>', '<dd class="reverse">')],
+])('a broken read-only path cannot confirm a directory from text alone (%s)', (_, html) => {
+  assert.equal(shown(html), false);
 });
 
 function editor({ local = field, outside = '', initial = cwd, result = 'restore', stage, change } = {}) {

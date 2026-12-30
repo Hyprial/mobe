@@ -63,7 +63,7 @@ export function showsWorkspace(region, { cwd, details = false, editor }) {
   const [path] = paths;
   path.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   return ordered(label) && visible(path) && [...path.querySelectorAll('*')].every(visible)
-    && path.textContent === cwd && (!details || ordered(path));
+    && path.textContent === cwd && ordered(path);
 }
 
 export async function discardWorkspace(form, cwd, alternate) {
