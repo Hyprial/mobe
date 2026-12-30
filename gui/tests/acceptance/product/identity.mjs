@@ -38,6 +38,7 @@ async function login(page, data) {
   const observer = invitation ? observeInvitations(page, invitation) : null;
   async function begin() {
     if (invitation) {
+      if (await button(page, '立即加入').isVisible()) await button(page, '立即加入').click();
       await page.getByLabel('邀请码或邀请链接').fill(invitation);
     } else if (await button(page, '立即加入').isVisible()) {
       await button(page, '立即加入').click();
@@ -72,6 +73,11 @@ async function login(page, data) {
     return { code: receipt.user_code, url: opened.url(), operationId };
   }
   await button(page, '立即加入').waitFor();
+  const hero = page.locator('.first-use-page');
+  const tagline = hero.getByText('让每个人都能调动一支 Agent 团队', { exact: true });
+  const welcomeReady = await hero.getByRole('heading', { name: '你好，我是 mobé', exact: true }).isVisible()
+    && await tagline.isVisible() && await tagline.evaluate(el => getComputedStyle(el).fontWeight === '400')
+    && await hero.getByRole('button').count() === 1 && await button(hero, '立即加入').isVisible();
   const first = await begin();
   if (!first) return { opened: false, codeChanged: false };
   const { body } = await nextResponse(page, 'auth.operation.cancel', () =>
@@ -88,7 +94,7 @@ async function login(page, data) {
   process.stdout.write(JSON.stringify({ userCode: retry.code }) + '\n');
   try {
     const landing = await checkLanding(page, data, observer);
-    return { ...landing, opened: true, cancelled: true, codeChanged: true };
+    return { ...landing, welcomeReady, opened: true, cancelled: true, codeChanged: true };
   } catch (error) {
     if (error.name !== 'TimeoutError') throw error;
     return {

@@ -76,6 +76,8 @@ async function startInviteLogin(join: () => unknown = () => joinResult('group-' 
   const tree = (key = ++mount) => <StrictMode><App key={key} inviteLogin={inviteLogin} capabilities={{ account: actions, orgSource }} /></StrictMode>;
   const app = render(tree());
   await act(async () => {});
+  expect(screen.queryByLabelText('邀请码或邀请链接')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '立即加入' }));
   fireEvent.change(screen.getByLabelText('邀请码或邀请链接'), { target: { value: INVITATION } });
   fireEvent.click(screen.getByRole('button', { name: '登录后加入组织' }));
   return {
@@ -240,7 +242,7 @@ it('offers no invitation entry to a host that holds no invitation store', async 
   const actions = pendingActions({ getAccountState: async () => signedOut });
   render(<StrictMode><App capabilities={{ account: actions }} /></StrictMode>);
   await act(async () => {});
-  await screen.findByRole('button', { name: '立即加入' });
+  fireEvent.click(await screen.findByRole('button', { name: '立即加入' }));
   expect(screen.queryByLabelText('邀请码或邀请链接')).toBeNull();
   expect(screen.queryByRole('button', { name: '登录后加入组织' })).toBeNull();
 });
