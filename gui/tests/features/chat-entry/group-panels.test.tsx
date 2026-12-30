@@ -402,6 +402,97 @@ function groupDirectory(verified: () => boolean, authorityDevice = true, initial
 }
 
 describe('organization members on existing root groups', () => {
+  it.each(['cancel', 'switch', 'close', 'submit'])('releases dialog reads and ignores the stale action after %s', async stage => {
+    const addMember = vi.fn(async () => ({
+      conversationId: GROUP_ID, members: [...BASE_MEMBERS, member(WRITER_ID, 'agent', 'Writer')], entryId: 'added',
+    }));
+    const caps = capabilities({ addMember });
+    const observe = GroupAdminController.prototype.observeMemberReads;
+    const live = new Set<ReturnType<typeof observe>>();
+    const spy = vi.spyOn(GroupAdminController.prototype, 'observeMemberReads').mockImplementation(
+      function (this: GroupAdminController, ...args) {
+        const read = observe.apply(this, args);
+        live.add(read);
+        return { pending: read.pending, stop: () => { live.delete(read); return read.stop(); } };
+      },
+    );
+    try {
+      const { result, rerender, unmount } = renderHook((conversationId: string) => useGroupPanel({
+        conversationId, capabilities: caps, ports: undefined, canCall: () => true, canChangeAvatar: false,
+        navigate: vi.fn(), openPanel: vi.fn(), notify: vi.fn(),
+      }), { initialProps: GROUP_ID });
+      await waitFor(() => expect(result.current.actions.onAdd).toBeDefined());
+      act(() => { result.current.actions.onAdd?.(); });
+      await waitFor(() => expect(result.current.model.add.candidates.some(row => row.id === WRITER_ID)).toBe(true));
+      act(() => { result.current.actions.onToggle(WRITER_ID, true); });
+      act(() => { result.current.actions.onReviewSelected(); });
+      expect(result.current.model.confirm?.kind).toBe('add');
+      const stale = result.current.actions.onConfirm;
+      if (stage === 'switch') rerender('g.othergroupaaaaaaaaaaaaaaaa');
+      if (stage === 'cancel') act(() => { result.current.actions.onCancelConfirm(); });
+      if (stage === 'close') unmount();
+      if (stage === 'submit') await act(async () => { stale(); });
+      await act(async () => { stale(); });
+      expect(addMember).toHaveBeenCalledTimes(stage === 'submit' ? 1 : 0);
+      expect(live.size).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each([
+    ['小鲍', 'org/group-desk/user:bob', member('user:bob', 'user', '小鲍')],
+    ['Writer', WRITER_ID, member(WRITER_ID, 'agent', 'Writer')],
+  ] as const)('invalidates the old dialog for %s when both reads finish before confirmation', async (name, reference, target) => {
+    const { source } = groupDirectory(() => true, true, true);
+    const members = [...BASE_MEMBERS];
+    const getGroup = vi.fn(async () => detail([...members]));
+    const addMember = vi.fn(async ({ member: requested }: AddParams) => {
+      if (requested === reference) members.push(target);
+      return { conversationId: GROUP_ID, members: [...members], entryId: 'added' };
+    });
+    const load = vi.spyOn(GroupAdminController.prototype, 'loadMembers');
+    try {
+      const caps = capabilities({ addMember, getGroup });
+      render(<OrgDomainProvider source={source}><GroupHarness caps={caps} /></OrgDomainProvider>);
+      fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+      fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+      const choice = (label: string) => screen.getByRole('checkbox', { name: label });
+      const next = () => screen.getByRole('button', { name: '下一步' });
+      const confirm = () => screen.getByRole('button', { name: '确认添加' });
+      await waitFor(() => expect(choice(name)).toBeEnabled());
+      fireEvent.click(choice('Research'));
+      fireEvent.click(choice(name));
+      fireEvent.click(next());
+      const stale = confirm();
+      const controller = load.mock.contexts[0];
+      if (!(controller instanceof GroupAdminController)) throw new Error('Expected the panel controller');
+      const refresh = () => controller.loadMembers(GROUP_ID, { background: true });
+      await act(async () => {
+        let release!: () => void;
+        const snapshot = detail([...members, target]);
+        getGroup.mockReturnValueOnce(new Promise<GroupDetail>(resolve => { release = () => resolve(snapshot); }));
+        const older = refresh();
+        expect((await refresh())?.members).toEqual(BASE_MEMBERS);
+        release();
+        expect(await older).toBeNull();
+      });
+      await act(async () => { fireEvent.click(stale); });
+      expect(addMember).not.toHaveBeenCalled();
+      expect(stale).not.toBeInTheDocument();
+      expect(choice('Research')).not.toBeChecked();
+      expect(choice(name)).not.toBeChecked();
+      expect(next()).toBeDisabled();
+      fireEvent.click(choice(name));
+      fireEvent.click(next());
+      await act(async () => { fireEvent.click(confirm()); });
+      expect(addMember.mock.calls.map(([request]) => request.member)).toEqual([reference]);
+      expect(screen.getByText('4 位成员')).toBeVisible();
+    } finally {
+      load.mockRestore();
+    }
+  });
+
   it.each(['dialog', 'read', 'receipt', 'background', 'prior', 'prior-pending', ...overlaps])('stops when a later person joined and left the group (%s)', async stage => {
     const { source } = groupDirectory(() => true, true, true);
     const bob = member('user:bob', 'user', '小鲍');
@@ -438,7 +529,7 @@ describe('organization members on existing root groups', () => {
       const refresh = () => controller.loadMembers(GROUP_ID, { background: true });
       const joinAndLeave = async () => {
         present = true;
-        await refresh();
+        expect((await refresh())?.members).toContainEqual(bob);
         present = false;
         await refresh();
       };
