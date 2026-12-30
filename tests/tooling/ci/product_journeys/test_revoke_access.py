@@ -112,6 +112,9 @@ def test_bad_grant_identities_preserve_the_failed_step(grant, monkeypatch, commo
 
 
 AFTER_WINDOW = {
+    "failed-received-nonobject": ("PFP", []),
+    "recovery-failed-received-nonobject": ("PBF", []),
+    "received-nonobject": ("PBP", []),
     "first-list-timeout": ("PBP", []),
     "window-failed-list-timeout": ("PFP", []),
     "recovery-failed-list-timeout": ("PBF", []),
@@ -179,6 +182,7 @@ def test_received_identities_at_the_product_report_boundary(grant, monkeypatch, 
     issued = []
     attempts = []
     probes = []
+    final_probes = []
     rechecks = []
     still_shared = mode in {
         "control-timeout", "control-failed-timeout", "invalid-both", "confirmed-active",
@@ -265,6 +269,9 @@ def test_received_identities_at_the_product_report_boundary(grant, monkeypatch, 
         if mode == "duplicate" and value == ("shared-" if len(issued) == 1 else "direct-") + role:
             rows.append(rows[-1].copy())
         rows.extend((dict(rows[-1], org="other"), dict(rows[-1], grantor="other")))
+        if opened and mode.endswith("received-nonobject"):
+            assert role == "c" and revoked == [common]
+            rows.append(None)
         return {"received": rows}
 
     def process(args, *, env, **kwargs):
@@ -288,9 +295,12 @@ def test_received_identities_at_the_product_report_boundary(grant, monkeypatch, 
             if mode == "late-timeout":
                 monkeypatch.setitem(scenario.TAILCAT["_wait"].__globals__, "time", expired)
             facts = dict.fromkeys(case.checks, "PASS")
-            if mode in {"window-failed-list-timeout", "control-failed-timeout", "failed-named-no-reply"}:
+            if mode in {
+                "window-failed-list-timeout", "control-failed-timeout", "failed-named-no-reply",
+                "failed-received-nonobject",
+            }:
                 facts["outcome"] = "FAIL"
-            if mode == "recovery-failed-list-timeout":
+            if mode in {"recovery-failed-list-timeout", "recovery-failed-received-nonobject"}:
                 facts["recovery"] = "FAIL"
             return subprocess.CompletedProcess(args, 0, json.dumps(facts), "")
         assert args[:3] == [str(lab.a.executable), "org", "service"]
@@ -299,6 +309,8 @@ def test_received_identities_at_the_product_report_boundary(grant, monkeypatch, 
     def echo(port, marker):
         if opened:
             probes.append((port, marker))
+            if direct in revoked:
+                final_probes.append((port, marker))
             if port == 1 and mode in {"continued-echo", "all-probes-timeout", "echo-then-timeout", "revoked-then-closed"}:
                 if mode == "all-probes-timeout" or mode == "echo-then-timeout" and len(probes) > 1:
                     return "connect-timeout"
@@ -340,6 +352,12 @@ def test_received_identities_at_the_product_report_boundary(grant, monkeypatch, 
         if mode in {"continued-echo", "all-probes-timeout", "echo-then-timeout"}:
             assert len(probes) >= 2 and {port for port, _ in probes} == {1}
             assert len(set(probes)) == len(probes)
+        if mode in {"last-echo", "last-timeout"}:
+            assert revoked == [common, direct]
+            assert len(final_probes) >= 3
+            assert final_probes[0][0] == 1
+            assert all(port == 2 for port, _ in final_probes[1:])
+            assert len({marker for _, marker in probes}) == len(probes)
         if "named-" in mode:
             assert [port for port, _ in probes].count(3) == 1
         return
