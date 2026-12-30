@@ -7,10 +7,12 @@ belong in Actions logs. Commands are limited to fixture setup, readback and faul
 from __future__ import annotations
 
 from contextlib import ExitStack, redirect_stdout
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
 import runpy
+import secrets
 import signal
 import subprocess
 import sys
@@ -71,25 +73,29 @@ def start_worker(peer, name, *, create=True):
     return str(work)
 
 
-def pair(binary, root, stack, model, relay_path):
+def pair(binary, root, stack, model, relay_path, *, namesake=False):
     import mobe
 
     sign_in = runpy.run_path(str(E2E / "run-with-signin-stand-in.py"))
     ca, cert, key = sign_in["write_certificates"](root)
     issuer = sign_in["stand_in"]()
+    if namesake:
+        third = replace(issuer.accounts[0], uid=str(uuid4()), email="third@example.com",
+                        password=secrets.token_urlsafe(24))
+        issuer.accounts = (*issuer.accounts, third)
     stack.enter_context(sign_in["Server"](issuer, cert, key))
     accounts_file = root / "accounts.json"
     sign_in["write_accounts"](accounts_file, issuer)
     accounts = load_verified_invite_accounts({
         "MOBE_E2E_ISSUER": issuer.origin, "MOBE_E2E_CA_FILE": str(ca),
         "MOBE_E2E_ACCOUNTS_FILE": str(accounts_file),
-    }, count=2)
+    }, count=len(issuer.accounts))
     accounts.require_reachable()
     sidecar = str(Path(mobe.__file__).parent / "_bin" / "mobe-tailcat")
     relay, derp = TAILCAT["_start_labrelay"](str(relay_path))
     stack.callback(TAILCAT["_stop_labrelay"], relay)
     peers, people = [], []
-    for index, slot in enumerate("ab"):
+    for index, slot in enumerate("abc" if namesake else "ab"):
         listen = free_tcp_endpoint()
         peer = IsolatedDaemon(binary, root / slot, slot, listen=listen, tailcat_forwarding=True)
         peer.env.update(build_browser_child_env(peer.root / "os"))
@@ -102,7 +108,7 @@ def pair(binary, root, stack, model, relay_path):
         require_tailcat_forwarding_isolation(peer)
         peers.append(peer)
         people.append(identity)
-    authority, member = peers
+    authority, member = peers[:2]
     space = str(uuid4())
     org = "group-" + space
     name = "首轮验收组织"
@@ -112,13 +118,26 @@ def pair(binary, root, stack, model, relay_path):
     joined, _, _ = join_via_org_request(member, address)
     assert joined
     verify = runpy.run_path(str(E2E / "run-staging-user-dm.py"))["verify_pair"]
-    uids = tuple("u." + person.user_id for person in people)
-    names = wait_until("two rosters", lambda: verify(peers, space, name, uids), bool,
+    uids = tuple("u." + person.user_id for person in people[:2])
+    names = wait_until("two rosters", lambda: verify(peers[:2], space, name, uids), bool,
                        timeout=150, step="join", item="roster")
-    assert names == tuple(p.owner for p in people)
-    for peer in peers:
+    assert names == tuple(p.owner for p in people[:2])
+    info = dict(org=org, nameA=names[0], nameB=names[1], uidA=uids[0], uidB=uids[1])
+    if namesake:
+        other = str(uuid4())
+        organisation = "group-" + other
+        daemon_request(member, "org.create", {"spaceId": other, "name": "同名成员对照组织"}, timeout=90)
+        daemon_request(member, "org.request_policy.set", {"org": organisation, "accept": True})
+        address = daemon_request(member, "org.address", {"org": organisation})["address"]
+        joined, _, _ = join_via_org_request(peers[2], address)
+        assert joined and people[2].owner == names[0]
+        info["uidC"] = "u." + people[2].user_id
+        assert info["uidC"] not in uids
+        wait_until("second roster", lambda: verify(peers[1:], other, "同名成员对照组织",
+                   (uids[1], info["uidC"])), bool, timeout=150, step="join", item="roster")
+    for peer in peers[:2]:
         peer.command("org", "use", org, "--json")
-    return peers, dict(org=org, nameA=names[0], nameB=names[1], uidA=uids[0], uidB=uids[1])
+    return peers, info
 
 
 def membership(peer, info, add):
@@ -145,8 +164,8 @@ def environment(stack, *, needs_harness=True):
     return binary, tools, model
 
 
-def paired_group(root, stack, binary, tools, model, *, running=True):
-    peers, info = pair(binary, root, stack, model, tools / "mobe-tailcat-labrelay")
+def paired_group(root, stack, binary, tools, model, *, running=True, namesake=False):
+    peers, info = pair(binary, root, stack, model, tools / "mobe-tailcat-labrelay", namesake=namesake)
     peer = peers[0]
     if running:
         start_worker(peer, "Code")
