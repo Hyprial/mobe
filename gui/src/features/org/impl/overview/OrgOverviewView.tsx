@@ -10,7 +10,7 @@
  * - Optional `notice` slot (#2671, 2026-12-24) lets `OrgOverviewRoute` compose a route-level notice (such as
  *   `LoginExpiredNotice`) at the top of `.org-overview__body` without coupling `features/org` to `features/account`.
  */
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
 import { Button, EmptyState, ErrorState, LoadingState, Notice, Tabs } from '../../../../components/primitives';
 import { ShellPage } from '../../../../components/shell';
@@ -142,7 +142,7 @@ function Body({ controller }: { readonly controller: OrgOverviewController }): R
 export interface OrgOverviewViewProps {
   readonly controller: OrgOverviewController;
   readonly notice?: ReactNode;
-  readonly onMembersPresented?: (proof: MemberPresentationProof) => void;
+  readonly onMembersPresented?: (proof: MemberPresentationProof, isLive?: () => boolean) => void;
   readonly expectedOrgId?: string;
   readonly expectedAccount?: string | null;
 }
@@ -150,6 +150,8 @@ export interface OrgOverviewViewProps {
 export function OrgOverviewView({ controller, notice, onMembersPresented, expectedOrgId, expectedAccount }: OrgOverviewViewProps) {
   const { model } = controller;
   const org = model.org;
+  const presentationLive = useRef(true);
+  useEffect(() => () => { presentationLive.current = false; }, []);
   useEffect(() => {
     const currentOrg = model.org;
     const readable = expectedAccount !== null && expectedAccount !== undefined
@@ -176,7 +178,7 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
         spaceId: currentOrg.spaceId,
         readable,
       };
-      onMembersPresented?.(proof);
+      onMembersPresented?.(proof, () => presentationLive.current);
     }
   }, [expectedAccount, expectedOrgId, model.membersReadStatus, model.networkOrgIds, model.networkUnavailableOrgs,
     model.org, model.people, model.tab, onMembersPresented]);
@@ -207,7 +209,7 @@ export interface OrgOverviewScreenProps {
   readonly access: OrgPageAccess;
   readonly avatarPorts?: AvatarPorts;
   readonly notice?: ReactNode;
-  readonly onMembersPresented?: (proof: MemberPresentationProof) => void;
+  readonly onMembersPresented?: (proof: MemberPresentationProof, isLive?: () => boolean) => void;
   readonly expectedOrgId?: string;
   readonly expectedAccount?: string | null;
   readonly navigationInstance?: number;

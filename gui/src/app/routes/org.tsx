@@ -114,12 +114,13 @@ function OrgOverviewRoute({ ctx, route }: {
           onOpenSettings={() => ctx.shell.navigate({ page: 'settings' })}
         />
       )}
-      onMembersPresented={(proof: MemberPresentationProof) => presentPendingNotification(
+      onMembersPresented={(proof: MemberPresentationProof, isLive?: () => boolean) => presentPendingNotification(
         ctx.state.sessionIdentity,
         ctx.state.navigationInstance ?? 0,
         JSON.stringify({ page: 'org', orgId: route.orgId, tab: 'members' }),
         proof,
         ctx.capabilities.chatSession?.generation,
+        isLive,
       )}
       expectedAccount={ctx.state.sessionIdentity ?? ctx.capabilities.chatSession?.actor ?? null}
     />

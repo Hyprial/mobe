@@ -296,6 +296,16 @@ describe('notifications adapter and store', () => {
     expect(consumed).toEqual(['event-new']);
   });
 
+  it('passes the presented member page lifecycle to the deferred seen callback', () => {
+    let live = true;
+    let received: (() => boolean) | undefined;
+    registerPendingNotification('account-a', 6, 'org-target', 'event-a', (_id, isLive) => { received = isLive; });
+    presentPendingNotification('account-a', 6, 'org-target', undefined, undefined, () => live);
+    expect(received?.()).toBe(true);
+    live = false;
+    expect(received?.()).toBe(false);
+  });
+
   it('refuses a method missing from the catalog without dispatch', async () => {
     const { connection, calls } = await connectFeedMock({ scenario: 'success' }, ['notifications.list']);
     const port = createNotificationsPortFromClient(connection.client, { access: connection.methodAccess });

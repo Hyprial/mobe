@@ -66,7 +66,7 @@ interface PendingNotification {
   readonly orgId?: string;
   readonly spaceId?: string;
   readonly id: string;
-  readonly present: (id: string) => void;
+  readonly present: (id: string, isLive?: () => boolean) => void;
 }
 
 const pendingBySession = new Map<string, PendingNotification>();
@@ -80,7 +80,7 @@ export function registerPendingNotification(
   navigationInstance: number,
   route: string,
   id: string,
-  present: (id: string) => void,
+  present: (id: string, isLive?: () => boolean) => void,
   target?: { readonly orgId: string; readonly spaceId: string | null },
   sessionGeneration?: string | null,
 ): void {
@@ -113,6 +113,7 @@ export function presentPendingNotification(
   route: string,
   proof?: MemberPresentationProof,
   sessionGeneration?: string | null,
+  isLive?: () => boolean,
 ): void {
   const key = sessionIdentity ? pendingSessionKey(sessionIdentity, sessionGeneration) : null;
   const pending = key ? pendingBySession.get(key) : undefined;
@@ -132,7 +133,7 @@ export function presentPendingNotification(
   ) return;
   const current = pending;
   pendingBySession.delete(key!);
-  current.present(current.id);
+  current.present(current.id, isLive);
 }
 
 function hidden(): boolean {
