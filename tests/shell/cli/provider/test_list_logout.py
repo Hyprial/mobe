@@ -71,3 +71,33 @@ def test_f16_05_interactive_disable_keeps_preview_and_honors_cancel(daemon, tty,
         })]
     else:
         assert result.exit_code != 0 and daemon.methods() == ["user.provider.impact"]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("wide", [False, True])
+def test_f16_05_text_identifies_the_changed_target(daemon, enabled, wide):
+    action = "enable" if enabled else "disable"
+    scope = "provider" if wide else "key"
+    flags = ["--provider-wide"] if wide else ["--key-id", "first"]
+    target = {"provider": "vendor", "scope": scope}
+    if not wide:
+        target["keyId"] = "first"
+    daemon.answers["user.provider.setEnabled"] = {**target, "enabled": enabled}
+    version = [] if enabled else ["--impact-version", "a" * 64]
+    result = invoke(["provider", action, "vendor", *flags, *version, "--yes"])
+    assert result.exit_code == 0
+    label = "vendor provider" if wide else "vendor keyId=first"
+    assert result.stdout.strip() == f"{label} {action}d"
+
+
+@pytest.mark.parametrize("scope,field", [("key", "keyId"), ("account", "accountId")])
+def test_f16_05_plain_preview_pairs_reference_and_version(daemon, scope, field):
+    version = "b" * 64
+    daemon.answers["user.provider.impact"] = {
+        "provider": "vendor", "scope": scope, field: "first", "action": "logout", "impactVersion": version,
+        "complete": True, "possible": [], "affected": [], "lastEnabled": "no", "change": "write",
+    }
+    result = invoke(["provider", "logout", "vendor", f"--{scope}-id", "first", "--dry-run"])
+    assert result.exit_code == 0
+    assert f"vendor {field}=first" in result.stdout
+    assert f"Impact version: {version}" in result.stdout

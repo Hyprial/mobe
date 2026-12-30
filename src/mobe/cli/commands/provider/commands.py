@@ -128,8 +128,15 @@ def login(
     services.runtime.execute(operation, json_output=json_output)
 
 
+def _target_label(data: dict[str, Any]) -> str:
+    for field in ("keyId", "accountId"):
+        if data.get(field) is not None:
+            return f"{data['provider']} {field}={data[field]}"
+    return f"{data['provider']} provider"
+
+
 def _render_impact(data: dict[str, Any]) -> str:
-    lines = [f"{data['provider']} {data['scope']} · {data['action']}"]
+    lines = [f"{_target_label(data)} · {data['action']}"]
     for key, label in (("affected", "Will lose the selected model"), ("possible", "May be affected")):
         lines.append(label + ":")
         for row in data[key]:
@@ -156,7 +163,7 @@ def _render_change(data: dict[str, Any]) -> str:
     if data.get("state") == "removed":
         lines = [f"Removed entry from {data['provider']}"]
     else:
-        lines = [f"{data['provider']} {'enabled' if data['enabled'] else 'disabled'}"]
+        lines = [f"{_target_label(data)} {'enabled' if data['enabled'] else 'disabled'}"]
     if data.get("impactAfter") == "unknown":
         lines.append("Could not verify model availability after the change.")
     for row in data.get("unavailable", []):
