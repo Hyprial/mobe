@@ -73,46 +73,74 @@ function sidebar(root, ids) {
   const nav = one(root.querySelectorAll('[data-recents]'));
   if (!nav?.matches('nav[aria-label="最近对话"][data-recents="ready"]') || !visible(root)) return null;
   if (nav.querySelector('.recents__error')) return null;
-  const controls = 'li, button, [role="button"], [role="toolbar"], .app-sidebar__identity, .app-sidebar__footer, .app-sidebar__toolbar';
-  const top = nav.getBoundingClientRect().top;
-  const readable = (text, header) => {
-    const range = document.createRange();
-    range.selectNodeContents(text);
-    const boxes = [...range.getClientRects()];
-    let left = 0, right = window.innerWidth, upper = 0, bottom = header ? Math.min(top, window.innerHeight) : window.innerHeight;
-    const transparent = value => value === 'transparent' || /^rgba\(.*?,\s*0\)$/.test(value);
-    const clip = value => value && value !== 'visible';
-    for (let el = text.parentElement; el; el = el.parentElement) {
+  const controls = 'li, button, a, [role="button"], [role="menu"], [role="menuitem"], [role="toolbar"], ' +
+    '.app-sidebar__identity, .app-sidebar__footer, .app-sidebar__toolbar';
+  const transparent = value => value === 'transparent' || /^rgba\(.*?,\s*0\)$/.test(value);
+  const clip = value => value && value !== 'visible';
+  const textBox = (element, button) => {
+    const outer = root.getBoundingClientRect();
+    let left = Math.max(0, outer.left), right = Math.min(window.innerWidth, outer.right);
+    let top = Math.max(0, outer.top), bottom = Math.min(window.innerHeight, outer.bottom);
+    if (!button) bottom = Math.min(bottom, nav.getBoundingClientRect().top);
+    let hit = element;
+    for (let el = element; el; el = el.parentElement) {
       const style = getComputedStyle(el);
-      if (el === text.parentElement && (transparent(style.color) || transparent(style.webkitTextFillColor))) return false;
+      if (el === element && (transparent(style.color) || transparent(style.webkitTextFillColor))) return null;
+      if (el === hit && style.pointerEvents === 'none') hit = el.parentElement;
+      const row = button && (el === button || el.hasAttribute('data-conversation-id'));
       const x = clip(style.overflowX || style.overflow);
       const y = clip(style.overflowY || style.overflow);
-      if (!x && !y) continue;
+      if (!row && !x && !y) continue;
       const box = el.getBoundingClientRect();
-      if (x) {
+      if (row || x) {
         left = Math.max(left, box.left + el.clientLeft);
-        right = Math.min(right, box.left + el.clientLeft + el.clientWidth);
+        right = Math.min(right, x ? box.left + el.clientLeft + el.clientWidth : box.right);
       }
-      if (y) {
-        upper = Math.max(upper, box.top + el.clientTop);
-        bottom = Math.min(bottom, box.top + el.clientTop + el.clientHeight);
+      if (row || y) {
+        top = Math.max(top, box.top + el.clientTop);
+        bottom = Math.min(bottom, y ? box.top + el.clientTop + el.clientHeight : box.bottom);
       }
     }
-    return boxes.length > 0 && boxes.every(box => box.width > 0 && box.height > 0 &&
-      box.left >= left - 0.5 && box.right <= right + 0.5 && box.top + box.height / 2 >= upper &&
-      box.top + box.height / 2 < bottom && (!header || box.bottom <= top + 0.5));
+    return { left, top, right, bottom, hit };
   };
-  const visibleText = (node, header = false) => [...node.childNodes].map(child => {
-    if (child.nodeType === 3) return !child.nodeValue.trim() || readable(child, header) ? child.nodeValue : '';
-    if (!(child instanceof HTMLElement) || (header && child.matches(controls)) || !visible(child)) return '';
-    return visibleText(child, header);
-  }).join('');
+  const visibleText = (node, button) => {
+    const range = document.createRange();
+    let previous;
+    let ordered = true;
+    const fragment = text => {
+      if (!text.data.trim()) return text.data;
+      const area = textBox(text.parentElement, button);
+      if (!area?.hit) return '';
+      for (const { index, 0: char } of text.data.matchAll(/\S/gu)) {
+        range.setStart(text, index);
+        range.setEnd(text, index + char.length);
+        const box = range.getBoundingClientRect();
+        const x = box.x + box.width / 2;
+        const upper = box.top + box.height / 4, lower = box.bottom - box.height / 4;
+        if (!box.width || !box.height || box.left < area.left - 0.5 || box.right > area.right + 0.5 ||
+            upper < area.top || lower > area.bottom || !button && box.bottom > area.bottom + 0.5 ||
+            ![upper, box.y + box.height / 2, lower].every(y => document.elementFromPoint(x, y) === area.hit)) return '';
+        if (/\d/.test(char)) {
+          if (previous && (box.left < previous.right - 0.5 || upper >= previous.bottom || lower <= previous.top)) ordered = false;
+          previous = box;
+        }
+      }
+      return text.data;
+    };
+    const readChildren = parent => [...parent.childNodes].map(child => {
+      if (child.nodeType === 3) return fragment(child);
+      if (!(child instanceof HTMLElement) || (!button && child.matches(controls)) || !visible(child)) return '';
+      return readChildren(child);
+    }).join('');
+    const value = readChildren(node);
+    return ordered ? value : null;
+  };
   const read = button => {
     const badges = button.querySelectorAll('.ui-list-row__badge');
     if (!badges.length) return 0;
     const mark = one(badges);
     const number = mark && one(mark.querySelectorAll(':scope > [aria-hidden="true"]'));
-    const text = number && visibleText(number).trim();
+    const text = number && visibleText(number, button)?.trim();
     return /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : null;
   };
   const rows = [...nav.querySelectorAll('[data-conversation-id]')];
@@ -135,9 +163,9 @@ function sidebar(root, ids) {
   const candidates = [...root.querySelectorAll('*')].filter(node =>
     node instanceof HTMLElement && !node.closest(controls) &&
     !node.contains(nav) && (node.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING) &&
-    visible(node) && visibleText(node, true).trim().startsWith('会话未读'));
+    visible(node) && (visibleText(node) ?? node.textContent).trim().startsWith('会话未读'));
   const labels = candidates.filter(node => !candidates.some(parent => node !== parent && parent.contains(node)));
-  const label = labels.length === 1 && visibleText(labels[0], true).trim().match(/^会话未读 · ([1-9]\d*)$/);
+  const label = labels.length === 1 && visibleText(labels[0])?.trim().match(/^会话未读 · ([1-9]\d*)$/);
   const total = !labels.length ? 0 : label && Number.isSafeInteger(Number(label[1])) ? Number(label[1]) : null;
   return { counts, total, selected, others };
 }

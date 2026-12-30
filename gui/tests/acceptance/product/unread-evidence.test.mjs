@@ -16,11 +16,24 @@ function session(badges, total, replies = items) {
   });
   root.innerHTML = header + '<nav aria-label="最近对话" data-recents="ready"><ul>' + rows.join('') + '</ul></nav>';
   document.body.replaceChildren(root);
+  let painted;
+  Object.defineProperty(document, 'elementFromPoint', {
+    configurable: true, value: () => painted?.closest('[data-clipped]') ? null : painted,
+  });
   vi.spyOn(document, 'createRange').mockImplementation(() => {
-    let element;
+    let element, start;
+    const rect = () => {
+      const box = element.getBoundingClientRect();
+      painted = element;
+      if (start === undefined) return box;
+      return new DOMRect(box.x + start * 5, box.y, 5, box.height);
+    };
     return {
       selectNodeContents(text) { element = text.parentElement; },
-      getClientRects: () => [element.getBoundingClientRect()],
+      setStart(text, offset) { element = text.parentElement; start = offset; },
+      setEnd() {},
+      getClientRects: () => [rect()],
+      getBoundingClientRect: rect,
     };
   });
   const render = () => {
@@ -29,9 +42,10 @@ function session(badges, total, replies = items) {
       Object.defineProperty(el, 'innerText', { configurable: true, get: () => el.textContent });
       const x = Number(el.dataset.left ?? 8);
       const y = Number(el.dataset.top ?? (el.closest('[data-recents]') ? 60 : 4));
-      el.getBoundingClientRect = () => new DOMRect(x, y, 14, 18);
-      Object.defineProperty(el, 'clientWidth', { configurable: true, value: 14 });
-      Object.defineProperty(el, 'clientHeight', { configurable: true, value: 18 });
+      const width = el.matches('li, button') ? 200 : Math.max(14, el.textContent.length * 5);
+      el.getBoundingClientRect = () => el === root ? new DOMRect(0, 0, 320, 230) : new DOMRect(x, y, width, 18);
+      Object.defineProperty(el, 'clientWidth', { configurable: true, value: width });
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: Number(el.dataset.height ?? 18) });
     }
   };
   const locate = nodes => ({
@@ -70,6 +84,7 @@ async function verify(sample, expected = counts, active) {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  delete document.elementFromPoint;
   document.body.replaceChildren();
 });
 
@@ -293,5 +308,53 @@ test('an unrelated unread clipped on reconnect cannot prove the unchanged count'
     assert.ok(await matches());
     extra.querySelector('[aria-hidden]').innerHTML = '<span style="overflow-x:hidden"><span data-left="32">1</span></span>';
     assert.equal(await matches(), false);
+  }
+});
+
+test('a visible number must belong to its actual row, not just its DOM subtree', async () => {
+  const sample = session(counts, 2);
+  const first = sample.root.querySelector('[aria-hidden]');
+  first.dataset.top = '85';
+  assert.equal(await verify(sample), false);
+  first.dataset.top = '60';
+  assert.equal(await verify(sample), true);
+  first.dataset.left = '231';
+  assert.equal(await verify(sample), false);
+});
+
+for (const [kind, attrs] of [
+  ['not hit at its displayed position', 'data-clipped'],
+  ['only a central hairline', 'style="overflow-y:hidden" data-height="1" data-top="13"'],
+]) {
+  test('reject the badge or total when the digit is ' + kind, async () => {
+    const sample = session([0, 1], 1, cleared);
+    const header = sample.root.firstChild;
+    header.innerHTML = '会话未读 · <span ' + attrs + '><span data-top="4">1</span></span>';
+    assert.equal(await verify(sample, [0, 1]), false);
+    header.textContent = '会话未读 · 1';
+    sample.root.querySelector('[aria-hidden]').innerHTML =
+      '<span ' + attrs.replace('13', '69') + '><span data-top="60">1</span></span>';
+    assert.equal(await verify(sample, [0, 1]), false);
+  });
+}
+
+test('read all digits in the order displayed, including other conversations after reconnect', async () => {
+  const digits = (a, b) => '<span data-left="' + a + '">1</span><span data-left="' + b + '">2</span>';
+  const sample = session([1, 0], 13);
+  const list = sample.root.querySelector('ul');
+  const extra = list.firstChild.cloneNode(true);
+  extra.dataset.conversationId = 'third';
+  extra.dataset.objectId = 'object-3';
+  list.append(extra);
+  const number = extra.querySelector('[aria-hidden]');
+  const initial = { counts, total: 14, others: [['third', 12]], selected: [] };
+  const matches = async () => pairedCounts(await sidebarCounts(sample.page, ids), [1, 0], initial);
+  for (const [left, right, valid] of [[8, 14, true], [14, 8, false], [8, 8, false]]) {
+    number.innerHTML = digits(left, right);
+    sample.root.firstChild.textContent = '会话未读 · 13';
+    assert.equal(await matches(), valid);
+    number.textContent = '12';
+    sample.root.firstChild.innerHTML = '会话未读 · ' + digits(left, right).replace('>2<', '>3<');
+    assert.equal(await matches(), valid);
   }
 });
