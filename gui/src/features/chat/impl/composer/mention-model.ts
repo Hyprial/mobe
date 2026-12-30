@@ -11,6 +11,8 @@
  *   read.
  */
 
+import { hasMentionToken } from '../../../chat-channels';
+
 export type MentionKind = 'agent' | 'person';
 
 export interface MentionCandidate {
@@ -97,5 +99,5 @@ export function mentionsStillInDraft(
   draft: string,
   selected: readonly { readonly id: string; readonly label: string }[],
 ): readonly string[] {
-  return selected.filter(mention => draft.includes(`@${mention.label}`)).map(mention => mention.id);
+  return selected.filter(mention => hasMentionToken(draft, `@${mention.label}`)).map(mention => mention.id);
 }
