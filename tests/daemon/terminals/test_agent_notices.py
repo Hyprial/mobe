@@ -629,21 +629,69 @@ def test_mail_for_an_agent_starts_the_entry_of_its_cell(tmp_path, arrival):
 def test_many_ended_agents_start_within_the_existing_limit(tmp_path):
     names = [f"m{index}" for index in range(START_ADMISSION_WIDTH_DEFAULT * 5)]
     lock, running, most, done = threading.Lock(), [], [], []
+    condition = threading.Condition(lock)
+    attempts = admitted = blocked = 0
+    release = threading.Event()
+    timed_out = []
 
     def start(params):
-        with lock:
+        with condition:
             running.append(params["name"])
             most.append(len(running))
-        time.sleep(0.02)
+            condition.notify_all()
+        if not release.wait(timeout=10.0):
+            with lock:
+                timed_out.append(params["name"])
         with lock:
             running.remove(params["name"])
             done.append(params["name"])
         raise RuntimeError("a failed start does not hold the others")
 
     app, logged = _members(tmp_path, dict.fromkeys(names, "stopped"), names, start)
+    real_starts = app._member_terminal_connector.notices._starts
+
+    class _ObservedStarts:
+        def __enter__(self):
+            nonlocal attempts, admitted, blocked
+            got = real_starts.acquire(blocking=False)
+            with condition:
+                attempts += 1
+                if got:
+                    admitted += 1
+                else:
+                    blocked += 1
+                condition.notify_all()
+            if not got and not real_starts.acquire(timeout=10.0):
+                with lock:
+                    timed_out.append("acquire")
+                raise TimeoutError("timed out waiting for start admission slot")
+            return self
+
+        def __exit__(self, *_):
+            real_starts.release()
+            return False
+
+    app._member_terminal_connector.notices._starts = _ObservedStarts()
     members.announce_unread(app)
+    try:
+        with condition:
+            ready = condition.wait_for(
+                lambda: attempts == len(names) and len(running) == admitted,
+                timeout=5.0,
+            )
+            snapshot = (attempts, admitted, blocked, len(running))
+    finally:
+        release.set()
     deadline = time.monotonic() + 10
     while len(logged) < len(names) and time.monotonic() < deadline:
         time.sleep(0.01)
+    assert ready, snapshot
+    assert timed_out == []
+    assert snapshot == (
+        len(names),
+        START_ADMISSION_WIDTH_DEFAULT,
+        len(names) - START_ADMISSION_WIDTH_DEFAULT,
+        START_ADMISSION_WIDTH_DEFAULT,
+    )
     assert sorted(done) == sorted(names) and len(logged) == len(names)
     assert max(most) == START_ADMISSION_WIDTH_DEFAULT
