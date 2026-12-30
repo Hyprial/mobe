@@ -3,6 +3,8 @@
 from copy import deepcopy
 import json
 
+import pytest
+
 from scripts.ci.project_release import catalog, report
 from tests.tooling.ci.project_release.devices.samples import metadata, receipts
 
@@ -121,6 +123,42 @@ def test_local_failure_and_each_host_check_survive_without_copying_witnesses():
     assert "A 通过 `action`、`outcome`、`recovery`" in text
     assert "B 受阻 `recovery` · 通过 `action`、`outcome`" in text
     assert all(value not in text for value in [*b["witness"].values(), b["session"]])
+
+
+@pytest.mark.parametrize("reason", ["timeout", "skipped or not run", None])
+def test_host_failure_cannot_supply_a_missing_single_receipt(reason):
+    info = identity()
+    case = catalog.Case(
+        3181,
+        "F27.02",
+        "未读",
+        "gui/tests/acceptance/product/notice-chats.mjs",
+        catalog.DEFAULT_CHECKS,
+        pair_test="gui/tests/acceptance/product/paired-unread.mjs",
+    )
+    devices = receipts([case], info)
+    b = devices["B"]["cases"][case.code]
+    b["status"] = b["checks"]["outcome"] = "FAIL"
+    single = {case.code: {"status": "BLOCKED", "reason": reason}} if reason else {}
+    original = deepcopy(single)
+    data = report.evaluate([case], single, info, True, devices=devices)
+    row = data["cases"][case.code]
+    assert row["status"] == "FAIL" and row["reason"] == "双机操作失败"
+    assert row["single"] == ("BLOCKED" if reason else "NOT_RUN")
+    assert data["e2e"] == data["verdict"] == "BLOCKED"
+    pair, local = [
+        line
+        for line in report.markdown(data).splitlines()
+        if line.startswith("| F27.02 |")
+    ]
+    expected = "受阻" if reason else "未跑"
+    assert f"| F27.02 | {expected} | 通过 | 失败 | 失败 | 双机操作失败 |" in pair
+    assert "B 失败 `outcome`" in pair
+    assert "| 未读 | 失败 |" in local
+    assert "双机操作失败" not in local
+    assert f"单机{expected}" in local and "无断言回执" in local
+    assert ("`results.json`" in local) == bool(reason)
+    assert single == original
 
 
 def test_team_displays_desktop_and_incomplete_sections_separately():

@@ -143,6 +143,17 @@ def assertions(row: dict) -> str:
     return " · ".join(groups)
 
 
+def single_assertions(code: str, row: dict) -> str:
+    """A paired failure may have replaced the top-level reason in the verdict."""
+    if "single" not in row or row.get("checks"):
+        return assertions(row)
+    status = row["single"]
+    detail = f"单机{LABELS[status]} · 无断言回执"
+    if status in {"MISSING", "NOT_RUN"}:
+        return detail
+    return f"{detail} · 原始结果见同批 `results.json` 中的 `{code}`"
+
+
 def progress(data: dict) -> list[str]:
     entries = data["cases"]
     rows = [row for code, row in entries.items() if code != "team"]
@@ -331,7 +342,7 @@ def markdown(data: dict) -> str:
     for code, row in entries.items():
         lines.append(
             f"| {code} | {SCOPES[row['scope']]} | {row['name']} | {LABELS[row['status']]} "
-            f"| {adapter(row['test'], info)} | {assertions(row)} |"
+            f"| {adapter(row['test'], info)} | {single_assertions(code, row)} |"
         )
     if "team" in entries:
         lines += [
