@@ -45,6 +45,24 @@ def window(lab, ports, grant_ids):
     return json.loads(result.stdout.splitlines()[-1])
 
 
+def observe_mapping(name, port, expected):
+    evidence = set()
+
+    def probe():
+        result = probe_echo(port, uuid4().hex.encode())
+        if result in {"echo", "closed"}:
+            evidence.add(result)
+        return result
+
+    try:
+        return wait(name, probe, lambda result: result == expected, timeout=35)
+    except ScenarioFailure as error:
+        print(name, "expected", expected, "observed", sorted(evidence), flush=True)
+        if evidence:
+            raise AssertionError("mapping remained in the opposite state") from error
+        raise
+
+
 def run(lab, steps):
     try:
         check_grants(lab, steps)
@@ -66,15 +84,7 @@ def check_grants(lab, steps):
     carol = lab.carol_mapping_port
 
     def compare(name, b, c):
-        actual = []
-        for current, state in ((port, b), (carol, c)):
-            marker = uuid4().hex.encode()
-            try:
-                actual.append(wait(name, lambda p=current, m=marker: probe_echo(p, m),
-                                   lambda value, target=state: value == target, timeout=35))
-            except AssertionError:
-                print(name, "expected", state, "actual", probe_echo(current, marker))
-                raise
+        actual = [observe_mapping(name, port, b), observe_mapping(name, carol, c)]
         print(name, actual, flush=True)
         assert actual == [b, c]
 
@@ -87,7 +97,13 @@ def check_grants(lab, steps):
     compare("both", "echo", "echo")
 
     def grants():
-        return lab.a.command("org", "service", "grants", "--org", ORG, "--json")["granted"]
+        rows = lab.a.command("org", "service", "grants", "--org", ORG, "--json").get("granted")
+        if not isinstance(rows, list) or any(
+            not isinstance(row, dict) or not isinstance(row.get("grantId"), str) or not row["grantId"].strip()
+            or not isinstance(row.get("effective"), bool) for row in rows
+        ):
+            raise InvalidGrantReceipt("malformed grant list")
+        return rows
 
     def active_grant(rows, grant_id):
         matched = [row for row in rows if row.get("grantId") == grant_id]
@@ -96,28 +112,36 @@ def check_grants(lab, steps):
         return matched[0]
 
     issued = grants()
-    active_grant(issued, common)
+    shared = active_grant(issued, common)
     retained = active_grant(issued, direct)
     observations = window(lab, [port, carol, original], [common, direct])
     print("desktop steps", observations, flush=True)
     steps.update(observations)
     if steps["action"] == "FAIL" and steps["outcome"] == steps["recovery"] == "BLOCKED":
         return
-    if any(r["grantId"] == common and r["effective"] for r in grants()):
-        if steps["outcome"] == "PASS":
-            steps["outcome"] = "FAIL"
-        assert lab.a.command("org", "service", "revoke", common, "--org", ORG, "--json")["revoked"]
-        print("explicit CLI control only")
     try:
+        current = grants()
+        assert active_grant(current, direct) == retained
+        matches = [row for row in current if row["grantId"] == common]
+        assert len(matches) <= 1
+        if matches and matches[0]["effective"]:
+            assert matches[0] == shared
+            if steps["outcome"] == "PASS":
+                steps["outcome"] = "FAIL"
+            assert lab.a.command("org", "service", "revoke", common, "--org", ORG, "--json").get("revoked") is True
+            print("explicit CLI control only")
         compare("only direct", "closed", "echo")
         previous = probe_echo(original, uuid4().hex.encode())
         print("revoked original named connection", previous, flush=True)
-        assert previous in {"closed", "connect-refused"}
+        if previous == "echo":
+            raise AssertionError("original named connection still echoed")
+        if previous not in {"closed", "connect-refused"}:
+            raise ScenarioFailure("original named connection gave no conclusive response")
         assert active_grant(grants(), direct) == retained
         last = available(lab, lab.c, direct)
         for field in ("org", "grantId", "grantor", "recipient", "service", "expiresAtMs", "effective"):
             assert last.get(field) == first.get(field)
-        assert lab.a.command("org", "service", "revoke", direct, "--org", ORG, "--json")["revoked"]
+        assert lab.a.command("org", "service", "revoke", direct, "--org", ORG, "--json").get("revoked") is True
         compare("none", "closed", "closed")
     except (InvalidGrantReceipt, DuplicateReceivedGrant):
         steps["outcome"] = "FAIL"

@@ -111,7 +111,49 @@ def test_bad_grant_identities_preserve_the_failed_step(grant, monkeypatch, commo
     assert observed == ([[common, direct]] if desktop else [])
 
 
+AFTER_WINDOW = {
+    "first-list-timeout": ("PBP", []),
+    "window-failed-list-timeout": ("PFP", []),
+    "recovery-failed-list-timeout": ("PBF", []),
+    "control-timeout": ("PFP", ["common"]),
+    "confirmed-active": ("PFP", ["common", "direct"]),
+    "confirmed-active-unknown": ("PFP", ["common"]),
+    "duplicated-shared": ("PFP", []),
+    "replaced-shared": ("PFP", []),
+    "named-after-list-error": ("PFP", []),
+    "control-failed-timeout": ("PFP", ["common"]),
+    "missing-id": ("PFP", []),
+    "missing-row": ("PFP", []),
+    "bad-active": ("PFP", []),
+    "duplicate-row": ("PFP", []),
+    "changed-row": ("PFP", []),
+    "invalid-shared": ("PFP", []),
+    "invalid-both": ("PFP", []),
+    "invalid-list": ("PFP", []),
+    "no-list": ("PFP", []),
+    "continued-echo": ("PFP", []),
+    "echo-then-timeout": ("PFP", []),
+    "all-probes-timeout": ("PBP", []),
+    "revoked-then-closed": ("PBP", ["direct"]),
+    "remaining-closed": ("PFP", []),
+    "remaining-timeout": ("PBP", []),
+    "last-echo": ("PFP", ["direct"]),
+    "last-timeout": ("PBP", ["direct"]),
+    "named-closed": ("PBP", ["direct"]),
+    "named-refused": ("PBP", ["direct"]),
+    "named-echo": ("PFP", []),
+    "named-no-reply": ("PBP", []),
+    "named-connect-timeout": ("PBP", []),
+    "named-error": ("PBP", []),
+    "named-wrong-echo": ("PBP", []),
+    "failed-named-no-reply": ("PFP", []),
+    "late-lookup-timeout": ("PBP", []),
+    "final-revoke-timeout": ("PBP", ["direct"]),
+}
+
+
 @pytest.mark.parametrize("issue", [
+    *((mode, None) for mode in AFTER_WINDOW),
     *[(stage, value) for stage in ("team-grant", "direct-grant")
       for value in (None, {}, {"grantId": None}, {"grantId": 1}, {"grantId": " "}, {"grantId": "sg.invalid"})],
     ("duplicate", "shared-b"), ("duplicate", "shared-c"), ("duplicate", "direct-c"),
@@ -135,6 +177,13 @@ def test_received_identities_at_the_product_report_boundary(grant, monkeypatch, 
     revoked = []
     opened = []
     issued = []
+    attempts = []
+    probes = []
+    rechecks = []
+    still_shared = mode in {
+        "control-timeout", "control-failed-timeout", "invalid-both", "confirmed-active",
+        "confirmed-active-unknown", "duplicated-shared", "replaced-shared",
+    }
 
     ticks = iter(range(0, 1600, 50))
     expired = SimpleNamespace(monotonic=lambda: next(ticks), sleep=lambda _seconds: None)
@@ -163,6 +212,9 @@ def test_received_identities_at_the_product_report_boundary(grant, monkeypatch, 
         if command == "connect":
             return {"service": {"localPort": 3, "state": "listening"}}
         if command == "revoke":
+            attempts.append(args[4])
+            if mode in {"control-timeout", "control-failed-timeout", "final-revoke-timeout"}:
+                raise subprocess.TimeoutExpired(args, 30)
             revoked.append(args[4])
             return {"revoked": True}
         assert command == "grants"
@@ -171,13 +223,43 @@ def test_received_identities_at_the_product_report_boundary(grant, monkeypatch, 
         if len(issued) == 2:
             rows.append(dict(origin, grantId=direct))
         if role == "a":
-            if mode.startswith(("duplicated-", "missing-")):
+            if mode in {"duplicated-team", "duplicated-direct", "missing-team", "missing-direct"}:
                 item = rows[0 if mode.endswith("-team") else 1]
                 if mode.startswith("missing-"):
                     rows.remove(item)
                 else:
                     rows.append(item)
-            return {"granted": [row for row in rows if row["grantId"] not in revoked]}
+            granted = [row for row in rows if row["grantId"] not in revoked]
+            if opened:
+                rechecks.append(role)
+                if len(rechecks) == 2 and mode == "late-lookup-timeout":
+                    raise subprocess.TimeoutExpired(args, 30)
+                if len(rechecks) == 2 and mode == "named-after-list-error":
+                    del granted[0]["grantId"]
+                if len(rechecks) == 1:
+                    if mode == "duplicated-shared":
+                        granted.append(dict(granted[0]))
+                    if mode == "replaced-shared":
+                        granted[0]["recipient"] = "replacement"
+                    if mode.endswith("list-timeout"):
+                        raise subprocess.TimeoutExpired(args, 30)
+                    if mode in {"missing-id", "invalid-both"}:
+                        del granted[-1]["grantId"]
+                    if mode == "missing-row":
+                        granted.clear()
+                    if mode == "bad-active":
+                        granted[0]["effective"] = False
+                    if mode == "duplicate-row":
+                        granted.append(dict(granted[0]))
+                    if mode == "changed-row":
+                        granted[0]["recipient"] = "replacement"
+                    if mode == "invalid-shared":
+                        granted.append({"grantId": common})
+                    if mode == "invalid-list":
+                        return {"granted": [None]}
+                    if mode == "no-list":
+                        return {}
+            return {"granted": granted}
         if mode == "late-duplicate" and revoked:
             rows.append(rows[-1].copy())
         if mode == "duplicate" and value == ("shared-" if len(issued) == 1 else "direct-") + role:
@@ -197,14 +279,41 @@ def test_received_identities_at_the_product_report_boundary(grant, monkeypatch, 
             return subprocess.CompletedProcess(args, 0)
         if args[0] == "node":
             opened.append(json.loads(env["MOBE_TEST_GRANT_IDS"]))
-            revoked.append(common)
+            if not still_shared:
+                revoked.append(common)
+            if mode in AFTER_WINDOW:
+                clock = iter(range(0, 5000, 5))
+                fake = SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda _: None)
+                monkeypatch.setitem(scenario.TAILCAT["_wait"].__globals__, "time", fake)
             if mode == "late-timeout":
                 monkeypatch.setitem(scenario.TAILCAT["_wait"].__globals__, "time", expired)
-            return subprocess.CompletedProcess(args, 0, json.dumps(dict.fromkeys(case.checks, "PASS")), "")
+            facts = dict.fromkeys(case.checks, "PASS")
+            if mode in {"window-failed-list-timeout", "control-failed-timeout", "failed-named-no-reply"}:
+                facts["outcome"] = "FAIL"
+            if mode == "recovery-failed-list-timeout":
+                facts["recovery"] = "FAIL"
+            return subprocess.CompletedProcess(args, 0, json.dumps(facts), "")
         assert args[:3] == [str(lab.a.executable), "org", "service"]
         return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, **cli(args, env)}))
 
     def echo(port, marker):
+        if opened:
+            probes.append((port, marker))
+            if port == 1 and mode in {"continued-echo", "all-probes-timeout", "echo-then-timeout", "revoked-then-closed"}:
+                if mode == "all-probes-timeout" or mode == "echo-then-timeout" and len(probes) > 1:
+                    return "connect-timeout"
+                return "closed" if mode == "revoked-then-closed" and len(probes) > 1 else "echo"
+            if port == 2 and direct in revoked and mode.startswith("last-"):
+                return "echo" if mode == "last-echo" else "echo-timeout"
+            if port == 2 and mode.startswith("remaining-"):
+                return "closed" if mode == "remaining-closed" else "connect-timeout"
+            if port == 3:
+                return {
+                    "named-refused": "connect-refused", "named-echo": "echo", "named-no-reply": "echo-timeout",
+                    "named-connect-timeout": "connect-timeout", "named-error": "connect-error",
+                    "named-wrong-echo": "wrong-echo", "failed-named-no-reply": "echo-timeout",
+                    "confirmed-active-unknown": "echo-timeout",
+                }.get(mode, "closed")
         return "closed" if (direct if port == 2 else common) in revoked else "echo"
 
     monkeypatch.setattr(members, "members", join)
@@ -215,6 +324,25 @@ def test_received_identities_at_the_product_report_boundary(grant, monkeypatch, 
         monkeypatch.setitem(scenario.TAILCAT["_wait"].__globals__, "time", expired)
     monkeypatch.setattr(subprocess, "run", process)
     result = execute.run_file(case.test, [case], "a" * 40, "b" * 64, tmp_path)[case.code]
+    if mode in AFTER_WINDOW:
+        codes, actions = AFTER_WINDOW[mode]
+        values = {"P": "PASS", "B": "BLOCKED", "F": "FAIL"}
+        checks = {step: values[code] for step, code in zip(case.checks, codes, strict=True)}
+        assert result == {"status": "FAIL" if "F" in codes else "BLOCKED", "checks": checks}
+        assert opened == [[common, direct]]
+        assert attempts == [{"common": common, "direct": direct}[key] for key in actions]
+        if mode.endswith("list-timeout") or mode in {
+            "duplicated-shared", "replaced-shared", "invalid-both", "control-timeout", "control-failed-timeout",
+            "missing-id", "missing-row", "bad-active", "duplicate-row", "changed-row",
+            "invalid-shared", "invalid-list", "no-list",
+        }:
+            assert len(rechecks) == 1 and not probes
+        if mode in {"continued-echo", "all-probes-timeout", "echo-then-timeout"}:
+            assert len(probes) >= 2 and {port for port, _ in probes} == {1}
+            assert len(set(probes)) == len(probes)
+        if "named-" in mode:
+            assert [port for port, _ in probes].count(3) == 1
+        return
     if mode == "control":
         assert result == {"status": "BLOCKED", "checks": dict(action="PASS", outcome="BLOCKED", recovery="PASS")}
         assert opened == [[common, direct]] and revoked == [common, direct]
