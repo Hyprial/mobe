@@ -19,13 +19,7 @@
      "role": "dispatch",
      "actor": null,
      "actorOwnership": "routine",
-     "launch": {
-      "tier": "fast",
-      "harness": "codex",
-      "provider": null,
-      "model": "gpt-5.6-luna",
-      "args": []
-     },
+     "launch": null,
      "overlap": null,
      "missedPeriods": null,
      "intervalSeconds": 900.0,

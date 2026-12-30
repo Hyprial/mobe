@@ -4,7 +4,6 @@ __all__ = [
     "create_mobile_admission_server",
     "desired_mobile_exposure_for_app",
     "invoke_registered_request",
-    "invoke_member_report",
     "mobile_ingress_socket_path",
     "open_mobile_access_store",
 ]
@@ -38,19 +37,6 @@ def desired_mobile_exposure_for_app(app):
     )
 
     return _desired_mobile_exposure(app)
-
-
-def invoke_member_report(reports, method, params, *, require_handshake=False):
-    from .request_catalog.agent.member import HANDSHAKE, REPORT_REGISTRY
-    from mobe.kernel import DaemonRequestError, ipc_errors
-
-    if not isinstance(method, str):
-        raise DaemonRequestError(ipc_errors.INVALID_REQUEST, "Member report method must be a string")
-    if require_handshake:
-        binding = REPORT_REGISTRY.get(method)
-        if binding is None or binding.handler is not HANDSHAKE.handler:
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Replacement reporter must handshake")
-    return REPORT_REGISTRY.invoke(reports, method, params, trusted_message_origin="member-relay")
 
 
 def invoke_registered_request(app, method, params):

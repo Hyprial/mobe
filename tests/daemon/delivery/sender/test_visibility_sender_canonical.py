@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.identity import agent_id_for_entity_token
-from mobe.kernel import ipc_errors
+from mobe.kernel import ipc_errors, subject_cell_id
 from mobe.core.app.identity.impl.alias_resolver import daemon_alias_resolver
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
 from mobe.core.domain.messaging.inbox import SubmissionResult
@@ -25,7 +25,7 @@ def _record(actor: str, owner: str, token: str) -> SimpleNamespace:
     return SimpleNamespace(
         actor=actor, owner=owner, machine="node-1", agent_id=agent_id,
         uri=f"agent:{owner}:node-1:{agent_id}", display_name=None,
-        capabilities={},
+        capabilities={}, cell_id=subject_cell_id("agent", agent_id),
     )
 
 

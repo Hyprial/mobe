@@ -170,7 +170,7 @@ def test_recovered_add_accepts_the_persisted_status_projection(
         == reserved["missedPeriods"]
         == (None if variant == "owned-source" else "skip")
     )
-    assert (reserved["launch"] is None) == (variant == "borrowed-scheduled")
+    assert (reserved["launch"] is None) == (variant != "owned-scheduled")
     assert reserved["inFlight"] == [
         {"taskUuid": "task-1", "runId": "graph-1", "target": actor}
     ]

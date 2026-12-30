@@ -49,6 +49,7 @@ from .support import (
 )
 from tests.support.actor_hosts import new_actor_host
 from tests.support.members import bring_member_online
+from tests.support.members.model_binding import bind_launch, save_agent_model
 
 
 def test_a_live_binding_is_reported_and_a_dead_one_is_not(tmp_path: Path) -> None:
@@ -74,8 +75,9 @@ def test_a_managed_start_preserves_the_learned_session_ref(tmp_path: Path) -> No
     sessionRef unless the caller explicitly supplies a new one (card 708)."""
 
     app = application(tmp_path)
+    save_agent_model(app, "foo", "pi")
     app.desired_state.upsert_harness(
-        HarnessLaunchSpec("pi", "foo", True, session_ref="learned-sid")
+        bind_launch(app, HarnessLaunchSpec("pi", "foo", True, session_ref="learned-sid"))
     )
 
     start_headless(app, "pi", "foo")

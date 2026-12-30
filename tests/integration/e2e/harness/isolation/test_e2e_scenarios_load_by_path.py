@@ -32,7 +32,6 @@ SCRIPTS = sorted(SCENARIOS.glob("*.py"))
 POSIX_ONLY_SCRIPTS = {
     "with-machine-lock.py": "fcntl",
     "run-lark-app-onboarding.py": "pty",
-    "run-real-harness-loopback.py": "pty",
 }
 
 

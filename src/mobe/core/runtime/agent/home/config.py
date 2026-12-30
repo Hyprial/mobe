@@ -1,4 +1,7 @@
 # Decision record (W2B-2, 2026-11-21): projection staging/parent hardening uses harden_private_path; whitelists unchanged.
+# Decision record (#2639): login names are refused in any case, because macOS and Windows
+# would let ``Auth.json`` replace ``auth.json``. For Codex two items whose targets differ
+# only in case are refused; other harnesses keep their mapping.
 """Single-source agent config and content-addressed native projections.
 
 The public identity contract stops at :class:`AgentConfig`: one explicit C
@@ -284,6 +287,7 @@ def build_native_projection(
     _validate_harness(harness)
     selected: list[NativeProjectionItem] = []
     occupied: dict[str, str] = {}
+    folded: dict[str, str] = {}
     for item in manifest.items:
         parts = PurePosixPath(item.path).parts
         native_path: str | None
@@ -292,7 +296,7 @@ def build_native_projection(
         elif len(parts) >= 3 and parts[0] == "native" and parts[1] in _SUPPORTED_HARNESSES:
             provider = parts[1]
             provider_path = PurePosixPath(*parts[2:]).as_posix()
-            if provider_path in _KNOWN_NATIVE_CREDENTIAL_PATHS[provider]:
+            if _is_credential_path(provider, provider_path):
                 raise AgentConfigError(
                     f"config item {item.path} maps to credential-bearing native path "
                     f"{provider_path}; authentication must remain outside C"
@@ -314,6 +318,13 @@ def build_native_projection(
                 f"config items {prior} and {item.path} both map to {native_path}; "
                 "native projection has no implicit precedence"
             )
+        if harness == "codex":
+            twin = folded.setdefault(native_path.casefold(), item.path)
+            if twin != item.path:
+                raise AgentConfigError(
+                    f"config items {twin} and {item.path} map to names that differ only "
+                    "in case; macOS and Windows would make them one file, so rename one"
+                )
         occupied[native_path] = item.path
         selected.append(
             NativeProjectionItem(item.path, native_path, item.digest, item.size)
@@ -597,7 +608,11 @@ def _known_credential_native_path(relative: str) -> str | None:
     if provider not in _SUPPORTED_HARNESSES:
         return None
     native_path = PurePosixPath(*parts[2:]).as_posix()
-    return native_path if native_path in _KNOWN_NATIVE_CREDENTIAL_PATHS[provider] else None
+    return native_path if _is_credential_path(provider, native_path) else None
+
+
+def _is_credential_path(provider: str, native_path: str) -> bool:
+    return native_path.casefold() in _KNOWN_NATIVE_CREDENTIAL_PATHS[provider]
 
 
 def _validate_absolute_path(value: str, label: str) -> None:

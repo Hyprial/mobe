@@ -474,6 +474,14 @@ class IsolatedDaemon:
             )
         self.feishu_scenario = scenario
 
+    def create_org(self, name: str) -> str:
+        """Create an organization and return its id. The command may exit 1 although the organization is there."""
+
+        answer = self.command("org", "create", name, "--json", exits=(0, 1))
+        if not isinstance(answer.get("org"), str):
+            raise AssertionError(f"org create made no organization: {answer}")
+        return answer["org"]
+
     def command(
         self,
         *args: str,

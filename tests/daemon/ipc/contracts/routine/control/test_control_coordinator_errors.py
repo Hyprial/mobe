@@ -36,11 +36,19 @@ from tests.identity.agents.registry.entity.support import (
     enable_routine_coordinator,
     enable_routines,
 )
+from tests.support.members.model_binding import MODEL, configure_cells, save_agent_model
 
 from .support import ProxyApp, params_for
 
 
-def _owned_yaml(app, *, harness: str = "codex", model: str = "fixture") -> str:
+def _owned_application(tmp_path, monkeypatch, *, harness="codex"):
+    app = application(tmp_path)
+    configure_cells(app, monkeypatch)
+    save_agent_model(app, "duty-worker", harness)
+    return app
+
+
+def _owned_yaml(app, *, harness: str = "codex", model: str = MODEL) -> str:
     return (
         _scheduled_routine("duty", address(app, "duty-worker")).replace(
             "actor:", "produces:", 1
@@ -74,9 +82,7 @@ def _failure(app, method: str, params: dict[str, str]) -> DaemonRequestError:
 def test_real_lifecycle_manager_unavailable_survives(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, durable: bool
 ) -> None:
-    app = application(tmp_path)
-    enable_routines(app, tmp_path)
-    app.agents.create("duty-worker")
+    app = _owned_application(tmp_path, monkeypatch)
     coordinator = (
         _use_lifecycle_callbacks(app, tmp_path, monkeypatch) if durable else None
     )
@@ -115,11 +121,10 @@ def test_real_lifecycle_manager_unavailable_survives(
 def test_reservation_unknown_keeps_only_the_produced_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, durable: bool
 ) -> None:
-    app = application(tmp_path)
-    enable_routines(app, tmp_path)
-    app.agents.create("duty-worker")
-    if durable:
-        _use_lifecycle_callbacks(app, tmp_path, monkeypatch)
+    app = _owned_application(tmp_path, monkeypatch)
+    coordinator = (
+        _use_lifecycle_callbacks(app, tmp_path, monkeypatch) if durable else None
+    )
     params = {"yaml": _owned_yaml(app), "actor": "user:op", "operationId": "add-duty"}
     if method == "routine.remove":
         app.handle("routine.add", params)
@@ -140,11 +145,18 @@ def test_reservation_unknown_keeps_only_the_produced_data(
     data = {"operationId": operation_id}
     if method == "routine.add":
         data["lastError"] = "published launch refusal"
-    assert (caught.code, str(caught), caught.data) == (
+    expected = (
         ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
         f"lifecycle reservation outcome is unknown: {operation_id}",
-        None if durable else data,
+        data,
     )
+    assert (caught.code, str(caught), caught.data) == expected
+    if coordinator is not None:
+        assert coordinator.close()
+        _use_lifecycle_callbacks(app, tmp_path, monkeypatch)
+        replay = _failure(app, method, params)
+        assert (replay.code, str(replay), replay.data) == expected
+        assert operations == [operation_id]
 
 
 @pytest.mark.parametrize(
@@ -170,7 +182,7 @@ def test_reservation_unknown_keeps_only_the_produced_data(
         (
             "model-receipt",
             ipc_errors.MODEL_AUTH_UNAVAILABLE,
-            {"phase": "authorize", "reason": "revoked"},
+            {"phase": "authorize", "reason": "unreadable"},
         ),
         (
             "model-admission",
@@ -188,9 +200,8 @@ def test_routine_add_preserves_real_launch_failure_translation(
     data: dict[str, str] | None,
     durable: bool,
 ) -> None:
-    app = application(tmp_path)
-    enable_routines(app, tmp_path)
-    app.agents.create("duty-worker")
+    harness = "pi" if mode == "model-receipt" else "codex"
+    app = _owned_application(tmp_path, monkeypatch, harness=harness)
     if durable:
         _use_lifecycle_callbacks(app, tmp_path, monkeypatch)
 
@@ -203,7 +214,7 @@ def test_routine_add_preserves_real_launch_failure_translation(
             raise TimeoutError()
         detail = "harness refused launch"
         if mode == "model-receipt":
-            detail = f"harness.ensure failed: {code}: {code}: authorize/revoked"
+            detail = f"harness.ensure failed: {code}: {code}: authorize/unreadable"
         return LifecycleResult(
             operation_id, LifecycleState.FAILED, (), (), detail, code
         )
@@ -221,13 +232,12 @@ def test_routine_add_preserves_real_launch_failure_translation(
         monkeypatch.setattr(
             type(app.desired_state.model_binding_store), "status", unreadable
         )
-    harness = "pi" if mode == "model-receipt" else "codex"
     caught = _failure(
         app,
         "routine.add",
         {"yaml": _owned_yaml(app, harness=harness), "actor": "user:op"},
     )
-    assert (caught.code, caught.data) == (code, None if durable else data)
+    assert (caught.code, caught.data) == (code, data)
 
 
 @pytest.mark.parametrize(
@@ -281,7 +291,6 @@ def test_routine_add_preserves_logical_model_launch_error(
             "expectedBindingRevision": 0,
             "configuration": {
                 "harness": "pi",
-                "mode": "headless",
                 "model": "group/work",
             },
         },
@@ -321,7 +330,7 @@ def test_routine_add_preserves_logical_model_launch_error(
     if coordinator is not None:
         projection = coordinator.projection(params["operationId"])
         assert projection.error_code == code
-        assert projection.error_data == ()
+        assert projection.error_data == (data or ())
         assert coordinator.close()
         attempt_count = len(attempts)
         _use_lifecycle_callbacks(app, tmp_path, monkeypatch)
@@ -333,18 +342,21 @@ def test_routine_add_preserves_logical_model_launch_error(
         )
         assert len(attempts) == attempt_count
         assert service.read_routine("duty") is None
-    assert (first.code, first.data) == (code, None if durable else data)
+    assert (first.code, first.data) == (code, data)
 
 
 @pytest.mark.parametrize(
-    "code", [ipc_errors.SERVICE_UNAVAILABLE, ipc_errors.TARGET_NOT_FOUND]
+    ("code", "data"),
+    [
+        (ipc_errors.SERVICE_UNAVAILABLE, {"lastError": "refused"}),
+        (ipc_errors.TARGET_NOT_FOUND, {"lastError": "refused"}),
+        (ipc_errors.SERVICE_UNAVAILABLE, {"phase": "validate", "reason": "gateway-unavailable"}),
+        (ipc_errors.TARGET_NOT_FOUND, {"phase": "validate", "reason": "model-not-found"}),
+    ],
+    ids=["gateway-launch", "missing-launch", "gateway-save", "missing-save"],
 )
-def test_routine_add_rejects_extra_model_launch_error_data(code: str) -> None:
-    app = ProxyApp(
-        error=DaemonRequestError(
-            code, "launch refused", {"lastError": "refused", "extra": True}
-        )
-    )
+def test_routine_add_rejects_extra_model_launch_error_data(code: str, data: dict[str, str]) -> None:
+    app = ProxyApp(error=DaemonRequestError(code, "launch refused", {**data, "extra": True}))
     with pytest.raises(DaemonRequestError) as caught:
         METHOD_REGISTRY.invoke(app, "routine.add", params_for("routine.add"))
     assert (caught.value.code, str(caught.value), caught.value.data) == (

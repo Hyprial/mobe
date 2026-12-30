@@ -194,7 +194,7 @@ def _write_desired_state(path: Path) -> None:
                     {
                         "provider": "pi",
                         "name": PI_NAME,
-                        "headless": True,
+                        "headless": False,
                         "args": [],
                         "ownership": "managed",
                     }

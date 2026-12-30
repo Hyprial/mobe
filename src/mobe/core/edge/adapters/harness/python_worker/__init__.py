@@ -151,10 +151,10 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
         if startup_timeout_seconds <= 0 or stop_timeout_seconds <= 0:
             raise ValueError("worker timeouts must be positive")
         self.kind = spec.harness
-        super().__init__(concurrency=concurrency(self.kind, headless=True).concurrency)
+        super().__init__(concurrency=concurrency(self.kind).concurrency)
         self.spec = spec
         self.worker_channel = worker_channel
-        self.max_in_flight = concurrency(self.kind, headless=True).concurrency
+        self.max_in_flight = concurrency(self.kind).concurrency
         self.command = tuple(
             command or spec.command or _DEFAULT_COMMAND
         )

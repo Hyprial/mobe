@@ -1,5 +1,4 @@
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import shutil
 from pathlib import Path
@@ -8,7 +7,6 @@ import pytest
 
 from mobe.core.edge.adapters.harness.codex import (
     CodexAgentHomeError,
-    CodexAppServerClient,
     prepare_codex_runtime_roots,
     verify_codex_native_projection,
 )
@@ -17,13 +15,6 @@ from mobe.core.runtime.agent.home.config import (
     build_native_projection,
     materialize_native_projection,
 )
-from mobe.core.runtime.agent.home.environment import (
-    ChildEnvironmentLaunch,
-    CompleteChildEnvironment,
-)
-from mobe.kernel import HarnessLaunchSpec
-
-from ..support import _runtime_context
 
 
 def _projected_codex_home(tmp_path: Path):
@@ -50,10 +41,10 @@ def _projected_codex_home(tmp_path: Path):
     return manifest, projection, receipt, projection_root, native_root, session_root
 
 
-def test_codex_tui_state_and_subtables_do_not_drift_headless_projection(
+def test_codex_tui_state_and_subtables_do_not_drift_projection(
     tmp_path: Path,
 ) -> None:
-    manifest, projection, receipt, projection_root, native_root, session_root = (
+    _, _, receipt, projection_root, native_root, session_root = (
         _projected_codex_home(tmp_path)
     )
     native_config = native_root / "config.toml"
@@ -70,37 +61,6 @@ def test_codex_tui_state_and_subtables_do_not_drift_headless_projection(
         session_root=session_root,
         receipt=receipt,
     )
-
-    environment = {
-        "CODEX_HOME": str(native_root),
-        "HOME": str(tmp_path / "home"),
-        "TMPDIR": str(tmp_path / "tmp"),
-    }
-    context = _runtime_context(
-        actor="agent:owner:node:codex",
-        source=tmp_path / "source",
-        projection_root=projection_root,
-        native_root=native_root,
-        session_root=session_root,
-        manifest=manifest,
-        projection=projection,
-        receipt=receipt,
-        environment=environment,
-    )
-    CodexAppServerClient(
-        HarnessLaunchSpec(
-            harness="codex",
-            name="codex-headless",
-            headless=True,
-            cwd=str(tmp_path),
-        ),
-        command=(str(tmp_path / "unused-codex"),),
-        complete_launch=ChildEnvironmentLaunch(
-            CompleteChildEnvironment(tuple(sorted(environment.items()))),
-            actor=context.actor,
-            runtime_context=context,
-        ),
-    recorded_codex_versions=recorded_codex_versions)
 
 
 @pytest.mark.parametrize("table", ("tuix", "tui_extra"))

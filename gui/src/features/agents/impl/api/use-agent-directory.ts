@@ -37,11 +37,11 @@ const UNWIRED: AgentDirectorySnapshot = { status: 'unwired', rows: [], hasComple
 const unsubscribed = () => () => {};
 const unwired = () => UNWIRED;
 
-export function useAgentDirectory(api?: AgentsApi): AgentDirectoryState {
+export function useAgentDirectory(api?: AgentsApi, pollMs = POLL_MS): AgentDirectoryState {
   const store = agentDirectoryOf(api);
   const subscribe = useCallback(
-    (listener: () => void) => store ? store.subscribe(listener, POLL_MS) : unsubscribed(),
-    [store],
+    (listener: () => void) => store ? store.subscribe(listener, pollMs) : unsubscribed(),
+    [store, pollMs],
   );
   const state = useSyncExternalStore(subscribe, store?.getSnapshot ?? unwired);
   const reload = useCallback(() => { store?.reload(); }, [store]);

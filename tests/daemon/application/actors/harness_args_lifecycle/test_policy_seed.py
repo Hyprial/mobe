@@ -1,7 +1,7 @@
 """``lifecycle.start`` seeds a claude member's rules before it launches (I6-5a).
 
 The hook runs after the agent record exists and before the harness launch,
-and a seed that cannot happen (no cell runtime here) is logged while the
+and a seed that cannot happen (a registrar failure here) is logged while the
 start proceeds with the document as it is.  The launch (lifecycle or a
 restore of the desired-state spec) reads the member's rules from the
 document, seeded or owner-edited.
@@ -10,7 +10,6 @@ document, seeded or owner-edited.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,7 +17,6 @@ import pytest
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.application.actors import lifecycle_ops
 from mobe.core.app.composition.cells import cell_runtime
-from mobe.core.app.composition.cells import wiring as cells_wiring
 from mobe.core.app.composition.cells.reconcile import member_launch_policy
 from mobe.core.runtime.harness.turn_delivery.channel.templates import (
     load_worker_channel_template,
@@ -29,11 +27,15 @@ from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
     application,
 )
+from tests.support.members.model_binding import Provider, save_agent_model
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 @pytest.fixture
-def app(tmp_path: Path) -> Iterator[DaemonApplication]:
-    yield application(tmp_path)
+def app(tmp_path_factory: pytest.TempPathFactory) -> Iterator[DaemonApplication]:
+    app = application(tmp_path_factory.mktemp("hc"))
+    app.model_provider = Provider()
+    yield app
 
 
 def test_lifecycle_start_seeds_before_the_launch(
@@ -42,6 +44,7 @@ def test_lifecycle_start_seeds_before_the_launch(
     import shutil
 
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    save_agent_model(app, "foo", "claude")
     order: list[tuple[str, Any]] = []
 
     def seed(target: Any, actor: str, harness: str) -> str:
@@ -69,6 +72,7 @@ def test_a_fresh_claude_start_and_its_restore_read_the_seeded_document(
     import shutil
 
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    save_agent_model(app, "foo", "claude")
     launched: list[HarnessLaunchSpec] = []
     original_start = app._harnesses.start
     monkeypatch.setattr(
@@ -92,14 +96,16 @@ def test_lifecycle_start_and_restore_apply_a_document_deny(
     import shutil
 
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    assert app.handle("agent.create", {"name": "foo"})["ok"] is True
+    save_agent_model(app, "foo", "claude")
     agent = app.agents.get("foo")
     runtime = cell_runtime(app)
     assert runtime is not None and agent is not None
     cell = runtime.lookup(agent.cell_id)
     assert cell is not None
     members = cell.param("cell.members") or {}
-    members[agent.uri] = {**members.get(agent.uri, {}), "deny": ["Bash(mobe agent stop:*)"]}
+    members[agent.uri] = {
+        **members.get(agent.uri, {}), "allow": [], "deny": ["Bash(mobe agent stop:*)"],
+    }
     current = {key: cell.param(key) for key in cell.params}
     runtime.update(
         cell.cell_id, params={**current, "cell.members": members}, expect_revision=cell.revision
@@ -123,6 +129,7 @@ def test_a_failed_seed_never_blocks_the_start(
     import shutil
 
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    save_agent_model(app, "foo", "claude")
     logged: list[tuple[str, dict[str, Any]]] = []
     original_log = app._log
 
@@ -131,7 +138,11 @@ def test_a_failed_seed_never_blocks_the_start(
         original_log(level, component, event, **fields)
 
     monkeypatch.setattr(app, "_log", log)
-    monkeypatch.setattr(cells_wiring, "cell_runtime", lambda _app: None)
+
+    def fail_seed(_actor: str, _harness: str) -> str:
+        raise RuntimeError("test registrar failure")
+
+    monkeypatch.setattr(app._agent_cell_registrar, "seed_for_launch", fail_seed)
     launched: list[str] = []
     original_start = app._harnesses.start
     monkeypatch.setattr(
@@ -143,4 +154,6 @@ def test_a_failed_seed_never_blocks_the_start(
     assert started["ok"] is True
     assert launched == ["foo"]
     seeds = [fields for event, fields in logged if event == "cell.member_policy_seed_failed"]
-    assert [(item["actor"], item["harness"]) for item in seeds] == [("foo", "claude")]
+    assert [(item["actor"], item["harness"], item["state"]) for item in seeds] == [
+        ("foo", "claude", "failed"),
+    ]

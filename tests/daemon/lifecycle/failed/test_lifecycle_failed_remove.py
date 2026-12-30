@@ -16,6 +16,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -24,6 +25,8 @@ from tests.support.runtime._daemon_diagnostics import write as write_diagnostic
 
 from mobe.core.app.application import DaemonRequestError, _LocalPresence
 from mobe.core.app.composition import CorrelatedDomainEvents, HarnessPortClient
+from mobe.core.app.composition.cells import cell_runtime, close_cell_runtime
+from mobe.core.app.composition.cells.reconcile import CellReconcileStartBarrier
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
 from mobe.core.app.lifecycle_manager import LifecycleOperation
@@ -40,7 +43,9 @@ from mobe.kernel import (
 )
 from mobe.core.engine import AdmissionResult
 from tests.daemon.application.composition.composition.test_final_composition_lifecycle import _Inbox, _LocalDelivery, _Transport, _isolated_application
+from tests.daemon.cells.runtime.cell_runtime_support import org_fs, uid_for
 from tests.daemon.harnesses.actors.authority.support import WAIT_TIMEOUT_SECONDS
+from tests.support.members.model_binding import Provider, bind_launch
 
 
 #: How long mode E's remove step waits for its (deterministic) IO failure:
@@ -124,8 +129,23 @@ class RemoveRig:
         self.app._harnesses = self.client
         self.app._presence = Mock(spec=_LocalPresence)
         self.app._restore_done.set()
+        self.app.user_id = uid_for(f"user:{self.app.owner}")
+        self.app.user_issuer = ""
+        self.app._cell_reconcile_barrier = CellReconcileStartBarrier(opened=False)
+        files, _ = org_fs(f"user:{self.app.owner}")
+        self.app._require_orgfs_runtime = lambda: SimpleNamespace(
+            facade=files, bind_transport=lambda *_args, **_kwargs: None
+        )
+        self.app.model_provider = Provider()
+        assert cell_runtime(self.app) is not None
         self.spec = HarnessLaunchSpec("pi", "bi3-worker", True)
+        self.bind_worker(self.spec)
         self.key = "pi:bi3-worker"
+
+    def bind_worker(self, spec: HarnessLaunchSpec) -> HarnessLaunchSpec:
+        if self.app.agents.get(spec.name) is None:
+            self.app.agents.create(spec.name, preferred_harness=spec.harness)
+        return bind_launch(self.app, spec)
 
     @contextmanager
     def failure_budget(self) -> Iterator[None]:
@@ -243,6 +263,7 @@ class RemoveRig:
 
             owner.drain = observed
         try:
+            close_cell_runtime(self.app)
             self.app._close()
         except BaseException:
             try:

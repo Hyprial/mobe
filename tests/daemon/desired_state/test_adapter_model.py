@@ -22,10 +22,10 @@ def legacy_document(version=1):
     return {
         "schemaVersion": version,
         "providers": [
-            {"provider": "pi", "name": "X", "headless": True},
+            {"provider": "pi", "name": "X", "headless": False},
             {"provider": "lark", "name": "X", "headless": True,
              "pinnedOwner": "old-owner", "nickname": "old-adapter"},
-            {"provider": "codex", "name": "Y", "headless": True},
+            {"provider": "codex", "name": "Y", "headless": False},
             {"provider": "lark", "name": "other", "headless": True},
         ],
         "interactiveSessions": [],
