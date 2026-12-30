@@ -625,7 +625,7 @@ def test_stop_deadline_fails_pending_caller_and_reports_incomplete_drain() -> No
     class _BlockedStreaming(_Process):
         def enqueue(self, _delivery: HarnessDelivery) -> bool:
             enqueue_entered.set()
-            assert release_enqueue.wait(2.0)
+            assert release_enqueue.wait(WAIT_TIMEOUT_SECONDS)
             return True
 
         def drain_results(self) -> tuple[HarnessResult, ...]:
@@ -655,25 +655,29 @@ def test_stop_deadline_fails_pending_caller_and_reports_incomplete_drain() -> No
 
     caller = threading.Thread(target=dispatch, daemon=True)
     caller.start()
-    assert enqueue_entered.wait(1.0)
-    supervisor.stop(timeout=0.05)
-    caller.join(1.0)
+    try:
+        assert enqueue_entered.wait(WAIT_TIMEOUT_SECONDS)
+        supervisor.stop(timeout=0.05)
+        caller.join(1.0)
 
-    assert not caller.is_alive()
-    assert len(caller_errors) == 1
-    assert isinstance(caller_errors[0], HarnessRuntimeClosed)
-    assert supervisor.drain_complete is False
-    assert len(supervisor._facade._pending) == 0
-    _wait_for(lambda: len(actor._calls) == 0 and any(isinstance(event, PortCommandRejected) for event in observed))
-    assert any(
-        isinstance(event, PortCommandRejected)
-        and event.code == "HARNESS_RUNTIME_STOPPED"
-        for event in observed
-    )
-    assert actor._handle is not None
-    release_enqueue.set()
-    _wait_for(lambda: actor._io.in_flight == 0)
-    assert actor.close_runtime(2.0)
+        assert not caller.is_alive()
+        assert len(caller_errors) == 1
+        assert isinstance(caller_errors[0], HarnessRuntimeClosed)
+        assert supervisor.drain_complete is False
+        assert len(supervisor._facade._pending) == 0
+        _wait_for(lambda: len(actor._calls) == 0 and any(isinstance(event, PortCommandRejected) for event in observed))
+        assert any(
+            isinstance(event, PortCommandRejected)
+            and event.code == "HARNESS_RUNTIME_STOPPED"
+            for event in observed
+        )
+        assert actor._handle is not None
+    finally:
+        release_enqueue.set()
+        if caller.is_alive():
+            caller.join(WAIT_TIMEOUT_SECONDS)
+        _wait_for(lambda: actor._io.in_flight == 0)
+        assert actor.close_runtime(2.0)
     assert actor._handle is None
     assert not any(
         isinstance(event, PortCommandRejected)

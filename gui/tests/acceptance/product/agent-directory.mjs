@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { delay, waitFor } from '../support/home.mjs';
+import { delay, OWNER, pairedUserId, waitFor } from '../support/home.mjs';
 import { sidebarPill } from '../org/org-page.mjs';
 import { openContacts } from '../support/browser.mjs';
 import { agents, panel } from './agent-setup.mjs';
 import { button, from, inBrowser } from './journey.mjs';
-import { listedExactly, onlyNewAgent, sameOtherListings } from './directory-proof.mjs';
+import { createdLocally, listedExactly, onlyNewAgent, sameOtherListings } from './directory-proof.mjs';
 import { checkAccess, verifyProvider } from './service-contacts.mjs';
 
 async function available(ipc, org) {
@@ -81,7 +81,8 @@ async function management({ page, ipc, count }, org, check, candidate, fresh = f
       assert.equal(created.actor, actor);
       assert.ok(onlyNewAgent(previous, await list(), created));
       const names = (await ipc('targets', { kind: 'user' })).targets;
-      assert.deepEqual(names.filter(t => t.status === 'local-inbox').map(t => t.targetUri), [created.owner]);
+      const { self } = await ipc('org.network', { org: org.org });
+      assert.ok(createdLocally(created, self, names, OWNER, 'user:u.' + pairedUserId(OWNER)));
       await waitFor(async () => listedExactly(
         await ipc('agent.org.list', { name: created.uri }), created.agentId, org.spaceId, true),
       'created Agent listed in original organisation', 8000);

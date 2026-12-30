@@ -46,6 +46,10 @@ class _LifecycleBehavior:
 
     def _reject_stale_resume(self, request, record: _Record | None) -> bool:
         expected = request.payload.expected_launch_attempt
+        if (request.payload.harness == "external" and not request.payload.terminal_absent
+                and (record is None or record.process is None)):
+            self._reject(request, ipc_errors.LIFECYCLE_ATTEMPT_SETTLED, "Connector termination is unconfirmed.")
+            return True
         if record is None or (expected is not None and record.launch_attempt_token == expected):
             return False
         self._reject(request, ipc_errors.LIFECYCLE_ATTEMPT_SETTLED, "A newer harness launch owns the member.")

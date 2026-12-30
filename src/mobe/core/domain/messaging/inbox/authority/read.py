@@ -27,7 +27,7 @@ from mobe.core.domain.messaging.inbox.correlation import (
 )
 from mobe.core.domain.messaging.inbox.envelope.columns import stored_message
 from mobe.core.domain.messaging.inbox.links.pull  import DEFAULT_HOLD_TTL_MS, DeliveryStatus, TerminalState
-from mobe.core.domain.messaging.inbox.service.state  import ConsumptionState
+from mobe.core.domain.messaging.inbox.service.state import ConsumptionState, NATIVE_INPUT
 from mobe.core.domain.messaging.inbox.service.delivery.system_notices import system_notice_counts
 
 _REPLY_COMPLETION_HANDOFF_GRACE_SECONDS = 0.5
@@ -195,6 +195,27 @@ class InboxReadProjection:
                 (*args, limit),
             )]
 
+    def available_for_reminder(self, message_id: str) -> bool:
+        """Mirror the reservation check for every item, including non-leading batch members."""
+        return self._exists(
+            "SELECT 1 FROM inbox WHERE message_id=? AND fetched_at_ms IS NULL AND consumed=0 "
+            "AND NOT EXISTS (SELECT 1 FROM member_delivery_items WHERE message_id=inbox.message_id)",
+            (message_id,),
+        )
+
+    def host_attempt(self, actor: str, member: str, delivery_id: str):
+        from mobe.core.domain.messaging.inbox.contracts.ports import HostAttempt, HostAttemptRecord
+
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT h.target, h.binding, h.caller, h.operation, d.launch_id, d.attempt, d.state, h.receipt
+                   FROM member_deliveries d JOIN member_host_attempts h
+                     ON h.delivery_seq=d.seq AND h.attempt=d.attempt
+                   WHERE d.actor=? AND d.member=? AND d.delivery_id=?""",
+                (actor, member, delivery_id),
+            ).fetchone()
+            return HostAttemptRecord(HostAttempt(*row[:4]), *row[4:]) if row else None
+
     def pending_member_turns(self) -> list[dict[str, object]]:
         with self._connect() as db:
             return [dict(row) for row in db.execute(
@@ -304,8 +325,9 @@ class InboxReadProjection:
     ) -> tuple[InboxMessage, ...]:
         now = time.time_ns() // 1_000_000 if now_ms is None else now_ms
         return self._messages(
-            """SELECT * FROM inbox
+            f"""SELECT * FROM inbox
                WHERE recipient = ? AND consumed = 0
+                 AND {NATIVE_INPUT}
                  AND (expires_at_ms IS NULL OR expires_at_ms > ?)
                  AND NOT EXISTS (
                      SELECT 1 FROM harness_failure_settlements
@@ -706,12 +728,13 @@ class InboxReadProjection:
             ).fetchone()[0]
         )
 
-    def has_pending_work(self, recipient: str) -> bool:
+    def has_pending_work(self, recipient: str, *, native_only: bool = False) -> bool:
         """Whether inbox or custody owns unconsumed work for this recipient."""
 
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT EXISTS(SELECT 1 FROM inbox WHERE recipient=? AND consumed=0) "
+                "SELECT EXISTS(SELECT 1 FROM inbox WHERE recipient=? AND consumed=0 "
+                f"AND {NATIVE_INPUT if native_only else '1'}) "
                 "OR EXISTS(SELECT 1 FROM custody WHERE recipient=?)",
                 (recipient, recipient),
             ).fetchone()
@@ -732,7 +755,7 @@ class InboxReadProjection:
         return tuple((str(row["recipient"]), int(row["count"])) for row in rows)
 
     def unfetched_recipient_stats(
-        self, *, hold_ttl_ms: int = DEFAULT_HOLD_TTL_MS
+        self, *, hold_ttl_ms: int = DEFAULT_HOLD_TTL_MS, native_only: bool = False
     ) -> tuple[tuple[str, int, int], ...]:
         """Per-recipient depth and oldest arrival over mail NOBODY HAS TAKEN.
 
@@ -770,10 +793,11 @@ class InboxReadProjection:
 
         with self._connect() as connection:
             rows = connection.execute(
-                """SELECT recipient, COUNT(*) AS count,
+                f"""SELECT recipient, COUNT(*) AS count,
                           MIN(received_at_ms) AS oldest
                      FROM inbox
                     WHERE consumed = 0
+                      AND {NATIVE_INPUT if native_only else "1"}
                       AND fetched_at_ms IS NULL
                       AND expires_at_ms <= received_at_ms + ?
                       AND NOT EXISTS (

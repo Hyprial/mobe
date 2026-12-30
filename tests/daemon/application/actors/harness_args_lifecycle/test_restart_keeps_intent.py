@@ -73,6 +73,7 @@ def _copy_restart_state(state_db: StateDatabase, home: Path) -> None:
 
     def ignore(directory: str, names: list[str]) -> set[str]:
         ignored = ignore_ephemeral(directory, names)
+        ignored.update(name for name in names if (Path(directory) / name).is_socket())
         if Path(directory) == database.parent:
             ignored.update(database_files.intersection(names))
         return ignored

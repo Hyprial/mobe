@@ -1,11 +1,3 @@
-/**
- * Decision record (group chat admin API & controller tests, slice GC5-3, 2026-11-21):
- * - Verifies `createGroupAdminApiFromClient`, `GroupAdminController`, and
- *   `buildGroupMemberCandidates` for Slice 3: one-action-one-request budget,
- *   43-char idempotency keys, same-key retry after unknown/unavailable outcomes,
- *   D4 top-list + highlight state, refusal classification, and Contract Mock
- *   empirical behavior.
- */
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,6 +58,18 @@ describe('classifyGroupAdminWriteError', () => {
 });
 
 describe('createGroupAdminApiFromClient', () => {
+  it('rejects a conflicting root on creation but preserves a related conversation’s root on read', async () => {
+    const client = createGeneratedClient({
+      async invoke<T>(): Promise<T> {
+        return { ok: true, kind: 'group', ...makeDetail(), groupId: 'g.other' } as T;
+      },
+    });
+    const api = createGroupAdminApiFromClient(client);
+    await expect(api.createGroup({ title: 'release', members: [], idempotencyKey: 'k'.repeat(43) }))
+      .rejects.toBeInstanceOf(GroupResponseMismatchError);
+    await expect(api.getGroup(GROUP_ID)).resolves.toMatchObject({ conversationId: GROUP_ID, groupId: 'g.other' });
+  });
+
   it('validates create, get, add, remove responses and rejects malformed payloads', async () => {
     const client = createGeneratedClient({
       async invoke<T>(method: string): Promise<T> {
@@ -187,6 +191,28 @@ describe('GroupAdminController', () => {
     expect(getGroup).toHaveBeenCalledTimes(2);
   });
 
+  it.each(['same', 'rejoined', 'left'])('does not let a publish receipt replace the membership read before confirmation (%s)', async scenario => {
+    let finish!: (value: GroupDetail) => void;
+    const pending = new Promise<GroupDetail>(resolve => { finish = resolve; });
+    const initial = makeDetail();
+    const [owner, worker] = initial.members;
+    const next = scenario === 'same' ? worker : { ...worker, joinedAtMs: worker.joinedAtMs + 1, canPublish: false };
+    const controller = new GroupAdminController({
+      api: {
+        getGroup: vi.fn<GroupAdminApi['getGroup']>().mockResolvedValueOnce(initial).mockReturnValueOnce(pending),
+        createGroup: vi.fn(), addMember: vi.fn(), removeMember: vi.fn(),
+        setMemberPublish: async input => input,
+      },
+    });
+    await controller.loadMembers(GROUP_ID);
+    const read = controller.loadMembers(GROUP_ID, { background: true });
+    await controller.setMemberPublish(GROUP_ID, WORKER_ID, true);
+    finish(makeDetail({ members: scenario === 'left' ? [owner] : [owner, next], canManageMembers: false }));
+    const expected = scenario === 'left' ? [owner] : [owner, { ...next, canPublish: scenario === 'same' }];
+    expect(await read).toMatchObject({ canManageMembers: false, members: expected });
+    expect(controller.getSnapshot().groups[GROUP_ID]?.detail?.members).toEqual(expected);
+  });
+
   it('issues exactly one port call per action and updates members from mutation response without re-reading getGroup', async () => {
     const counts = { create: 0, get: 0, add: 0, remove: 0 };
     const memberCallbacks: Array<[string, number]> = [];
@@ -253,13 +279,12 @@ describe('GroupAdminController', () => {
     expect(controller.getSnapshot().highlightedGroupId).toBeNull();
   });
 
-  it('reuses the exact same idempotencyKey on retry after unknown outcome for create, add, and remove', async () => {
+  it('reuses the create key only for creation and reads back unresolved membership changes without replay', async () => {
     const createKeys: string[] = [];
     const addKeys: string[] = [];
     const removeKeys: string[] = [];
     let failCreate = true;
-    let failAdd = true;
-    let failRemove = true;
+    const getGroup = vi.fn(async () => makeDetail());
     let seed = 1;
 
     const controller = new GroupAdminController({
@@ -281,10 +306,10 @@ describe('GroupAdminController', () => {
           }
           return makeDetail();
         },
-        getGroup: async () => makeDetail(),
+        getGroup,
         addMember: async ({ idempotencyKey }) => {
           addKeys.push(idempotencyKey);
-          if (failAdd) {
+          if (addKeys.length === 1) {
             throw new HttpError('DAEMON_UNAVAILABLE', 'unavailable', 503, {
               method: 'conversations.members.add',
               requestId: 'r-add',
@@ -300,7 +325,7 @@ describe('GroupAdminController', () => {
         },
         removeMember: async ({ idempotencyKey }) => {
           removeKeys.push(idempotencyKey);
-          if (failRemove) {
+          if (removeKeys.length === 1) {
             throw new GroupResponseMismatchError('mismatch');
           }
           return { conversationId: GROUP_ID, entryId: 'e-2', members: [makeDetail().members[0]] };
@@ -324,15 +349,22 @@ describe('GroupAdminController', () => {
 
     await controller.addMember(GROUP_ID, REVIEWER_ID);
     expect(controller.getSnapshot().addMembers[GROUP_ID]).toMatchObject({ status: 'unknown', message: '结果未知。' });
-    failAdd = false;
-    await controller.retryAddMember(GROUP_ID);
-    expect(addKeys).toEqual([addKeys[0], addKeys[0]]);
+    expect(getGroup).toHaveBeenCalledTimes(1);
+    await controller.loadMembers(GROUP_ID, { background: true });
+    expect(await controller.removeMember(GROUP_ID, WORKER_ID)).toBeNull();
+    expect(removeKeys).toHaveLength(0);
+    expect(addKeys).toHaveLength(1);
+    controller.dismissAddMemberState(GROUP_ID);
 
     await controller.removeMember(GROUP_ID, WORKER_ID);
     expect(controller.getSnapshot().removeMembers[GROUP_ID]).toMatchObject({ status: 'unknown', message: '结果未知。' });
-    failRemove = false;
-    await controller.retryRemoveMember(GROUP_ID);
-    expect(removeKeys).toEqual([removeKeys[0], removeKeys[0]]);
+    expect(getGroup).toHaveBeenCalledTimes(3);
+    getGroup.mockResolvedValueOnce(makeDetail({ members: makeDetail().members.slice(0, 1) }));
+    await controller.loadMembers(GROUP_ID, { background: true });
+    expect(controller.getSnapshot().removeMembers[GROUP_ID]).toMatchObject({ status: 'unknown', idempotencyKey: removeKeys[0] });
+    expect(await controller.addMember(GROUP_ID, REVIEWER_ID)).toBeNull();
+    expect(addKeys).toHaveLength(1);
+    expect(removeKeys).toHaveLength(1);
 
     await controller.createGroup('second', []);
     expect(createKeys).toHaveLength(3);

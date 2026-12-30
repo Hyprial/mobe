@@ -4,6 +4,7 @@ __all__ = [
     "create_mobile_admission_server",
     "desired_mobile_exposure_for_app",
     "invoke_registered_request",
+    "invoke_connector_action",
     "mobile_ingress_socket_path",
     "open_mobile_access_store",
 ]
@@ -44,3 +45,10 @@ def invoke_registered_request(app, method, params):
     from .request_catalog import METHOD_REGISTRY
 
     return METHOD_REGISTRY.invoke(app, method, params)
+
+
+def invoke_connector_action(handle, call):
+    """Validate a bound action and its reply on the private member transport only."""
+    from .request_catalog.agent.connector.member import invoke_member_action
+
+    return invoke_member_action(handle, call)
