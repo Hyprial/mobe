@@ -35,7 +35,7 @@ import type { HistoryPage } from './message-read-api';
 import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, HISTORY_RETRY_NOTICE, historyNeedsRetry, rememberOlderRead, TAIL_HISTORY_QUERY, type HistoryQuery } from './history-progress';
 import { HistoryQueue, historyErrorCode, temporaryHistoryError, type HistoryRefresh } from './history-queue';
 import { refreshHistory } from './history-read';
-import { appendReceipt, pendingMessage } from './pending-message';
+import { appendReceipt, matchesPendingReceipt, pendingMessage } from './pending-message';
 import { TemporaryHumanTargets } from './directory/people';
 import { documentKey, readDirectoryPages } from './directory/pages';
 import { DirectoryNotices } from './directory/notices';
@@ -383,20 +383,21 @@ export class ConnectedChatController {
         .filter(([, conversationId]) => conversationId === result.conversationId).map(([targetId]) => targetId);
       const listed = this.snapshot.sessions
         .filter(row => row.conversationId === result.conversationId).map(row => row.peer);
-      const unstarted = owner !== null && (this.snapshot.entries[owner]?.conversationId ?? null) === null
-        ? [owner] : [];
-      const candidates = [...holders, ...listed, ...unstarted]
-        .filter(id => this.canAddress(id, result.conversationId));
-      const target = candidates.find(id => id === owner) ?? candidates[0];
+      const target = owner === null
+        ? [...holders, ...listed].find(id => this.canAddress(id, result.conversationId))
+        : matchesPendingReceipt(this.snapshot.entries[owner], result.operationKey, result.conversationId) ? owner : undefined;
       if (target) {
         const previous = this.snapshot.entries[target];
         const pending = previous?.operation?.requestId === result.operationKey ? previous.pendingMessage : undefined;
         this.conversations.set(target, result.conversationId);
         this.attaching.set(documentKey(target, result.conversationId), { reads: 0, dueAtMs: 0 });
-        if (this.knownTarget(target)) this.select(target);
-        else this.selectConversation(target, result.conversationId);
+        if (owner === null || (target === this.snapshot.activeTargetId && this.canAddress(target, result.conversationId))) {
+          if (this.knownTarget(target)) this.select(target);
+          else this.selectConversation(target, result.conversationId);
+        }
         const entry = this.snapshot.entries[target];
         this.entry(target, {
+          conversationId: result.conversationId,
           operation: { targetId: target, requestId: result.operationKey, status: 'success', canRetry: false },
           pendingMessage: undefined,
           ...(entry && pending ? { messages: appendReceipt(entry.messages, { ...pending, id: result.messageId, delivery: 'sent' }) } : {}),
@@ -404,9 +405,7 @@ export class ConnectedChatController {
         });
         return;
       }
-      if (owner && this.canAddress(owner)) {
-        this.entry(owner, { notice: result.notice });
-      } else this.update({ notice: result.notice });
+      this.update({ notice: result.notice });
       return;
     }
     if (result.status === 'unknown') {

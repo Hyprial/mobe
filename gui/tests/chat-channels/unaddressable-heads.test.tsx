@@ -179,6 +179,49 @@ describe('direct heads the connection cannot address (#1487)', () => {
     controller.close();
   });
 
+  it('settles the original lookup before its directory row returns without disturbing the open chat', async () => {
+    const operationKey = 'k'.repeat(43);
+    const dispatch = vi.fn<ChatSendApi['send']>().mockResolvedValue({
+      status: 'unknown', operationKey, reason: 'dispatch-unknown', notice: 'check',
+    });
+    const recover = vi.fn(send.recover);
+    const targets = vi.fn(directory({ users: [listedBob] }));
+    const controller = new ConnectedChatController({
+      targets, query: async () => [], conversations: read.conversations, history: read.history,
+      send: { ...send, send: dispatch, recover }, identity: 'user:owner',
+    });
+    await controller.start();
+    controller.select(BOB);
+    await waitFor(() => expect(controller.getSnapshot().entries[BOB]?.historyStatus).toBe('ready'));
+    await controller.send(BOB, 'one reply');
+    controller.select(WORKER);
+    await waitFor(() => expect(controller.getSnapshot().entries[WORKER]?.historyStatus).toBe('ready'));
+    controller.setDraft(WORKER, 'keep this draft');
+    const before = controller.getSnapshot().entries[WORKER].messages;
+    targets.mockImplementation(directory({ users: 'refused' }));
+    await controller.refreshTargets();
+    expect(controller.getSnapshot().targets.some(row => row.id === BOB)).toBe(false);
+    recover.mockResolvedValueOnce({
+      status: 'accepted', operationKey, conversationId: 'dc.bob', messageId: 'sent', notice: 'ok',
+    });
+    await controller.recover();
+    const after = controller.getSnapshot();
+    expect(after.activeTargetId).toBe(WORKER);
+    expect(after.entries[WORKER].messages).toEqual(before);
+    expect(after.drafts[WORKER]).toBe('keep this draft');
+    expect(after.recoveryPending).toBe(false);
+    expect(after.entries[BOB].operation).toMatchObject({ requestId: operationKey, status: 'success' });
+    expect(after.entries[BOB].pendingMessage).toBeUndefined();
+    await controller.send(BOB, 'blocked');
+    targets.mockImplementation(directory({ users: [listedBob] }));
+    await controller.refreshTargets();
+    controller.select(BOB);
+    await waitFor(() => expect(controller.getSnapshot().entries[BOB]?.historyStatus).toBe('ready'));
+    expect(controller.getSnapshot().entries[BOB].messages.filter(m => m.id === 'sent')).toHaveLength(1);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    controller.close();
+  });
+
   it('keeps an unverified peer read-only after a single directory recheck', async () => {
     const targets = vi.fn(directory({ users: [{ ...listedBob, deliverable: false }] }));
     render(<ChatShell caps={{ ...capabilities(false), chatTargets: targets }} />);
