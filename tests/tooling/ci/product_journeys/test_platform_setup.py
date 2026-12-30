@@ -34,7 +34,7 @@ def test_refusing_or_waiting_cannot_return_credentials_or_scopes(setup, choice, 
         assert result["error"] == expected
         assert not {"client_id", "client_secret"}.intersection(result)
         assert service.snapshot() == {"started": 1, "polled": 1, "refused": int(choice == "deny"),
-                                      "granted": False, "accepted": 0}
+                                      "granted": False, "accepted": 0, "scopeReads": 0, "tenantScopes": []}
         assert scopes(service) == []
 
 
@@ -45,9 +45,27 @@ def test_success_requires_the_sdk_poll_and_is_not_shared_between_homes(setup):
         result = service.registration("poll", {})
         setup.assert_isolated_app_id(result["client_id"])
         assert result["client_secret"] == setup.FAKE_APP_SECRET
+        assert service.snapshot()["scopeReads"] == 0
+        assert service.snapshot()["tenantScopes"] == []
         assert scopes(service) == ["im:message", "im:message.group_at_msg:readonly"]
-        assert set(service.snapshot()) == {"started", "polled", "refused", "accepted", "granted"}
+        assert service.snapshot()["scopeReads"] == 1
+        assert service.snapshot()["tenantScopes"] == ["im:message", "im:message.group_at_msg:readonly"]
+        assert set(service.snapshot()) == {"started", "polled", "refused", "accepted", "granted",
+                                           "scopeReads", "tenantScopes"}
+        assert other.snapshot()["scopeReads"] == 0
         assert not scopes(other)
         assert other.registration("poll", {}) == {"error": "authorization_pending"}
         with pytest.raises(ValueError, match="unknown decision"):
             other.choose("other")
+
+
+def test_retry_cannot_use_the_previous_scope_receipt(setup):
+    with setup.SetupService() as service:
+        service.choose("accept")
+        service.registration("poll", {})
+        assert scopes(service)
+        service.registration("poll", {})
+        assert service.snapshot()["scopeReads"] == 0
+        assert not service.snapshot()["tenantScopes"]
+        assert scopes(service)
+        assert service.snapshot()["scopeReads"] == 1

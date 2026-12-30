@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
-import { adviceVisible, onlyDelivery, sameConversation } from './service-proof.mjs';
+import { adviceVisible, deliveries, onlyDelivery, sameConversation } from './service-proof.mjs';
 import { join } from 'node:path';
 import { chatPage, launchBrowser, openContacts, recentConversation } from '../support/browser.mjs';
 import { ipcCall } from '../support/daemon.mjs';
@@ -15,10 +15,10 @@ const socket = root => join(root, 'state', 'daemon.sock');
 const ownerName = person => person.owner.replace(/^user:/, '');
 const writes = ['service.grant', 'service.revoke', 'network.expose', 'agent.org.add', 'agent.org.remove'];
 
-function delivery(root, id) {
+function delivery(root, id, text) {
   const db = new DatabaseSync(join(root, 'state', 'inbox.sqlite3'), { readOnly: true });
   try {
-    return db.prepare('SELECT message_id, sender, recipient, conversation_id FROM inbox WHERE message_id = ?').all(id);
+    return deliveries(db, id, text);
   } finally {
     db.close();
   }
@@ -154,11 +154,12 @@ async function exercise(session, fixture, code, { check, block }) {
     const read = async () => (await ipc('conversations.history', {
       from: sender, conversationId: original, mode: 'tail', limit: 30,
     })).entries;
-    const onHosts = () => [fixture.others[0], fixture.root, fixture.others[1]].map(root => delivery(root, result.messageId));
+    const onHosts = () => [fixture.others[0], fixture.root, fixture.others[1]].map(root => delivery(root, result.messageId, text));
     await waitFor(() => onHosts()[2].length > 0, 'selected provider received message', 16000);
-    const expected = { id: result.messageId, sender, peer: second.uri, legacy: result.conversationId };
+    const expected = { id: result.messageId, text, sender, peer: second.uri, legacy: result.conversationId };
     const stores = onHosts();
-    console.log('exact deliveries at namesake, local and target', stores.map(rows => rows.length),
+    console.log('deliveries by ID or body at namesake, local and target', stores.map(rows => rows.length),
+      'question matches', stores[2][0]?.message === text,
       'matching sender, recipient, thread', stores[2][0]?.sender === sender, stores[2][0]?.recipient === second.uri,
       stores[2][0]?.conversation_id === result.conversationId);
     assert.ok(onlyDelivery(stores, expected));

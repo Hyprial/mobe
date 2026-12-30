@@ -22,6 +22,18 @@ export function matchesAuthorization(operation, name, appId, status) {
   return status === 'succeeded' && observed.state === 'authorized' && observed.missingCapabilities?.length === 0;
 }
 
+export function readPermissions(status, name, appId, before, sample) {
+  const required = ['message-send', 'receive-p2p', 'receive-group-mention'];
+  const expected = ['im:message', 'im:message.group_at_msg:readonly'];
+  return Boolean(appId && status?.adapter === name && status.appId === appId && status.state === 'authorized' &&
+    Array.isArray(status.missingCapabilities) && status.missingCapabilities.length === 0 &&
+    Array.isArray(status.capabilities) && required.every(id => status.capabilities.includes(id)) &&
+    sample?.accepted === 1 && sample.granted === true && Number.isSafeInteger(before) && before >= 0 &&
+    Number.isSafeInteger(sample.scopeReads) && sample.scopeReads > before &&
+    Array.isArray(sample.tenantScopes) && sample.tenantScopes.length === expected.length &&
+    expected.every(scope => sample.tenantScopes.includes(scope)));
+}
+
 export function stoppedOnly(adapters, name, sample) {
   const matches = adapters.filter(row => row.name === name);
   const [row] = matches;

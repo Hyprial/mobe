@@ -17,7 +17,7 @@ def available(lab, device, grant_id):
                 lambda row: isinstance(row, dict) and row.get("effective") is True, timeout=40)
 
 
-def window(lab, ports=None):
+def window(lab, ports, grant_ids):
     for daemon in (lab.a, lab.b):
         if daemon.request("org.use", {"org": ORG}).get("current") != ORG:
             raise Unavailable("grant window could not select the test organisation")
@@ -26,7 +26,8 @@ def window(lab, ports=None):
             raise Unavailable("grant window requires one current test organisation")
     result = subprocess.run(
         ["node", "gui/tests/acceptance/product/grant-window.mjs", str(lab.a.root), str(lab.b.root)],
-        cwd=ROOT, env={"MOBE_TEST_GRANT_MAPPINGS": json.dumps(ports)} | {
+        cwd=ROOT, env={"MOBE_TEST_GRANT_MAPPINGS": json.dumps(ports),
+                       "MOBE_TEST_GRANT_IDS": json.dumps(grant_ids)} | {
             key: value for key, value in os.environ.items() if key in {
                 "PATH", "LANG", "TMPDIR", "HOME", "MOBE_BROWSER_EXECUTABLE", "MOBE_BIN", "MOBE_NETWORK_ISOLATED",
                 "MOBE_SERVICE_AUTOINSTALL", "MOBE_DAEMON_AUTOSTART", "PYTHONDONTWRITEBYTECODE",
@@ -45,7 +46,10 @@ def window(lab, ports=None):
 
 def run(lab, steps):
     lab.phase_expose(keep_recipient_mapping=True)
-    common = lab._grant("@members", "team-grant", credential=False)["grant"]["grantId"]
+    common = lab._grant("@members", "team-grant", credential=False)["grant"].get("grantId")
+    if not isinstance(common, str) or not common.strip():
+        steps["action"] = "FAIL"
+        return
     for daemon in (lab.b, lab.c):
         available(lab, daemon, common)
     original = lab._connect(lab.b, "team-grant")
@@ -67,8 +71,10 @@ def run(lab, steps):
         assert actual == [b, c]
 
     compare("shared", "echo", "echo")
-    direct = lab._grant(lab._device_target("c"), "direct-grant", credential=False)["grant"]["grantId"]
-    assert direct != common
+    direct = lab._grant(lab._device_target("c"), "direct-grant", credential=False)["grant"].get("grantId")
+    if not isinstance(direct, str) or not direct.strip() or direct == common:
+        steps["action"] = "FAIL"
+        return
     first = available(lab, lab.c, direct)
     compare("both", "echo", "echo")
 
@@ -76,14 +82,20 @@ def run(lab, steps):
         return lab.a.command("org", "service", "grants", "--org", ORG, "--json")["granted"]
 
     def exact_direct():
-        record, = (r for r in grants() if r["grantId"] == direct)
+        record, = (r for r in grants() if r.get("grantId") == direct)
         assert record["effective"] is True
         return record
 
-    retained = exact_direct()
-    observations = window(lab, [port, carol, original])
+    try:
+        retained = exact_direct()
+    except (ValueError, AssertionError):
+        steps["action"] = "FAIL"
+        return
+    observations = window(lab, [port, carol, original], [common, direct])
     print("desktop steps", observations, flush=True)
     steps.update(observations)
+    if steps["action"] == "FAIL" and steps["outcome"] == steps["recovery"] == "BLOCKED":
+        return
     if any(r["grantId"] == common and r["effective"] for r in grants()):
         if steps["outcome"] == "PASS":
             steps["outcome"] = "FAIL"
