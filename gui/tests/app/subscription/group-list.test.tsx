@@ -157,6 +157,31 @@ it('shows a new group while a private chat stays open, with one read and nothing
   expect(listed(view)).not.toContain('New group');
 });
 
+it('adds the first human DM to recents without leaving the group or replacing its draft', async () => {
+  const current = group(GROUP, 'Open');
+  const { d, view } = await open({}, GROUP, [current]);
+  const peer = 'user:u.ou_' + 'b'.repeat(32);
+  const incoming = () => view.result.current.recent.rows.filter(row => row.objectId === peer);
+  expect(incoming()).toHaveLength(0);
+  const draft = '待办草稿';
+  await act(async () => { view.result.current.chat.actions.onDraftChange?.(draft); });
+  const before = view.result.current.chat.model;
+  expect(before.composer.draft).toBe(draft);
+  d.calls.length = 0;
+  d.world.rows = [current, { ...direct, peer }];
+  d.last().emit('groups');
+  d.last().emit('groups');
+  await pass(500);
+  expect(incoming()).toMatchObject([{ kind: 'direct', conversationId: DIRECT }]);
+  expect(d.count('conversations.list')).toBe(1);
+  expect(d.calls.filter(method => WRITES.includes(method))).toEqual([]);
+  const after = view.result.current.chat.model;
+  expect(after.subject).toEqual(before.subject);
+  expect(after.items).toEqual(before.items);
+  expect(after.composer.draft).toBe(draft);
+  expect(view.navigate).not.toHaveBeenCalled();
+});
+
 it('merges a burst into one read and answers notices during a read with exactly one more', async () => {
   const { d, view } = await open();
   d.calls.length = 0;
