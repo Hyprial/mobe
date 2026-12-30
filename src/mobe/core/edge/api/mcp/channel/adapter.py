@@ -326,10 +326,12 @@ class ClaudeChannelAdapter:
             params["cursor"] = replay
         elif successor is not None:
             params["afterCursor"] = successor
+        prior_epoch = self.watch.daemon_epoch
         result = await self._tool_call("message.pending.batch", params, mutation=False)
-        self._remember_batch(result)
+        captured = result.get("daemonEpoch")
+        self._remember_batch(result, generation=captured if captured != prior_epoch else None)
 
-    def _remember_batch(self, result: dict[str, Any]) -> bool:
+    def _remember_batch(self, result: dict[str, Any], *, generation: str | None = None) -> bool:
         """Accept one daemon batch as this session's outstanding edge."""
 
         cursor = result.get("cursor")
@@ -361,7 +363,8 @@ class ClaudeChannelAdapter:
         for message_id in members:
             self._message_deliveries[message_id] = cursor
         self.coordinator.enqueue_batch(
-            self.actor, cursor=cursor, message_ids=members, text=text
+            self.actor, cursor=cursor, message_ids=members, text=text,
+            generation=generation,
         )
         return True
 

@@ -146,6 +146,11 @@ class _SubscriptionMixin:
 
         from ..inbox_surface.history import _thread_key, conversation_authority
 
+        connector = getattr(self, "_member_terminal_connector", None)
+        if connector is not None:
+            linked = connector.communication(message.recipient)
+            if linked is not None:
+                linked.prompts.hint(message.message_id)
         restore_on_message(self, message.recipient)
         if is_group_id_segment(message.conversation_id):
             return

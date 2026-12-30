@@ -648,6 +648,10 @@ class LifecycleProcessManager:
             command,
             expected_entity_token=step.spec.expected_entity_token,
         )
+        if (direction == "compensation" and isinstance(command, RemoveHarnessCommand)
+                and command.harness == "external" and command.restore_stopped is not None
+                and self._ports.confirm_terminal_end and self._ports.confirm_terminal_end(request)):
+            request = replace(request, payload=replace(command, terminal_absent=True))
         try:
             waiter = self._router.register(
                 receipt.correlation_id,

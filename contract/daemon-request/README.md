@@ -140,6 +140,15 @@ whitespace and other separators remain invalid. `org.join` declares the
 join error vocabulary, including the typed legacy OrgFS details map.
 No undeclared error is accepted.
 
+### External Agent communication
+
+A local operator prepares a binding with `agent.connector.prepare`, confirms it through
+`agent.start`, and can inspect or revoke it with `agent.connector.status` and
+`agent.connector.release`. The [v1 contract](external-connector.md) separates these
+local controls from the eight signed member actions on the fixed communication
+program. The host keeps execution and wake authority. No production host has passed
+admission yet. Old external registration remains retired.
+
 ### Agent visibility in an organization
 
 `agent.org.list {name}` returns the Agent ID and the owner's active organizations
@@ -1006,6 +1015,8 @@ declared selector fields describe the request returns 409
 On the private local operator IPC path, `message.query` with `view: inbox` and `from` set to a local agent projects `memberDeliveries` for the resolved actor. The ordered page (50 rows) is independent of pending message entries; continue with `deliveryAfter: nextDeliveryAfter`, restart from zero to see changes to earlier attempts. Each row contains only `member`, `deliveryId` (the first original inbox message ID), `attempt` and `state`. `unknown` means native injection may already have happened; `confirmed` means the attempt was confirmed, not that the message was answered. `retry_authorized` permits a fresh attempt but is not confirmation of it. Non-operator, remote and ordinary HTTP reads do not expose this metadata.
 
 `message.member_delivery.retry` accepts exactly `{recipient, member, deliveryId, expectedAttempt, acceptPossibleDuplicate: true}`. Only the local operator can authorize an unknown attempt on its original, wholly pending delivery; `recipient` is the exact local `actor` from the inbox result. The inbox writer refuses stale attempts, wrong scope, state changes and settled or partially settled deliveries. Success means authorization, not receipt. There is no automatic reconciliation, no generic retry, and no exactly-once guarantee: the next attempt may inject the original input twice. No HTTP route, MCP tool or worker relay capability is added. See the [operator commands](../../skills/mobe/references/messages.md#inspect-or-retry-an-unknown-native-member-delivery-local-operator-only).
+
+An ordinary daemon restart preserves unused authorization. A [member handover](external-connector.md#2-本机操作者的控制面) expires unused authorization for that recipient and member only. An affected attempt returns to `unknown` with its original identifiers. The operator must inspect it again before granting another attempt. A stale retry does not interrupt a newer reserved attempt. From reservation through confirmation or exit, a retry of the active attempt returns `SERVICE_UNAVAILABLE`. A handover can still pause after the frame is written. On `SERVICE_UNAVAILABLE`, check the member and delivery status first. Never repeat a write automatically.
 
 ### Update preferences
 

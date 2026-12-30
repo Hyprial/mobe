@@ -34,6 +34,7 @@ Decision notes (CM-PLAN.md「T1b 摘掉调用」, owner rulings 2026-11-19 and
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any
 
@@ -45,9 +46,19 @@ from mobe.kernel import (
     uri_scheme,
 )
 from mobe.core.edge.api.ipc.params import JsonObject
-from mobe.core.app.application.messaging.inbox_surface.queries import (
-    _payload_reply_to,
-)
+
+
+def _payload_reply_to(payload: bytes) -> str | None:
+    """The explicit request id a reply carries inside its payload, if any."""
+
+    try:
+        body = json.loads(payload)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(body, dict):
+        return None
+    value = body.get("replyTo")
+    return value if isinstance(value, str) else None
 
 
 def _is_governed_agent_pair(sender: str, target: str) -> bool:

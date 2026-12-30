@@ -27,6 +27,7 @@ from .user_agent.admin import refuse_user_agent_method
 from .user_agent.local_target import canonical_user_end
 from .user_agent.naming import (
     USER_AGENT_TEMPLATE,
+    is_user_agent,
     is_user_agent_address,
     refuse_user_agent_name,
     refuse_user_agent_target,
@@ -56,6 +57,7 @@ __all__ = [
     "cell_observation",
     "committed_user_storage",
     "handle_service_grants",
+    "is_user_agent",
     "is_user_agent_address",
     "is_user_agent_cell",
     "open_identity_cache",
