@@ -24,12 +24,12 @@ import { filterMentionCandidates, insertMention, mentionQuery, type MentionCandi
 
 export interface ComposerProps {
   readonly model: ChatComposerModel;
-  readonly onDraftChange: (draft: string) => void;
+  readonly onDraftChange: (draft: string, caret?: number) => void;
   readonly onRecapDraftChange?: ChatActions['onRecapDraftChange'];
   readonly continueLabel?: string;
   readonly onSend?: (draft: string, options?: ComposerSendOptions) => void;
   readonly onMentionsNeeded?: () => void;
-  readonly onMention?: (memberId: string) => void;
+  readonly onMention?: (memberId: string, start: number) => void;
   readonly onCancelQuote?: () => void;
   readonly inputRef?: RefObject<HTMLTextAreaElement | null>;
   readonly formRef?: RefObject<HTMLFormElement | null>;
@@ -96,8 +96,8 @@ export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, con
     const next = insertMention(model.draft, query, candidate.name);
     pendingCaret.current = next.caret;
     setCaret(next.caret);
-    onDraftChange(next.draft);
-    onMention?.(candidate.id);
+    onDraftChange(next.draft, next.caret);
+    onMention?.(candidate.id, query.start);
   }
 
   function track(node: HTMLTextAreaElement): void {
@@ -168,7 +168,7 @@ export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, con
           value={model.draft}
           onChange={(event) => {
             track(event.currentTarget);
-            onDraftChange(event.currentTarget.value);
+            onDraftChange(event.currentTarget.value, event.currentTarget.selectionStart);
           }}
           onSelect={(event) => track(event.currentTarget)}
           onCompositionStart={() => { composing.current = true; }}

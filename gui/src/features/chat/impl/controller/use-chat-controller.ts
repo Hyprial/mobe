@@ -670,9 +670,9 @@ function useChatProjection({
       if (groupSelected) groupSend?.setRecapDraft(groupSelected, draft);
       else if (directSelected) controller?.setRecapDraft(directSelected, draft);
     },
-    onDraftChange: (draft) => {
+    onDraftChange: (draft, caret) => {
       if (groupSelected) {
-        groupSend?.setDraft(groupSelected, draft);
+        groupSend?.setDraft(groupSelected, draft, caret);
         const kept = new Set(mentionsStillInDraft(draft, selectedMentions));
         selectedMentions.filter(mention => !kept.has(mention.id))
           .forEach(mention => groupSend?.removeMention(groupSelected, mention.id));
@@ -724,7 +724,7 @@ function useChatProjection({
       ? () => { void groupAdmin.ensureMembersLoaded(groupSelected); }
       : undefined,
     onMention: groupComposing && groupSelected
-      ? memberId => groupSend?.selectMention(groupSelected, memberId)
+      ? (memberId, start) => groupSend?.selectMention(groupSelected, memberId, start)
       : undefined,
     onDismissUnknown: groupSelected && groupOperation?.status === 'unknown'
       ? () => groupSend?.dismissUnknown(groupSelected)
