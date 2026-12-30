@@ -404,6 +404,18 @@ def test_missing_private_binding_directory_names_session_and_nothing_started(app
     assert resumed['running'] and len(ended_member.host.launches) == 1
 
 
+def test_implicit_missing_saved_session_refuses_cold_start(app, ended_member, monkeypatch):
+    ended_member.create('claude')
+    monkeypatch.setattr(app, '_has_saved_session', lambda *_args, **_kwargs: False)
+
+    with pytest.raises(DaemonRequestError, match='saved conversation cannot be continued') as refused:
+        app.handle('agent.start', {'name': 'worker', 'harness': 'claude'})
+
+    assert refused.value.code == 'HARNESS_START_FAILED'
+    assert not ended_member.host.launches
+    assert 'saved conversation cannot be continued' in _listed(app)['startupFailure']['message']
+
+
 def test_implicit_unusable_startup_failure_is_entity_fenced_and_clears_on_start(app, ended_member):
     written = []
 

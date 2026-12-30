@@ -636,7 +636,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       const before = directoryRow(await write.list(), agentId);
       const original = directoryRow(s.agentDirectory, agentId);
       if (!before || !original || before.uri !== original.uri || before.actor !== s.actor || !cwdEditableOf(before, current.sessionIdentity)
-          || (before.cwd ?? '').trim() !== s.baseCwd.trim() || (before.sessionRef ?? null) !== s.sessionRef) {
+          || (before.cwd ?? '').trim() !== s.baseCwd.trim() || (before.sessionRef ?? null) !== s.sessionRef
+          || before.hasLastSessionId !== original.hasLastSessionId) {
         current.drafts?.clear(key);
         patch({ publish: IDLE, review: false });
         shell.notify({ tone: 'warning', text: 'Agent 状态或工作目录已变化，草稿已作废，请重新打开后再试。' });
@@ -673,7 +674,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       const confirmed = directoryRow(await write.list(), agentId);
       if (!confirmed || confirmed.uri !== before.uri || confirmed.actor !== before.actor
           || !cwdEditableOf(confirmed, current.sessionIdentity)
-          || (confirmed.cwd ?? '').trim() !== s.baseCwd.trim() || (confirmed.sessionRef ?? null) !== (before.sessionRef ?? null)) {
+          || (confirmed.cwd ?? '').trim() !== s.baseCwd.trim() || (confirmed.sessionRef ?? null) !== (before.sessionRef ?? null)
+          || confirmed.hasLastSessionId !== before.hasLastSessionId) {
         current.drafts?.clear(key);
         patch({ publish: IDLE, review: false });
         shell.notify({ tone: 'warning', text: '批准后 Agent 状态或工作目录已变化，草稿已作废，请重新打开后再试。' });

@@ -552,6 +552,11 @@ class _AgentStartMixin:
             else:
                 try:
                     has_saved = self._has_saved_session(final, session_ref)
+                    if not has_saved:
+                        raise DaemonRequestError(
+                            ipc_errors.RESUME_SESSION_NOT_FOUND,
+                            f'Saved session {session_ref!r} was not found in its recorded directory',
+                        )
                 except DaemonRequestError as refused:
                     if refused.code != ipc_errors.RESUME_SESSION_NOT_FOUND:
                         raise
@@ -592,9 +597,6 @@ class _AgentStartMixin:
                         error=message,
                     )
                     raise DaemonRequestError(ipc_errors.HARNESS_START_FAILED, message) from refused
-                if not has_saved:
-                    final = replace(final, session_ref=None)
-                    session_ref = None
         launch: JsonObject = {
             "provider": harness,
             "name": name,

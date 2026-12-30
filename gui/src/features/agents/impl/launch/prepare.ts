@@ -123,6 +123,7 @@ export async function prepareLaunch(input: LaunchInput): Promise<Preparation> {
   const kind = data?.kind;
   let harness = typeof kind === 'string' && kind ? kind : self
     ? agent.lastHarness ?? agent.harness ?? agent.preferredHarness : null;
+  let expectedBindingHarness: string | null = null;
   if (!readMember) return { reason: '未能读取成员的运行设置，请刷新后再启用。' };
   try {
     const status = await readMember({ name, member });
@@ -131,6 +132,7 @@ export async function prepareLaunch(input: LaunchInput): Promise<Preparation> {
     if (status.operation?.phase === 'prepared' || status.cleanupPending) return { reason: MODEL_CONFIGURING_TEXT };
     const expected = input.expectedModel;
     const bound = status.binding?.configuration;
+    expectedBindingHarness = bound?.harness ?? null;
     if (expected && (bound?.harness !== expected.harness || bound.model !== expected.model.trim())) return { reason: START_REFRESH };
     if (status.binding === null && data?.model) return { reason: MODEL_INTENT_CHANGED_TEXT };
     if (status.binding) {
@@ -149,6 +151,12 @@ export async function prepareLaunch(input: LaunchInput): Promise<Preparation> {
   if (!active() || !await input.approve(self ? agent.actor : member, agent.cwd)) return { reason: '未授权 Pi 工作目录，本次没有启动。' };
   if (!active() || !input.readCell) return { reason: START_REFRESH };
   try {
+    const latestMember = await readMember({ name, member });
+    if (!active() || latestMember.member !== member || (agent.agentId && latestMember.agentId !== agent.agentId)
+        || latestMember.cell.revision !== cell.revision
+        || (expectedBindingHarness !== null
+          ? latestMember.binding?.configuration.harness !== expectedBindingHarness
+          : latestMember.binding !== null && latestMember.binding.configuration.harness !== harness)) return { reason: START_REFRESH };
     const latest = (await input.readCell(name)).cell;
     if (latest.cellId !== cell.cellId || latest.revision !== cell.revision) return { reason: START_REFRESH };
   } catch {

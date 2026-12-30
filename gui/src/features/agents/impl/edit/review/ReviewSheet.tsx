@@ -13,19 +13,30 @@ import type { AgentEditActions, AgentEditPublish, AgentEditReview } from '../age
 export interface ReviewSheetProps {
   readonly review: NonNullable<AgentEditReview>;
   readonly publish: AgentEditPublish;
+  readonly observedCwd: string | null;
+  readonly observedCellRevision: number | null;
   readonly modelSaveBlocked: string | null;
   readonly actions: Pick<AgentEditActions, 'onPublish' | 'onPublishAndStart' | 'onBackToEdit' | 'onRefresh' | 'onRetryModel' | 'onAbandonModel'>;
 }
 
-function PublishState({ publish, onRefresh }: { readonly publish: AgentEditPublish; readonly onRefresh: () => void }) {
+function PublishState({ publish, onRefresh, observedCwd, observedCellRevision }: {
+  readonly publish: AgentEditPublish;
+  readonly onRefresh: () => void;
+  readonly observedCwd: string | null;
+  readonly observedCellRevision: number | null;
+}) {
+  const readback = observedCwd !== null || observedCellRevision !== null
+    ? `已回读目录：${observedCwd ?? '未知'}，cell 版本：${observedCellRevision === null ? '未知' : `r${observedCellRevision}`}。`
+    : null;
   if (publish.state === 'conflict') {
     const text = publish.message ?? `发布失败：cell 已是 r${publish.current ?? '?'}。刷新后草稿还在，请重新确认。`;
-    return <Notice tone="warning" role="alert" title="版本冲突" action={{ label: '刷新', onClick: onRefresh }}>{text}</Notice>;
+    return <Notice tone="warning" role="alert" title="版本冲突" action={{ label: '刷新', onClick: onRefresh }}>{text}{readback ? <div>{readback}</div> : null}</Notice>;
   }
   if (publish.state === 'unknown') {
     return (
       <Notice tone="warning" role="alert" title="发布结果未知" action={{ label: '刷新', onClick: onRefresh }}>
         {publish.message ?? '请求已发出但没有收到结果，不会自动重发。刷新后核对 cell 当前版本。'}
+        {readback ? <div>{readback}</div> : null}
       </Notice>
     );
   }
@@ -39,7 +50,7 @@ function ModelRecoveryActions({ onRetryModel, onAbandonModel }: ReviewSheetProps
   </>;
 }
 
-export function ReviewSheet({ review, publish, modelSaveBlocked, actions }: ReviewSheetProps) {
+export function ReviewSheet({ review, publish, observedCwd, observedCellRevision, modelSaveBlocked, actions }: ReviewSheetProps) {
   if (review.kind === 'no-change') {
     return (
       <div className="agent-edit__review">
@@ -47,7 +58,7 @@ export function ReviewSheet({ review, publish, modelSaveBlocked, actions }: Revi
         <p className="agent-edit__lead">
           {review.revision === null ? '草稿是空的，不需要发布。' : `草稿和 cell 当前版本 r${review.revision} 一样，不需要发布。`}
         </p>
-        <PublishState publish={publish} onRefresh={actions.onRefresh} />
+        <PublishState publish={publish} onRefresh={actions.onRefresh} observedCwd={observedCwd} observedCellRevision={observedCellRevision} />
         <div className="agent-edit__footer">
           {publish.state !== 'unknown' ? <Button variant="secondary" onClick={actions.onBackToEdit}>返回修改</Button>
             : <ModelRecoveryActions {...actions} />}
@@ -85,7 +96,7 @@ export function ReviewSheet({ review, publish, modelSaveBlocked, actions }: Revi
           {`当前 cell 版本为 r${review.from}。发布后会显示实际版本。如果版本冲突，草稿会保留，请刷新后重新确认。`}
         </p>
       ) : null}
-      <PublishState publish={publish} onRefresh={actions.onRefresh} />
+      <PublishState publish={publish} onRefresh={actions.onRefresh} observedCwd={observedCwd} observedCellRevision={observedCellRevision} />
       {modelSaveBlocked && !blocked ? <Notice tone="warning" role="status">{modelSaveBlocked}</Notice> : null}
       <div className="agent-edit__footer">
         {actions.onPublishAndStart && !blocked ? (
