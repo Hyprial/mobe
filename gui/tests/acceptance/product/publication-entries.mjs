@@ -29,11 +29,45 @@ function ordinaryFirstPage(params) {
     params.cursor === undefined && params.tag === undefined && params.conversationId === undefined;
 }
 
+function firstPages(reads) {
+  const pages = new Set();
+  const pending = new Set();
+  let scope;
+  let state;
+  for (const read of reads) {
+    if (!read || !['feed.blocks.list', 'feed.blocks.recover'].includes(read.method)) continue;
+    const { params } = read;
+    if (!ordinaryFirstPage(params) || params.blockId !== undefined) continue;
+    if (!scope && params.ticket === undefined) scope = params;
+    if (!scope || params.org !== scope.org || params.limit !== scope.limit) continue;
+    if (read.method === 'feed.blocks.list') {
+      if (params.ticket === undefined) pages.add(read);
+      continue;
+    }
+    const result = read.body?.result;
+    if (params.ticket !== undefined) {
+      if (!pending.has(params.ticket)) continue;
+      if (result?.ticket !== params.ticket) return { invalid: true };
+      pending.delete(params.ticket);
+    }
+    if (result?.state === 'syncing') {
+      if (typeof result.ticket !== 'string' || !result.ticket.trim()) return { invalid: true };
+      pending.add(result.ticket);
+    } else {
+      pages.add(read);
+      state = result?.state;
+    }
+  }
+  return { pages, state, waiting: pending.size > 0 };
+}
+
 export function confirmsEntry(original, route, reads, notices) {
   if (!original?.user || !original.blockId || !original.conversationId || notices.missing) return false;
+  const ordinary = firstPages(reads);
+  if (ordinary.invalid || ordinary.waiting || notices.syncing) return false;
   let listed = false;
   let opened = false;
-  let state;
+  let state = ordinary.state;
   for (const read of reads) {
     if (read?.status !== 200 || read.body?.ok !== true) return false;
     const { method, params, body: { result } } = read;
@@ -46,17 +80,17 @@ export function confirmsEntry(original, route, reads, notices) {
     }
     if (!['feed.blocks.list', 'feed.blocks.recover'].includes(method) || !Array.isArray(result?.items)) return false;
     if (method === 'feed.blocks.recover') {
-      state = result.state;
-      if (state === 'syncing') continue;
-      if (!['complete', 'partial', 'unpaired'].includes(state)) return false;
+      if (route !== 'list' && direct && ordinary.state === undefined) state = result.state;
+      if (result.state === 'syncing') continue;
+      if (!['complete', 'partial', 'unpaired'].includes(result.state)) return false;
     }
+    if (!direct && !ordinary.pages.has(read)) continue;
     const matches = result.items.filter(row => row?.conversationId === original.conversationId && row.blockId === original.blockId);
     if (matches.length > 1 || (matches.length && !samePost(matches[0], original))) return false;
     if (direct) {
       if (matches.length !== 1) return false;
       opened = true;
     } else if (route === 'list') {
-      if (!ordinaryFirstPage(params)) continue;
       if (matches.length !== 1) return false;
       listed = true;
     } else {
@@ -74,6 +108,34 @@ export async function backToPost(page, ref) {
   assert.equal(await recentConversation(page, ref.conversationId).getAttribute('aria-current'), 'true');
 }
 
+function watchEntry(button, ref) {
+  const result = { seen: false, first: null };
+  const visible = el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  const sample = () => {
+    if (Array.from(document.querySelectorAll('.toast-host .toast')).some(el =>
+      visible(el) && el.innerText.includes('原动态已不存在或你无权查看'))) result.seen = true;
+    if (!ref || result.first !== null) return;
+    const feed = Array.from(document.querySelectorAll('[data-page="feed"]')).find(visible);
+    if (!feed || feed.querySelector('[aria-busy="true"].ui-state')) return;
+    const hint = Array.from(feed.querySelectorAll('.feed-notice__text')).find(visible)?.innerText;
+    if (hint === '正在同步动态…') return;
+    if (!feed.querySelector('.feed-list, .ui-state--neutral') && !['当前仅显示本机动态。', '部分动态尚未同步'].includes(hint)) return;
+    const shell = feed.closest('.ui-shell-page');
+    const matching = Array.from(feed.querySelectorAll('.feed-list [data-block-key]')).filter(el =>
+      el.dataset.blockKey === ref.conversationId + '/' + ref.blockId);
+    const card = matching[0];
+    result.first = shell?.querySelector('h1')?.innerText === '动态' &&
+      !shell.querySelector('.feed-header__subtitle') &&
+      !Array.from(shell.querySelectorAll('.feed-header__actions button')).some(el => el.innerText === '退出筛选') &&
+      !feed.querySelector('.feed-card--target') && matching.length === 1 && visible(card) &&
+      card.dataset.conversationId === ref.conversationId && card.dataset.blockId === ref.blockId;
+  };
+  const observer = new MutationObserver(sample);
+  const start = () => observer.observe(document.body, { attributes: true, childList: true, characterData: true, subtree: true });
+  button.addEventListener('click', start, { capture: true, once: true });
+  return { result, stop: () => { button.removeEventListener('click', start, true); observer.disconnect(); } };
+}
+
 export async function viewPublication(session, original, route) {
   const { page, count } = session;
   if (route !== 'immediate') await backToPost(page, original);
@@ -81,18 +143,8 @@ export async function viewPublication(session, original, route) {
   const control = route === 'immediate' ? button(toast, '立即查看')
     : route === 'list' ? feedButton(page) : button(item(page, original.blockId), '查看动态');
   const reads = [];
-  const warning = await page.evaluateHandle(() => {
-    const result = { seen: false };
-    const sample = () => {
-      const visible = Array.from(document.querySelectorAll('.toast-host .toast')).some(el =>
-        el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
-        el.innerText.includes('原动态已不存在或你无权查看'));
-      if (visible) result.seen = true;
-    };
-    const observer = new MutationObserver(sample);
-    observer.observe(document.body, { attributes: true, childList: true, characterData: true, subtree: true });
-    return { result, observer };
-  });
+  const warning = await control.evaluateHandle(watchEntry, route === 'list'
+    ? { conversationId: original.conversationId, blockId: original.blockId } : null);
   const origin = new URL(page.url()).origin;
   let started = false;
   const record = request => {
@@ -113,9 +165,18 @@ export async function viewPublication(session, original, route) {
     if (route !== 'list') await card.and(target).first().waitFor();
     await card.first().waitFor();
     assert.equal(await target.count(), route === 'list' ? 0 : 1);
-    await waitFor(() => reads.length > 0 && reads.every(Boolean), 'publication read completed', 5000);
+    const visible = text => feedPage(page).getByText(text, { exact: true }).filter({ visible: true }).count();
+    const settled = async () => {
+      if (!reads.length || !reads.every(Boolean)) return false;
+      const first = firstPages(reads);
+      if (first.invalid) return true;
+      if (first.waiting || (route === 'list' && !first.pages.size)) return false;
+      return await visible('正在同步动态…') === 0;
+    };
+    await waitFor(settled, 'publication recovery completed', 10000);
     await delay(1100);
-    await waitFor(() => reads.every(Boolean), 'late publication reads completed', 3000);
+    await waitFor(settled, 'late publication recovery completed', 5000);
+    if (route === 'list') assert.equal(await warning.evaluate(({ result }) => result.first), true);
     assert.equal(await card.count(), 1);
     assert.ok(await card.isVisible());
     assert.equal(await card.getAttribute('data-conversation-id'), original.conversationId);
@@ -133,8 +194,8 @@ export async function viewPublication(session, original, route) {
     assert.ok(await summary.isVisible());
     assert.equal(await summary.evaluate(el => el.firstChild.textContent), original.message);
     assert.deepEqual(await summary.locator('.feed-card__tag:visible').allTextContents(), original.tags.map(tag => '#' + tag));
-    const visible = text => feedPage(page).getByText(text, { exact: true }).filter({ visible: true }).count();
     const notices = {
+      syncing: await visible('正在同步动态…') > 0,
       missing: await warning.evaluate(({ result }) => result.seen) ||
         await page.getByText('原动态已不存在或你无权查看。', { exact: true }).filter({ visible: true }).count() > 0,
       local: await visible('当前仅显示本机动态。') > 0,
@@ -147,7 +208,7 @@ export async function viewPublication(session, original, route) {
     page.off('request', record);
     const unsuccessful = reads.filter(read => read?.status !== 200 || read.body?.ok !== true);
     if (unsuccessful.length) console.log('F24.01 unsuccessful reads', route, unsuccessful.length);
-    await warning.evaluate(({ observer }) => observer.disconnect());
+    await warning.evaluate(({ stop }) => stop());
     await warning.dispose();
   }
 }

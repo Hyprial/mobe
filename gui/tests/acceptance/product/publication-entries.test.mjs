@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
-import { confirmsEntry, confirmsPublication } from './publication-entries.mjs';
+import { EventEmitter } from 'node:events';
+import { test, vi } from 'vitest';
+import { confirmsEntry, confirmsPublication, viewPublication } from './publication-entries.mjs';
 import { publishFromCard } from './publication.mjs';
 
 const ref = { conversationId: 'group', blockId: 'original' };
@@ -70,12 +71,12 @@ test('a pinned detail cannot fill in for the ordinary list', () => {
 });
 
 test('only a terminal page can confirm the result of recovery', () => {
-  const syncing = page([post], 'syncing');
-  const partial = page([post], 'partial');
+  const syncing = withTicket('syncing', 'recovery');
+  const partial = withTicket('partial', 'recovery', { ticket: 'recovery' });
   assert.ok(!confirmsEntry(original, 'list', [syncing], local));
   assert.ok(!confirmsEntry(original, 'list', [syncing, partial], local));
   assert.ok(confirmsEntry(original, 'list', [syncing, partial], { ...local, local: false, partial: true }));
-  assert.ok(confirmsEntry(original, 'list', [syncing, page([post], 'complete')], { ...local, local: false }));
+  assert.ok(confirmsEntry(original, 'list', [syncing, withTicket('complete', 'recovery', { ticket: 'recovery' })], { ...local, local: false }));
   assert.ok(!confirmsEntry(original, 'list', [page([post]), page([])], local));
 });
 
@@ -150,8 +151,9 @@ for (const method of ['feed.blocks.list', 'feed.blocks.recover']) {
 }
 
 test('a ticket can complete a syncing first page but cannot repair a completed miss', () => {
-  const pending = page([], 'syncing');
-  const recovered = { ...page([post], 'complete'), params: { ticket: 'recovery' } };
+  const pending = withTicket('syncing', 'recovery');
+  pending.body.result.items = [];
+  const recovered = withTicket('complete', 'recovery', { ticket: 'recovery' });
   assert.ok(confirmsEntry(original, 'list', [pending, recovered], complete));
   assert.ok(!confirmsEntry(original, 'list', [page([], 'complete'), recovered], complete));
   assert.ok(!confirmsEntry(original, 'list', [page([]), page([post])], local));
@@ -160,4 +162,175 @@ test('a ticket can complete a syncing first page but cannot repair a completed m
 test('the receipt item in a targeted read must be the original post', () => {
   const wrong = { ...detail, body: { ok: true, result: { item: { ...post, blockId: 'different' } } } };
   assert.ok(!confirmsEntry(original, 'chat', [page([post]), wrong], local));
+});
+
+const withTicket = (state, ticket, params = {}) => {
+  const read = page([post], state);
+  return { ...read, params, body: { ok: true, result: { ...read.body.result, ticket } } };
+};
+
+for (const scope of [{ tag: 'progress' }, { conversationId: 'group' }, { cursor: 'next' }, { org: 'other' }, ref]) {
+  test('another recovery cannot change first-page notices ' + JSON.stringify(scope), () => {
+    const elsewhere = { ...page([post], 'complete'), params: scope };
+    assert.equal(confirmsEntry(original, 'list', [page([post]), elsewhere], complete), false);
+    assert.equal(confirmsEntry(original, 'list', [page([post]), elsewhere], local), true);
+    const partial = { ...local, local: false, partial: true };
+    assert.equal(confirmsEntry(original, 'list', [page([post], 'partial'), elsewhere], partial), true);
+    const unrelated = { ...page([], 'syncing'), params: scope };
+    assert.equal(confirmsEntry(original, 'list', [page([post]), unrelated], local), true);
+  });
+}
+
+test('the first recovery is settled only by a matching ticket in the same scope', () => {
+  const scope = { org: 'org-a', limit: 20 };
+  const pending = withTicket('syncing', 'first', scope);
+  const poll = { ...scope, ticket: 'first' };
+  const terminal = withTicket('complete', 'first', poll);
+  for (const mismatch of [
+    withTicket('complete', 'unrelated', { ...scope, ticket: 'unrelated' }),
+    withTicket('complete', 'first', { ...poll, tag: 'progress' }),
+    withTicket('complete', 'first', { ...poll, org: 'org-b' }),
+    withTicket('complete', 'first', { ...poll, limit: 5 }),
+    withTicket('complete', 'changed', poll),
+    withTicket('complete', 'another', scope),
+  ]) assert.equal(confirmsEntry(original, 'list', [pending, mismatch], complete), false);
+  assert.equal(confirmsEntry(original, 'list', [terminal], complete), false);
+  const elsewhere = withTicket('unpaired', 'first', { ...poll, conversationId: 'other' });
+  assert.equal(confirmsEntry(original, 'list', [pending, elsewhere, terminal, elsewhere], complete), true);
+});
+
+async function ordinaryEntry(frames) {
+  vi.useFakeTimers();
+  const host = document.createElement('main');
+  host.className = 'app-main';
+  host.innerHTML = '<button>动态</button><section class="ui-shell-page"><h1>动态</h1><div data-page="feed"></div></section>';
+  document.body.append(host);
+  const feed = host.querySelector('[data-page]');
+  const button = host.querySelector('button');
+  const browser = new EventEmitter();
+  const frame = {};
+  let marker;
+  const key = ref.conversationId + '/' + ref.blockId;
+  const handle = value => ({ evaluate: async fn => fn(value), dispose() {} });
+  const schedule = ({ at, cards = [ref], state, read, filtered = false, pinned = false }) => {
+    setTimeout(() => {
+      if (read) browser.emit('request', {
+        method: () => 'POST', url: () => browser.url() + read.method, frame: () => frame,
+        postDataJSON: () => read.params, response: async () => ({ status: () => read.status, json: async () => read.body }),
+      });
+      const notice = state === 'syncing' ? '正在同步动态…' : state === 'unpaired' ? '当前仅显示本机动态。' : '';
+      const header = host.querySelector('h1');
+      header.textContent = filtered ? '#progress' : '动态';
+      const content = cards.map(({ conversationId, blockId }) =>
+        '<article class="feed-card' + (pinned ? ' feed-card--target' : '') + '" data-block-key="' +
+        conversationId + '/' + blockId + '" data-conversation-id="' + conversationId + '" data-block-id="' + blockId + '"></article>');
+      feed.innerHTML = (notice ? '<p class="feed-notice__text">' + notice + '</p>' : '') +
+        (cards.length ? '<div class="feed-list">' + content.join('') + '</div>' : '<div class="ui-state ui-state--neutral">暂无动态</div>');
+      for (const node of host.querySelectorAll('*')) {
+        Object.defineProperty(node, 'innerText', { configurable: true, get: () => node.textContent });
+        node.checkVisibility = () => !node.hidden;
+      }
+    }, at);
+  };
+  const control = {
+    evaluate: async (_, id) => { marker = id; },
+    evaluateHandle: async (fn, arg) => handle(fn(button, arg)),
+    click: async () => {
+      browser.emit('console', { type: () => 'debug', text: () => marker });
+      button.click();
+      frames.forEach(schedule);
+    },
+  };
+  const target = () => feed.querySelector('[data-block-key="' + key + '"]');
+  const locator = (selector = '') => ({
+    locator, first: () => locator(selector), filter: () => locator(selector),
+    getByRole: (_, options) => options?.name instanceof RegExp ? control : locator(),
+    getByText: text => ({ filter: () => ({ count: async () => Number(feed.textContent.includes(text)) }) }),
+    click: async () => {}, isVisible: async () => true,
+    waitFor: async () => {
+      if (selector.includes('data-block-key')) {
+        for (let i = 0; i < 200 && !target(); i++) await new Promise(resolve => setTimeout(resolve, 20));
+        assert.ok(target());
+      }
+    },
+    count: async () => selector === '.feed-card--target' ? feed.querySelectorAll(selector).length : 1,
+    getAttribute: async name => name === 'aria-current' ? 'true' : target()?.getAttribute(name),
+    innerText: async () => selector === '.feed-card__publisher' ? 'author' : 'title',
+    evaluate: async () => original.message,
+    allTextContents: async () => ['#progress'],
+  });
+  Object.assign(browser, locator(), {
+    url: () => 'http://localhost/', mainFrame: () => frame,
+    evaluateHandle: async (fn, arg) => handle(fn(arg)),
+    getByText: text => locator().getByText(text),
+  });
+  try {
+    const run = viewPublication({ page: browser, count: () => 1 }, { ...original, publisher: 'author', title: 'title' }, 'list')
+      .then(() => true, error => error);
+    await vi.advanceTimersByTimeAsync(25000);
+    const result = await run;
+    assert.equal(browser.listenerCount('request'), 0);
+    assert.equal(browser.listenerCount('console'), 0);
+    return result;
+  } finally {
+    host.remove();
+    vi.useRealTimers();
+  }
+}
+
+test('a scoped poll cannot finish an ordinary recovery or change its terminal notice', () => {
+  const start = withTicket('syncing', 'a');
+  const finish = withTicket('unpaired', 'a', { ticket: 'a' });
+  const elsewhere = withTicket('complete', 'a', { ticket: 'a', tag: 'other' });
+  const stillOpen = withTicket('syncing', 'b');
+  const invalid = withTicket('syncing', '');
+  for (const route of ['immediate', 'list', 'chat']) {
+    assert.equal(confirmsEntry(original, route, [start, elsewhere], complete), false);
+    assert.equal(confirmsEntry(original, route, [start, finish, elsewhere], complete), false);
+    assert.equal(confirmsEntry(original, route, [start, finish, elsewhere], local), true);
+    assert.equal(confirmsEntry(original, route, [start, finish, stillOpen], local), false);
+    assert.equal(confirmsEntry(original, route, [invalid, finish], local), false);
+    assert.equal(confirmsEntry(original, route, [start, finish], { ...local, syncing: true }), false);
+  }
+});
+
+test('an unrelated refresh during the gap between polls cannot end the wait', async () => {
+  const start = { at: 10, state: 'syncing', read: withTicket('syncing', 'first') };
+  const unrelated = { at: 200, read: withTicket('complete', 'other', { tag: 'x' }) };
+  const end = { at: 3100, state: 'unpaired', read: withTicket('unpaired', 'first', { ticket: 'first' }) };
+  assert.equal(await ordinaryEntry([start, unrelated, end]), true);
+  assert.ok(await ordinaryEntry([start, unrelated]) instanceof Error);
+});
+
+const firstView = { at: 20, read: page([post], 'complete') };
+const refresh = { ...firstView, at: 380 };
+for (const [name, missed] of Object.entries({
+  empty: { cards: [] },
+  different: { cards: [{ ...ref, blockId: 'other' }] },
+  pinned: { pinned: true },
+  filtered: { filtered: true },
+  duplicate: { cards: [ref, ref] },
+})) {
+  test('a later refresh cannot repair the first ordinary render: ' + name, async () => {
+    assert.ok(await ordinaryEntry([{ ...firstView, ...missed }, refresh]) instanceof assert.AssertionError);
+  });
+}
+
+test('an ordinary first render may include other posts', async () => {
+  assert.equal(await ordinaryEntry([{ ...firstView, cards: [{ ...ref, conversationId: 'other' }, ref] }]), true);
+});
+
+test('a local card during a poll gap must wait for the corresponding terminal recovery', async () => {
+  const start = { at: 10, state: 'syncing', read: withTicket('syncing', 'first') };
+  const pending = { at: 1450, state: 'syncing', read: withTicket('syncing', 'first', { ticket: 'first' }) };
+  const end = { at: 3100, read: withTicket('complete', 'first', { ticket: 'first' }) };
+  assert.equal(await ordinaryEntry([start, pending, end]), true);
+  assert.ok(await ordinaryEntry([start, { ...end, cards: [] }, { ...refresh, at: 3400 }]) instanceof assert.AssertionError);
+});
+
+test('the terminal reply must clear the syncing hint', async () => {
+  const start = { at: 10, state: 'syncing', read: withTicket('syncing', 'first') };
+  const end = { at: 420, state: 'syncing', read: withTicket('complete', 'first', { ticket: 'first' }) };
+  assert.ok(await ordinaryEntry([start, end]) instanceof Error);
+  assert.ok(await ordinaryEntry([start]) instanceof Error);
 });
