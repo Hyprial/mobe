@@ -136,22 +136,24 @@ export class AgentDirectoryStore {
     this.noticed = this.again = this.opening = false;
     const reading = this.list().then(rows => {
       if (run !== this.run) return;
+      if (this.again) return;
       this.failed = this.owed = false;
       this.compare(because, rows);
       this.set({ status: 'ready', rows, hasCompletedRead: true });
     }, (error: unknown) => {
       if (run !== this.run) return;
+      if (this.again) return;
       this.failed = true;
       this.owed = because === 'notice';
       this.set({
         status: this.snapshot.status === 'ready' ? 'ready' : 'error', rows: this.snapshot.rows,
-        hasCompletedRead: true, retrying: this.again || undefined,
+        hasCompletedRead: true,
         error: error instanceof Error ? error.message : String(error),
       });
     }).finally(() => {
       if (run !== this.run) return;
       this.reading = undefined;
-      if (this.again) void this.read('other');
+      if (this.again) void this.read(because === 'notice' ? 'notice' : 'other');
       else this.schedule();
     });
     return this.reading = reading;

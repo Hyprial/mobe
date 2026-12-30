@@ -30,6 +30,36 @@ describe('agents directory (read-side wiring)', () => {
     leaveNew();
   });
 
+  it.each([false, true])('ignores a read that predates a reload until the new result arrives (failed: %s)', async failed => {
+    let finishOld!: () => void;
+    let finishFresh!: () => void;
+    const old = new Promise<never[]>((resolve, reject) => {
+      finishOld = () => failed ? reject(new Error('obsolete read')) : resolve([]);
+    });
+    const fresh = new Promise<never[]>(resolve => { finishFresh = () => resolve([]); });
+    const list = vi.fn().mockResolvedValueOnce([{ actor: 'before' }])
+      .mockReturnValueOnce(old).mockReturnValueOnce(fresh);
+    const store = agentDirectoryOf({ list } as AgentsApi)!;
+    const leave = store.subscribe(vi.fn(), 60000);
+    try {
+      await store.refresh();
+      const pending = store.refresh();
+      store.reload();
+      store.reload();
+      finishOld();
+      await pending;
+      expect(list).toHaveBeenCalledTimes(3);
+      expect(store.getSnapshot()).toMatchObject({ status: 'loading', rows: [{ actor: 'before' }] });
+      expect(store.getSnapshot().error).toBeUndefined();
+      finishFresh();
+      await store.refresh();
+      expect(store.getSnapshot()).toMatchObject({ status: 'ready', rows: [] });
+      expect(list).toHaveBeenCalledTimes(3);
+    } finally {
+      leave();
+    }
+  });
+
   it('updates observed runtime without navigation and stops reads on unmount', async () => {
     const api = createAgentsApi({
       async request(method) {
