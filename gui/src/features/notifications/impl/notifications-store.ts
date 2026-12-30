@@ -304,11 +304,20 @@ function createStore(port: NotificationsPort): NotificationsStore {
     seenThroughSeq = Math.max(seenThroughSeq ?? 0, throughSeq);
     for (const id of ids) confirmedSeenIds.add(id);
     if (mutation !== seenMutationGeneration) {
-      set({ markingAllSeen: false, items: applyConfirmedSeen(state.items) });
+      const items = state.unseenOnly
+        ? applyConfirmedSeen(state.items).filter((item) => item.unseen)
+        : applyConfirmedSeen(state.items);
+      set({
+        markingAllSeen: false,
+        status: items.length === 0 && state.unseenOnly ? 'empty' : state.status,
+        items,
+      });
       return;
     }
     statusGeneration += 1;
-    const items = applyConfirmedSeen(state.items);
+    const items = state.unseenOnly
+      ? applyConfirmedSeen(state.items).filter((item) => item.unseen)
+      : applyConfirmedSeen(state.items);
     const localFloor = postMutationListObserved ? items.filter((item) => item.unseen).length : 0;
     const newerStatusObserved = lastAppliedStatusMutation >= mutation;
     const unseenCount = newerStatusObserved
@@ -316,6 +325,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
       : Math.max(outcome.value.unseenCount, localFloor);
     set({
       markingAllSeen: false,
+      status: items.length === 0 && state.unseenOnly ? 'empty' : state.status,
       items,
       unseenCount,
     });

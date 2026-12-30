@@ -90,6 +90,22 @@ describe('notifications adapter and store', () => {
     expect(store.get().unseenOnly).toBe(false);
   });
 
+  it('removes acknowledged rows from the unread filter', async () => {
+    const port: NotificationsPort = {
+      list: async params => ({
+        status: 'ok',
+        value: { items: THREE.filter(item => !params.unseenOnly || item.unseen), nextCursor: null },
+      }),
+      seen: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+      status: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load(true);
+    await store.markAllSeen();
+    expect(store.get().status).toBe('empty');
+    expect(store.get().items).toEqual([]);
+  });
+
   it('does not resend or clear when marking the loaded snapshot fails', async () => {
     const seen = vi.fn(async () => ({ status: 'error' as const, code: 'DAEMON_UNAVAILABLE' }));
     const port: NotificationsPort = {

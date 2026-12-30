@@ -122,6 +122,31 @@ describe('NotificationsPopoverView', () => {
     await user.click(screen.getByRole('button', { name: NOTIFICATIONS_COPY.markAll }));
     expect(onMarkAllSeen).toHaveBeenCalledTimes(1);
   });
+
+  it('exposes separate unread label and count and distinguishes unread empty state', async () => {
+    const user = userEvent.setup();
+    const onToggleUnseen = vi.fn();
+    const { rerender } = render(
+      <NotificationsPopoverView
+        model={makeModel({ unseenOnly: false, unseenCount: 2 })}
+        actions={{ onToggleUnseen }}
+      />,
+    );
+    const unread = screen.getByRole('button', { name: '未读 2' });
+    expect(unread).toHaveTextContent('未读');
+    expect(unread).toHaveTextContent('2');
+    await user.click(unread);
+    expect(onToggleUnseen).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <NotificationsPopoverView
+        model={makeModel({ status: 'empty', items: [], unseenOnly: true })}
+        actions={{ onToggleUnseen }}
+      />,
+    );
+    expect(screen.getByText(NOTIFICATIONS_COPY.unreadEmpty)).toBeInTheDocument();
+    expect(screen.queryByText(NOTIFICATIONS_COPY.empty)).toBeNull();
+  });
 });
 
 describe('NotificationsPageView', () => {

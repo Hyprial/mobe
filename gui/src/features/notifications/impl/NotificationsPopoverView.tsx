@@ -24,9 +24,9 @@ export interface NotificationsViewProps {
 export function NotificationsList({ model, actions }: NotificationsViewProps) {
   const filterControls = actions.onToggleUnseen ? (
     <div className="notifications-filter" role="group" aria-label="通知筛选">
-      <Button variant="ghost" size="compact" aria-pressed={!model.unseenOnly} onClick={model.unseenOnly ? actions.onToggleUnseen : undefined}>全部</Button>
-      <Button variant="ghost" size="compact" aria-pressed={model.unseenOnly} onClick={model.unseenOnly ? undefined : actions.onToggleUnseen}>
-        未读 {model.unseenCount}
+      <Button variant="ghost" size="compact" aria-label="全部筛选" aria-pressed={!model.unseenOnly} onClick={model.unseenOnly ? actions.onToggleUnseen : undefined}>全部</Button>
+      <Button variant="ghost" size="compact" aria-label={`未读 ${model.unseenCount}`} aria-pressed={model.unseenOnly} onClick={model.unseenOnly ? undefined : actions.onToggleUnseen}>
+        <span>未读</span> <span>{model.unseenCount}</span>
       </Button>
     </div>
   ) : null;
@@ -34,7 +34,7 @@ export function NotificationsList({ model, actions }: NotificationsViewProps) {
     return <div className="notifications-list-wrap">{filterControls}<LoadingState /></div>;
   }
   if (model.status === 'empty') {
-    return <div className="notifications-list-wrap">{filterControls}<EmptyState title={NOTIFICATIONS_COPY.empty} /></div>;
+    return <div className="notifications-list-wrap">{filterControls}<EmptyState title={model.unseenOnly ? NOTIFICATIONS_COPY.unreadEmpty : NOTIFICATIONS_COPY.empty} /></div>;
   }
   if (model.status === 'error') {
     return (

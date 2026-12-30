@@ -48,6 +48,7 @@ export const NOTIFICATIONS_COPY = {
   retry: '重试',
   loadMore: '加载更多',
   markAll: '全部标为已读',
+  unreadEmpty: '暂无未读通知',
 } as const;
 
 const DEVICE_SECTIONS: readonly DeviceSection[] = ['overview', 'provider-keys', 'platforms', 'diagnostics', 'updates'];
