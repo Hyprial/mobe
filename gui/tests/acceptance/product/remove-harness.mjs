@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { edit, fixture, publish, tab, verifyRemoval, writes } from './support/agent-coverage.mjs';
+import { edit, fixture, publish, tab, verifyLastMember, verifyRemoval, writes } from './support/agent-coverage.mjs';
 import { button } from './support/chat.mjs';
 import { run } from './support/runtime.mjs';
 
@@ -53,14 +53,18 @@ await run({
       const dialog = page.getByRole('dialog').last();
       await button(dialog, '完成').waitFor();
       const last = button(dialog, '移除成员');
+      const since = view.calls.length;
       if (await last.isVisible() && await last.isEnabled()) {
         await last.click();
         await button(form, '检查并发布').click();
-        await form.getByText(/至少.*(harness|工具|成员)/).first().waitFor();
-        assert.ok(!await button(form, '发布').isVisible() || !await button(form, '发布').isEnabled());
+        const refusal = form.getByText(/至少.*(harness|工具|成员)/).or(
+          page.locator('.toast-host').getByText(/至少.*(harness|工具|成员)|结构未通过校验/)).first();
+        const submit = button(form, '发布');
+        await refusal.or(submit).first().waitFor();
+        if (!await refusal.isVisible() && await submit.isEnabled()) await submit.click();
+        await refusal.waitFor();
       }
-      assert.deepEqual(await control('cell'), single);
-      assert.equal(writes(view, 'agent.cell.update').length, 2);
+      verifyLastMember(single, await control('cell'), writes(view, 'agent.cell.update', since));
     });
   }),
 });

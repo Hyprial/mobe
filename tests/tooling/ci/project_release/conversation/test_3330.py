@@ -60,3 +60,23 @@ def test_handoff_uses_original_revision_and_existing_member(suite, monkeypatch):
         "keep": 1, "cell.entry": "worker",
         "cell.connections": [{"from": "worker", "to": "review", "on": "done"}],
     }
+
+
+def test_share_only_one_worker_between_two_identities(suite, monkeypatch):
+    calls = []
+    monkeypatch.setattr(suite, "start_worker", lambda node, name: calls.append((node, name)))
+
+    def request(peer, method, params):
+        calls.append((peer, method, params))
+        if method == "agent.org.list":
+            return {"orgs": [{"spaceId": "shared", "listed": False}, {"spaceId": "local", "listed": True}]}
+        return {}
+
+    monkeypatch.setattr(suite, "daemon_request", request)
+    suite.share_worker("first", "group-shared")
+    assert calls == [
+        ("first", "Code"),
+        ("first", "agent.org.list", {"name": "Code"}),
+        ("first", "agent.org.add", {"name": "Code", "org": "shared"}),
+        ("first", "agent.org.remove", {"name": "Code", "org": "local"}),
+    ]

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { openContacts, openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
-import { available, connect, edit, field, fixture, publish, tab, verifyRename, writes } from './support/agent-coverage.mjs';
+import { available, connect, edit, field, fixture, publish, tab, verifyCorrection, verifyRename, writes } from './support/agent-coverage.mjs';
 import { question, state } from './support/agents.mjs';
 import { bubble, button, token } from './support/chat.mjs';
 import { receipt, run, Unavailable } from './support/runtime.mjs';
@@ -27,26 +27,35 @@ async function scope(page, form) {
 async function isolatedChats({ views, control, info }) {
   assert.equal(views.length, 2);
   assert.ok(info.uidA && info.uidB && info.uidA !== info.uidB);
-  const agents = [await state(control, 'Code'), await state(() => control('other-state'), 'Code')];
-  assert.notEqual(agents[0].agentId, agents[1].agentId);
+  const agent = await state(control, 'Code');
+  assert.ok(agent.uri && info.org);
+  await waitFor(async () => (await control('shared-targets')).every(rows => rows.some(row =>
+    row.targetUri === agent.uri && row.deliverable && row.orgs?.includes(info.org))), 'same Agent in shared org');
   const chats = [];
-  for (const [i, view] of views.entries()) chats.push(await question(view, agents[i]));
+  for (const view of views) {
+    await switchTo(view.page, '首轮验收组织');
+    chats.push(await question(view, agent));
+  }
+  assert.notEqual(chats[0].chat, chats[1].chat);
   assert.notEqual(chats[0].documentId, chats[1].documentId);
   for (const [i, { page, calls }] of views.entries()) {
     const own = chats[i];
     const other = chats[1 - i];
-    for (const label of ['首轮验收组织', '本机对照组织']) {
-      await switchTo(page, label);
-      await openTargetChat(page, 'Code');
-      await bubble(page, own.sent).waitFor();
-      assert.equal((await bubble(page, own.id).innerText()).trim(), own.expected);
-      for (const id of [other.id, other.sent]) assert.equal(await bubble(page, id).count(), 0);
-      const pages = calls.filter(c => c.method === 'conversations.history' && c.answer?.ok);
-      assert.ok(pages.some(c => c.params.conversationId === own.documentId &&
-        c.answer.result.conversationId === own.documentId && c.answer.result.legacyConversationId === own.chat));
-      assert.ok(!pages.some(c => c.answer.result.conversationId === other.documentId ||
-        c.answer.result.entries.some(e => [other.id, other.sent].includes(e.messageId))));
-    }
+    await switchTo(page, '本机对照组织');
+    await openContacts(page);
+    const contacts = page.locator('[data-contacts-group="agents"]');
+    await contacts.waitFor();
+    assert.equal(await contacts.getByRole('button', { name: '给 Code 发消息', exact: true }).count(), 0);
+    await switchTo(page, '首轮验收组织');
+    await openTargetChat(page, 'Code');
+    await bubble(page, own.sent).waitFor();
+    assert.equal((await bubble(page, own.id).innerText()).trim(), own.expected);
+    for (const id of [other.id, other.sent]) assert.equal(await bubble(page, id).count(), 0);
+    const pages = calls.filter(c => c.method === 'conversations.history' && c.answer?.ok);
+    assert.ok(pages.some(c => c.params.conversationId === own.documentId &&
+      c.answer.result.conversationId === own.documentId && c.answer.result.legacyConversationId === own.chat));
+    assert.ok(!pages.some(c => c.answer.result.conversationId === other.documentId ||
+      c.answer.result.entries.some(e => [other.id, other.sent].includes(e.messageId))));
   }
 }
 
@@ -167,18 +176,19 @@ async function validation({ step, probe }, { info, views: [view], control }) {
     await unchanged();
     await name.fill(original);
   });
-  await probe('duplicate', async () => {
-    const other = await state(control, 'Other');
+  await probe('duplicate', () => fixture('validation', async ({ views: [isolated], control: read }) => {
+    const separate = await edit(isolated.page);
+    const prior = await read('cell');
+    const other = await state(read, 'Other');
     const duplicate = other.displayName || other.actor;
-    await name.fill(duplicate);
-    try {
-      await reject(form, /名字.*(重复|使用|已存在)|同名|名称.*(重复|使用|已存在)/);
-      assert.equal(await name.inputValue(), duplicate);
-      await unchanged();
-    } finally {
-      await name.fill(original);
-    }
-  });
+    const input = field(separate, '名字');
+    await input.fill(duplicate);
+    await reject(separate, /名字.*(重复|使用|已存在)|同名|名称.*(重复|使用|已存在)/);
+    assert.equal(await input.inputValue(), duplicate);
+    assert.deepEqual(await read('cell'), prior);
+    assert.equal(writes(isolated, 'agent.cell.update').length, 0);
+    assert.notEqual((await state(read, 'Code')).displayName, duplicate);
+  }));
   await probe('connections', async () => {
     await tab(form, '平台接入');
     try {
@@ -207,8 +217,11 @@ async function validation({ step, probe }, { info, views: [view], control }) {
   await step('outcome', unchanged);
   await step('recovery', async () => {
     const after = await publish(form, control, before);
-    assert.equal(after.params.responsibility, text);
-    assert.deepEqual(after.members, before.members);
+    verifyCorrection(before, after, binding, await control('binding'), text);
+    await view.page.reload();
+    await edit(view.page);
+    assert.equal(await duty.inputValue(), text);
+    verifyCorrection(before, await control('cell'), binding, await control('binding'), text);
   });
   await step('no-inference', async () => assert.equal(await control('requests'), initial));
 }
@@ -249,6 +262,18 @@ async function concurrent({ step, probe }, { info, views: [view], browser, contr
     const saved = await state(control, 'Code');
     verifyRename(renamed, saved, original.agentId, 'CodeEdited');
     if (advanced) assert.equal(saved.cwd, info.folder);
+    await page.reload();
+    await openContacts(page);
+    await page.locator('[data-contacts-group="agents"]').getByText('CodeEdited', { exact: true }).click();
+    await button(page, '编辑资料').click();
+    const reopened = page.getByRole('region', { name: '编辑 CodeEdited', exact: true });
+    assert.equal(await field(reopened, '名字').inputValue(), 'CodeEdited');
+    assert.equal(await field(reopened, '职责').inputValue(), text);
+    if (advanced) {
+      await button(reopened, '高级设置').click();
+      assert.equal(await field(reopened, '工作目录').inputValue(), info.folder);
+    }
+    assert.equal((await state(control, 'Code')).agentId, original.agentId);
   });
   await step('conflict', async () => {
     await button(stale, '检查并发布').click();
@@ -277,10 +302,27 @@ async function concurrent({ step, probe }, { info, views: [view], browser, contr
         .map(o => o.spaceId), [info.spaces[index]]);
     }
     const start = other.calls.length;
-    await field(stale, '职责').fill(token());
+    const unsaved = token();
+    await field(stale, '职责').fill(unsaved);
     await switchTo(other.page, '测试二组');
     await other.page.locator('.toast-host, [role="alert"], [role="dialog"]')
       .filter({ hasText: /切换组织|组织已变更|未保存的改动/ }).first().waitFor();
+    const cancel = button(other.page.getByRole('dialog'), '取消');
+    if (await cancel.isVisible()) await cancel.click();
+    await button(other.page, '当前组织，点击切换').click();
+    const active = other.page.locator('[data-org] [aria-current="true"]');
+    const label = await active.innerText();
+    await other.page.keyboard.press('Escape');
+    if (label.includes('测试一组')) {
+      assert.equal(await field(stale, '职责').inputValue(), unsaved);
+    } else {
+      assert.match(label, /测试二组/);
+      await stale.waitFor({ state: 'hidden' });
+      await openContacts(other.page);
+      const list = other.page.locator('[data-contacts-group="agents"]');
+      await list.getByText('Other', { exact: true }).waitFor();
+      assert.equal(await list.getByText('CodeEdited', { exact: true }).count(), 0);
+    }
     assert.equal(writes(other, 'agent.cell.update', start).length, 0);
     assert.equal(writes(other, 'agent.rename', start).length, 0);
     assert.deepEqual(await control('cell'), first);

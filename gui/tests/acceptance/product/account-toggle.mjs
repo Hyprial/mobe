@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
-import { available, fixture, verifyNoResend, writes } from './support/agent-coverage.mjs';
+import { available, disabledOutcome, fixture, keyForLabel, verifyNoResend, writes } from './support/agent-coverage.mjs';
 import { question, state, verifyBinding } from './support/agents.mjs';
 import { button, submit, token } from './support/chat.mjs';
 import { receipt, run, Unavailable } from './support/runtime.mjs';
@@ -45,7 +45,7 @@ await run({
     const agent = await state(control, 'Code');
     const binding = await control('binding');
     assert.equal(binding.binding.configuration.model, provider + '/e2e-model');
-    await question(view, agent);
+    const initial = await question(view, agent);
     await directory(page);
     const original = await read(control);
     assert.equal(original.keys.length, 2);
@@ -83,11 +83,26 @@ await run({
     const text = token();
     const requests = await control('requests');
     const since = view.calls.length;
+    let target;
+    let failure;
     await probe('outcome', async () => {
-      await submit(view, text);
-      await page.getByText(/账号已停用|服务商已停用|接入已停用/).first().waitFor();
-      assert.equal(await control('requests'), requests);
+      const { params, result } = await submit(view, text);
+      assert.equal(result.conversationId, initial.chat);
+      assert.ok([agent.agentId, agent.uri, agent.actor].includes(params.to?.[0]));
       assert.equal(writes(view, 'message.send', since).length, 1);
+      target = { ...initial, sent: result.messageId, agentId: agent.agentId, key: params.idempotencyKey };
+      const original = page.locator('li[data-message-id=' + JSON.stringify(target.sent) + ']');
+      const disabled = original.getByText('模型账号已停用，本次提问未完成', { exact: false });
+      const inspect = () => disabledOutcome(view.calls.slice(since), target);
+      for (let i = 0; i < 30 && !inspect(); i++) await new Promise(resolve => setTimeout(resolve, 250));
+      if (!inspect()) {
+        assert.equal(await disabled.count(), 0);
+        throw new Unavailable();
+      }
+      await disabled.waitFor();
+      assert.equal(await control('requests'), requests);
+      failure = inspect();
+      assert.ok(failure);
     });
     const recovery = view.calls.length;
     await step('recovery', async () => {
@@ -105,7 +120,9 @@ await run({
       const checked = new Set();
       for (const row of await rows.all()) {
         const label = await row.locator('.model-credential__id').innerText();
-        const index = labels.indexOf(label);
+        const keyId = keyForLabel(original.keys, label);
+        const others = rows.filter({ hasNot: page.getByText(label, { exact: true }) });
+        const before = await others.getByRole('status').allInnerTexts();
         const start = view.calls.length;
         await row.locator('.model-credential__menu-wrap button').first().click();
         const check = page.getByRole('menuitem', { name: '检查账号连接' });
@@ -129,27 +146,38 @@ await run({
         if (!reads.length || reads.some(c => !c.params.keyId)) throw new Unavailable();
         assert.equal(reads.length, 1);
         assert.equal(reads[0].params.provider, provider);
-        assert.equal(reads[0].params.keyId, original.keys[index].keyId);
+        assert.equal(reads[0].params.keyId, keyId);
         assert.equal(reads[0].answer?.ok, true);
-        checked.add(reads[0].params.keyId);
+        assert.equal(keyForLabel(original.keys, await row.locator('.model-credential__id').innerText()), keyId);
+        assert.deepEqual(await others.getByRole('status').allInnerTexts(), before);
+        assert.ok(!checked.has(keyId));
+        checked.add(keyId);
       }
       assert.equal(checked.size, 2);
     });
     await step('original', async () => {
       verifyNoResend(view.calls.slice(recovery));
+      if (!target || !failure) throw new Unavailable();
       await openTargetChat(page, agent.actor);
-      const [request] = writes(view, 'message.send', since).filter(call => call.params.message === text);
-      if (!request?.answer?.result?.messageId) throw new Unavailable();
-      const row = page.locator('li[data-message-id=' + JSON.stringify(request.answer.result.messageId) + ']');
-      const retry = await available(button(row, '重查原请求'));
-      const start = view.calls.length;
-      await retry.click();
-      await waitFor(() => writes(view, 'conversations.history', start).some(c =>
-        c.answer?.ok && c.params.conversationId === c.answer.result.conversationId &&
-        c.answer.result.legacyConversationId === request.answer.result.conversationId &&
-        c.answer.result.entries.some(e => e.replyTo?.messageId === request.answer.result.messageId &&
-          e.from === agent.agentId && e.message.trim() === text)), 'original linked answer', 60_000);
-      verifyNoResend(view.calls.slice(recovery));
+      const row = page.locator('li[data-message-id=' + JSON.stringify(target.sent) + ']');
+      for (let i = 0; i < 2; i++) {
+        const start = view.calls.length;
+        await button(row, '重新核对').click();
+        await waitFor(() => writes(view, 'conversations.history', start)
+          .some(c => c.params.conversationId === target.documentId && c.answer), 'original execution read');
+        assert.deepEqual(disabledOutcome(view.calls.slice(start), target), failure);
+        assert.deepEqual(disabledOutcome(view.calls.slice(since), target), failure);
+        await row.getByText('模型账号已停用，本次提问未完成', { exact: false }).waitFor();
+        verifyNoResend(view.calls.slice(recovery));
+        assert.equal(await control('requests'), requests);
+      }
+      const retry = await question(view, agent, token(), undefined, false);
+      assert.equal(retry.documentId, target.documentId);
+      assert.notEqual(retry.sent, target.sent);
+      const sends = writes(view, 'message.send', recovery);
+      assert.equal(sends.length, 1);
+      assert.ok(target.key && sends[0].params.idempotencyKey && target.key !== sends[0].params.idempotencyKey);
+      assert.equal(sends[0].answer.result.messageId, retry.sent);
     });
   }),
 });

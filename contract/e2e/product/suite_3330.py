@@ -34,6 +34,18 @@ def handoff(peer):
     return lead
 
 
+def share_worker(peer, org):
+    start_worker(peer, "Code")
+    shared = org.removeprefix("group-")
+    memberships = daemon_request(peer, "agent.org.list", {"name": "Code"})["orgs"]
+    assert any(row["spaceId"] == shared for row in memberships)
+    for row in memberships:
+        wanted = row["spaceId"] == shared
+        if row["listed"] != wanted:
+            action = "add" if wanted else "remove"
+            daemon_request(peer, f"agent.org.{action}", {"name": "Code", "org": row["spaceId"]})
+
+
 def setup(mode, root, stack):
     if mode == "create":
         return creation_setup("create", root, stack)
@@ -59,7 +71,7 @@ def setup(mode, root, stack):
         if mode == "isolation":
             for member in peers:
                 daemon_request(member, "org.create", {"spaceId": str(uuid4()), "name": "本机对照组织"})
-                start_worker(member, "Code")
+            share_worker(peer, info["org"])
         elif mode == "manual":
             start_worker(peer, info["main"], create=False)
         else:
@@ -106,8 +118,8 @@ def setup(mode, root, stack):
     def control(op):
         if op == "state":
             return agents(peer)
-        if op == "other-state" and mode == "isolation":
-            return agents(peers[1])
+        if op == "shared-targets" and mode == "isolation":
+            return [daemon_request(node, "targets", {"kind": "agent"})["targets"] for node in peers]
         if op == "other-cell" and mode == "conflict":
             return daemon_request(peer, "agent.cell.get", {"name": "Other"})["cell"]
         if op == "listings" and mode == "conflict":
@@ -121,6 +133,10 @@ def setup(mode, root, stack):
         if op == "second" and mode == "conflict":
             return serve_gui(peer, stack)
         if mode == "delete":
+            if op.startswith("history:"):
+                return daemon_request(peer, "conversations.history", {
+                    "from": "user:" + info["uidA"], "conversationId": op.removeprefix("history:"), "limit": 100,
+                })
             if op == "hold":
                 block.set()
                 return True

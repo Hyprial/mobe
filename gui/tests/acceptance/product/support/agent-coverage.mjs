@@ -106,3 +106,79 @@ export function verifyRetry(records, id) {
   assert.equal(starts[1].answer.ok, true);
   assert.equal(starts[1].answer.result.running, true);
 }
+
+export function completeDirectory(calls) {
+  const reads = calls.filter(c => c.method === 'conversations.list' &&
+    (!c.params.kinds || ['direct', 'group'].every(kind => c.params.kinds.includes(kind))));
+  const start = reads.findLastIndex(c => !c.params.cursor);
+  if (start < 0) return;
+  const rows = [];
+  const seen = new Set();
+  let cursor;
+  for (const { params, answer } of reads.slice(start)) {
+    if ((params.cursor ?? undefined) !== cursor || seen.has(cursor)) return;
+    seen.add(cursor);
+    const page = answer?.result;
+    if (!answer?.ok || !page?.ok || !page.recordAvailable || !Array.isArray(page.conversations)) return;
+    rows.push(...page.conversations);
+    if (page.nextCursor === null) return rows;
+    if (!page.nextCursor) return;
+    cursor = page.nextCursor;
+  }
+}
+
+export function verifyDeletedChats(rows, chats, group) {
+  assert.ok(rows.some(head => head.conversationId === group));
+  for (const { documentId, chat } of chats) {
+    assert.ok(documentId && chat);
+    assert.ok(!rows.some(head => head.conversationId === documentId || head.legacyConversationId === chat));
+  }
+}
+
+export function verifyLastMember(before, after, attempts) {
+  assert.deepEqual(after, before);
+  assert.deepEqual(after.members.filter(m => m.role === 'harness').map(m => m.ref), ['review']);
+  if (!attempts.length) return;
+  assert.equal(attempts.length, 1);
+  const [{ params, answer }] = attempts;
+  assert.equal(params.expectedRevision, before.revision);
+  assert.ok(!params.members.some(m => m.role === 'harness'));
+  assert.equal(answer.ok, false);
+  assert.equal(answer.code, 'INVALID_ARGUMENT');
+}
+
+export function verifyCorrection(before, after, prior, current, text) {
+  assert.equal(after.cellId, before.cellId);
+  assert.equal(after.revision, before.revision + 1);
+  assert.equal(after.params.responsibility, text);
+  assert.deepEqual(after.members, before.members);
+  assert.deepEqual(after.params['cell.connections'] ?? [], before.params['cell.connections'] ?? []);
+  assert.equal(current.agentId, prior.agentId);
+  assert.equal(current.member, prior.member);
+  assert.deepEqual(current.binding, prior.binding);
+}
+
+export function keyForLabel(keys, label) {
+  const matches = keys.filter(({ keyId }) => keyId && (keyId === label ||
+    (keyId.length > 8 && keyId.slice(0, 3) + '…' + keyId.slice(-4) === label)));
+  if (matches.length !== 1) throw new Unavailable();
+  return matches[0].keyId;
+}
+
+export function disabledOutcome(calls, target) {
+  const { documentId, chat, sent, agentId } = target;
+  if (!documentId || !chat || !sent || !agentId) return;
+  let failure;
+  for (const { method, params, answer } of calls) {
+    if (method !== 'conversations.history' || params.conversationId !== documentId || !answer?.ok) continue;
+    const result = answer.result;
+    if (!result?.ok || result.conversationId !== documentId || result.legacyConversationId !== chat) continue;
+    for (const row of result.entries) {
+      if (row.replyTo?.messageId === sent) return;
+      if (row.messageId !== sent || row.to !== agentId || row.conversationId !== documentId) continue;
+      failure = result.recordAvailable && result.pageCompleteness === 'complete' && result.nextCursor === null &&
+        row.executionFailure?.reason === 'provider-disabled' ? row.executionFailure : undefined;
+    }
+  }
+  return failure;
+}

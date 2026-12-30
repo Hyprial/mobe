@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
-import { edit, fixture, writes } from './support/agent-coverage.mjs';
+import { completeDirectory, edit, fixture, verifyDeletedChats, writes } from './support/agent-coverage.mjs';
 import { panel, question, state } from './support/agents.mjs';
 import { button, input, submit, token } from './support/chat.mjs';
 import { receipt, run, Unavailable } from './support/runtime.mjs';
@@ -47,11 +47,20 @@ await run({
       assert.equal((await state(control, 'Code')).agentId, agent.agentId);
       const since = calls.length;
       await page.reload();
-      await waitFor(() => writes(view, 'conversations.list', since).some(c => {
-        const list = c.answer?.result;
-        return c.answer?.ok && list.recordAvailable && chats.every(chat => list.conversations.some(head =>
-          head.conversationId === chat.documentId && head.legacyConversationId === chat.chat));
-      }), 'both original private conversations after cancellation');
+      const list = () => completeDirectory(calls.slice(since));
+      await waitFor(list, 'complete directory after cancellation');
+      for (const chat of chats) {
+        assert.ok(list().some(head => head.conversationId === chat.documentId && head.legacyConversationId === chat.chat));
+        const history = await control('history:' + chat.documentId);
+        assert.equal(history.conversationId, chat.documentId);
+        assert.equal(history.legacyConversationId, chat.chat);
+        assert.equal(history.recordAvailable, true);
+        assert.equal(history.pageCompleteness, 'complete');
+        for (const id of [chat.sent, chat.id]) {
+          const row = history.entries.find(entry => entry.messageId === id);
+          assert.equal(row?.message.trim(), chat.expected);
+        }
+      }
       assert.equal(writes(view, 'agent.destroy').length, 0);
     });
     const checkWaiting = async () => {
@@ -108,11 +117,9 @@ await run({
     await probe('conversations', async () => {
       const since = calls.length;
       await page.reload();
-      const list = () => writes(view, 'conversations.list', since).map(c => c.answer?.result)
-        .find(r => r?.nextCursor === null && r.conversations.some(row => row.conversationId === info.group));
-      await waitFor(list, 'reloaded conversations with surviving group');
-      const heads = list().conversations.map(row => row.conversationId);
-      for (const chat of chats) assert.ok(!heads.includes(chat.documentId) && !heads.includes(chat.chat));
+      const list = () => completeDirectory(calls.slice(since));
+      await waitFor(list, 'complete directory after deletion');
+      verifyDeletedChats(list(), chats, info.group);
       const recent = page.getByRole('navigation', { name: '最近对话' });
       await recent.getByText('每周同步', { exact: true }).first().waitFor();
       assert.equal(await recent.getByText('Code', { exact: true }).count(), 0);

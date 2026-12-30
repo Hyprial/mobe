@@ -105,11 +105,21 @@ await run({
           assert.equal((await state(control, 'Retry')).agentId, id);
           const notice = page.getByRole('alert').or(page.getByRole('status')).filter({ hasText: '已创建 Retry' });
           await notice.waitFor();
-          assert.match(await notice.innerText(), /启动.*(未完成|失败)|未启动/);
+          const message = await notice.innerText();
+          assert.match(message, /启动.*(未完成|失败)|未启动/);
+          assert.match(message, /目录/);
+          assert.ok(!message.includes(failed().code));
           if (!await chatPage(page).getByRole('heading', { name: 'Retry' }).isVisible()) {
             await button(page, '开始对话').click();
           }
           await button(chatPage(page), '查看详情').click();
+          await button(page, '修改工作目录').waitFor();
+          await probe('diagnostics', async () => {
+            const expand = page.getByText(/诊断信息/).first();
+            await expand.click();
+            await page.getByText(failed().code, { exact: false }).first().waitFor();
+            await expand.click();
+          });
           await button(page, '修改工作目录').click();
           await field(page, '工作目录').fill(info.repaired);
           await button(page, '保存').click();
