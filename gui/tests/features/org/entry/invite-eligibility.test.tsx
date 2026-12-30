@@ -115,7 +115,7 @@ async function join(held = false, initial?: RosterState, version: 'v3' | 'v4' = 
   if (!initial) ready(false);
   return {
     shell, ready, review, pause, refresh, onlyJoinedOnce, reads: () => port.calls.slice(start),
-    rosterReads: () => port.calls.slice(port.calls.findIndex(call => call.method === 'org.join.confirm') + 1)
+    rosterReads: () => port.calls.slice(port.calls.findIndex(call => call.method === (deviceOnly ? 'org.join.confirm' : 'org.join')) + 1)
       .filter(call => call.method === 'orgfs.members').map(call => call.params.spaceId),
     move: () => { roster = 'different-space'; },
     revoke: () => { roster = 'missing'; },
@@ -166,6 +166,51 @@ describe('device-only invitation confirmation', () => {
     const { shell, onlyJoinedOnce, rosterReads } = await join(false, 'different-space', 'v3');
     expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
     expect(rosterReads()).toEqual([]);
+    onlyJoinedOnce();
+  });
+});
+
+describe('link invitation with the same organisation ID in a different space', () => {
+  it('does not read a mismatched directory while looking up a pending organisation name', async () => {
+    const { shell, onlyJoinedOnce, rosterReads, move, review, restore } = await join(false, 'unlisted');
+    expect(screen.getByText('已加入组织，名称同步中')).toBeVisible();
+    move();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新读取组织名称' })); });
+    expect(rosterReads()).toEqual([]);
+    expect(screen.getByRole('dialog')).toHaveTextContent('加入请求已提交');
+    expect(screen.getByRole('button', { name: '完成' })).toBeDisabled();
+    expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
+    restore();
+    await review();
+    expect(rosterReads()).toEqual([JOIN_SPACE_ID]);
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+    expect(shell.setCurrentOrgId).toHaveBeenCalledWith(org);
+    onlyJoinedOnce();
+  });
+
+  it('keeps the current selection on close without reading the other directory', async () => {
+    const { shell, onlyJoinedOnce, rosterReads } = await join(false, 'different-space');
+    expect(rosterReads()).toEqual([]);
+    expect(screen.getByRole('dialog')).toHaveTextContent('加入请求已提交');
+    expect(screen.getByRole('button', { name: '完成' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
+    onlyJoinedOnce();
+  });
+
+  it('retains the receipt and verifies only its original directory after recovery', async () => {
+    const { shell, onlyJoinedOnce, rosterReads, review, restore } = await join(true, 'different-space');
+    expect(screen.queryByText('已加入 partner')).toBeNull();
+    await review();
+    expect(rosterReads()).toEqual([]);
+    expect(screen.getByRole('button', { name: '完成' })).toBeDisabled();
+    expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
+    restore();
+    await review();
+    expect(rosterReads()).toEqual([JOIN_SPACE_ID]);
+    expect(screen.getByRole('button', { name: '完成' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+    expect(shell.setCurrentOrgId).toHaveBeenCalledWith(org);
     onlyJoinedOnce();
   });
 });

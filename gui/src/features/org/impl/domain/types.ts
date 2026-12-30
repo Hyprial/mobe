@@ -555,7 +555,7 @@ export interface OrgGateway {
   ): Promise<OrgResult<OrgSummary>>;
   configureAuthorities?(orgId: string, change: AuthorityChange): Promise<OrgResult>;
   setRequestPolicy?(orgId: string, accept: boolean): Promise<OrgResult<OrgRequestPolicyView>>;
-  refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean }): Promise<OrgResult>;
+  refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly receipt?: OrgSummary }): Promise<OrgResult>;
   verifyMembership?(org: OrgSummary | { readonly requestedSpaceId: string }, owner: string, isCurrent?: () => boolean): Promise<OrgResult>;
   /**
    * 只读取指定组织的明细并合并缓存；不改变当前组织或列表。

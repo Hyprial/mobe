@@ -765,7 +765,7 @@ export function useOrgDialog(
     try {
       if (joined) {
         setOutcome(null);
-        const result = await domain.labelled(label).refresh(joined.id);
+        const result = await domain.labelled(label).refresh(joined.id, { receipt: joined });
         if (alive.current && round.current === id && result.kind === 'failed') {
           setOutcome({ tone: 'error', text: '读取组织名称失败，请稍后重试。' });
         }
