@@ -47,9 +47,8 @@ export function useNotificationsController(input: NotificationsControllerInput):
   useEffect(() => {
     if (!port) return undefined;
     const store = notificationsStoreFor(port);
-    let open = true;
     void store.load();
-    return () => { open = false; };
+    return undefined;
   }, [port, mode]);
 
   const reported = useRef<string | null>(null);
