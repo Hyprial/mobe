@@ -181,7 +181,10 @@ test('only fresh refusal text in the toast host and a matching absence read conf
   const view = render(toast([notice]));
   const snapshot = () => {
     for (const node of view.container.querySelectorAll('.toast-text')) {
-      node.checkVisibility = () => !node.hidden;
+      node.checkVisibility = options => {
+        assert.deepEqual(options, { opacityProperty: true, visibilityProperty: true });
+        return !node.hidden;
+      };
       Object.defineProperty(node, 'innerText', { configurable: true, get() { return node.textContent; } });
     }
     return noticeSurface(null);

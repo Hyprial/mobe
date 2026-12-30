@@ -2,53 +2,13 @@
 import assert from 'node:assert/strict';
 import { delay } from '../support/home.mjs';
 import { product } from './journey.mjs';
-import { oldNoticeEvidence, freshNoticeResult, noticeRead, noticeSurface, observeClick } from './reader-evidence.mjs';
-import { joinedNotices, noticeDesk, popup, row, show, visitMember } from './notices.mjs';
+import { memberRoster, oldNoticeEvidence } from './reader-evidence.mjs';
+import { newNoticeResult } from './notice-target.mjs';
+import { joinedNotices, noticeDesk, row, show, visitMember } from './notices.mjs';
 
 const same = ['同名项目组', '同名项目组'];
 const visitor = i => 'visitor-' + i + '@example.invalid';
 const members = page => page.locator('[data-org-section="members"]');
-
-function noticeResults(page, peer) {
-  return page.evaluateHandle(noticeSurface, peer);
-}
-
-async function newNoticeResult(page, control, target) {
-  const before = await noticeResults(page, target.peer);
-  const origin = new URL(page.url()).origin;
-  let proof = null;
-  let clicked = false;
-  function observe(request) {
-    const url = new URL(request.url());
-    if (!clicked || request.method() !== 'POST' || url.origin !== origin || request.frame() !== page.mainFrame()) return;
-    const method = url.pathname.split('/').at(-1);
-    if (method !== 'orgfs.members' && method !== 'org.list') return;
-    request.response().then(async response => {
-      if (!response?.ok()) return;
-      const result = noticeRead(target, method, request.postDataJSON(), await response.json());
-      if (result) proof = result;
-    }).catch(() => {});
-  }
-  page.on('request', observe);
-  try {
-    await observeClick(page, control, () => { clicked = true; });
-    const deadline = Date.now() + 4500;
-    while (Date.now() < deadline) {
-      await delay(150);
-      if (!proof || (proof === 'member' && await popup(page).isVisible())) continue;
-      const after = await noticeResults(page, target.peer);
-      try {
-        if (await page.evaluate(freshNoticeResult, [before, after, proof])) return true;
-      } finally {
-        await after.dispose();
-      }
-    }
-    return false;
-  } finally {
-    page.off('request', observe);
-    await before.dispose();
-  }
-}
 
 async function oldTarget(page, event, space, peer = null) {
   if (event.kind !== 'org-member-joined' || event.target.tab !== 'members' || !event.target.org || !space) return null;
@@ -66,7 +26,7 @@ async function oldTarget(page, event, space, peer = null) {
   const disabled = readOnly || (count === 1 && await control.isVisible() && await control.isDisabled());
   const clicked = !disabled && count === 1 && await control.isVisible() && await control.isEnabled();
   const observed = clicked && await newNoticeResult(page, control, { org: event.target.org, space, peer });
-  await delay(1000);
+  if (!clicked) await delay(1000);
   console.log('old notice action', { unique, visible, disabled, clicked, observed });
   return oldNoticeEvidence({ unique, visible, disabled, clicked, observed });
 }
@@ -119,13 +79,10 @@ await product('F27.01', async ({ check, block }) => {
   await joinedNotices(async ({ page, ipc, fixture: { events: [a, b], org, peers } }, user) => {
     const selected = (await ipc('org.list')).orgs.filter(entry => entry.org === org);
     if (selected.length !== 1 || !selected[0].spaceId) return block('recovery', 'No unique test organization');
-    const roster = async () => {
-      const result = await ipc('orgfs.members', { spaceId: selected[0].spaceId });
-      if (result.identityError) throw new Error('Unable to check member identity');
-      return result.members.map(m => m.user.replace(/^user:/, '')).sort();
-    };
+    const space = selected[0].spaceId;
+    const roster = async () => memberRoster(await ipc('orgfs.members', { spaceId: space }), space);
     const before = await roster();
-    if (!peers.every(name => before.includes(name))) return block('recovery', 'Member roster incomplete');
+    if (!before || !peers.every(name => before.includes(name))) return block('recovery', 'Member roster incomplete');
     const opened = await check('outcome', async () => {
       await show(page, a);
       await visitMember(page, a);
@@ -144,7 +101,9 @@ await product('F27.01', async ({ check, block }) => {
     });
     if (result.phase !== 'complete') return block('recovery', 'Target member removal not complete');
     await check('recovery', async () => {
-      assert.deepEqual(await roster(), before.filter(name => name !== user));
+      const after = await roster();
+      if (after) assert.deepEqual(after, before.filter(name => name !== user));
+      else block('recovery', 'Unable to confirm the original space after removal');
       await show(page, b);
       assert.equal(await row(page, a).count(), 1);
       const evidence = await oldTarget(page, b, selected[0].spaceId, peers[0]);
