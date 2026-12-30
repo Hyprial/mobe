@@ -740,6 +740,18 @@ describe('main Agent conversation on first use (journey A1)', () => {
     expect(send.mock.calls[0][0]).toMatchObject({ to: [MAIN], message: '保留给主助手的问题' });
   });
 
+  it('opens recovery for a verified main Agent with no process and no deliverable conversation', async () => {
+    const openPanel = vi.fn();
+    const { capabilities, send } = setup(async () => [mainRow({
+      preferredHarness: 'codex', lastHarness: 'codex', runState: { runtime: 'offline', noProcess: true },
+    })], { deliverable: false });
+    renderChat(capabilities, { targetUri: MAIN }, new Set(), openPanel);
+    fireEvent.click(await screen.findByRole('button', { name: '主 Agent 未运行，打开对象面板' }));
+    expect(openPanel).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', agentId: MAIN_ID });
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('keeps the harness prompt when the fresh main Agent cannot receive messages yet', async () => {
     const { capabilities, send } = setup(async () => [mainRow()], { deliverable: false });
     renderChat(capabilities, { targetUri: MAIN });

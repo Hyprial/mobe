@@ -8,7 +8,7 @@
  *   direct-message draft exactly as before. Other text is an ordinary message to the main Agent. On hand-off the
  *   main conversation's draft is cleared; returning from the picker keeps it.
  * - When the route names the main Agent but its conversation cannot open yet (for example the daemon does not list
- *   it as a deliverable target), only the harness prompt is shown, so the 运行 settings stay one step away.
+ *   it as a deliverable target), a verified main Agent can still offer configuration or its own recovery panel.
  * - #1304: keep the original draft out of the contact picker and off the send path during first setup. The
  *   existing quick actions are local. The user can still open a contact or create a group without an AI.
  * - 「给联系人发消息」 and 「新建群聊」 are quick actions of this conversation; the header's group shortcut is folded
@@ -17,7 +17,7 @@
 import { useState, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { usePageAvailable } from '../../../../app/page-availability';
-import type { GuiRoute } from '../../../../state/routes';
+import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
 import type { ConnectedChatController, RecapDraft } from '../../../chat-channels';
 import type { ChatActions, ChatViewModel } from '../chat-view-model';
 import { parseRecipient } from '../assistant/contact-draft';
@@ -81,13 +81,14 @@ function guidanceOf(agent: MainAgent, navigate?: (route: GuiRoute) => void, open
   };
 }
 
-function unopened(agent: MainAgent, navigate?: (route: GuiRoute) => void, retry?: () => void): MainAgentChat {
-  return { name: agent.name, settingUp: Boolean(agent.setup), guidance: guidanceOf(agent, navigate, undefined, retry), contactHint: false, contact: null,
+function unopened(agent: MainAgent, guidance: MainAgentChat['guidance']): MainAgentChat {
+  return { name: agent.name, settingUp: Boolean(agent.setup), guidance, contactHint: false, contact: null,
     onContactBack: () => {}, onContactOpen: () => {} };
 }
 
-export function useMainAgentChat<T extends Chat>(chat: T, { capabilities, controller, navigate, routeTarget }: {
+export function useMainAgentChat<T extends Chat>(chat: T, { capabilities, controller, navigate, routeTarget, openPanel }: {
   readonly capabilities: GuiCapabilities;
+  readonly openPanel?: (subject: ObjectPanelSubject) => void;
   readonly routeTarget?: string;
   readonly controller: ConnectedChatController | null;
   readonly navigate: (route: GuiRoute) => void;
@@ -113,7 +114,10 @@ export function useMainAgentChat<T extends Chat>(chat: T, { capabilities, contro
   }
   const agent = main.status === 'ready' && isMainTarget(main.agent, target, panelAgent) ? main.agent : null;
   const routed = main.status === 'ready' && !subject && isMainTarget(main.agent, routeTarget) ? main.agent : null;
-  if (routed) return { ...chat, mainAgent: unopened(routed, editAvailable ? navigate : undefined, main.retry) };
+  if (routed) {
+    const recover = openPanel ? () => openPanel({ kind: 'agent', agentId: routed.agentId }) : undefined;
+    return { ...chat, mainAgent: unopened(routed, guidanceOf(routed, editAvailable ? navigate : undefined, recover, main.retry)) };
+  }
   if (!agent || !subject) return chat;
 
   const settingUp = Boolean(agent.setup);

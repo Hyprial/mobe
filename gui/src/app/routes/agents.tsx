@@ -324,7 +324,7 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
     agentId,
     sessionIdentity: ctx.state.sessionIdentity,
     ports: ctx.ports?.agents.panel,
-    onRuntimeChange: () => agentDirectoryOf(ctx.capabilities.agents)?.reload(),
+    onRuntimeChange: agentDirectoryOf(ctx.capabilities.agents)?.reload,
     shell,
     avatar: { look: avatar.look, image: avatar.image },
     ...(editShown ? {

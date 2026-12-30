@@ -407,22 +407,51 @@ describe('Agent panel on fake ports', () => {
     expect(shell.notify).not.toHaveBeenCalled();
   });
 
-  it('deduplicates runtime actions and ignores an answer after the panel closes', async () => {
+  it.each([
+    { on: true, dispatched: true, unknown: false },
+    { on: false, dispatched: true, unknown: false },
+    { on: true, dispatched: true, unknown: true },
+    { on: true, dispatched: false, unknown: false },
+  ])('refreshes only the shared directory after close ($on, $dispatched, $unknown)', async ({ on, dispatched, unknown }) => {
     let finish: (outcome: RuntimeActionOutcome) => void = () => {};
     const runtime = vi.fn(() => new Promise<RuntimeActionOutcome>((resolve) => { finish = resolve; }));
-    const list = vi.fn(async () => [row('offline')]);
-    const input = { agentId: 'worker', ports: { list, runtime, ...launchPorts() }, shell: fakeShell(), avatar: { look: null, image: null } };
+    const list = vi.fn(async () => [row(on ? 'offline' : 'online')]);
+    const input = { agentId: 'worker', ports: { list, runtime, ...launchPorts() }, shell: fakeShell(),
+      sessionIdentity: 'original', onRuntimeChange: vi.fn(), avatar: { look: null, image: null } };
     const { result, unmount } = renderHook(() => useAgentPanelController(input));
     await waitFor(() => expect(result.current.actions.onToggle).toBeDefined());
     act(() => {
-      result.current.actions.onToggle?.(true);
-      result.current.actions.onToggle?.(true);
+      result.current.actions.onToggle?.(on);
+      result.current.actions.onToggle?.(on);
     });
     await waitFor(() => expect(runtime).toHaveBeenCalledTimes(1));
     unmount();
-    await act(async () => { finish({ tone: 'status', text: '启动已受理。', dispatched: true }); });
+    await act(async () => {
+      finish({ tone: unknown ? 'error' : 'status', text: unknown ? '结果未知' : '操作已返回', dispatched, awaitingObservation: unknown });
+    });
+    expect(input.onRuntimeChange).toHaveBeenCalledTimes(dispatched ? 1 : 0);
     expect(input.shell.toast).not.toHaveBeenCalled();
+    expect(input.shell.notify).not.toHaveBeenCalled();
     expect(list).toHaveBeenCalledTimes(1);
+    expect(runtime).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not send a late stop result to another session or its panel', async () => {
+    let finish!: (outcome: RuntimeActionOutcome) => void;
+    const runtime = vi.fn(() => new Promise<RuntimeActionOutcome>(resolve => { finish = resolve; }));
+    const ports = { list: vi.fn(async () => [row('online')]), runtime, ...launchPorts() };
+    const original = { agentId: 'worker', ports, sessionIdentity: 'first', shell: fakeShell(),
+      onRuntimeChange: vi.fn(), avatar: { look: null, image: null } };
+    const next = { ...original, sessionIdentity: 'second', shell: fakeShell(), onRuntimeChange: vi.fn() };
+    const { result, rerender } = renderHook(input => useAgentPanelController(input), { initialProps: original });
+    await waitFor(() => expect(result.current.actions.onToggle).toBeDefined());
+    act(() => { result.current.actions.onToggle?.(false); });
+    expect(runtime).toHaveBeenCalledTimes(1);
+    rerender(next);
+    await act(async () => { finish({ tone: 'status', text: '已停止', dispatched: true }); });
+    expect(next.onRuntimeChange).not.toHaveBeenCalled();
+    expect(next.shell.toast).not.toHaveBeenCalled();
+    expect(runtime).toHaveBeenCalledTimes(1);
   });
 
   it.each([true, false])('invalidates the shared Agent directory only for dispatched starts (%s)', async dispatched => {

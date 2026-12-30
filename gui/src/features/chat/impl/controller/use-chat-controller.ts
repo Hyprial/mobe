@@ -190,7 +190,8 @@ export function useChatController(input: ChatControllerInput): ChatController {
   const controller = useSharedConnectedChat(input.capabilities, reportUnavailable);
   const chat = useChatProjection({ ...input, controller, reportUnavailable });
   return useMainAgentChat(chat, {
-    capabilities: input.capabilities, controller, navigate: input.navigate, routeTarget: input.route.conversationId ? undefined : input.route.targetUri,
+    capabilities: input.capabilities, controller, navigate: input.navigate, openPanel: input.openPanel,
+    routeTarget: input.route.conversationId ? undefined : input.route.targetUri,
   });
 }
 
