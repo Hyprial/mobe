@@ -19,6 +19,9 @@ class FakeMaintenancePort:
     def autoupdate_status(self) -> Any:
         raise NotImplementedError("autoupdate_status")
 
+    def autoupdate_check(self) -> Any:
+        raise NotImplementedError("autoupdate_check")
+
     def autoupdate_trigger(self) -> Any:
         raise NotImplementedError("autoupdate_trigger")
 

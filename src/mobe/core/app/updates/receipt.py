@@ -17,20 +17,23 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
+import stat
 import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeGuard
 
-from mobe.kernel import ProcessFileLock
+from mobe.kernel import ProcessFileLock, atomic_json_write, fsync_directory
 
 TRACKS = ("stable", "nightly", "internal")
 
 
 RECEIPT_FILENAME = "install.json"
+_TRACK_GENERATION = ".track-generation"
 _MAX_RECEIPT_BYTES = 64 * 1024
 _MAX_FIELD_CHARS = 1024
 _WHEEL_FIELD = re.compile(r"[a-zA-Z0-9.!+_-]{1,1024}")
@@ -59,6 +62,25 @@ class InstallReceipt:
     installed_version: str
     record: dict[str, Any]
     tool_dir: str | None = None
+    _revision: tuple[object, int, int, int, int] | None = field(default=None, repr=False)
+
+
+def _read_generation(path: Path) -> object:
+    """Missing means legacy. An unreadable generation must never validate a previous snapshot."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return object()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 128:
+        return object()
+    try:
+        with path.open("rb") as stream:
+            value = json.loads(stream.read(129))
+    except (OSError, ValueError):
+        return object()
+    return value if isinstance(value, str) and re.fullmatch(r"[a-f0-9]{32}", value) else object()
 
 
 def receipt_path(environ: Mapping[str, str] | None = None) -> Path:
@@ -77,6 +99,7 @@ def read_install_receipt(
     path = receipt_path(environ)
     try:
         with path.open("rb") as stream:
+            info = os.fstat(stream.fileno())
             raw = stream.read(_MAX_RECEIPT_BYTES + 1)
         if len(raw) > _MAX_RECEIPT_BYTES:
             return None
@@ -110,6 +133,10 @@ def read_install_receipt(
         installed_version=version,
         record=record,
         tool_dir=tool_dir,
+        _revision=(
+            _read_generation(path.with_name(_TRACK_GENERATION)),
+            info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns,
+        ),
     )
 
 
@@ -179,6 +206,42 @@ def installation_lock(environ: Mapping[str, str] | None = None) -> Iterator[None
         yield
 
 
+def require_recovered_install(environ: Mapping[str, str] | None = None) -> None:
+    """Only a completed recovery may release the receipt for editing."""
+    try:
+        receipt_path(environ).with_name(".recovery-pending").lstat()
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise OSError("Cannot verify installation recovery.") from error
+    raise OSError("Run the original mobe command to recover the installation, then retry.")
+
+
+def require_idle_install() -> None:
+    """Check under the publication lock, before changing either tool directory."""
+    require_recovered_install()
+    users = receipt_path().with_name(".recovery-users")
+    try:
+        info = users.lstat()
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise OSError("Cannot verify installation recovery.") from error
+    try:
+        if not stat.S_ISDIR(info.st_mode) or users.is_junction():
+            raise OSError("Unexpected recovery directory")
+        for path in users.iterdir():
+            entry = path.lstat()
+            if (
+                not re.fullmatch(r"[a-f0-9]{32}\.lock", path.name)
+                or not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1
+                or ProcessFileLock(path).probe() != "free"
+            ):
+                raise OSError("Recovery in progress")
+    except OSError as error:
+        raise OSError("Exit the recovering mobe command before retrying the upgrade.") from error
+
+
 def write_receipt_track(
     track: str, environ: Mapping[str, str] | None = None
 ) -> InstallReceipt:
@@ -187,6 +250,7 @@ def write_receipt_track(
     if track not in TRACKS:
         raise ValueError(f"updateTrack must be one of {', '.join(TRACKS)}; got {track!r}")
     with installation_lock(environ):
+        require_recovered_install(environ)
         return _write_receipt_track(track, environ)
 
 
@@ -201,6 +265,8 @@ def _write_receipt_track(track: str, environ: Mapping[str, str] | None) -> Insta
     install = dict(record["install"])
     install["track"] = track
     record["install"] = install
+    atomic_json_write(receipt.path.with_name(_TRACK_GENERATION), secrets.token_hex(16))
+    fsync_directory(receipt.path.parent, require_directory_capability=True)
     _replace_atomically(receipt.path, record)
     updated = read_install_receipt(environ)
     assert updated is not None

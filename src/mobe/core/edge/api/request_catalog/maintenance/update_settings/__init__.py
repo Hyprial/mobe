@@ -62,6 +62,63 @@ EXAMPLES = MethodExampleSet(
 )
 
 
+_CHECK_FIELDS = {
+    "currentVersion": {"type": "string", "minLength": 1},
+    "availableVersion": {"type": "string", "minLength": 1},
+    "availableDecision": {"type": "string", "enum": ["current", "upgrade", "downgrade"]},
+    "track": _TRACK,
+}
+
+CHECK_SPEC = MethodSpec(
+    name="autoupdate.check", owner="daemon.autoupdate",
+    params_schema={"type": "object", "properties": {}, "additionalProperties": False},
+    result_schema={
+        "type": "object", "additionalProperties": False,
+        "properties": _CHECK_FIELDS, "required": list(_CHECK_FIELDS),
+    },
+    errors=tuple(MethodError(code) for code in (
+        ipc_errors.INVALID_ARGUMENT, ipc_errors.LOCAL_OPERATOR_REQUIRED, ipc_errors.DAEMON_RESTORING,
+        ipc_errors.UNSUPPORTED_CAPABILITY, ipc_errors.SERVICE_UNAVAILABLE,
+        ipc_errors.DAEMON_ERROR, ipc_errors.DAEMON_NOT_READY,
+    )),
+    mode="unary", mutates=False, retry="safe", audience=("local-operator",),
+    http_exposed=True, http_binding=HttpBinding(IdentityBinding("none")), confirmation="none",
+    idempotency=IdempotencySpec(mode="safe", scope="autoupdate.check"),
+)
+
+CHECK_EXAMPLES = MethodExampleSet(
+    method=CHECK_SPEC.name,
+    empty_not_applicable="A matching installation and manifest always yield a version decision.",
+    cases=(
+        MethodExample(name="upgrade", kind="success", description="A newer version is available.",
+                      params={}, result={"currentVersion": "0.5.5.3", "availableVersion": "0.5.8",
+                                         "availableDecision": "upgrade", "track": "nightly"}),
+        MethodExample(name="current", kind="success", description="The offered wheel is already installed.",
+                      params={}, result={"currentVersion": "0.5.5.3", "availableVersion": "0.5.5.3",
+                                         "availableDecision": "current", "track": "nightly"}),
+        MethodExample(name="downgrade", kind="success", description="Keep the newer installed version.",
+                      params={}, result={"currentVersion": "0.5.5.3", "availableVersion": "0.5.5.2",
+                                         "availableDecision": "downgrade", "track": "nightly"}),
+        MethodExample(name="override", kind="invalid-params", description="Only the installed track may be checked.",
+                      params={"track": "stable"},
+                      error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "Expected empty parameters.")),
+        MethodExample(name="unavailable", kind="domain-error", description="The check could not be completed.",
+                      params={}, error=MethodExampleError(ipc_errors.SERVICE_UNAVAILABLE, "Could not check for updates.")),
+    ),
+)
+
+
+def check(
+    app: MaintenancePort,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> Any:
+    if not app.autoupdate_ready:
+        raise DaemonRequestError(ipc_errors.DAEMON_NOT_READY, "The update scheduler is not available.")
+    return app.autoupdate_check()
+
+
 def admit(app, params, *, trusted_message_origin=None):
     del app, params
     ipc_errors.require_local_operator(trusted_message_origin, "A local operator is required.")

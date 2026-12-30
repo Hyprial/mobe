@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ClientError } from '../../../../client';
 import type { DeviceApis, UpdateChange } from '../api/device-apis';
-import { toUpdatesViewModel, type Loaded, type UpdatesActions, type UpdatesViewModel, type WriteState } from './updates-view-model';
+import { toUpdatesViewModel, type CheckState, type Loaded, type UpdatesActions, type UpdatesViewModel, type WriteState } from './updates-view-model';
 
 const NOT_READY = new Set(['HTTP_NOT_READY', 'DAEMON_NOT_READY', 'DAEMON_RESTORING']);
 
@@ -59,10 +59,55 @@ function matches(change: UpdateChange, value: { track: string | null; autoUpgrad
   return 'enabled' in change ? value.autoUpgradeEnabled === change.enabled : value.track === change.track;
 }
 
+function useCheck(apis: DeviceApis, track: string | null, running?: string) {
+  const [state, setState] = useState<CheckState>({ kind: 'idle' });
+  const pending = useRef<AbortController | null>(null);
+  const reset = useCallback(() => {
+    pending.current?.abort();
+    pending.current = null;
+    setState({ kind: 'idle' });
+  }, []);
+  useEffect(() => {
+    reset();
+    return () => pending.current?.abort();
+  }, [apis.checkUpdate, apis.autoupdate, apis.status, track, running, reset]);
+
+  async function check() {
+    if (!apis.checkUpdate || !track || !running || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setState({ kind: 'checking' });
+    try {
+      const result = await apis.checkUpdate(controller.signal);
+      if (controller.signal.aborted) return;
+      if (result.track !== track) {
+        setState({ kind: 'failed' });
+      } else if (result.currentVersion !== running) {
+        setState({ kind: 'reopen' });
+      } else if (result.availableDecision === 'upgrade') {
+        setState({ kind: 'upgrade', version: result.availableVersion });
+      } else {
+        setState({ kind: result.availableDecision });
+      }
+    } catch {
+      if (!controller.signal.aborted) setState({ kind: 'failed' });
+    } finally {
+      if (pending.current === controller) pending.current = null;
+    }
+  }
+
+  return { state, reset, check: apis.checkUpdate && track && running ? check : undefined };
+}
+
 export function useUpdatesController(
   apis: DeviceApis,
 ): { readonly model: UpdatesViewModel; readonly actions: UpdatesActions } {
   const autoupdate = useBlock(apis.autoupdate, true);
+  const daemon = useBlock(apis.status, true);
+  const version = daemon.state?.kind === 'ready' ? daemon.state.value.version : undefined;
+  const track = autoupdate.state?.kind === 'ready' && autoupdate.state.value.installKind === 'script'
+    ? autoupdate.state.value.track : null;
+  const probe = useCheck(apis, track, version);
   const steps = useBlock(apis.steps, false);
   const history = useBlock(apis.history, false);
   const [write, setWrite] = useState<WriteState>('idle');
@@ -75,6 +120,7 @@ export function useUpdatesController(
 
   async function configure(change: UpdateChange) {
     if (!configureUpdate || active.current || write === 'unknown') return;
+    probe.reset();
     active.current = change;
     setWrite('saving');
     try {
@@ -86,7 +132,9 @@ export function useUpdatesController(
     } catch (error) {
       if (active.current !== change) return;
       const unknown = !(error instanceof ClientError) || error.dispatch === 'unknown' || error.code === 'SUBMIT_OUTCOME_UNKNOWN';
-      setWrite(unknown ? 'unknown' : 'failed');
+      const recovery = 'track' in change && error instanceof ClientError
+        && error.dispatch === 'dispatched' && error.code === 'SERVICE_UNAVAILABLE';
+      setWrite(unknown ? 'unknown' : recovery ? 'recovery' : 'failed');
     } finally {
       if (active.current === change) active.current = null;
     }
@@ -96,13 +144,18 @@ export function useUpdatesController(
     model: toUpdatesViewModel({
       autoupdate: autoupdate.state, steps: steps.state, history: history.state,
       write: configureUpdate ? write : undefined,
+      version, versionUnavailable: Boolean(daemon.state && daemon.state.kind !== 'loading' && !version),
+      check: probe.check ? probe.state : undefined,
     }),
     actions: {
+      onCheck: probe.check,
       onConfigure: configureUpdate ? configure : undefined,
       onRefreshAutoupdate: () => {
         if (active.current) return;
+        probe.reset();
         setWrite('idle');
         void autoupdate.refresh();
+        void daemon.refresh();
       },
       onRefreshSteps: () => void steps.refresh(),
       onRefreshHistory: () => void history.refresh(),
