@@ -1340,6 +1340,32 @@ it('does not claim a preserved session when daemon readback reports a replacemen
   expect(result.current.model.review).toMatchObject({ kind: 'diff' });
 });
 
+it('reports an accepted start failure with the saved new directory', async () => {
+  let row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  const start = vi.fn(async () => {
+    row = { ...row, cwd: '/work/new', startupFailure: { operationId: 'op-1', message: 'daemon failed' } };
+    return { accepted: true, running: false, warnings: [] };
+  });
+  const { result } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row], start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  await act(async () => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(result.current.model.publish.state).toBe('unknown'));
+  expect(result.current.model.run.cwd).toBe('/work/new');
+  expect(result.current.model.run.observedCwd).toBe('/work/new');
+  expect(result.current.model.run.observedCellRevision).toBe(1);
+  expect(result.current.model.publish.message).toContain('daemon failed');
+});
+
 it('stops before start when the preserved session disappears during approval', async () => {
   const row: AgentDirectoryRow = {
     actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
