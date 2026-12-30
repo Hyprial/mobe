@@ -45,6 +45,8 @@ function TabBody({ controller }: { readonly controller: OrgOverviewController })
     case 'members':
       return (
         <MembersTab
+          key={model.org?.id}
+          orgName={model.org?.name ?? ''}
           people={model.people ?? []}
           avatars={avatars}
           onMessage={controller.onMessage}
