@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
-import { showsWorkspace } from './workspace-evidence.mjs';
+import { within } from '@testing-library/dom';
+import { afterEach, test, vi } from 'vitest';
+import { discardWorkspace, showsWorkspace } from './workspace-evidence.mjs';
 
 const cwd = '/local/work';
 const field = '<label for="path">工作目录</label><input id="path" type="text" value="/old">';
@@ -13,10 +14,7 @@ function shown(html, { value = cwd, expected = cwd, details = false } = {}) {
   document.body.append(root);
   try {
     root.innerHTML = html;
-    for (const node of root.querySelectorAll('*')) {
-      node.checkVisibility = () => !node.closest('[hidden],.transparent');
-      node.getBoundingClientRect = () => ({ width: node.matches('.zero') ? 0 : 120, height: 18 });
-    }
+    layout(root);
     if (root.querySelector('input')) root.querySelector('input').value = value;
     return showsWorkspace(root, { cwd: expected, details });
   } finally {
@@ -61,4 +59,137 @@ test('the panel cannot use a title, another row or a hidden path segment to mask
 test('missing directory evidence cannot pass with an empty expected value', () => {
   assert.equal(shown(readout, { expected: '' }), false);
   assert.equal(shown(field, { expected: null }), false);
+});
+
+function layout(root) {
+  const boxes = new Map();
+  let next = 4;
+  for (const node of root.querySelectorAll('*')) {
+    node.checkVisibility = () => !node.closest('[hidden],.transparent');
+    const part = node.parentElement.matches('.agent-panel__path');
+    const left = part ? next : 0;
+    if (part) next += 42;
+    const width = node.matches('.zero') ? 0 : part ? 40 : 120;
+    node.getBoundingClientRect = () => ({
+      width, height: 18, left, right: left + width, top: 0, bottom: 18,
+    });
+    if (part) boxes.set(node, node.getBoundingClientRect());
+  }
+  const path = root.querySelector('.agent-panel__path');
+  if (path?.classList.contains('reverse')) {
+    const [a, b] = path.children;
+    const first = boxes.get(a);
+    boxes.set(a, boxes.get(b));
+    boxes.set(b, first);
+    a.getBoundingClientRect = () => boxes.get(a);
+    b.getBoundingClientRect = () => boxes.get(b);
+  }
+  vi.spyOn(document, 'createRange').mockImplementation(() => {
+    let parent;
+    return {
+      selectNodeContents(node) { parent = node.parentElement; },
+      getBoundingClientRect: () => parent.getBoundingClientRect(),
+    };
+  });
+  Object.defineProperty(document, 'elementFromPoint', {
+    configurable: true,
+    value: x => [...boxes].find(([node, rect]) =>
+      !node.matches('.clipped') && rect.left <= x && x < rect.right)?.[0] ?? root,
+  });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  delete document.elementFromPoint;
+  document.body.replaceChildren();
+});
+
+test.each([
+  ['wrong live input and a matching hint', entry('<input aria-label="工作目录"><span>' + cwd + '</span>')],
+  ['a competing field alongside a readout', readout + '<input aria-label="工作目录">'],
+  ['two accessible workspace fields', field + '<input aria-label="工作目录" value="/other">'],
+  ['readout with an editable region', entry('<span contenteditable="true">' + cwd + '</span>')],
+])('%s cannot use a hint for the working directory', (_, html) => {
+  assert.equal(shown(html, { value: '/wrong' }), false);
+});
+
+test('a second same-name textbox cannot accompany the correctly labelled input', () => {
+  assert.equal(shown(field + '<input aria-label="工作目录" value="/other">'), false);
+});
+
+test('a clipped end or visually reversed path cannot confirm the path in the panel', () => {
+  assert.equal(shown(panel.replace('<span>/work', '<span class="clipped">/work'), { details: true }), false);
+  assert.equal(shown(panel.replace('__path"', '__path reverse"'), { details: true }), false);
+});
+
+function editor({ local = field, outside = '', initial = cwd, result = 'restore' } = {}) {
+  const form = document.createElement('div');
+  form.innerHTML = '<section aria-label="本机运行">' + local + '</section>' + outside
+    + '<button>放弃改动</button>';
+  document.body.appendChild(form);
+  const target = form.querySelector('input');
+  target.value = initial;
+  const writes = [];
+  const locate = scope => ({
+    getByRole(role, { name, exact }) {
+      assert.equal(exact, true);
+      const nodes = within(scope).queryAllByRole(role, { name });
+      const node = nodes[0];
+      const fieldHandle = {
+        node,
+        fill(value) { writes.push(node.id); node.value = value; },
+        inputValue: () => node.value,
+        dispose() {},
+      };
+      return {
+        ...fieldHandle,
+        ...locate(node),
+        count: () => nodes.length,
+        isVisible: () => node && !node.hidden,
+        isEditable: () => !node.readOnly && !node.disabled,
+        elementHandle: () => fieldHandle,
+        evaluate(fn, options) {
+          return fn(node, { ...options, editor: options.editor?.node });
+        },
+        click() {
+          target.value = result === 'wrong' ? '/wrong' : cwd;
+          if (result === 'hidden') target.hidden = true;
+          if (result === 'replace') {
+            const copy = target.cloneNode();
+            copy.checkVisibility = target.checkVisibility;
+            copy.getBoundingClientRect = target.getBoundingClientRect;
+            target.replaceWith(copy);
+          }
+          node.hidden = true;
+        },
+        waitFor: ({ state }) => assert.ok(node.hidden && state === 'hidden'),
+      };
+    },
+  });
+  layout(form);
+  return { form: locate(form), writes };
+}
+
+test('a local read-only row cannot borrow a working-directory input from another area', async () => {
+  const { form, writes } = editor({ local: readout, outside: field });
+  assert.equal(await discardWorkspace(form, cwd, '/alternate'), false);
+  assert.deepEqual(writes, []);
+});
+
+test('the original path must match before the first edit', async () => {
+  const { form, writes } = editor({ initial: '/wrong' });
+  assert.equal(await discardWorkspace(form, cwd, '/alternate'), false);
+  assert.deepEqual(writes, []);
+});
+
+test('only the local input is changed when a second area uses the same label', async () => {
+  const { form, writes } = editor({ outside: field.replaceAll('path', 'aux') });
+  assert.equal(await discardWorkspace(form, cwd, '/alternate'), true);
+  assert.deepEqual(writes, ['path']);
+});
+
+test.each(['restore', 'hidden', 'replace', 'wrong'])('the same visible control must show the original after discard (%s)', async result => {
+  const { form, writes } = editor({ result });
+  assert.equal(await discardWorkspace(form, cwd, '/alternate'), result === 'restore');
+  assert.deepEqual(writes, ['path']);
 });
