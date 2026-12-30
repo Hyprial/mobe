@@ -579,7 +579,8 @@ export function useOrgDialog(
         if (alive.current && round.current === id) setProgress({ kind: 'running', step });
       });
       if (joining && (round.current !== id || !alive.current)) return;
-      if (kind === 'verified' && result.kind === 'ok') {
+      if (joining && result.kind === 'ok'
+        && (kind === 'verified' || !resolveRequestOrg(currentDomain.current.currentSnapshot(), result.value))) {
         setInviteReceipt(result.value);
         setProgress(null);
         return;

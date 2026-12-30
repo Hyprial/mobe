@@ -1,34 +1,59 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  createOrgLiveSource, OrgDialogScreen, OrgDomainProvider, type OrgEntryShell,
+  createOrgLiveSource, OrgDialogScreen, OrgDomainProvider, type OrgDomainSource, type OrgEntryShell, type OrgGateway,
 } from '../../../../src/features/org';
 import { orgBackendFor } from '../../../support/org-backend';
-import { JOIN_SPACE_ID, joinResult, orgList, orgPortDouble } from '../../../support/org/shell-harness';
+import { domainError, JOIN_SPACE_ID, joinResult, orgList, orgPortDouble } from '../../../support/org/shell-harness';
 
 const org = 'group-' + JOIN_SPACE_ID;
 const owner = 'me';
 const self = { owner, deviceId: 'this-desktop' };
 
-async function join(held = false) {
+type RosterState = 'member' | 'missing' | 'duplicate' | 'MEMBER_REVOKED' | 'ORG_ACTION_NOT_AUTHORIZED'
+  | 'unlisted' | 'pending-role' | 'different-space';
+
+async function join(held = false, initial?: RosterState, version: 'v3' | 'v4' = 'v4') {
+  const deviceOnly = version === 'v3';
   let joined = false;
-  let revoked = false;
+  let roster: RosterState = initial ?? 'member';
+  let hasDirectory = true;
   let wait: Promise<void> | undefined;
   let denied = false;
   const port = orgPortDouble(async method => {
-    if (method === 'org.join') {
+    if (method === 'org.join.preview') {
+      return { name: 'partner', spaceId: JOIN_SPACE_ID, expiresAtMs: Date.now() + 60_000, operationId: 'checked' };
+    }
+    if (method === 'org.join' || method === 'org.join.confirm') {
       joined = true;
       return joinResult(org);
     }
-    if (method === 'org.list') return orgList(joined ? [{ org, name: 'partner', spaceId: JOIN_SPACE_ID }] : []);
+    if (method === 'org.list') {
+      const spaceId = roster === 'different-space' ? 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' : JOIN_SPACE_ID;
+      const target = { org, name: 'partner', spaceId, role: roster === 'pending-role' ? null : 'member' as const };
+      return orgList([
+        ...(deviceOnly ? [{ org: 'group-original', current: true }] : []),
+        ...(joined && roster !== 'unlisted' ? [target] : []),
+      ]);
+    }
     if (method === 'org.network') {
-      return { self, orgs: [org], directory: { [org]: [self] }, unavailableOrgs: [], dataProblems: [] };
+      return {
+        self, orgs: [org], directory: { [org]: [{ ...self, presence: 'online', updatedAt: '1' }] },
+        paneStatus: { directory: { available: hasDirectory }, mappedPeers: { available: false }, sidecar: { available: false } },
+        unavailableOrgs: [], dataProblems: [],
+      };
+    }
+    if (method === 'orgfs.spaces') {
+      return { spaces: [{ space_id: JOIN_SPACE_ID, name: 'partner', owner: 'user:owner', created_at: '1' }] };
     }
     if (method === 'orgfs.members') {
-      const members = revoked ? [] : [{
+      if (roster === 'ORG_ACTION_NOT_AUTHORIZED') throw domainError(roster, method, 'dispatched');
+      if (roster === 'MEMBER_REVOKED') return { members: [], identityError: roster };
+      const members = roster === 'missing' ? [] : [{
         space_id: JOIN_SPACE_ID, user: 'user:' + owner, uidRef: 'u.ou_aaaaaaaaaaaaaaaa',
         mode: 'rw', added_by: 'user:owner', added_at: '2026-12-09T09:30:00Z',
       }];
+      if (roster === 'duplicate') members.push({ ...members[0], uidRef: 'u.ou_bbbbbbbbbbbbbbbb' });
       if (wait) await wait;
       return { members };
     }
@@ -39,7 +64,12 @@ async function join(held = false) {
     currentOrgId: 'group-original', setCurrentOrgId: vi.fn(), popover: 'org-dialog', openPopover: vi.fn(),
     closePopover: vi.fn(), navigate: vi.fn(), toast: vi.fn(),
   };
-  const source = createOrgLiveSource(orgBackendFor(port), method => ({ available: !denied || method !== 'orgfs.members' }));
+  let gateway: OrgGateway;
+  const live = createOrgLiveSource(orgBackendFor(port), method => ({ available: !denied || method !== 'orgfs.members' }));
+  const source: OrgDomainSource = { ...live, createGateway(store) {
+    gateway = live.createGateway(store);
+    return gateway;
+  } };
   const take = vi.fn(() => 'v4.example');
   const tree = (ready: boolean, accountOwner = owner) => (
     <OrgDomainProvider source={source}>
@@ -52,11 +82,16 @@ async function join(held = false) {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '加入组织' })); });
   } else {
     const input = screen.getByLabelText('邀请码或邀请链接');
-    fireEvent.change(input, { target: { value: 'v4.example' } });
+    fireEvent.change(input, { target: { value: version + '.example' } });
     await act(async () => { fireEvent.submit(input); });
+    if (deviceOnly) {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认加入' })); });
+    }
   }
-  expect(screen.getByText('已加入 partner')).toBeVisible();
-  expect(screen.getByRole('button', { name: '完成' })).toBeEnabled();
+  if (!deviceOnly && (!initial || initial === 'member')) {
+    expect(screen.getByText('已加入 partner')).toBeVisible();
+    expect(screen.getByRole('button', { name: '完成' })).toBeEnabled();
+  }
   const start = port.calls.length;
   const ready = (value: boolean, accountOwner = owner) => view.rerender(tree(value, accountOwner));
   const review = async () => {
@@ -68,17 +103,143 @@ async function join(held = false) {
     return async () => { await act(async () => { resume(); }); };
   };
   const onlyJoinedOnce = () => {
-    expect(port.calls.filter(call => call.method.startsWith('org.join'))).toHaveLength(1);
+    expect(port.calls.filter(call => call.method.startsWith('org.join')).map(call => call.method))
+      .toEqual(deviceOnly ? ['org.join.preview', 'org.join.confirm'] : ['org.join']);
     expect(take).toHaveBeenCalledTimes(held ? 1 : 0);
     expect(shell.navigate).not.toHaveBeenCalled();
   };
-  ready(false);
+  const refresh = async (value: RosterState, after?: () => void) => {
+    roster = value;
+    await act(async () => { await gateway.loadOrgDetail(org); after?.(); });
+  };
+  if (!initial) ready(false);
   return {
-    shell, ready, review, pause, onlyJoinedOnce, reads: () => port.calls.slice(start),
-    revoke: () => { revoked = true; },
+    shell, ready, review, pause, refresh, onlyJoinedOnce, reads: () => port.calls.slice(start),
+    rosterReads: () => port.calls.slice(port.calls.findIndex(call => call.method === 'org.join.confirm') + 1)
+      .filter(call => call.method === 'orgfs.members').map(call => call.params.spaceId),
+    move: () => { roster = 'different-space'; },
+    revoke: () => { roster = 'missing'; },
+    restore: (directory = true) => { roster = 'member'; hasDirectory = directory; },
     permit: (allowed: boolean) => { denied = !allowed; ready(true); },
   };
 }
+
+describe('device-only invitation confirmation', () => {
+  it.each(['member', 'unlisted'] as const)('keeps the direct switch for a valid %s receipt', async initial => {
+    const { shell, onlyJoinedOnce, rosterReads } = await join(false, initial, 'v3');
+    expect(shell.setCurrentOrgId).toHaveBeenCalledWith(org);
+    expect(shell.closePopover).toHaveBeenCalledOnce();
+    expect(rosterReads()).toEqual(initial === 'member' ? [JOIN_SPACE_ID] : []);
+    onlyJoinedOnce();
+  });
+
+  it.each(['MEMBER_REVOKED', 'missing', 'duplicate'] as const)('does not switch on %s after confirmation', async initial => {
+    const { shell, review, restore, onlyJoinedOnce, rosterReads } = await join(false, initial, 'v3');
+    expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
+    expect(shell.toast).not.toHaveBeenCalled();
+    expect(shell.closePopover).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toHaveTextContent('加入请求已提交');
+    expect(screen.getByRole('button', { name: '完成' })).toBeDisabled();
+    expect(rosterReads()).toEqual([JOIN_SPACE_ID]);
+    restore();
+    await review();
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+    expect(shell.setCurrentOrgId).toHaveBeenCalledWith(org);
+    onlyJoinedOnce();
+  });
+
+  it('does not read another directory when the space changes before a manual check', async () => {
+    const { shell, review, move, restore, onlyJoinedOnce, rosterReads } = await join(false, 'MEMBER_REVOKED', 'v3');
+    move();
+    await review();
+    expect(rosterReads()).toEqual([JOIN_SPACE_ID]);
+    expect(screen.getByRole('button', { name: '完成' })).toBeDisabled();
+    expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
+    restore();
+    await review();
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+    expect(shell.setCurrentOrgId).toHaveBeenCalledWith(org);
+    onlyJoinedOnce();
+  });
+
+  it('does not read another directory when the listed space disagrees with the confirmation', async () => {
+    const { shell, onlyJoinedOnce, rosterReads } = await join(false, 'different-space', 'v3');
+    expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
+    expect(rosterReads()).toEqual([]);
+    onlyJoinedOnce();
+  });
+});
+
+it('checks the freshly listed role if the first read had none', async () => {
+  const { shell, review, restore, onlyJoinedOnce } = await join(false, 'pending-role');
+  expect(screen.getByRole('button', { name: '完成' })).toBeDisabled();
+  restore();
+  await review();
+  fireEvent.click(screen.getByRole('button', { name: '完成' }));
+  expect(shell.setCurrentOrgId).toHaveBeenCalledWith(org);
+  onlyJoinedOnce();
+});
+
+describe('roster updates while the device stays ready', () => {
+  it.each(['MEMBER_REVOKED', 'ORG_ACTION_NOT_AUTHORIZED', 'missing', 'duplicate'] as const)(
+    'keeps a submitted invitation unconfirmed on a %s first read', async state => {
+      const { shell, onlyJoinedOnce } = await join(false, state);
+      expect(screen.queryByText('已加入 partner')).toBeNull();
+      expect(screen.getByRole('dialog')).toHaveTextContent('加入请求已提交');
+      expect(screen.getByRole('button', { name: '完成' })).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+      expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
+      onlyJoinedOnce();
+    },
+  );
+
+  it.each(['完成', '关闭'])('uses the current roster for %s even before the next render', async action => {
+    const { shell, refresh, onlyJoinedOnce } = await join(false, 'member');
+    const button = screen.getByRole('button', { name: action });
+    await refresh('MEMBER_REVOKED', () => fireEvent.click(button));
+    expect(shell.closePopover).toHaveBeenCalledOnce();
+    expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
+    onlyJoinedOnce();
+  });
+
+  it.each(['完成', '关闭'])('withdraws a shown success before %s and waits for a read-only check', async action => {
+    const { shell, refresh, onlyJoinedOnce, review, reads } = await join(true, 'member');
+    await refresh('MEMBER_REVOKED');
+    expect(screen.queryByText('已加入 partner')).toBeNull();
+    expect(screen.getByRole('dialog')).toHaveTextContent('加入请求已提交');
+    expect(screen.getByRole('button', { name: '完成' })).toBeDisabled();
+    await refresh('member');
+    expect(screen.getByRole('button', { name: '完成' })).toBeDisabled();
+    const before = reads().length;
+    await review();
+    expect(reads().slice(before)).toEqual([
+      { method: 'org.list', params: {} },
+      { method: 'org.network', params: { org } },
+      { method: 'orgfs.members', params: { spaceId: JOIN_SPACE_ID } },
+    ]);
+    expect(screen.getByRole('button', { name: '完成' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: action }));
+    expect(shell.setCurrentOrgId).toHaveBeenCalledWith(org);
+    onlyJoinedOnce();
+  });
+
+  it('can recover on demand after revocation without relying on another page to refresh the roster', async () => {
+    const { review, restore, onlyJoinedOnce, refresh, shell } = await join(false, 'member');
+    await refresh('MEMBER_REVOKED');
+    await review();
+    expect(screen.getByRole('button', { name: '完成' })).toBeDisabled();
+    restore(false);
+    await review();
+    expect(screen.getByRole('button', { name: '完成' })).toBeDisabled();
+    restore();
+    await review();
+    expect(screen.getByRole('button', { name: '完成' })).toBeEnabled();
+    await refresh('MEMBER_REVOKED');
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
+    onlyJoinedOnce();
+  });
+});
 
 describe.each([false, true])('device eligibility after a successful invitation, restored=%s', restored => {
   it.each(['完成', '关闭'])('cannot use the saved receipt on %s', async action => {

@@ -929,7 +929,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           try {
             const outcome = await api.confirmJoin(preview);
             for (const step of outcome.steps) onStep(step);
-            await refresh(null);
+            invalidateMembershipCheck();
+            await readList(outcome.org.id, false, false, outcome.org);
             const listed = listedOrg(outcome.org);
             if (listed.spaceId === preview.spaceId) {
               return { kind: 'ok', value: { ...listed, name: preview.name } };
