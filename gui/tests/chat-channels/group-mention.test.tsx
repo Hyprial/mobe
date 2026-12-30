@@ -417,22 +417,40 @@ describe('ChatView composer @ mentions', () => {
     }));
   });
 
-  it.each(['cancel', 'replace'] as const)('keeps a second, manually chosen worker on quote %s', async action => {
+  it.each([
+    ['cancel', null, 0], ['replace', null, 0],
+    ['cancel', 'historyUndo', 0], ['replace', 'historyUndo', 0],
+    ['cancel', 'historyUndo', 8], ['replace', 'historyUndo', 8],
+    ['cancel', 'historyRedo', 0], ['replace', 'historyRedo', 0],
+    ['cancel', 'historyRedo', 8], ['replace', 'historyRedo', 8],
+  ] as const)('keeps a manual worker on %s after %s at cursor %s', async (action, history, cursor) => {
     const post = acceptedPost();
     render(<MentionShell capabilities={makeCapabilities({ post })} />);
     fireEvent.click(await screen.findByRole('button', { name: '回复：ready to tag' }));
-    const input = screen.getByRole('textbox', { name: '发消息' });
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '发消息' });
     expect(input).toHaveValue('@worker ');
     fireEvent.change(input, { target: { value: '@worker review @' } });
     fireEvent.click(await screen.findByRole('option', { name: '提及 worker，Agent' }));
-    expect(input).toHaveValue('@worker review @worker ');
+    const text = '@worker review @worker ';
+    expect(input).toHaveValue(text);
+    const edit = (inputType: string, position: number, value: string) => {
+      input.setSelectionRange(position, position);
+      fireEvent(input, new InputEvent('beforeinput', { bubbles: true, inputType }));
+      fireEvent.change(input, { target: { value, selectionStart: value.length, selectionEnd: value.length } });
+    };
+    if (history) {
+      edit('insertFromPaste', text.length, text + '!');
+      edit('historyUndo', history === 'historyUndo' ? cursor : text.length + 1, text);
+      if (history === 'historyRedo') edit('historyRedo', cursor, text + '!');
+    }
+    const expected = history === 'historyRedo' ? 'review @worker !' : 'review @worker ';
     fireEvent.click(screen.getByRole('button', {
       name: action === 'cancel' ? '取消引用' : '回复：please check release',
     }));
-    expect(input).toHaveValue('review @worker ');
+    expect(input).toHaveValue(expected);
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith({
-      conversationId: GROUP_ID, message: 'review @worker ', mentions: [WORKER_ID],
+      conversationId: GROUP_ID, message: expected, mentions: [WORKER_ID],
       ...(action === 'replace' ? { replyTo: 'm-owner-1' } : {}),
     }));
   });

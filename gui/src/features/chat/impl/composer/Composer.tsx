@@ -60,7 +60,10 @@ export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, con
   useLayoutEffect(() => {
     const node = input.current;
     if (!node) return;
-    const capture = () => { selection.current = [node.selectionStart, node.selectionEnd]; };
+    const capture = (event: Event) => {
+      const history = event instanceof InputEvent && (event.inputType === 'historyUndo' || event.inputType === 'historyRedo');
+      selection.current = history ? undefined : [node.selectionStart, node.selectionEnd];
+    };
     node.addEventListener('beforeinput', capture);
     return () => {
       node.removeEventListener('beforeinput', capture);
