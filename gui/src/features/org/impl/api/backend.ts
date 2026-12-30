@@ -17,4 +17,4 @@ export type OrgfsRequestClient = Pick<GeneratedClient, 'orgfs'>;
 export type OrgBackendClient = Pick<
   GeneratedClient,
   'org' | 'orgfs' | 'hosts' | 'top' | 'targets'
-> & AgentOrgListingClient;
+> & AgentOrgListingClient & { readonly agent?: Partial<Pick<GeneratedClient['agent'], 'list'>> };
