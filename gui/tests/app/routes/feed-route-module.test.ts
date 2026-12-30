@@ -3,9 +3,12 @@
  * - The feed module owns exactly the feed and notifications pages, the notifications popover and the two sidebar
  *   values; it registers no panel and no organisation pill.
  * - A connected route remains visible when its list is declined. Absence of the port still hides it.
- * - The viewed organisation is the shell current organisation until resolveViewedOrgId reaches intg.
+ * - The feed follows the organisation switcher, even when the user keeps the daemon default.
  */
-import { describe, expect, it } from 'vitest';
+import { renderHook } from '@testing-library/react';
+import { createElement } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { OrgDomainProvider, UNWIRED_SNAPSHOT, UNWIRED_SOURCE, type OrgDomainSnapshot } from '../../../src/features/org';
 import { feedModule, viewedOrg, type FeedPorts } from '../../../src/app/routes/feed';
 import type { AvailabilityContext, RouteContext } from '../../../src/app/routes/types';
 
@@ -45,7 +48,44 @@ describe('feed route module', () => {
     expect(shown(PORTS, ['feed.blocks.list', 'notifications.list'])).toEqual({ feed: true, notifications: true });
   });
 
-  it('reads the viewed organisation from the shell current organisation', () => {
+  const snapshot: OrgDomainSnapshot = {
+    ...UNWIRED_SNAPSHOT, status: 'ready', currentOrgId: 'b',
+    orgs: ['a', 'b'].map(id => ({
+      id, name: id, kind: 'work', lifecycle: 'active', role: null, ownerLabel: null, authorityDevice: null,
+      deviceCount: null, parentId: null, tailnetId: null,
+    })),
+  };
+
+  it('uses the same listed organisation as the switcher, including the daemon default', () => {
+    const ctx = (currentOrgId: string | null) => ({ shell: { currentOrgId } }) as unknown as RouteContext<FeedPorts>;
+    expect(viewedOrg(ctx(null), snapshot)).toBe('b');
+    expect(viewedOrg(ctx('a'), snapshot)).toBe('a');
+    expect(viewedOrg(ctx('gone'), snapshot)).toBe('b');
+    expect(viewedOrg(ctx(null), { ...snapshot, currentOrgId: null })).toBe('a');
+    expect(viewedOrg(ctx(null), { ...snapshot, orgs: [] })).toBeNull();
+    for (const status of ['loading', 'error'] as const) {
+      expect(viewedOrg(ctx(null), { ...snapshot, orgs: null, status })).toBeUndefined();
+    }
+  });
+
+  it('waits for the organisation list before reading the default organisation badge', () => {
+    const status = vi.fn(() => new Promise<never>(() => {}));
+    const ctx = {
+      shell: { currentOrgId: null }, ports: { feed: { status } }, canCall: () => true,
+    } as unknown as RouteContext<FeedPorts>;
+    let current: OrgDomainSnapshot = { ...snapshot, status: 'loading', orgs: null };
+    const source = { ...UNWIRED_SOURCE, initial: current };
+    const badge = renderHook(() => feedModule.sidebar?.feedUnread?.(ctx), {
+      wrapper: ({ children }) => createElement(OrgDomainProvider, { source, externalSnapshot: current, children }),
+    });
+    expect(status).not.toHaveBeenCalled();
+    current = snapshot;
+    badge.rerender();
+    expect(status.mock.calls).toEqual([['b']]);
+    badge.unmount();
+  });
+
+  it('keeps the shell selection when the organisation source is unwired', () => {
     const ctx = (currentOrgId: string | null) => ({ shell: { currentOrgId } }) as unknown as RouteContext<FeedPorts>;
     expect(viewedOrg(ctx('group-mobe-dev'))).toBe('group-mobe-dev');
     expect(viewedOrg(ctx(null))).toBeNull();
