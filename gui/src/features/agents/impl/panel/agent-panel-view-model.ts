@@ -219,7 +219,7 @@ function enabledOf(source: AgentPanelSource, running: boolean | null, title: str
   const blocker = stopped ? launchBlocker(stopped) : null;
   const hint = stopped && !blocker ? harnessChoiceHint(stopped, source.row?.preferredHarness, title) : null;
   return {
-    checked: source.toggling ?? running === true,
+    checked: running === true,
     busy: source.toggling !== null,
     blocked: blocker !== null,
     reason: source.launchReason ?? blocker ?? hint,
