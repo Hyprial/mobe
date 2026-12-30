@@ -16,11 +16,22 @@ function session(badges, total, replies = items) {
   });
   root.innerHTML = header + '<nav aria-label="最近对话" data-recents="ready"><ul>' + rows.join('') + '</ul></nav>';
   document.body.replaceChildren(root);
+  vi.spyOn(document, 'createRange').mockImplementation(() => {
+    let element;
+    return {
+      selectNodeContents(text) { element = text.parentElement; },
+      getClientRects: () => [element.getBoundingClientRect()],
+    };
+  });
   const render = () => {
     for (const el of [root, ...root.querySelectorAll('*')]) {
       el.checkVisibility = () => !el.closest('[hidden], [style*="opacity:0"]');
       Object.defineProperty(el, 'innerText', { configurable: true, get: () => el.textContent });
-      el.getBoundingClientRect = () => ({ width: 100, height: 24 });
+      const x = Number(el.dataset.left ?? 8);
+      const y = Number(el.dataset.top ?? (el.closest('[data-recents]') ? 60 : 4));
+      el.getBoundingClientRect = () => new DOMRect(x, y, 14, 18);
+      Object.defineProperty(el, 'clientWidth', { configurable: true, value: 14 });
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: 18 });
     }
   };
   const locate = nodes => ({
@@ -58,6 +69,7 @@ async function verify(sample, expected = counts, active) {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   document.body.replaceChildren();
 });
 
@@ -226,3 +238,60 @@ for (const active of [undefined, 'two']) {
     assert.equal(pairedCounts(await pairedView(baseline, true, false, 2), counts), false);
   });
 }
+
+for (const [label, digit] of Object.entries({
+  'off screen': '<span data-left="-3000">1</span>',
+  'below the viewport': '<span data-top="9999">1</span>',
+  'clipped horizontally': '<span style="overflow-x:hidden"><span data-left="32">1</span></span>',
+  'clipped vertically': '<span style="overflow-y:clip"><span data-top="120">1</span></span>',
+  'transparent ink': '<span style="color:transparent">1</span>',
+})) {
+  test('cannot read a count with its digit ' + label, async () => {
+    const sample = session([0, 1], 1, cleared);
+    const header = sample.root.firstChild;
+    header.innerHTML = '会话未读 · ' + digit;
+    assert.equal(await verify(sample, [0, 1]), false);
+    header.textContent = '会话未读 · 1';
+    sample.root.querySelector('[aria-hidden]').innerHTML = digit;
+    assert.equal(await verify(sample, [0, 1]), false);
+  });
+}
+
+test('a nested sidebar control cannot supply the total through a plain wrapper', async () => {
+  const sample = session(counts, 2);
+  for (const tag of ['button', 'span role="button"', 'div role="toolbar"', 'div class="app-sidebar__toolbar"',
+    'span class="app-sidebar__identity"', 'div class="app-sidebar__footer"']) {
+    const wrapped = '<' + tag + '>会话未读 · 2</' + tag.split(' ')[0] + '>';
+    sample.root.firstChild.innerHTML = wrapped;
+    assert.equal(await verify(sample), false, tag);
+    sample.root.firstChild.innerHTML = '会话未读 · 2' + wrapped;
+    assert.equal(await verify(sample), true, tag);
+  }
+});
+
+test('the total and its digits are above recents on screen even with CSS reordering', async () => {
+  const sample = session(counts, 2);
+  sample.root.firstChild.dataset.top = '130';
+  assert.equal(await verify(sample), false);
+  sample.root.firstChild.innerHTML = '<span data-top="15">会话未读</span> · <span data-top="130">2</span>';
+  delete sample.root.firstChild.dataset.top;
+  assert.equal(await verify(sample), false);
+  sample.root.firstChild.innerHTML = '<span style="overflow-x:hidden">会话未读</span> · <span>2</span>';
+  assert.equal(await verify(sample), true);
+});
+
+test('an unrelated unread clipped on reconnect cannot prove the unchanged count', async () => {
+  for (const active of [undefined, 'two']) {
+    const initial = await pairedView([['three', 1]], true, false, 3);
+    const sample = session([1, 0], 2);
+    if (active) sample.root.querySelectorAll('button')[1].setAttribute('aria-current', 'true');
+    const extra = sample.root.querySelector('li').cloneNode(true);
+    extra.dataset.conversationId = 'three';
+    extra.dataset.objectId = 'object-3';
+    sample.root.querySelector('ul').append(extra);
+    const matches = async () => pairedCounts(await sidebarCounts(sample.page, ids), [1, 0], initial, active);
+    assert.ok(await matches());
+    extra.querySelector('[aria-hidden]').innerHTML = '<span style="overflow-x:hidden"><span data-left="32">1</span></span>';
+    assert.equal(await matches(), false);
+  }
+});
