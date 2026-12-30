@@ -7126,6 +7126,86 @@
         }
       ]
     },
+    "autoupdate.check": {
+      "path": "/daemon/request/autoupdate.check",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {},
+          {},
+          {}
+        ],
+        "properties": {},
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "A matching installation and manifest always yield a version decision."
+      },
+      "examples": [
+        {
+          "description": "A newer version is available.",
+          "kind": "success",
+          "name": "upgrade",
+          "params": {},
+          "result": {
+            "availableDecision": "upgrade",
+            "availableVersion": "0.5.8",
+            "currentVersion": "0.5.5.3",
+            "track": "nightly"
+          }
+        },
+        {
+          "description": "The offered wheel is already installed.",
+          "kind": "success",
+          "name": "current",
+          "params": {},
+          "result": {
+            "availableDecision": "current",
+            "availableVersion": "0.5.5.3",
+            "currentVersion": "0.5.5.3",
+            "track": "nightly"
+          }
+        },
+        {
+          "description": "Keep the newer installed version.",
+          "kind": "success",
+          "name": "downgrade",
+          "params": {},
+          "result": {
+            "availableDecision": "downgrade",
+            "availableVersion": "0.5.5.2",
+            "currentVersion": "0.5.5.3",
+            "track": "nightly"
+          }
+        },
+        {
+          "description": "Only the installed track may be checked.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Expected empty parameters."
+          },
+          "kind": "invalid-params",
+          "name": "override",
+          "params": {
+            "track": "stable"
+          }
+        },
+        {
+          "description": "The check could not be completed.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Could not check for updates."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
+        }
+      ]
+    },
     "autoupdate.configure": {
       "path": "/daemon/request/autoupdate.configure",
       "paramsSchema": {

@@ -136,6 +136,30 @@ def test_track_before_init_reads_the_installation_without_the_daemon(tmp_path, m
     assert not absent.exists()
 
 
+@pytest.mark.parametrize("initialized", [False, True])
+def test_pending_track_change_guides_recovery_without_saving(calls, home, monkeypatch, initialized):
+    if not initialized:
+        monkeypatch.setenv("MOBE_HOME", str(home.parent / "absent"))
+    record = updates.receipt_path()
+    marker = record.with_name(".recovery-pending")
+    marker.write_bytes(b"broken")
+    expected = record.read_bytes()
+    result = invoke("set", "updateTrack", "stable", "--json")
+    assert result.exit_code == 1, result.output
+    error = json.loads(result.stdout)
+    assert error["code"] == "INVALID_CONFIGURATION"
+    message = error["error"].lower()
+    assert "recover" in message and "mobe" in message and "retry" in message
+    assert str(record.parent) not in message and marker.name not in message
+    assert record.read_bytes() == expected and marker.read_bytes() == b"broken"
+    marker.unlink()
+    assert json.loads(invoke("get", "updateTrack", "--json").stdout)["value"] == "nightly"
+    assert invoke("set", "updateTrack", "stable", "--json").exit_code == 0
+    assert json.loads(invoke("get", "updateTrack", "--json").stdout)["value"] == "stable"
+    if not initialized:
+        assert not calls and not (home.parent / "absent").exists()
+
+
 def test_get_lists_exactly_the_keys_set_accepts(calls):
     from mobe.core.app.updates import AUTOUPGRADE_KEY_ALIASES
 

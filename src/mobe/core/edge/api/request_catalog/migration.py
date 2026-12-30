@@ -89,6 +89,7 @@ MIGRATED_METHODS = frozenset(
         'agent.start',
         'agent.stop',
         'agent.unblock',
+        'autoupdate.check',
         'autoupdate.configure',
         'autoupdate.status',
         'config.get',

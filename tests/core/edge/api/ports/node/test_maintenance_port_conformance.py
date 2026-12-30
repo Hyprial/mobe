@@ -49,6 +49,7 @@ def test_daemon_application_satisfies_the_maintenance_port(tmp_path: Path) -> No
             app.autoupdate_ready = False  # type: ignore[misc]
         assert DaemonApplication.config_get is _OperatorSettingsMixin.config_get
         assert DaemonApplication.autoupdate_status is _IpcDispatchMixin.autoupdate_status
+        assert DaemonApplication.autoupdate_check is _IpcDispatchMixin.autoupdate_check
         assert DaemonApplication.autoupdate_trigger is _IpcDispatchMixin.autoupdate_trigger
         assert DaemonApplication.autoupdate_configure is _IpcDispatchMixin.autoupdate_configure
         assert DaemonApplication.ps is _StatusViewsMixin.ps
@@ -67,6 +68,7 @@ def test_fake_base_satisfies_the_port_and_names_the_missing_method() -> None:
         ("autoupdate_ready", lambda: fake.autoupdate_ready),
         ("config_get", lambda: fake.config_get()),
         ("autoupdate_status", lambda: fake.autoupdate_status()),
+        ("autoupdate_check", lambda: fake.autoupdate_check()),
         ("autoupdate_trigger", lambda: fake.autoupdate_trigger()),
         ("autoupdate_configure", lambda: fake.autoupdate_configure({})),
         ("ps", lambda: fake.ps({})),
@@ -92,6 +94,9 @@ def test_the_handlers_only_call_the_port() -> None:
         def autoupdate_status(self) -> Any:
             return dict(_STATUS_EXAMPLE)
 
+        def autoupdate_check(self) -> Any:
+            return {"currentVersion": "1", "availableVersion": "2", "track": "nightly", "availableDecision": "upgrade"}
+
         def autoupdate_trigger(self) -> Any:
             return {"ok": True, "triggered": True}
 
@@ -113,6 +118,7 @@ def test_the_handlers_only_call_the_port() -> None:
     port = Port()
     assert METHOD_REGISTRY.get("config.get").handler(port, {}) == {"settings": {}, "invalid": []}
     assert autoupdate_status(port, {}) == _STATUS_EXAMPLE
+    assert METHOD_REGISTRY.get("autoupdate.check").handler(port, {}) == port.autoupdate_check()
     assert autoupdate_configure(port, {"enabled": False}) == SCRIPT_SETTINGS
     assert METHOD_REGISTRY.get("autoupdate.trigger").handler(port, {}) == {"ok": True, "triggered": True}
     assert METHOD_REGISTRY.get("ps").handler(port, {"refresh": True}) == {"daemon": {"running": True}}
@@ -145,6 +151,10 @@ def test_not_ready_guards_and_unguarded_trigger() -> None:
     with pytest.raises(DaemonRequestError) as status_error:
         autoupdate_status(port, {})
     assert status_error.value.code == ipc_errors.DAEMON_NOT_READY
+
+    with pytest.raises(DaemonRequestError) as check_error:
+        METHOD_REGISTRY.get("autoupdate.check").handler(port, {})
+    assert check_error.value.code == ipc_errors.DAEMON_NOT_READY
 
     with pytest.raises(DaemonRequestError) as configure_error:
         autoupdate_configure(port, {"enabled": False})
