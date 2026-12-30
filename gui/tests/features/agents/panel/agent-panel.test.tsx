@@ -515,7 +515,7 @@ describe('Agent panel on fake ports', () => {
     expect(screen.getByRole('heading', { name: 'Worker' })).toBeTruthy();
   });
 
-  it('bounces the switch back and toasts the declared text when stop fails', async () => {
+  it('keeps the observed state while stop is pending and reports a failed stop', async () => {
     let release: () => void = () => undefined;
     const runtime: RuntimeActionHandler = vi.fn(() => new Promise<RuntimeActionOutcome>((resolve) => {
       release = () => resolve({ tone: 'error' as const, text: '停止失败。', dispatched: true });
@@ -524,8 +524,12 @@ describe('Agent panel on fake ports', () => {
 
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('true'));
     fireEvent.click(screen.getByRole('switch', { name: '启用' }));
-    await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('false'));
-    expect((screen.getByRole('switch', { name: '启用' }) as HTMLButtonElement).disabled).toBe(true);
+    const pending = screen.getByRole('switch', { name: '启用' });
+    expect(pending).toBeDisabled();
+    expect(pending).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByText(/已停用|已停止/)).toBeNull();
+    fireEvent.click(pending);
+    expect(runtime).toHaveBeenCalledTimes(1);
 
     await act(async () => { release(); });
     await waitFor(() => expect((screen.getByRole('switch', { name: '启用' }) as HTMLButtonElement).disabled).toBe(false));
