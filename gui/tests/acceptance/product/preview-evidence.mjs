@@ -30,18 +30,57 @@ export function observeScroll(row) {
   };
 }
 
-export function unreadPreview(root, ids) {
+export async function unreadPreview(root, ids) {
   const unseen = '.notifications-row__dot--unseen';
-  const rows = root.querySelectorAll('[data-notification-id]');
+  const item = '[data-notification-id]';
+  const rows = Array.from(root.querySelectorAll(item));
   const expected = new Set(ids);
-  if (rows.length !== ids.length || root.querySelectorAll(unseen).length !== ids.length) return false;
+  if (!rows.length || rows.length !== ids.length || expected.size !== ids.length ||
+    root.querySelectorAll(unseen).length !== ids.length || typeof IntersectionObserver !== 'function') return false;
+  const markers = new Map();
   for (const row of rows) {
     const dots = row.querySelectorAll(unseen);
-    if (!expected.delete(row.dataset.notificationId) || dots.length !== 1) return false;
-    const [dot] = dots;
-    const rect = dot.getBoundingClientRect();
-    if (!dot.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
-      || rect.width <= 0 || rect.height <= 0) return false;
+    if (!expected.delete(row.dataset.notificationId) || dots.length !== 1 || dots[0].closest(item) !== row ||
+      row.parentElement.closest(item)) return false;
+    markers.set(row, { dot: dots[0], id: row.dataset.notificationId });
   }
-  return expected.size === 0;
+  const entries = await new Promise(resolve => {
+    const seen = new Map();
+    const observer = new IntersectionObserver(batch => {
+      for (const entry of batch) seen.set(entry.target, entry);
+      if (seen.size === rows.length * 2) finish(seen);
+    });
+    function finish(result) {
+      observer.disconnect();
+      clearTimeout(timer);
+      resolve(result);
+    }
+    const timer = setTimeout(() => finish(null), 1000);
+    for (const [row, { dot }] of markers) {
+      observer.observe(row);
+      observer.observe(dot);
+    }
+  });
+  if (!entries || root.querySelectorAll(item).length !== rows.length || root.querySelectorAll(unseen).length !== rows.length) return false;
+  const inside = (point, bounds) => point.left >= bounds.left - 0.5 && point.right <= bounds.right + 0.5 &&
+    point.top >= bounds.top - 0.5 && point.bottom <= bounds.bottom + 0.5;
+  let confirmed = false;
+  for (const [row, { dot, id }] of markers) {
+    if (!root.contains(row) || row.dataset.notificationId !== id || dot.closest(item) !== row ||
+      !dot.matches(unseen) || !dot.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    const frame = entries.get(row);
+    const marker = entries.get(dot);
+    const rect = marker.boundingClientRect;
+    if (rect.width <= 0 || rect.height <= 0 || !inside(rect, frame.boundingClientRect)) return false;
+    if (!frame.isIntersecting || !inside(rect, frame.intersectionRect)) continue;
+    if (!marker.isIntersecting || marker.intersectionRatio < 0.5) return false;
+    const x = (rect.left + rect.right) / 2;
+    const y = (rect.top + rect.bottom) / 2;
+    const hit = root.ownerDocument.elementFromPoint(x, y);
+    let target = dot;
+    while (target !== row && getComputedStyle(target).pointerEvents === 'none') target = target.parentElement;
+    if (hit !== target && !dot.contains(hit)) return false;
+    confirmed = true;
+  }
+  return confirmed;
 }

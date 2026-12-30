@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict';
-import { afterEach, test } from 'vitest';
+import { afterEach, test, vi } from 'vitest';
 import { observeScroll, unreadPreview } from './preview-evidence.mjs';
 
-afterEach(() => { document.body.replaceChildren(); });
+const originalHit = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+
+afterEach(() => {
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+  if (originalHit) Object.defineProperty(document, 'elementFromPoint', originalHit);
+  else delete document.elementFromPoint;
+});
 
 function arrange({ scroller = 'layer', initial = 0, separate = false } = {}) {
   document.body.innerHTML = `
@@ -49,9 +56,40 @@ function arrange({ scroller = 'layer', initial = 0, separate = false } = {}) {
       return { width: 160, height: 32, top, bottom: top + 32 };
     };
   }
+  const box = (left, top, width, height) => ({ left, top, right: left + width, bottom: top + height, width, height });
+  const second = row.nextElementSibling;
+  const [one, two] = root.querySelectorAll('i');
+  const firstRect = row.getBoundingClientRect;
+  row.getBoundingClientRect = () => box(10, firstRect().top, 160, 32);
+  second.getBoundingClientRect = () => box(10, firstRect().top + 32, 160, 32);
+  one.getBoundingClientRect = () => box(18, row.getBoundingClientRect().top + 10, 8, 8);
+  two.getBoundingClientRect = () => box(18, second.getBoundingClientRect().top + 10, 8, 8);
+  const clipped = new Set();
+  let disconnected = false;
+  vi.stubGlobal('IntersectionObserver', class {
+    targets = new Set();
+    constructor(callback) {
+      queueMicrotask(() => callback([...this.targets].map(target => {
+        const bounds = target.getBoundingClientRect();
+        const inView = !clipped.has(target);
+        return {
+          target, isIntersecting: inView, intersectionRatio: Number(inView),
+          boundingClientRect: bounds, intersectionRect: inView ? bounds : box(0, 0, 0, 0),
+        };
+      })));
+    }
+    observe(node) { this.targets.add(node); }
+    disconnect() { disconnected = true; }
+  });
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: (x, y) => {
+    return [one, two].find(dot => {
+      const bounds = dot.getBoundingClientRect();
+      return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
+    }) ?? null;
+  } });
   const control = observeScroll(row);
   return {
-    ...nodes, host, row, control,
+    ...nodes, host, row, control, clipped, second, one, two, box, disconnected: () => disconnected,
     roll: (delta = 490, trusted = true) => wheel?.({ isTrusted: trusted, deltaY: delta }),
     listening: () => !!wheel,
     options,
@@ -140,15 +178,15 @@ for (const change of ['id', 'detach', 'parent']) {
   });
 }
 
-test('preview keeps one unread marker on each original event independent of DOM order', () => {
+test('preview keeps one unread marker on each original event independent of DOM order', async () => {
   const desk = arrange();
-  assert.equal(unreadPreview(desk.root, ['A', 'B']), true);
+  assert.equal(await unreadPreview(desk.root, ['A', 'B']), true);
   desk.list.appendChild(desk.row);
-  assert.equal(unreadPreview(desk.root, ['A', 'B']), true);
+  assert.equal(await unreadPreview(desk.root, ['A', 'B']), true);
 });
 
 for (const change of ['wrong', 'duplicate', 'moved', 'hidden', 'transparent', 'missing', 'extra']) {
-  test('the number of dots alone cannot confirm the preview (' + change + ')', () => {
+  test('the number of dots alone cannot confirm the preview (' + change + ')', async () => {
     const { root, row, list } = arrange();
     const dot = row.firstElementChild;
     if (change === 'wrong') row.dataset.notificationId = 'C';
@@ -158,6 +196,38 @@ for (const change of ['wrong', 'duplicate', 'moved', 'hidden', 'transparent', 'm
     if (change === 'transparent') dot.className += ' transparent';
     if (change === 'missing') dot.remove();
     if (change === 'extra') list.appendChild(dot.cloneNode(true));
-    assert.equal(unreadPreview(root, ['A', 'B']), false);
+    assert.equal(await unreadPreview(root, ['A', 'B']), false);
   });
 }
+
+for (const change of ['next row', 'outside row', 'clipped', 'overlaid', 'borrowed', 'no visible rows']) {
+  test('preview rejects a marker that cannot identify its original notification (' + change + ')', async () => {
+    const { root, row, second, one, two, box, clipped } = arrange();
+    if (change === 'next row') one.getBoundingClientRect = () => two.getBoundingClientRect();
+    if (change === 'outside row') one.getBoundingClientRect = () => box(180, 70, 8, 8);
+    if (change === 'clipped') clipped.add(one);
+    if (change === 'overlaid') Object.defineProperty(document, 'elementFromPoint', { value: () => row });
+    if (change === 'borrowed') {
+      root.append(one);
+      row.append(second);
+    }
+    if (change === 'no visible rows') for (const node of [row, one, second, two]) clipped.add(node);
+    assert.equal(await unreadPreview(root, ['A', 'B']), false);
+  });
+}
+
+test('a normal off-screen row retains its own dot and the visible row must still show one', async () => {
+  const { root, row, one, two, clipped, disconnected } = arrange();
+  clipped.add(row);
+  clipped.add(one);
+  assert.equal(await unreadPreview(root, ['A', 'B']), true);
+  assert.ok(disconnected());
+  clipped.add(two);
+  assert.equal(await unreadPreview(root, ['A', 'B']), false);
+});
+
+test('an unavailable visibility observation cannot confirm the displayed preview', async () => {
+  const { root } = arrange();
+  vi.stubGlobal('IntersectionObserver', undefined);
+  assert.equal(await unreadPreview(root, ['A', 'B']), false);
+});
