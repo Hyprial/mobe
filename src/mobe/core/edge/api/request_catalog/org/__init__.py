@@ -139,7 +139,7 @@ from mobe.kernel import (
 from ...ports import OrgPort
 from ..daemon.declared import outcome_unknown_error
 from .membership import MEMBERSHIP_BINDINGS
-from .membership.schemas import LIST_RESULT, NOTICES
+from .membership.schemas import LIST_PARAMS, LIST_RESULT, NOTICES
 from .acl import BATCH6_ACL_BINDINGS
 from .network_specs import (
     BATCH2_ORG_BINDINGS,
@@ -165,7 +165,6 @@ from .rename import ORG_RENAME_SPEC, org_rename
 from .wire import (
     AMBIGUOUS_SPACE_DATA as _AMBIGUOUS_SPACE_DATA,
     CREATE_ERRORS as _ORG_CREATE_ERRORS,
-    EMPTY_PARAMS as _EMPTY_PARAMS,
     INVITE_REDEMPTION_FIELDS as _INVITE_REDEMPTION_FIELDS,
     NO_HOLDER_ONLINE_ERROR,
     ORG_ACTOR_TIMEOUT_ERROR,
@@ -580,7 +579,7 @@ _ORG_FETCH_ERRORS = (
 ORG_LIST_SPEC = MethodSpec(
     name="org.list",
     owner="daemon.org",
-    params_schema=_EMPTY_PARAMS,
+    params_schema=LIST_PARAMS,
     result_schema=LIST_RESULT,
     errors=_ORG_LIST_ERRORS,
     mode="unary",
@@ -926,6 +925,8 @@ def org_list(
 ) -> JsonObject:
     from mobe.core.domain.cells.kinds.org.network.request.operations import org_context_for_app as for_app
 
+    if params.get("includeSelectionRevision"):
+        return for_app(app, repair_current=False, capture_selection=True).listing()
     return for_app(app, repair_current=False).listing()
 
 
