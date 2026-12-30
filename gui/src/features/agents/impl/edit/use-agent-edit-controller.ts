@@ -160,6 +160,8 @@ interface EditState {
   readonly actor: string | null;
   readonly cwd: string;
   readonly sessionRef: string | null;
+  readonly observedCwd: string | null;
+  readonly observedCell: CellDocument | null;
   readonly cwdVisible: boolean;
   readonly baseCwd: string;
   readonly cwdEditable: boolean;
@@ -209,6 +211,8 @@ function initialState(mode: AgentEditMode, drafts: AgentDraftStore | undefined, 
     actor: null,
     cwd: stored?.cwd ?? '',
     sessionRef: null,
+    observedCwd: null,
+    observedCell: null,
     cwdVisible: mode.kind === 'create',
     baseCwd: '',
     cwdEditable: mode.kind === 'create',
@@ -421,6 +425,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       agentDirectory: rows,
       cwd,
       sessionRef: row?.sessionRef ?? null,
+      observedCwd: row?.cwd ?? null,
+      observedCell: got.cell,
       cwdVisible,
       baseCwd,
       cwdEditable,
@@ -629,9 +635,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     try {
       const before = directoryRow(await write.list(), agentId);
       const original = directoryRow(s.agentDirectory, agentId);
-      if (!before || !original || before.uri !== original.uri || before.actor !== s.actor
-          || (before.sessionRef ?? null) !== (s.sessionRef ?? null) || !cwdEditableOf(before, current.sessionIdentity)
-          || (before.cwd ?? '').trim() !== s.baseCwd.trim()) {
+      if (!before || !original || before.uri !== original.uri || before.actor !== s.actor || !cwdEditableOf(before, current.sessionIdentity)
+          || (before.cwd ?? '').trim() !== s.baseCwd.trim() || (before.sessionRef ?? null) !== (s.sessionRef ?? null)) {
         current.drafts?.clear(key);
         patch({ publish: IDLE, review: false });
         shell.notify({ tone: 'warning', text: 'Agent 状态或工作目录已变化，草稿已作废，请重新打开后再试。' });
@@ -667,16 +672,15 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       }
       const confirmed = directoryRow(await write.list(), agentId);
       if (!confirmed || confirmed.uri !== before.uri || confirmed.actor !== before.actor
-          || (confirmed.sessionRef ?? null) !== (before.sessionRef ?? null)
           || !cwdEditableOf(confirmed, current.sessionIdentity)
-          || (confirmed.cwd ?? '').trim() !== s.baseCwd.trim()) {
+          || (confirmed.cwd ?? '').trim() !== s.baseCwd.trim() || (confirmed.sessionRef ?? null) !== (before.sessionRef ?? null)) {
         current.drafts?.clear(key);
         patch({ publish: IDLE, review: false });
         shell.notify({ tone: 'warning', text: '批准后 Agent 状态或工作目录已变化，草稿已作废，请重新打开后再试。' });
         await load();
         return;
       }
-      const sessionRef = confirmed.sessionRef ?? before.sessionRef;
+      const sessionRef = before.sessionRef ?? undefined;
       const expectedAgent = typeof confirmed.createdAtMs === 'number'
         ? { uri: confirmed.uri, actor: confirmed.actor, createdAtMs: confirmed.createdAtMs }
         : undefined;
@@ -688,22 +692,22 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         expectedCwd: confirmed.cwd ?? null,
         expectedStopped: true,
       };
-      const readback = async () => {
+      const readback = async (): Promise<{ readonly row: AgentDirectoryRow; readonly cell: CellDocument | null } | null> => {
         try {
           const observed = directoryRow(await write.list!(), agentId);
           const cell = await write.cellGet!(agentId).catch(() => null);
-          void cell;
           if (!observed || observed.uri !== before.uri || observed.actor !== before.actor) return null;
-          return observed;
+          return { row: observed, cell: cell?.cell ?? null };
         } catch {
           return null;
         }
       };
       const unknownMessage = async (prefix: string) => {
-        const observed = await readback();
+        const result = await readback();
+        const observed = result?.row ?? null;
         const runtime = observed ? runStateOf(observed) ?? '状态未确认' : '状态未确认';
-        if (observed) patch({ runState: runtime });
-        return `${prefix}当前运行状态：${runtime}。`;
+        patch({ runState: runtime, observedCwd: observed?.cwd ?? null, observedCell: result?.cell ?? null });
+        return `${prefix}当前运行状态：${runtime}，实际目录：${observed?.cwd ?? '未知'}。`;
       };
       let outcome: AgentStartOutcome;
       try {
@@ -720,19 +724,32 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         return;
       }
       if (!outcome.accepted) {
-        patch({ publish: IDLE });
+        const result = await readback();
+        patch({
+          observedCwd: result?.row.cwd ?? null,
+          observedCell: result?.cell ?? null,
+          publish: IDLE,
+        });
         shell.notify({ tone: 'warning', text: '启动请求未受理，工作目录草稿仍保留。' });
         return;
       }
-      const after = await readback();
+      const afterResult = await readback();
+      const after = afterResult?.row ?? null;
       const sessionLost = before.hasLastSessionId === true && (!after || after.hasLastSessionId !== true || after.newSession === true
         || (sessionRef !== undefined && after.sessionRef !== sessionRef));
       if (!after || (after.cwd ?? '').trim() !== selected || after.startupFailure || sessionLost) {
         const reason = after?.startupFailure?.message ?? (sessionLost ? '已有会话未能保留' : '工作目录回读未确认');
         const runtime = after ? runStateOf(after) ?? '状态未确认' : '状态未确认';
-        patch({ runState: runtime, publish: { state: 'unknown', message: `启动已受理，但${reason}。当前运行状态：${runtime}。` }, review: true });
+        patch({
+          runState: runtime,
+          observedCwd: after?.cwd ?? null,
+          observedCell: afterResult?.cell ?? null,
+          publish: { state: 'unknown', message: `启动已受理，但${reason}。当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。` },
+          review: true,
+        });
         return;
       }
+      patch({ observedCwd: after.cwd ?? null, observedCell: afterResult?.cell ?? null });
       current.drafts?.clear(key);
       patch({ publish: IDLE, review: false, editor: null, responsibilityError: null });
       shell.toast('工作目录已保存，Agent 已受理启动。');
@@ -755,15 +772,27 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     try {
       if (s.pendingModel === null && s.cwdEditable && s.cwd.trim() !== s.baseCwd.trim() && read.list) {
         const rows = await read.list().catch(() => null);
-        await read.cellGet(agentId).catch(() => null);
+        const cell = await read.cellGet(agentId).catch(() => null);
         if (seq !== loadSeq.current) return;
         const observed = directoryRow(rows, agentId);
         const runtime = observed ? runStateOf(observed) ?? '状态未确认' : '状态未确认';
         if (observed && observed.actor === s.actor && cwdEditableOf(observed, inputRef.current.sessionIdentity)
             && (observed.cwd ?? '').trim() === s.cwd.trim()) {
-          patch({ runState: runtime, publish: { state: 'unknown', message: `启动结果仍未确认。当前运行状态：${runtime}。` }, review: true });
+          patch({
+            runState: runtime,
+            observedCwd: observed.cwd ?? null,
+            observedCell: cell?.cell ?? null,
+            publish: { state: 'unknown', message: `启动结果仍未确认。当前运行状态：${runtime}。` },
+            review: true,
+          });
         } else {
-          patch({ runState: runtime, publish: { state: 'unknown', message: `启动结果仍未确认，目录回读为 ${(observed?.cwd ?? '未知')}。当前运行状态：${runtime}。` }, review: true });
+          patch({
+            runState: runtime,
+            observedCwd: observed?.cwd ?? null,
+            observedCell: cell?.cell ?? null,
+            publish: { state: 'unknown', message: `启动结果仍未确认，目录回读为 ${(observed?.cwd ?? '未知')}。当前运行状态：${runtime}。` },
+            review: true,
+          });
         }
         return;
       }
@@ -1082,6 +1111,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     routes: state.routes,
     cwd: state.cwd,
     sessionRef: state.sessionRef,
+    observedCwd: state.observedCwd,
+    observedCell: state.observedCell,
     cwdVisible: state.cwdVisible,
     baseCwd: state.baseCwd,
     cwdEditable: state.cwdEditable,

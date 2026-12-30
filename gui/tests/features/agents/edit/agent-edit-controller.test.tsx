@@ -1252,6 +1252,8 @@ it('keeps a start draft and reconciles directory/runtime after an unknown result
   await act(async () => { result.current.actions.onPublishAndStart?.(); });
   await waitFor(() => expect(result.current.model.publish.state).toBe('unknown'));
   expect(result.current.model.run.cwd).toBe('/work/new');
+  expect(result.current.model.run.observedCwd).toBe('/work/old');
+  expect(result.current.model.run.observedCellRevision).toBe(1);
   expect(result.current.model.review).toMatchObject({ kind: 'diff' });
   await act(async () => { result.current.actions.onRefresh(); });
   expect(result.current.model.publish.state).toBe('unknown');
@@ -1284,6 +1286,8 @@ it('keeps the draft and readback state when session restoration fails', async ()
   await waitFor(() => expect(result.current.model.publish.state).toBe('unknown'));
   expect(result.current.model.publish.message).toContain('会话恢复失败：session unavailable');
   expect(result.current.model.run.cwd).toBe('/work/new');
+  expect(result.current.model.run.observedCwd).toBe('/work/old');
+  expect(result.current.model.run.observedCellRevision).toBe(1);
 });
 
 it('reports an ordinary start failure with the daemon readback state', async () => {
@@ -1334,6 +1338,33 @@ it('does not claim a preserved session when daemon readback reports a replacemen
   });
   expect(result.current.model.publish.message).toContain('已有会话未能保留');
   expect(result.current.model.review).toMatchObject({ kind: 'diff' });
+});
+
+it('stops before start when the preserved session disappears during approval', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: true, sessionRef: 'session-1', lastActiveAtMs: null,
+  };
+  let listCalls = 0;
+  const list = vi.fn(async () => {
+    listCalls += 1;
+    return listCalls >= 3 ? [{ ...row, hasLastSessionId: null, sessionRef: undefined }] : [row];
+  });
+  const start = vi.fn(async () => ({ accepted: true, running: false, warnings: [] }));
+  const { result } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list, start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  await act(async () => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(result.current.model.publish.state).toBe('idle'));
+  expect(start).not.toHaveBeenCalled();
+  expect(result.current.model.run.sessionRef).toBe(null);
+  expect(result.current.model.run.observedCwd).toBe('/work/old');
 });
 
 it('keeps a stopped Agent directory read-only for another account', async () => {
