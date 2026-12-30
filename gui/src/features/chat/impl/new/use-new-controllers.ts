@@ -250,12 +250,12 @@ export function useGroupNewController({
       return { ...row, seat, blocked };
     }), [seeds, groupOrg, org.snapshot, actor, roster.reason]);
   const { controller: groupAdmin, snapshot: groupAdminState } = useSharedGroupAdmin(capabilities.groupAdmin, reportUnavailable);
-  const original = originalCreation(groupAdmin, groupAdminState.create, scope);
+  const state = groupAdminState.create;
+  const original = originalCreation(groupAdmin, state, scope);
+  const unsettled = state.status === 'pending' || state.status === 'unknown';
+  const pending = unsettled && groupAdmin ? creationFor(groupAdmin).pending : undefined;
+  const otherScope = unsettled && pending && pending.key === state.idempotencyKey && pending.plan.scope !== scope;
   function restoreForm() {
-    const state = groupAdminState.create;
-    const unsettled = state.status === 'pending' || state.status === 'unknown';
-    const pending = unsettled && groupAdmin ? creationFor(groupAdmin).pending : undefined;
-    const otherScope = unsettled && pending && pending.key === state.idempotencyKey && pending.plan.scope !== scope;
     const saved = original || (unsettled && !draftScope && !otherScope)
       ? null : readGroupDraft(capabilities.groupAdmin, draftScope, groupOrg, !unsettled);
     const title = original?.title ?? saved?.title ?? '';
@@ -341,13 +341,13 @@ export function useGroupNewController({
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const handleBeforeUnload = () => {
-      if (isUnknown || isBusy || partial) return;
+      if (partial || ((isUnknown || isBusy) && !otherScope)) return;
       if (name.trim().length === 0 && selectedIds.length === 0) return;
       saveGroupDraft(capabilities.groupAdmin, draftScope, draft, true, awaitingOrg.current ? 'start' : undefined);
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [capabilities.groupAdmin, draftScope, isBusy, isUnknown, partial, draft, name, selectedIds]);
+  }, [capabilities.groupAdmin, draftScope, isBusy, isUnknown, otherScope, partial, draft, name, selectedIds]);
 
   const needsOrg = org.provided && org.snapshot.status === 'ready' && org.snapshot.orgs?.length === 0;
   const orgSetupLabel = needsOrg

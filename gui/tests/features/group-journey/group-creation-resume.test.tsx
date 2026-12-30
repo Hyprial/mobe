@@ -244,6 +244,47 @@ it.each(['in place', 'on remount'])('keeps the other draft when dismissing an un
   expect(work.addMember).not.toHaveBeenCalled();
 });
 
+it.each(['pending', 'unknown'])('saves a memory-only draft on refresh during another organization’s %s creation', async status => {
+  const work = workspace();
+  const page = work.open('other');
+  const person = () => screen.getByRole('switch', { name: /小周/ });
+  await waitFor(() => expect(person()).toBeEnabled());
+  fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '乙组新草稿' } });
+  fireEvent.click(person());
+  expect(window.history.state?.mobeGroupNewDrafts).toBeUndefined();
+  work.switchOrg('first');
+  await chooseAgent('甲组未决');
+  let loseReceipt!: () => void;
+  work.createGroup.mockImplementationOnce(() => new Promise((_, reject) => {
+    loseReceipt = () => reject(new TransportError('network', 'DAEMON_UNAVAILABLE', 'lost', {
+      method: 'conversations.create', requestId: 'req-refresh', status: 400, dispatch: 'unknown',
+      catalogDigest: 'd1', attempts: 1, startedAt: 1, durationMs: 4,
+    }));
+  }));
+  fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
+  await waitFor(() => expect(work.createGroup).toHaveBeenCalledOnce());
+  if (status === 'unknown') await act(async () => loseReceipt());
+  fireEvent(window, new Event('beforeunload'));
+  expect(window.history.state?.mobeGroupNewDrafts).toBeUndefined();
+  work.switchOrg('other');
+  await expectDraft('乙组新草稿', false);
+  expect(screen.getByLabelText('群聊名称')).toBeDisabled();
+  fireEvent(window, new Event('beforeunload'));
+  page.unmount();
+  if (status === 'pending') await act(async () => loseReceipt());
+  for (const open of [() => workspace().open('other', actor, 'two'), () => workspace().open('other', 'user:bob')]) {
+    const fresh = open();
+    await expectDraft('', false);
+    fresh.unmount();
+  }
+  workspace().open('other');
+  await expectDraft('乙组新草稿', false);
+  await waitFor(() => expect(person()).toBeEnabled());
+  expect(person()).toBeChecked();
+  expect(work.createGroup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: '甲组未决', members: [agentId] }));
+  expect(work.addMember).not.toHaveBeenCalled();
+});
+
 it.each(['pending', 'unknown'])('keeps a connection-only draft opened during another organization’s %s creation', async status => {
   const work = workspace(true, false);
   const page = work.open('other');
@@ -264,6 +305,8 @@ it.each(['pending', 'unknown'])('keeps a connection-only draft opened during ano
   if (status === 'pending') work.switchOrg('other');
   await act(async () => loseReceipt());
   if (status === 'unknown') work.switchOrg('other');
+  fireEvent(window, new Event('beforeunload'));
+  expect(window.history.state?.mobeGroupNewDrafts).toBeUndefined();
   const discard = await screen.findByRole('button', { name: '放弃' });
   expect(screen.getByLabelText('群聊名称')).toBeDisabled();
   expect(screen.queryByRole('button', { name: '重试建群' })).toBeNull();
