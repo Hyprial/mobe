@@ -70,8 +70,11 @@ def _expired_stop(app, journal, operation):
     updated = snapshot.desired.confirmed_connector_stop(
         stopped, original.resource_token, original.attempt_token, inverse.attempt_token, running=running,
     )
-    if (updated is not None and _stopped(member_supervisor(app), agent, original.resource_token)
-            and not app.stop_event.is_set()):
+    if updated is None or not _stopped(member_supervisor(app), agent, original.resource_token):
+        return
+    current = app.agents.get(target.agent_name)
+    if (current and current.actor == target.agent_name and current.uri == target.actor
+            and current.entity_token == target.expected_entity_token and not app.stop_event.is_set()):
         app.desired_state.compare_and_save(updated, expected_version=snapshot.version)
 
 

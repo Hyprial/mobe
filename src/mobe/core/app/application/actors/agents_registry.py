@@ -379,7 +379,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         binding: it does not run, and a message to it must still arrive.
         """
 
-        from mobe.core.app.terminals.members import launch_resource_token, remember_member_binding
+        from mobe.core.app.terminals.members import interrupted_connector, launch_resource_token, remember_member_binding
         from mobe.core.domain.cells.interface import attached_earlier
 
         state = self.desired_state.load()
@@ -398,7 +398,8 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             if spec.harness == "external":
                 from .communications import allowed
 
-                if not allowed(self, self.agents.get(owner_uri), spec):
+                if (interrupted_connector(self, launch_resource_token(state, spec))
+                        or not allowed(self, self.agents.get(owner_uri), spec)):
                     continue
             running = spec.status == "running"
             agent = None

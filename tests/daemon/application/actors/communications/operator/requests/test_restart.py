@@ -26,7 +26,7 @@ from ..test_native import (
     retained as retained,
     supervised as supervised,
 )
-from ..test_switch import resume
+from ..test_switch import release, resume
 
 
 def interrupted(rig, monkeypatch, home, stage):
@@ -113,6 +113,7 @@ def reopen(home, rig, supervisor, monkeypatch, *, failed=None, wait=True):
         app, _, close = restart._boot(home, patch)
         if failed is not None:
             app._restore_done.clear()
+            app._seed_agent_bindings()
             patch.setattr(app, "_announce_ready", lambda: None)
             patch.setattr(app, "_restore_in_background", lambda plans: None)
             app._open_gate_then_restore(lambda call, phase: call())
@@ -313,7 +314,10 @@ def test_expired_compensation_cannot_clear_an_unverified_stop(retained, monkeypa
         close()
 
 
-def test_timed_out_stop_cannot_overwrite_an_update_during_the_hc_check(retained, monkeypatch, tmp_path_factory):
+@pytest.mark.parametrize("change", ["desired", "identity"])
+def test_timed_out_stop_cannot_overwrite_an_update_during_the_hc_check(
+    retained, monkeypatch, tmp_path_factory, change,
+):
     home, _, supervisor, failure = expire_rollback(retained, monkeypatch, tmp_path_factory, "launched")
     application = restart.application
     supervisor.rows = ()
@@ -324,15 +328,22 @@ def test_timed_out_stop_cannot_overwrite_an_update_during_the_hc_check(retained,
 
         def inspect(keys):
             desired = app.desired_state
-            changed.append(not desired.load().as_mailbox)
-            desired.set_mailbox_role(changed[-1])
+            if change == "desired":
+                desired.set_mailbox_role(not desired.load().as_mailbox)
+            else:
+                agent = app.agents.require("foo")
+                replacement = SimpleNamespace(actor=agent.actor, uri=agent.uri, entity_token="replaced")
+                get = app.agents.get
+                patch.setattr(app.agents, "get", lambda name: replacement if name == "foo" else get(name))
+            changed.append(desired.load().as_mailbox)
             return ()
 
         supervisor.member_roles_snapshot = inspect
         return app
 
-    monkeypatch.setattr(restart, "application", install)
-    app, close, _ = reopen(home, retained, supervisor, monkeypatch, failed=failure.operation_id)
+    with monkeypatch.context() as patch:
+        patch.setattr(restart, "application", install)
+        app, close, _ = reopen(home, retained, supervisor, monkeypatch, failed=failure.operation_id)
     try:
         assert len(changed) == 1 and app.desired_state.load().as_mailbox == changed[0]
         assert app._state_persistence.settled_journal.result(failure.operation_id) == failure
@@ -366,6 +377,7 @@ def test_recovery_registration_cannot_occupy_the_compensating_launch(
     journal = app._state_persistence.settled_journal
     try:
         assert entered.wait(4)
+        app._seed_agent_bindings()
         app._register_restore_targets()
         release.set()
         wait_until(lambda: operation not in journal.pending(), timeout=8)
@@ -393,6 +405,13 @@ def test_restart_after_denied_failure_settlement_keeps_the_timeout_and_checks_th
         assert supervisor.removed == list(live) and not supervisor.rows
         assert_stopped_resource(app, stopped)
         assert current_launch(app, "foo", for_change=True)[0] == stopped
+        identity = app.agents.require("foo").uri
+        app._inbox.member_deliveries = lambda *a, **kw: []
+        app._inbox.expire_member_retries = lambda actor, member: True
+        app.agent_org_listing = lambda params, *, listed: {"orgs": [], "agentId": app.agents.require("foo").agent_id}
+        assert release(SimpleNamespace(app=app), stopped.connector_version)["state"] == "revoked"
+        assert app.agents.require("foo").uri == identity
+        assert app._state_persistence.settled_journal.result(operation) == failure
     finally:
         close()
 
@@ -443,6 +462,7 @@ def test_a_held_launch_survives_one_more_restart_but_not_a_new_resource(
     again = tmp_path_factory.mktemp("next-boot")
     try:
         assert not app._restore_targets and not supervisor.removed
+        assert app._agent_liveness.binding(app.agents.require("foo").uri) is None
         snapshot = app._state_persistence.projection()
         desired = snapshot.desired
         running, = desired.harnesses
@@ -466,6 +486,8 @@ def test_a_held_launch_survives_one_more_restart_but_not_a_new_resource(
         assert app._state_persistence.settled_journal.result(operation) == failure
         if replaced:
             assert app._restore_targets == (running,)
+            seeded = app._agent_liveness.binding(app.agents.require("foo").uri)
+            assert seeded is not None and seeded.session_id == running.session_ref
             assert not supervisor.removed and supervisor.rows == live
             assert current_launch(app, "foo", for_change=True) == (running, "new-generation")
         else:
