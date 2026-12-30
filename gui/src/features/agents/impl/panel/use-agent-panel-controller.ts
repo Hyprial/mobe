@@ -9,6 +9,7 @@
  *   the rows that need the cell.
  * - (#2907) `liveRun` is the run state the page's directory last reported. When it differs from the loaded row the panel
  *   reads once more, so its state line follows a program that stops at a question or goes on.
+ * - After dispatch, only the latest panel read can release the switch, including a read triggered by liveRun.
  * - Rereads after a start, stop or rename keep the panel on screen; only the first read shows 加载.
  * - 启用 uses `createRuntimeActionHandler`'s wording and tone. Only a dispatched attempt rereads the row; the switch
  *   follows the reread row afterwards. Failed and unknown dispatch outcomes never receive the shell's success badge.
@@ -83,6 +84,7 @@ export interface AgentPanelShell {
 }
 
 export interface AgentPanelControllerInput extends FollowsRun {
+  readonly sessionIdentity?: string | null;
   readonly agentId: string;
   readonly ports: AgentPanelPorts | undefined;
   readonly shell: AgentPanelShell;
@@ -92,6 +94,7 @@ export interface AgentPanelControllerInput extends FollowsRun {
   readonly onOpenCredential?: () => void;
   readonly onOpenRecap?: () => void;
   readonly onDeleted?: () => void;
+  readonly onRuntimeChange?: () => void;
   readonly now?: () => number;
 }
 
@@ -127,7 +130,7 @@ function initialLibraryState(port: LibraryPort | undefined): LibraryState | null
 }
 
 export function useAgentPanelController(input: AgentPanelControllerInput): AgentPanelController {
-  const { agentId, ports, shell } = input;
+  const { agentId, ports, shell, sessionIdentity, onRuntimeChange } = input;
   const now = input.now ?? Date.now;
   const [loaded, setLoaded] = useState<Loaded>(ports?.list ? LOADING : { ...LOADING, status: 'unavailable' });
   const [tab, setTab] = useState<AgentPanelTab>('settings');
@@ -140,7 +143,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   const lifecycle = useRef(0);
   const { dialog: directoryDialog, approve } = useDirectoryApproval(agentId);
   const readSeq = useRef(0);
-  const togglePending = useRef(false);
+  const togglePending = useRef<'dispatch' | 'read' | null>(null);
   const renamePending = useRef(false);
   const shellRef = useRef(shell);
   shellRef.current = shell;
@@ -171,8 +174,15 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
 
   const reload = useCallback(async () => {
     const seq = ++readSeq.current;
-    const next = await read();
-    if (seq === readSeq.current) setLoaded(next);
+    try {
+      const next = await read();
+      if (seq === readSeq.current) setLoaded(next);
+    } finally {
+      if (seq === readSeq.current && togglePending.current === 'read') {
+        togglePending.current = null;
+        setToggling(null);
+      }
+    }
   }, [read]);
 
   const retry = useCallback(() => {
@@ -191,11 +201,15 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     if (liveRun !== undefined && loadedRun !== undefined && liveRun !== loadedRun) void reload();
   }, [liveRun, loadedRun, reload]);
 
-  useEffect(() => () => {
-    lifecycle.current += 1;
-    togglePending.current = false;
-    renamePending.current = false;
-  }, [agentId]);
+  useEffect(() => {
+    setToggling(null);
+    setLaunchReason(null);
+    return () => {
+      lifecycle.current += 1;
+      togglePending.current = null;
+      renamePending.current = false;
+    };
+  }, [agentId, sessionIdentity]);
 
   useEffect(() => {
     const port = ports?.library;
@@ -257,7 +271,8 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   const toggle = useCallback(async (on: boolean) => {
     if (!runtime || togglePending.current) return;
     const current = lifecycle.current;
-    togglePending.current = true;
+    togglePending.current = 'dispatch';
+    let reread = false;
     setToggling(on);
     setLaunchReason(null);
     try {
@@ -272,24 +287,30 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
         if (current !== lifecycle.current) return;
         if ('reason' in launch) {
           setLaunchReason(launch.reason);
-          await reload();
+          reread = true;
           return;
         }
       }
       const outcome = launch ? await runtime('start', agentId, launch.options) : await runtime('stop', agentId);
+      if (outcome.dispatched) onRuntimeChange?.();
       if (current !== lifecycle.current) return;
       if (outcome.refusal) shellRef.current.notify(unavailableNotice(on ? '启动 Agent' : '停止 Agent', outcome.refusal));
       else if (outcome.text && outcome.tone === 'error') {
         shellRef.current.notify({ tone: outcome.awaitingObservation ? 'warning' : 'error', text: outcome.text });
       } else if (outcome.text) shellRef.current.toast(outcome.text);
-      if (outcome.dispatched) await reload();
+      reread = outcome.dispatched;
     } finally {
       if (current === lifecycle.current) {
-        togglePending.current = false;
-        setToggling(null);
+        if (reread) {
+          togglePending.current = 'read';
+          await reload();
+        } else {
+          togglePending.current = null;
+          setToggling(null);
+        }
       }
     }
-  }, [runtime, agentId, approve, loaded, ports, reload]);
+  }, [runtime, agentId, approve, loaded, ports, reload, onRuntimeChange]);
 
   const renamePort = ports?.rename;
   const saveRename = useCallback(async () => {
