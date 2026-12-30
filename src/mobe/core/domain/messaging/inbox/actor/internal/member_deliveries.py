@@ -1,4 +1,4 @@
-"""The inbox writer's at-most-one native submission permit per authorized attempt."""
+"""The inbox writer's at-most-one submission permit per authorized attempt."""
 
 import json
 import sqlite3
@@ -6,6 +6,8 @@ import sqlite3
 from mobe.core.domain.messaging.inbox.batch.cursor import CursorError, decode_cursor
 from mobe.core.domain.messaging.inbox.contracts.ports import (
     ConfirmMemberDelivery,
+    ExpireMemberRetries,
+    HostAttempt,
     ReserveMemberDelivery,
     RetryMemberDelivery,
 )
@@ -49,6 +51,33 @@ def _find(db, cmd):
     ).fetchone()
 
 
+def _host(db, row):
+    return db.execute(
+        "SELECT target,binding,caller,operation,receipt FROM member_host_attempts "
+        "WHERE delivery_seq=? AND attempt=?",
+        (row["seq"], row["attempt"]),
+    ).fetchone()
+
+
+def _can_submit(db, cmd, row, live):
+    prior = _host(db, row) if row else None
+    host = cmd.host
+    if host is None:
+        return prior is None
+    if len(live) != 1 or live[0][2] != "inbox" or cmd.batch_cursor is not None:
+        return False
+    if not all(0 < len(s) <= 256 for s in (host.target, host.binding, host.caller, host.operation)):
+        return False
+    if row and (not prior or tuple(prior[:2]) != (host.target, host.binding)):
+        return False
+    if db.execute("SELECT 1 FROM member_host_attempts WHERE operation=?", (host.operation,)).fetchone():
+        return False
+    return db.execute(
+        "SELECT 1 FROM inbox WHERE message_id=? AND fetched_at_ms IS NULL",
+        (cmd.delivery_id,),
+    ).fetchone() is not None
+
+
 def reserve(
     db: sqlite3.Connection, cmd: ReserveMemberDelivery, now: int, cursor_key: bytes
 ):
@@ -87,6 +116,8 @@ def reserve(
         ):
             return denied
         row = _find(db, cmd)
+        if not _can_submit(db, cmd, row, live):
+            return denied
         if row is None:
             if (
                 cmd.expected_attempt
@@ -120,9 +151,17 @@ def reserve(
                 or _saved(db, row["seq"]) != live
             ):
                 return denied
+            seq = row["seq"]
             db.execute(
                 "UPDATE member_deliveries SET state='unknown', attempt=attempt+1, launch_id=? WHERE seq=?",
                 (cmd.launch_id, row["seq"]),
+            )
+        if cmd.host is not None:
+            host = cmd.host
+            db.execute(
+                "INSERT INTO member_host_attempts(delivery_seq,attempt,target,binding,caller,operation) "
+                "VALUES (?,?,?,?,?,?)",
+                (seq, cmd.expected_attempt + 1, host.target, host.binding, host.caller, host.operation),
             )
     return {"reserved": True, "attempt": cmd.expected_attempt + 1}
 
@@ -153,6 +192,15 @@ def retry(db: sqlite3.Connection, cmd: RetryMemberDelivery, now: int):
     return {"authorized": reason == "authorized", "reason": reason}
 
 
+def expire_retries(db: sqlite3.Connection, cmd: ExpireMemberRetries) -> int:
+    """Keep the last attempt and all its items for evidence or a fresh operator decision."""
+    with db:
+        return db.execute(
+            "UPDATE member_deliveries SET state='unknown' WHERE actor=? AND member=? AND state='retry_authorized'",
+            (cmd.actor, cmd.member),
+        ).rowcount
+
+
 def confirm(db: sqlite3.Connection, cmd: ConfirmMemberDelivery) -> tuple[bool, bool]:
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -164,6 +212,20 @@ def confirm(db: sqlite3.Connection, cmd: ConfirmMemberDelivery) -> tuple[bool, b
             or type(cmd.attempt) is not int
             or row["attempt"] != cmd.attempt
         ):
+            return False, False
+        host = _host(db, row)
+        if host is not None:
+            if cmd.host != HostAttempt(*host[:4]) or len(cmd.turn_id) > 256:
+                return False, False
+            if row["state"] == "confirmed":
+                return host["receipt"] == cmd.turn_id, False
+            db.execute(
+                "UPDATE member_host_attempts SET receipt=? WHERE delivery_seq=? AND attempt=?",
+                (cmd.turn_id, row["seq"], row["attempt"]),
+            )
+            db.execute("UPDATE member_deliveries SET state='confirmed' WHERE seq=?", (row["seq"],))
+            return True, True
+        if cmd.host is not None:
             return False, False
         if row["state"] != "unknown":
             return row["state"] == "confirmed" and row["turn_id"] == cmd.turn_id, False

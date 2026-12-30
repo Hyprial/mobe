@@ -131,6 +131,15 @@ whitespace and other separators remain invalid. `org.join` declares the
 join error vocabulary, including the typed legacy OrgFS details map.
 No undeclared error is accepted.
 
+### External Agent communication
+
+A local operator prepares a binding with `agent.connector.prepare`, confirms it through
+`agent.start`, and can inspect or revoke it with `agent.connector.status` and
+`agent.connector.release`. The [v1 contract](external-connector.md) separates these
+local controls from the eight signed member actions on the fixed communication
+program. The host keeps execution and wake authority. No production host has passed
+admission yet. Old external registration remains retired.
+
 ### Agent visibility in an organization
 
 `agent.org.list {name}` returns the Agent ID and the owner's active organizations
@@ -998,6 +1007,8 @@ On the private local operator IPC path, `message.query` with `view: inbox` and `
 
 `message.member_delivery.retry` accepts exactly `{recipient, member, deliveryId, expectedAttempt, acceptPossibleDuplicate: true}`. Only the local operator can authorize an unknown attempt on its original, wholly pending delivery; `recipient` is the exact local `actor` from the inbox result. The inbox writer refuses stale attempts, wrong scope, state changes and settled or partially settled deliveries. Success means authorization, not receipt. There is no automatic reconciliation, no generic retry, and no exactly-once guarantee: the next attempt may inject the original input twice. No HTTP route, MCP tool or worker relay capability is added. See the [operator commands](../../skills/mobe/references/messages.md#inspect-or-retry-an-unknown-native-member-delivery-local-operator-only).
 
+An ordinary daemon restart preserves unused authorization. A [member handover](external-connector.md#2-本机操作者的控制面) expires unused authorization for that recipient and member only. An affected attempt returns to `unknown` with its original identifiers. The operator must inspect it again before granting another attempt. A stale retry does not interrupt a newer reserved attempt. From reservation through confirmation or exit, a retry of the active attempt returns `SERVICE_UNAVAILABLE`. A handover can still pause after the frame is written. On `SERVICE_UNAVAILABLE`, check the member and delivery status first. Never repeat a write automatically.
+
 ### Update preferences
 
 `autoupdate.status` reports effective `autoUpgradeEnabled`, `installKind`, `track`
@@ -1514,6 +1525,13 @@ allows a designated receptionist Agent to execute one preapproved join.
 
 The following request fields implement the [admission rules](#bound-root-admission)
 and [seat checks](#adding-a-member-in-a-shared-organization).
+
+`conversations.get` reports `canManageMembers` for the caller on the current
+device. Only the creator-manager on the root can receive `true`. Once the
+root is bound to an organization, the creator must still own that space
+and use its verified authority device, even after the last guest leaves.
+Losing this authority sets the flag to `false` while a current member can
+still read the roster.
 
 On an existing root, a manager may pass `org/<encoded-org>/<address>` to
 `conversations.members.add`. Encode the selected organization as a URI component.

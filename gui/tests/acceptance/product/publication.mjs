@@ -88,7 +88,7 @@ export async function verifySingle(session, ref) {
   return post;
 }
 
-export async function publish(session, row) {
+export async function publishFromCard(session, row) {
   const { page, group } = session;
   const ref = { conversationId: group, blockId: row.messageId };
   const recap = item(page, row.messageId);
@@ -97,6 +97,11 @@ export async function publish(session, row) {
   await delay(250);
   if (await confirm.isVisible()) await confirm.click();
   await button(recap, '查看动态').waitFor();
+  return ref;
+}
+
+export async function publish(session, row) {
+  const ref = await publishFromCard(session, row);
   await verifySingle(session, ref);
   return ref;
 }

@@ -54,6 +54,7 @@ def test_the_port_members_replace_the_private_names() -> None:
         ("down", {"all": True}, "lifecycle_down", ({"all": True},), {}),
         ("agent.cell.get", {"x": 1}, "agent_cell_get", ({"x": 1},), {"trusted_message_origin": "ipc"}),
         ("agent.cell.update", {"x": 1}, "agent_cell_update", ({"x": 1},), {"trusted_message_origin": "ipc"}),
+        ("agent.connector.status", {"name": "a"}, "agent_connector", ("status", {"name": "a"}), {}),
         ("agent.org.list", {"name": "a"}, "agent_org_listing", ({"name": "a"},), {"listed": None}),
         ("agent.org.add", {"name": "a", "org": "Org"}, "agent_org_listing", ({"name": "a", "org": "Org"},), {"listed": True}),
         ("agent.org.remove", {"name": "a", "org": "Org"}, "agent_org_listing", ({"name": "a", "org": "Org"},), {"listed": False}),
