@@ -30,6 +30,7 @@ export interface NotificationsState {
   readonly loadingMore: boolean;
   readonly unseenCount: number;
   readonly refusal: { readonly code: string; readonly source: string } | null;
+  readonly markingAllSeen: boolean;
 }
 
 export interface NotificationsStore {
@@ -38,6 +39,7 @@ export interface NotificationsStore {
   readonly load: () => Promise<boolean>;
   readonly loadMore: () => Promise<NotificationsOutcome<unknown> | null>;
   readonly markSeen: (eventId: string) => Promise<void>;
+  readonly markAllSeen: () => Promise<void>;
   readonly refreshStatus: () => Promise<void>;
   readonly watchBadge: () => () => void;
 }
@@ -49,6 +51,7 @@ const INITIAL: NotificationsState = {
   loadingMore: false,
   unseenCount: 0,
   refusal: null,
+  markingAllSeen: false,
 };
 
 const stores = new WeakMap<NotificationsPort, NotificationsStore>();
@@ -193,6 +196,28 @@ function createStore(port: NotificationsPort): NotificationsStore {
     });
   };
 
+  const markAllSeen = async () => {
+    if (state.status !== 'ready' || state.markingAllSeen) return;
+    const snapshot = state.items.filter((item) => item.unseen);
+    if (snapshot.length === 0) return;
+    const throughSeq = Math.max(...state.items.map((item) => item.seq));
+    if (!Number.isSafeInteger(throughSeq)) return;
+    const ids = new Set(snapshot.map((item) => item.id));
+    set({ markingAllSeen: true });
+    const outcome = await port.seen({ throughSeq });
+    if (outcome.status !== 'ok') {
+      await refreshStatus();
+      set({ markingAllSeen: false });
+      return;
+    }
+    statusGeneration += 1;
+    set({
+      markingAllSeen: false,
+      unseenCount: outcome.value.unseenCount,
+      items: state.items.map((item) => (ids.has(item.id) ? { ...item, unseen: false } : item)),
+    });
+  };
+
   const startTimer = () => {
     if (timer !== null || hidden() || badgeWatchers === 0) return;
     timer = setInterval(() => { void refreshStatus(); }, NOTIFICATIONS_POLL_MS);
@@ -219,6 +244,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     load,
     loadMore,
     markSeen,
+    markAllSeen,
     refreshStatus,
     watchBadge() {
       badgeWatchers += 1;

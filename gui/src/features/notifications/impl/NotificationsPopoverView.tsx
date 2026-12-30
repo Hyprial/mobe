@@ -48,6 +48,19 @@ export function NotificationsList({ model, actions }: NotificationsViewProps) {
 
   return (
     <div className="notifications-list-wrap">
+      {model.hasUnseen && actions.onMarkAllSeen ? (
+        <div className="notifications-more">
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={model.markingAllSeen}
+            loading={model.markingAllSeen}
+            onClick={actions.onMarkAllSeen}
+          >
+            {NOTIFICATIONS_COPY.markAll}
+          </Button>
+        </div>
+      ) : null}
       <ul className="notifications-list">
         {model.items.map((item) => {
           const interactive = item.openable && Boolean(actions.onOpenItem);
