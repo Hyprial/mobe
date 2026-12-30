@@ -112,6 +112,14 @@ describe('NotificationsPopoverView', () => {
     );
     expect(screen.getByRole('button', { name: NOTIFICATIONS_COPY.loadMore })).toBeDisabled();
   });
+
+  it('offers the all-read action from the popover shared list', async () => {
+    const user = userEvent.setup();
+    const onMarkAllSeen = vi.fn();
+    render(<NotificationsPopoverView model={makeModel()} actions={{ onMarkAllSeen }} />);
+    await user.click(screen.getByRole('button', { name: NOTIFICATIONS_COPY.markAll }));
+    expect(onMarkAllSeen).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('NotificationsPageView', () => {
