@@ -301,7 +301,7 @@ class _AgentRegistryOpsMixin:
                         None,
                     )
                     if member_state not in (None, "stopped"):
-                        code = ipc_errors.AGENT_ALREADY_RUNNING if member_state == "running" else ipc_errors.AGENT_VERSION_CONFLICT
+                        code = "AGENT_ALREADY_RUNNING" if member_state == "running" else ipc_errors.AGENT_VERSION_CONFLICT
                         message = "Agent member is already running" if member_state == "running" else "Agent member is not stopped"
                         raise DaemonRequestError(code, message)
                 if existing is not None and not reuse:
