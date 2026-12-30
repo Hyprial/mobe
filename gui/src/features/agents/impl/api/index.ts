@@ -138,6 +138,8 @@ export interface AgentDirectoryRow {
   readonly homeMtimeMs: number | null;
   readonly createdAtMs: number | null;
   readonly hasLastSessionId: boolean | null;
+  /** Last durable session identifier, when the daemon exposes one for resume. */
+  readonly sessionRef?: string | null;
   readonly lastActiveAtMs: number | null;
 }
 
@@ -511,6 +513,7 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
     homeMtimeMs: activityHintNumber(row.activityHints, 'agentHomeMtimeMs'),
     createdAtMs: activityHintNumber(row.activityHints, 'createdAtMs'),
     hasLastSessionId: activityHintBoolean(row.activityHints, 'hasLastSessionId'),
+    ...(typeof row.lastSessionId === 'string' && row.lastSessionId ? { sessionRef: row.lastSessionId } : {}),
     lastActiveAtMs: asNullableNumber(row.lastActiveAtMs),
   };
 }
@@ -783,6 +786,7 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
           ...(options?.model ? { model: options.model } : {}),
           ...(options?.cwd ? { cwd: options.cwd } : {}),
           ...(options?.approve !== undefined ? { approve: options.approve } : {}),
+          ...(options?.sessionRef ? { sessionRef: options.sessionRef } : {}),
         }, access);
         return {
           accepted: result.accepted === true,

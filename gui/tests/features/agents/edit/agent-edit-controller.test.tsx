@@ -1173,6 +1173,8 @@ it('lets the owner edit a stopped local Agent directory and only saves it when s
   expect(result.current.model.review).toMatchObject({ kind: 'diff' });
   expect(result.current.model.review?.kind === 'diff'
     && result.current.model.review.groups.flatMap((group) => group.lines)).toContainEqual({ label: '工作目录', value: '/work/old → /work/new' });
+  expect(result.current.model.review?.kind === 'diff'
+    && result.current.model.review.groups.flatMap((group) => group.lines)).toContainEqual({ label: '启动方式', value: '普通启动（新会话）' });
   expect(result.current.actions.onPublishAndStart).toBeDefined();
   expect(result.current.actions.onPublish).toBeUndefined();
 
@@ -1204,6 +1206,30 @@ it('uses the daemon Pi binding and explicit approval instead of row harness hint
   expect(start).toHaveBeenCalledWith('a.lead', { cwd: '/work/new', member: 'lead', harness: 'pi', approve: true });
 });
 
+it('keeps the cwd draft when Pi approval is cancelled', async () => {
+  const cell = cellAt(1, { 'cell.members': { lead: { kind: 'pi' } } });
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'pi', model: 'model', harness: 'pi', preferredHarness: 'codex',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  const start = vi.fn(async () => ({ accepted: true, running: false, warnings: [] }));
+  const { result } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts('a.lead', 'pi'),
+    ports: { cellGet: async () => got(cell), cellUpdate: vi.fn(), list: async () => [row], start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  act(() => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(result.current.directoryDialog?.open).toBe(true));
+  await act(async () => { result.current.directoryDialog?.onCancel?.(); });
+  expect(start).not.toHaveBeenCalled();
+  expect(result.current.model.run.cwd).toBe('/work/new');
+  expect(result.current.model.review).toMatchObject({ kind: 'diff' });
+});
+
 it('keeps a start draft and reconciles directory/runtime after an unknown result', async () => {
   const row: AgentDirectoryRow = {
     actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
@@ -1229,12 +1255,37 @@ it('keeps a start draft and reconciles directory/runtime after an unknown result
   expect(result.current.model.publish.message).toContain('目录回读为 /work/old');
 });
 
+it('keeps the draft and readback state when session restoration fails', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: true, sessionRef: 'session-1', lastActiveAtMs: null,
+  };
+  const start = vi.fn(async () => {
+    throw new AgentRequestError('RESUME_SESSION_NOT_FOUND', 'restore failed', 'dispatched', {
+      restoreError: { code: 'RESUME_AGENT_RESTORE_FAILED', message: 'session unavailable' },
+    });
+  });
+  const { result } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row], start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  await act(async () => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(result.current.model.publish.state).toBe('unknown'));
+  expect(result.current.model.publish.message).toContain('会话恢复失败：session unavailable');
+  expect(result.current.model.run.cwd).toBe('/work/new');
+});
+
 it('does not claim a preserved session when daemon readback reports a replacement session', async () => {
   let row: AgentDirectoryRow = {
     actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
     host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
     capabilities: [], runState: { runtime: 'offline' as const, noProcess: true as const }, cwd: '/work/old',
-    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: true as const, lastActiveAtMs: null,
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: true as const, sessionRef: 'session-1', lastActiveAtMs: null,
   };
   const start = vi.fn(async () => {
     row = { ...row, cwd: '/work/new', hasLastSessionId: false as const, runState: { runtime: 'offline' as const } };
@@ -1249,6 +1300,7 @@ it('does not claim a preserved session when daemon readback reports a replacemen
   act(() => result.current.actions.onReview?.());
   await act(async () => { result.current.actions.onPublishAndStart?.(); });
   await waitFor(() => expect(result.current.model.publish.state).toBe('unknown'));
+  expect(start).toHaveBeenCalledWith('a.lead', { cwd: '/work/new', member: 'lead', harness: 'claude', sessionRef: 'session-1' });
   expect(result.current.model.publish.message).toContain('已有会话未能保留');
   expect(result.current.model.review).toMatchObject({ kind: 'diff' });
 });

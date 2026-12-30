@@ -74,6 +74,7 @@ export interface AgentStartOptions {
   readonly model?: string | null;
   readonly cwd?: string | null;
   readonly approve?: boolean;
+  readonly sessionRef?: string;
 }
 
 /** One write attempt that did not end in a contract success result. */

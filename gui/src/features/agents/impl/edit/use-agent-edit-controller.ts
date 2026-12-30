@@ -159,6 +159,7 @@ interface EditState {
   readonly modelStatus: Readonly<Partial<Record<string, AgentModelStatus>>>;
   readonly actor: string | null;
   readonly cwd: string;
+  readonly sessionRef: string | null;
   readonly cwdVisible: boolean;
   readonly baseCwd: string;
   readonly cwdEditable: boolean;
@@ -207,6 +208,7 @@ function initialState(mode: AgentEditMode, drafts: AgentDraftStore | undefined, 
     modelStatus: {},
     actor: null,
     cwd: stored?.cwd ?? '',
+    sessionRef: null,
     cwdVisible: mode.kind === 'create',
     baseCwd: '',
     cwdEditable: mode.kind === 'create',
@@ -326,6 +328,14 @@ function validSelectedCwd(value: string): boolean {
   return value.startsWith('/') && !value.includes('\u0000');
 }
 
+function restoreErrorOf(error: AgentRequestError): string | null {
+  if (!error.data || typeof error.data !== 'object') return null;
+  const restoreError = (error.data as { restoreError?: unknown }).restoreError;
+  if (!restoreError || typeof restoreError !== 'object') return null;
+  const message = (restoreError as { message?: unknown }).message;
+  return typeof message === 'string' && message.trim() ? message.trim() : '会话恢复失败';
+}
+
 function adapterOf(draft: CellDraft, ref: string): string | null {
   const value = draft.members.find((member) => member.ref === ref)?.data?.adapter;
   return typeof value === 'string' && value !== '' ? value : null;
@@ -410,6 +420,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       actor: row?.actor ?? null,
       agentDirectory: rows,
       cwd,
+      sessionRef: row?.sessionRef ?? null,
       cwdVisible,
       baseCwd,
       cwdEditable,
@@ -631,12 +642,6 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         shell.notify({ tone: 'warning', text: '未能读取当前 harness 设置，工作目录没有保存。' });
         return;
       }
-      const rowHarness = before.lastHarness ?? before.harness;
-      if (!rowHarness) {
-        patch({ publish: IDLE });
-        shell.notify({ tone: 'warning', text: 'Agent 的 harness 尚未确认，工作目录没有保存。' });
-        return;
-      }
       const launch = await prepareLaunch({
         agent: {
           actor: before.actor,
@@ -659,11 +664,6 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         shell.notify({ tone: 'warning', text: launch.reason });
         return;
       }
-      if (launch.options.harness === 'pi' && rowHarness !== 'pi') {
-        patch({ publish: IDLE });
-        shell.notify({ tone: 'warning', text: 'Pi harness 与 Agent 目录记录不一致，工作目录没有保存。' });
-        return;
-      }
       const confirmed = directoryRow(await write.list(), agentId);
       if (!confirmed || confirmed.uri !== before.uri || confirmed.actor !== before.actor
           || !cwdEditableOf(confirmed, current.sessionIdentity)
@@ -674,7 +674,12 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         await load();
         return;
       }
-      const options: AgentStartOptions = { ...launch.options, cwd: selected };
+      const sessionRef = confirmed.sessionRef ?? before.sessionRef;
+      const options: AgentStartOptions = {
+        ...launch.options,
+        cwd: selected,
+        ...(sessionRef ? { sessionRef } : {}),
+      };
       const readback = async () => {
         try {
           const observed = directoryRow(await write.list!(), agentId);
@@ -697,8 +702,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         outcome = await write.start(agentId, options);
       } catch (error) {
         const failure = toAgentRequestError(error);
-        const text = await unknownMessage(startFailureMessage(failure).text);
-        if (failure.dispatch === 'unknown') patch({ publish: { state: 'unknown', message: text }, review: true });
+        const restoreError = restoreErrorOf(failure);
+        const text = await unknownMessage(restoreError ? `会话恢复失败：${restoreError}。` : startFailureMessage(failure).text);
+        if (failure.dispatch === 'unknown' || restoreError !== null) patch({ publish: { state: 'unknown', message: text }, review: true });
         else {
           patch({ publish: IDLE, review: true });
           shell.notify({ tone: 'error', text });
@@ -711,7 +717,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         return;
       }
       const after = await readback();
-      const sessionLost = before.hasLastSessionId === true && (!after || after.hasLastSessionId !== true || after.newSession === true);
+      const sessionLost = before.hasLastSessionId === true && (!after || after.hasLastSessionId !== true || after.newSession === true
+        || (sessionRef !== undefined && after.sessionRef !== sessionRef));
       if (!after || (after.cwd ?? '').trim() !== selected || after.startupFailure || sessionLost) {
         const reason = after?.startupFailure?.message ?? (sessionLost ? '已有会话未能保留' : '工作目录回读未确认');
         const runtime = after ? runStateOf(after) ?? '状态未确认' : '状态未确认';
@@ -1066,6 +1073,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     agentDirectory: state.agentDirectory,
     routes: state.routes,
     cwd: state.cwd,
+    sessionRef: state.sessionRef,
     cwdVisible: state.cwdVisible,
     baseCwd: state.baseCwd,
     cwdEditable: state.cwdEditable,

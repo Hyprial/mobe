@@ -58,6 +58,12 @@ export function RunSection({ run, actions }: RunSectionProps) {
               <dd>{run.runState}</dd>
             </div>
           ) : null}
+          {run.cwdVisible && run.sessionRef ? (
+            <div>
+              <dt>会话</dt>
+              <dd className="agent-edit__mono">恢复现有会话 · {run.sessionRef}</dd>
+            </div>
+          ) : null}
         </dl>
         {run.startAfterCreate !== null && actions.onStartAfterCreate ? (
           <Switch label="创建后立即启动" checked={run.startAfterCreate} onChange={actions.onStartAfterCreate} />
