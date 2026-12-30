@@ -9,6 +9,7 @@
  *   the rows that need the cell.
  * - (#2907) `liveRun` is the run state the page's directory last reported. When it differs from the loaded row the panel
  *   reads once more, so its state line follows a program that stops at a question or goes on.
+ * - After dispatch, only the latest panel read can release the switch, including a read triggered by liveRun.
  * - Rereads after a start, stop or rename keep the panel on screen; only the first read shows 加载.
  * - 启用 uses `createRuntimeActionHandler`'s wording and tone. Only a dispatched attempt rereads the row; the switch
  *   follows the reread row afterwards. Failed and unknown dispatch outcomes never receive the shell's success badge.
@@ -142,7 +143,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   const lifecycle = useRef(0);
   const { dialog: directoryDialog, approve } = useDirectoryApproval(agentId);
   const readSeq = useRef(0);
-  const togglePending = useRef(false);
+  const togglePending = useRef<'dispatch' | 'read' | null>(null);
   const renamePending = useRef(false);
   const shellRef = useRef(shell);
   shellRef.current = shell;
@@ -173,8 +174,15 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
 
   const reload = useCallback(async () => {
     const seq = ++readSeq.current;
-    const next = await read();
-    if (seq === readSeq.current) setLoaded(next);
+    try {
+      const next = await read();
+      if (seq === readSeq.current) setLoaded(next);
+    } finally {
+      if (seq === readSeq.current && togglePending.current === 'read') {
+        togglePending.current = null;
+        setToggling(null);
+      }
+    }
   }, [read]);
 
   const retry = useCallback(() => {
@@ -198,7 +206,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     setLaunchReason(null);
     return () => {
       lifecycle.current += 1;
-      togglePending.current = false;
+      togglePending.current = null;
       renamePending.current = false;
     };
   }, [agentId, sessionIdentity]);
@@ -263,7 +271,8 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   const toggle = useCallback(async (on: boolean) => {
     if (!runtime || togglePending.current) return;
     const current = lifecycle.current;
-    togglePending.current = true;
+    togglePending.current = 'dispatch';
+    let reread = false;
     setToggling(on);
     setLaunchReason(null);
     try {
@@ -278,7 +287,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
         if (current !== lifecycle.current) return;
         if ('reason' in launch) {
           setLaunchReason(launch.reason);
-          await reload();
+          reread = true;
           return;
         }
       }
@@ -289,11 +298,16 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
       else if (outcome.text && outcome.tone === 'error') {
         shellRef.current.notify({ tone: outcome.awaitingObservation ? 'warning' : 'error', text: outcome.text });
       } else if (outcome.text) shellRef.current.toast(outcome.text);
-      if (outcome.dispatched) await reload();
+      reread = outcome.dispatched;
     } finally {
       if (current === lifecycle.current) {
-        togglePending.current = false;
-        setToggling(null);
+        if (reread) {
+          togglePending.current = 'read';
+          await reload();
+        } else {
+          togglePending.current = null;
+          setToggling(null);
+        }
       }
     }
   }, [runtime, agentId, approve, loaded, ports, reload, onRuntimeChange]);

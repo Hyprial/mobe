@@ -563,6 +563,35 @@ describe('Agent panel on fake ports', () => {
     expect(screen.getByText('运行中 · 本机')).toBeTruthy();
   });
 
+  it.each([true, false])('keeps stop locked until the latest panel read settles (older first: %s)', async olderFirst => {
+    let finishOlder!: () => void;
+    let finishLatest!: () => void;
+    const older = new Promise<AgentDirectoryRow[]>(resolve => { finishOlder = () => resolve([row('online')]); });
+    const latest = new Promise<AgentDirectoryRow[]>(resolve => { finishLatest = () => resolve([row('offline')]); });
+    const list = vi.fn<NonNullable<AgentPanelPorts['list']>>()
+      .mockResolvedValueOnce([row('online')]).mockReturnValueOnce(older).mockReturnValueOnce(latest);
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const input = { agentId: 'worker', ports: { list, runtime }, shell: fakeShell(),
+      avatar: { look: null, image: null }, onRuntimeChange: vi.fn() };
+    const view = render(<Panel {...input} liveRun={JSON.stringify(row('online').runState)} />);
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    await act(async () => { fireEvent.click(toggle); });
+    expect(input.onRuntimeChange).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(2);
+    view.rerender(<Panel {...input} liveRun={JSON.stringify(row('offline').runState)} />);
+    expect(list).toHaveBeenCalledTimes(3);
+    if (olderFirst) await act(async () => { finishOlder(); });
+    expect(toggle).toBeDisabled();
+    fireEvent.click(toggle);
+    expect(runtime).toHaveBeenCalledExactlyOnceWith('stop', 'worker');
+    await act(async () => { finishLatest(); });
+    expect(toggle).toBeEnabled();
+    expect(toggle).not.toBeChecked();
+    if (!olderFirst) await act(async () => { finishOlder(); });
+    expect(toggle).not.toBeChecked();
+    expect(runtime).toHaveBeenCalledTimes(1);
+  });
+
   it('stops the Agent once and uses its reread state and working directory', async () => {
     const list = vi.fn<NonNullable<AgentPanelPorts['list']>>()
       .mockResolvedValueOnce([row('online')])
