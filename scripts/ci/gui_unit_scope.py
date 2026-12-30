@@ -74,10 +74,10 @@ def is_input(path: str) -> bool:
 def select(root: Path, event: object, event_name: str) -> tuple[bool, str]:
     """Return whether the suite must run, and why."""
 
-    if event_name != "pull_request":
+    if event_name not in {"pull_request", "merge_group"}:
         return True, f"event {event_name or 'unknown'} always runs"
     try:
-        paths = docs_only.pull_request_diff(root, event, event_name).paths
+        paths = docs_only.event_diff(root, event, event_name).paths
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         return True, f"pull request comparison unavailable: {type(error).__name__}"
     changed = sorted(path for path in paths if is_input(path))

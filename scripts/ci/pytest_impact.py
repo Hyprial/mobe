@@ -548,22 +548,23 @@ def plan_paths(root: Path, paths: Iterable[str], target: str = "dev") -> dict[st
 
 
 def plan(root: Path, event: object, event_name: str) -> dict[str, object]:
-    if event_name != "pull_request":
+    if event_name not in {"pull_request", "merge_group"}:
         return full("non-PR event: full validation")
-    if not isinstance(event, dict):
-        return full("invalid event payload: full validation")
-    pull_request = event.get("pull_request")
-    if not isinstance(pull_request, dict):
-        return full("missing pull request: full validation")
-    base = pull_request.get("base")
-    if not isinstance(base, dict):
-        return full("missing pull request base: full validation")
-    target = base.get("ref")
-    if not isinstance(target, str) or not target:
-        return full("missing PR base ref: full validation")
+    if event_name == "pull_request":
+        if not isinstance(event, dict):
+            return full("invalid event payload: full validation")
+        pull_request = event.get("pull_request")
+        if not isinstance(pull_request, dict):
+            return full("missing pull request: full validation")
+        base = pull_request.get("base")
+        if not isinstance(base, dict):
+            return full("missing pull request base: full validation")
+        target = base.get("ref")
+        if not isinstance(target, str) or not target:
+            return full("missing PR base ref: full validation")
     try:
-        comparison = docs_only.pull_request_diff(root, event, event_name)
-        decision = plan_paths(root, comparison.paths, target)
+        comparison = docs_only.event_diff(root, event, event_name)
+        decision = plan_paths(root, comparison.paths, comparison.base_ref)
         if decision["mode"] in {"selected", "skip"}:
             decision.update(
                 parent1=comparison.parent_sha,

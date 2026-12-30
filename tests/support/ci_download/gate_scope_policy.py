@@ -130,6 +130,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from hashlib import sha256
 from typing import Any
 
 from tests.support.ci_download.github_gate_policy import (
@@ -140,6 +141,7 @@ from tests.support.ci_download.github_gate_policy import (
     STRICT_FILES,
     as_list,
     is_instrumentation,
+    gate_path,
     jobs_of,
     load,
     trigger_names,
@@ -153,12 +155,28 @@ HYGIENE_IF = "github.event.action != 'edited' || github.event.changes.title != n
 HYGIENE_NAME = "${{ (" + HYGIENE_IF + ") && 'contributing-rules' || 'ignored PR edit' }}"
 BACKSTOP_BRANCHES = frozenset({"dev", "main"})
 PR_BASE_BRANCHES = frozenset({"dev", "main"})
+PILOT_GATE = "mq-pilot-gate.yml"
+PILOT_WAITS = "mq-pilot-waits.yml"
+PILOT_GROUP_TRIGGER = {"types": ["checks_requested"], "branches": ["mq-pilot"]}
+PILOT_TRIGGERS = {
+    "pull_request": {"types": ["opened", "synchronize", "reopened"], "branches": ["mq-pilot"]},
+    "merge_group": PILOT_GROUP_TRIGGER,
+}
+PILOT_GATE_GROUP = "mq-pilot-gate-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}"
+PILOT_WAITS_GROUP = "mq-pilot-waits-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}"
+PILOT_PUBLISH_SCRIPT_SHA256 = "1757c0366b9f55091deeac80fb9ab072079931e773138980d83e7f3a1f9fe455"
+PILOT_PUBLISH_IF = (
+    "${{ always() && needs.verify.outputs.sha != '' && "
+    "(needs.verify.result == 'success' || needs.verify.result == 'failure') }}"
+)
 TRIGGER_FILTERS = ("paths", "paths-ignore", "branches-ignore")
 NIGHTLY_TRIGGER_FILTERS = ("paths", "paths-ignore", "branches", "branches-ignore", "tags", "tags-ignore")
 GATE_CANCEL_IN_PROGRESS = "${{ github.event_name == 'pull_request' }}"
 REQUIRED_CONCURRENCY_GROUPS = {
     GATE_FILE: "gate-${{ github.event.pull_request.number || github.ref }}",
-    CONTRIBUTING_RULES_FILE: "contributing-rules-${{ github.event.pull_request.number }}",
+    CONTRIBUTING_RULES_FILE: (
+        "contributing-rules-${{ github.event.pull_request.number || format('mq-pilot-group-{0}', github.sha) }}"
+    ),
 }
 JOB_TOKEN_SCOPES = frozenset({"contents", "pull-requests"})
 OIDC_PUBLISH_JOBS = {("pypi-publish.yml", "publish"): "pypi"}
@@ -194,6 +212,18 @@ def reserved_names_of(job_name: str, job: dict[str, Any]) -> set[str]:
     return {check for check in REQUIRED_CHECK_OWNERS if check in claimed}
 
 
+def pilot_gate_allowed(document: dict[str, Any], name: str, job_name: str, check: str) -> bool:
+    if (name, job_name, check) != (PILOT_GATE, "gate", "gate"):
+        return False
+    if (document.get("name") != "mq-pilot-gate" or triggers(document) != PILOT_TRIGGERS
+            or document.get("permissions") != {"contents": "read"}
+            or document.get("concurrency") != {"group": PILOT_GATE_GROUP, "cancel-in-progress": GATE_CANCEL_IN_PROGRESS}):
+        return False
+    jobs = jobs_of(document)
+    production = jobs_of(load(gate_path().read_text(encoding="utf-8")))
+    return set(jobs) == set(production) and jobs["gate"] == {**production["gate"], "name": "gate"}
+
+
 def foreign_required_check_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     """Report a required check claimed outside its owning workflow."""
 
@@ -201,7 +231,7 @@ def foreign_required_check_offenders(document: dict[str, Any], name: str) -> lis
     for job_name, job in jobs_of(document).items():
         for check in sorted(reserved_names_of(job_name, job)):
             owner = REQUIRED_CHECK_OWNERS[check]
-            if name != owner:
+            if name != owner and not pilot_gate_allowed(document, name, job_name, check):
                 found.append(Finding(name, 0, f"job {job_name!r} uses the reserved check name {check!r}: only {owner} may define that required job"))
     return found
 
@@ -317,14 +347,19 @@ def required_trigger_offenders(documents: dict[str, dict[str, Any]]) -> list[Fin
     gate_branches = trigger_values(gate, "pull_request", "branches")
     if gate_branches != PR_BASE_BRANCHES:
         found.append(Finding(GATE_FILE, 0, f"on.pull_request.branches is {sorted(gate_branches or [])}, must be exactly {sorted(PR_BASE_BRANCHES)}"))
-    if trigger_names(hygiene) != {"pull_request"}:
-        found.append(Finding(CONTRIBUTING_RULES_FILE, 0, f"triggers {sorted(trigger_names(hygiene))}, must be only pull_request"))
+    if trigger_names(hygiene) != {"pull_request", "merge_group"} or trigger_config(
+        hygiene, "merge_group"
+    ) != PILOT_GROUP_TRIGGER:
+        found.append(Finding(CONTRIBUTING_RULES_FILE, 0, "contributing rules require PR and exact mq-pilot group triggers"))
     hygiene_types = trigger_values(hygiene, "pull_request", "types")
     if hygiene_types != CONTRIBUTING_RULES_PR_TYPES:
         found.append(Finding(CONTRIBUTING_RULES_FILE, 0, f"on.pull_request.types is {sorted(hygiene_types or [])}, must be exactly {sorted(CONTRIBUTING_RULES_PR_TYPES)}"))
     hygiene_branches = trigger_values(hygiene, "pull_request", "branches")
-    if hygiene_branches != gate_branches:
-        found.append(Finding(CONTRIBUTING_RULES_FILE, 0, f"on.pull_request.branches {sorted(hygiene_branches or [])} differ from {GATE_FILE}'s {sorted(gate_branches or [])}"))
+    if "mq-pilot" not in (hygiene_branches or set()):
+        found.append(Finding(CONTRIBUTING_RULES_FILE, 0, "the mq-pilot pull request trigger is missing"))
+    production_branches = (hygiene_branches or set()) - {"mq-pilot"}
+    if production_branches != gate_branches:
+        found.append(Finding(CONTRIBUTING_RULES_FILE, 0, f"on.pull_request.branches {sorted(production_branches)} differ from {GATE_FILE}'s {sorted(gate_branches or [])}"))
     return found
 
 
@@ -627,6 +662,32 @@ def stale_issue_grant_allowed(
     )
 
 
+def pilot_waits_grant_allowed(document, name, job_name, job, scope, level) -> bool:
+    if (name, job_name, scope, level) != (PILOT_WAITS, "publish", "statuses", "write"):
+        return False
+    if (set(document) - {True, "on", "name", "permissions", "concurrency", "jobs"}
+            or (True in document and "on" in document)
+            or document.get("name") != "mq-pilot-waits" or triggers(document) != PILOT_TRIGGERS
+            or document.get("permissions") != {}
+            or document.get("concurrency") != {"group": PILOT_WAITS_GROUP, "cancel-in-progress": GATE_CANCEL_IN_PROGRESS}
+            or set(jobs_of(document)) != {"verify", "publish"}
+            or jobs_of(document)["verify"].get("permissions") != {"contents": "read", "pull-requests": "read"}
+            or set(job) != {"if", "needs", "runs-on", "timeout-minutes", "permissions", "steps"}
+            or job["needs"] != "verify" or job["if"] != PILOT_PUBLISH_IF
+            or job["runs-on"] != "ubuntu-latest" or job["permissions"] != {"statuses": "write"}):
+        return False
+    steps = job["steps"]
+    return (isinstance(steps, list) and len(steps) == 1 and isinstance(steps[0], dict)
+            and set(steps[0]) == {"name", "env", "run"}
+            and steps[0]["env"] == {
+                "GH_TOKEN": RUN_TOKEN,
+                "VERIFIED_SHA": "${{ needs.verify.outputs.sha }}",
+                "VERIFY_RESULT": "${{ needs.verify.result }}",
+            }
+            and isinstance(steps[0]["run"], str)
+            and sha256(steps[0]["run"].encode()).hexdigest() == PILOT_PUBLISH_SCRIPT_SHA256)
+
+
 def job_permission_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     found: list[Finding] = []
     for job_name, job in jobs_of(document).items():
@@ -644,6 +705,8 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
             if dispatcher_grant_allowed(document, name, job_name, job, scope, level):
                 continue
             if issue_rollup_grant_allowed(document, name, job_name, job, scope, level):
+                continue
+            if pilot_waits_grant_allowed(document, name, job_name, job, scope, level):
                 continue
             if stale_issue_grant_allowed(document, name, job_name, job, scope, level):
                 continue

@@ -64,7 +64,7 @@ def test_contributing_rules_is_the_workflow_and_check_required_by_dev():
     ]
 
 
-def test_only_the_gate_workflow_defines_a_gate_job():
+def test_only_the_production_and_pilot_gate_workflows_define_a_gate_job():
     for path in scope.workflow_files():
         document = scope.load(path.read_text(encoding="utf-8"))
         assert scope.foreign_required_check_offenders(document, path.name) == []
@@ -690,3 +690,39 @@ def test_the_manual_publication_rules_are_untouched_by_the_internal_exception():
     del job["permissions"]["actions"]
     job["permissions"]["actions"] = "read"
     assert scope.job_permission_offenders(fixed, "release-tag.yml")
+
+
+@pytest.mark.parametrize("event, config", [
+    ("push", {"branches": ["mq-pilot"]}),
+    ("pull_request", {"types": ["opened", "synchronize", "reopened"], "branches": ["*"]}),
+    ("merge_group", {"types": ["checks_requested"], "branches": ["dev", "mq-pilot"]}),
+    ("merge_group", {"types": ["destroyed"], "branches": ["mq-pilot"]}),
+])
+def test_pilot_exceptions_reject_other_events(event, config):
+    gate = copy.deepcopy(TREE[scope.PILOT_GATE])
+    scope.triggers(gate)[event] = config
+    assert scope.foreign_required_check_offenders(gate, scope.PILOT_GATE)
+    waits = copy.deepcopy(TREE[scope.PILOT_WAITS])
+    scope.triggers(waits)[event] = config
+    assert scope.job_permission_offenders(waits, scope.PILOT_WAITS)
+
+
+def test_pilot_gate_cannot_trigger_listeners_of_the_production_workflow_name():
+    gate = copy.deepcopy(TREE[scope.PILOT_GATE])
+    gate["name"] = "gate"
+    assert scope.foreign_required_check_offenders(gate, scope.PILOT_GATE)
+
+
+def test_pilot_status_writer_cannot_check_out_code_or_gain_another_scope():
+    waits = copy.deepcopy(TREE[scope.PILOT_WAITS])
+    waits["jobs"]["publish"]["steps"].insert(0, {"uses": "actions/checkout@" + "a" * 40})
+    assert scope.job_permission_offenders(waits, scope.PILOT_WAITS)
+    waits = copy.deepcopy(TREE[scope.PILOT_WAITS])
+    waits["jobs"]["publish"]["permissions"]["contents"] = "read"
+    assert scope.job_permission_offenders(waits, scope.PILOT_WAITS)
+
+
+def test_pilot_status_writer_rejects_changes_inside_its_shell_step():
+    waits = copy.deepcopy(TREE[scope.PILOT_WAITS])
+    waits["jobs"]["publish"]["steps"][0]["run"] += "git checkout HEAD\n"
+    assert scope.job_permission_offenders(waits, scope.PILOT_WAITS)

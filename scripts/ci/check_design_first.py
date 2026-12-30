@@ -13,8 +13,10 @@ from pathlib import Path
 
 if __package__:
     from .check_pr_hygiene import dependabot_body_exempt
+    from .mq_pilot import BRANCH as PILOT_BRANCH, check_fixture_files
 else:
     from check_pr_hygiene import dependabot_body_exempt
+    from mq_pilot import BRANCH as PILOT_BRANCH, check_fixture_files
 
 FLOW = json.loads((Path(__file__).resolve().parents[2] / ".github/git-flow.json").read_text())
 DEV = FLOW["integration"]["branch"]
@@ -207,23 +209,39 @@ def github(repo: str, path: str):
         raise ValueError(f"无法核实 {key} #{path.split('/')[1]}，请检查编号、API 权限及可用性。") from error
 
 
+def check_pilot(pr: dict, files: list[dict]) -> None:
+    """Check the approved document-only fixture without attaching an issue."""
+    if pr["base"]["ref"] != PILOT_BRANCH:
+        raise ValueError("the mq-pilot profile is limited to the mq-pilot base")
+    check_fixture_files(pr, files)
+    if parse_trailers(pr["body"]):
+        raise ValueError("pilot fixtures must omit Issue, Design-PR, Part-of and Closes trailers")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pr", type=Path)
     parser.add_argument("files", type=Path)
+    parser.add_argument("--mq-pilot", action="store_true")
     args = parser.parse_args(argv)
     try:
         repo = os.environ["GITHUB_REPOSITORY"]
         pr = json.loads(args.pr.read_text(encoding="utf-8"))
         files = json.loads(args.files.read_text(encoding="utf-8"))
-        check(pr, files, repo, lambda path: github(repo, path))
+        if args.mq_pilot:
+            check_pilot(pr, files)
+        else:
+            check(pr, files, repo, lambda path: github(repo, path))
     except ValueError as error:
         print(f"design-first: {error}\n{EXAMPLE}", file=sys.stderr)
         return 1
     except (OSError, KeyError, TypeError, AttributeError):
         print(f"design-first: 无法读取完整的 GitHub 数据。\n{EXAMPLE}", file=sys.stderr)
         return 1
-    print("design-first: 设计 PR 与讨论 Issue 检查通过。")
+    if args.mq_pilot:
+        print("design-first: mq-pilot 文档样例检查通过。")
+    else:
+        print("design-first: 设计 PR 与讨论 Issue 检查通过。")
     return 0
 
 

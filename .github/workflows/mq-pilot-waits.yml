@@ -1,0 +1,118 @@
+name: mq-pilot-waits
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [mq-pilot]
+  merge_group:
+    types: [checks_requested]
+    branches: [mq-pilot]
+
+permissions: {}
+
+concurrency:
+  group: mq-pilot-waits-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.member.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin the verified first parent
+        id: base
+        working-directory: candidate
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          [[ "${BASE_SHA}" =~ ^[0-9a-f]{40}$ && ! "${BASE_SHA}" =~ ^0+$ ]]
+          read -r checkout parent member extra <<< "$(git rev-list --parents -n 1 HEAD)"
+          [[ "${checkout}" == "${GITHUB_SHA}" && "${parent}" == "${BASE_SHA}" ]]
+          [[ "${member}" =~ ^[0-9a-f]{40}$ && "${member}" != "${parent}" && -z "${extra}" ]]
+          printf 'sha=%s\n' "${parent}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.base.outputs.sha }}
+          path: trusted
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - name: Verify the member, fixture scope and exact status target
+        id: member
+        working-directory: trusted
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${BASE_SHA}"
+          uv run --no-project --python 3.12 python scripts/ci/mq_pilot.py --candidate ../candidate
+      - name: Scan waits on the pinned base with identical non-fixture inputs
+        working-directory: trusted
+        run: uv run --no-project --python 3.12 python scripts/ci/actor_turn_waits.py ast
+
+  publish:
+    if: ${{ always() && needs.verify.outputs.sha != '' && (needs.verify.result == 'success' || needs.verify.result == 'failure') }}
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Publish the wait scan outcome on the exact pilot SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_SHA: ${{ needs.verify.outputs.sha }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+        run: |
+          set -euo pipefail
+          [[ "${VERIFIED_SHA}" =~ ^[0-9a-f]{40}$ && ! "${VERIFIED_SHA}" =~ ^0+$ ]]
+          jq -e --arg repo "${GITHUB_REPOSITORY}" --arg id "${GITHUB_REPOSITORY_ID}" \
+            '.repository.full_name == $repo and (.repository.id | tostring) == $id' "${GITHUB_EVENT_PATH}" >/dev/null
+          case "${GITHUB_EVENT_NAME}" in
+            pull_request)
+              jq -e --arg repo "${GITHUB_REPOSITORY}" --arg id "${GITHUB_REPOSITORY_ID}" \
+                --arg sha "${VERIFIED_SHA}" --arg ref "${GITHUB_REF}" '
+                .pull_request as $pr |
+                (.action == "opened" or .action == "synchronize" or .action == "reopened") and
+                $pr.head.sha == $sha and $pr.base.ref == "mq-pilot" and
+                ($pr.base.sha | test("^[0-9a-f]{40}$") and . != "0000000000000000000000000000000000000000") and
+                ($pr.head.ref | test("^mq-pilot-(a|b|c|d|rollback)$")) and
+                $ref == ("refs/pull/" + ($pr.number | tostring) + "/merge") and
+                ([$pr.base.repo, $pr.head.repo] | all(.full_name == $repo and (.id | tostring) == $id))
+              ' "${GITHUB_EVENT_PATH}" >/dev/null
+              ;;
+            merge_group)
+              test "${VERIFIED_SHA}" = "${GITHUB_SHA}"
+              jq -e --arg sha "${VERIFIED_SHA}" --arg ref "${GITHUB_REF}" '
+                .action == "checks_requested" and .merge_group.head_sha == $sha and
+                .merge_group.base_ref == "refs/heads/mq-pilot" and .merge_group.head_ref == $ref and
+                (.merge_group.base_sha | test("^[0-9a-f]{40}$") and . != "0000000000000000000000000000000000000000") and
+                ($ref | startswith("refs/heads/gh-readonly-queue/mq-pilot/"))
+              ' "${GITHUB_EVENT_PATH}" >/dev/null
+              ;;
+            *) exit 1 ;;
+          esac
+          case "${VERIFY_RESULT}" in
+            success) description='Pilot wait scan passed on identical inputs' ;;
+            failure) description='Pilot wait scan failed' ;;
+            *) exit 1 ;;
+          esac
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/statuses/${VERIFIED_SHA}" \
+            -f state="${VERIFY_RESULT}" -f context=no-new-blocking-waits \
+            -f description="${description}" \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --silent

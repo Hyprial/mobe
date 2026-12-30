@@ -106,7 +106,38 @@ def pull_request_diff(root: Path, event: object, event_name: str) -> PullRequest
     if len(parents) != 3 or parents[2] != head_sha or any(not _SHA40.fullmatch(sha) for sha in parents):
         raise ValueError("checked out commit is not the expected two-parent merge")
     merge_sha, parent_sha = parents[0], parents[1]
-    raw = _git(root, "diff", "--no-renames", "--name-status", "-z", parent_sha, "HEAD", "--")
+    return PullRequestDiff(changed_paths(root, parent_sha, merge_sha), base_ref, head_sha, merge_sha, parent_sha)
+
+
+def merge_group_diff(root: Path, event: object) -> PullRequestDiff:
+    """Read the net diff of the pilot's exact single-merge candidate."""
+    if not isinstance(event, dict) or event.get("action") != "checks_requested":
+        raise ValueError("event is not a merge group check request")
+    group = event.get("merge_group")
+    if not isinstance(group, dict) or group.get("base_ref") != "refs/heads/mq-pilot":
+        raise ValueError("merge group does not target mq-pilot")
+    base_sha, merge_sha = group.get("base_sha"), group.get("head_sha")
+    if (not isinstance(base_sha, str) or not _SHA40.fullmatch(base_sha) or base_sha == "0" * 40
+            or not isinstance(merge_sha, str) or not _SHA40.fullmatch(merge_sha) or merge_sha == "0" * 40):
+        raise ValueError("invalid merge group SHAs")
+    head_ref = group.get("head_ref")
+    if not isinstance(head_ref, str) or not head_ref.startswith("refs/heads/gh-readonly-queue/mq-pilot/"):
+        raise ValueError("invalid merge group ref")
+    parents = _git(root, "rev-list", "--parents", "-n", "1", "HEAD").split()
+    if (len(parents) != 3 or parents[:2] != [merge_sha, base_sha]
+            or not _SHA40.fullmatch(parents[2]) or parents[2] in ("0" * 40, base_sha)):
+        raise ValueError("checked out commit is not the expected single merge group")
+    return PullRequestDiff(changed_paths(root, base_sha, merge_sha), "mq-pilot", parents[2], merge_sha, base_sha)
+
+
+def event_diff(root: Path, event: object, event_name: str) -> PullRequestDiff:
+    if event_name == "merge_group":
+        return merge_group_diff(root, event)
+    return pull_request_diff(root, event, event_name)
+
+
+def changed_paths(root: Path, base: str, head: str) -> tuple[str, ...]:
+    raw = _git(root, "diff", "--no-renames", "--name-status", "-z", base, head, "--")
     fields = raw.split("\0")
     if not fields or fields[-1] != "":
         raise ValueError("malformed diff")
@@ -116,7 +147,7 @@ def pull_request_diff(root: Path, event: object, event_name: str) -> PullRequest
     paths = tuple(records[index] for index in range(1, len(records), 2))
     if not paths or len(paths) > MAX_CHANGED_FILES or any(not valid_repository_path(path) for path in paths):
         raise ValueError("invalid changed paths")
-    return PullRequestDiff(paths, base_ref, head_sha, merge_sha, parent_sha)
+    return paths
 
 
 def path_is_regular(root: Path, path: str) -> bool:

@@ -139,7 +139,7 @@ def test_the_real_tree_has_no_gate_scope_offender():
     assert full_suite_offenders(TREE[GATE]) == []
 
 
-def test_invariant_1_only_gate_yml_reports_gate_and_it_ignores_edited():
+def test_invariant_1_only_production_and_pilot_gate_report_gate():
     assert scope.trigger_values(TREE[GATE], "pull_request", "types") == {"opened", "synchronize", "reopened"}
     owners = {
         check: sorted(name for name, document in TREE.items() if check in {
@@ -148,7 +148,7 @@ def test_invariant_1_only_gate_yml_reports_gate_and_it_ignores_edited():
         })
         for check in policy.REQUIRED_CHECK_OWNERS
     }
-    assert owners == {"gate": [GATE], "contributing-rules": [HYGIENE]}
+    assert owners == {"gate": [GATE, scope.PILOT_GATE], "contributing-rules": [HYGIENE]}
 
 
 @pytest.mark.parametrize(
@@ -172,7 +172,8 @@ def test_invariant_2_the_two_checks_never_share_a_concurrency_group():
     assert "concurrency" not in TREE[HYGIENE]
     hygiene_group = scope.concurrency_group(hygiene_job(TREE)["concurrency"])
     assert gate_group == scope.REQUIRED_CONCURRENCY_GROUPS[GATE] == "gate-${{ github.event.pull_request.number || github.ref }}"
-    assert hygiene_group == scope.REQUIRED_CONCURRENCY_GROUPS[HYGIENE] == "contributing-rules-${{ github.event.pull_request.number }}"
+    assert hygiene_group == scope.REQUIRED_CONCURRENCY_GROUPS[HYGIENE]
+    assert hygiene_group == "contributing-rules-${{ github.event.pull_request.number || format('mq-pilot-group-{0}', github.sha) }}"
     assert hygiene_job(TREE)["concurrency"]["cancel-in-progress"] is True
     assert all("concurrency" not in job for job in policy.jobs_of(TREE[GATE]).values())
 
@@ -202,8 +203,9 @@ def test_invariant_3_both_required_checks_appear_on_every_code_change():
     for name in policy.STRICT_FILES:
         assert scope.trigger_filter_offenders(TREE[name], name) == []
     assert scope.trigger_values(TREE[HYGIENE], "pull_request", "types") == scope.CONTRIBUTING_RULES_PR_TYPES
-    assert scope.trigger_values(TREE[HYGIENE], "pull_request", "branches") == scope.trigger_values(TREE[GATE], "pull_request", "branches")
-    assert on(TREE[HYGIENE])["pull_request"].get("branches") == on(TREE[GATE])["pull_request"].get("branches") == ["dev", "main"]
+    assert on(TREE[GATE])["pull_request"]["branches"] == ["dev", "main"]
+    assert on(TREE[HYGIENE])["pull_request"]["branches"] == ["dev", "main", "mq-pilot"]
+    assert on(TREE[HYGIENE])["merge_group"] == scope.PILOT_GROUP_TRIGGER
     assert {"strategy", "needs", "environment"}.isdisjoint(hygiene_job(TREE))
     assert list(TREE[HYGIENE]["jobs"]) == ["contributing-rules"]
     assert gate_job(TREE)["if"] == "always()"

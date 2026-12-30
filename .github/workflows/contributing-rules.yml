@@ -46,7 +46,10 @@ name: contributing-rules
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
-    branches: [dev, main]
+    branches: [dev, main, mq-pilot]
+  merge_group:
+    types: [checks_requested]
+    branches: [mq-pilot]
 
 permissions:
   contents: read
@@ -63,7 +66,7 @@ jobs:
       ${{ (github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.body != null)
       && 'contributing-rules' || 'ignored PR edit' }}
     concurrency:
-      group: contributing-rules-${{ github.event.pull_request.number }}
+      group: contributing-rules-${{ github.event.pull_request.number || format('mq-pilot-group-{0}', github.sha) }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -78,17 +81,34 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: ${{ env.UV_VERSION }}
+      - name: Resolve the pilot PR from the verified candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME:-}" == merge_group || "${GITHUB_BASE_REF:-}" == mq-pilot ]]; then
+            git worktree add --detach "${RUNNER_TEMP}/pilot-base" HEAD^1
+            uv run --no-project --python "${PYTHON_VERSION}" python \
+              "${RUNNER_TEMP}/pilot-base/scripts/ci/mq_pilot.py" --snapshot "${RUNNER_TEMP}/pilot-snapshot.json"
+          fi
       - name: Require the Submitted-by identity line
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" > "${RUNNER_TEMP}/pr.json"
+          if [[ -n "${PILOT_PR_NUMBER:-}" ]]; then
+            PR_NUMBER="${PILOT_PR_NUMBER}"
+            cp "${RUNNER_TEMP}/pilot-pr.json" "${RUNNER_TEMP}/pr.json"
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" > "${RUNNER_TEMP}/pr.json"
+          fi
           jq -j '.body // ""' "${RUNNER_TEMP}/pr.json" > "${RUNNER_TEMP}/pr-body.txt"
           created_at="$(jq -er '.created_at' "${RUNNER_TEMP}/pr.json")"
           printf '[]\n' > "${RUNNER_TEMP}/pr-files.json"
-          if jq -e '.user.login == "dependabot[bot]"' "${RUNNER_TEMP}/pr.json" > /dev/null; then
+          if [[ -n "${PILOT_PR_NUMBER:-}" ]]; then
+            cp "${RUNNER_TEMP}/pilot-files.json" "${RUNNER_TEMP}/pr-files.json"
+          elif jq -e '.user.login == "dependabot[bot]"' "${RUNNER_TEMP}/pr.json" > /dev/null; then
             gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" \
               | jq -s 'add // []' > "${RUNNER_TEMP}/pr-files.json"
           fi
@@ -102,10 +122,15 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" > "${RUNNER_TEMP}/arch-pr.json"
+          if [[ -n "${PILOT_PR_NUMBER:-}" ]]; then
+            cp "${RUNNER_TEMP}/pilot-pr.json" "${RUNNER_TEMP}/arch-pr.json"
+            cp "${RUNNER_TEMP}/pilot-files.json" "${RUNNER_TEMP}/arch-files.json"
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" > "${RUNNER_TEMP}/arch-pr.json"
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" \
+              | jq -s 'add // []' > "${RUNNER_TEMP}/arch-files.json"
+          fi
           jq -j '.body // ""' "${RUNNER_TEMP}/arch-pr.json" > "${RUNNER_TEMP}/arch-body.txt"
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" \
-            | jq -s 'add // []' > "${RUNNER_TEMP}/arch-files.json"
           expected="$(jq -er '.changed_files' "${RUNNER_TEMP}/arch-pr.json")"
           listed="$(jq -er 'length' "${RUNNER_TEMP}/arch-files.json")"
           if [ "${listed}" != "${expected}" ]; then
@@ -119,8 +144,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          profile=()
+          if [[ -n "${PILOT_PR_NUMBER:-}" ]]; then profile+=(--mq-pilot); fi
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_design_first.py \
-            "${RUNNER_TEMP}/arch-pr.json" "${RUNNER_TEMP}/arch-files.json"
+            "${RUNNER_TEMP}/arch-pr.json" "${RUNNER_TEMP}/arch-files.json" "${profile[@]}"
       - name: Require a contract/ sync or a Contract-Impact line when a published name changes
         run: |
           set -euo pipefail
@@ -139,3 +166,12 @@ jobs:
           set -euo pipefail
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_pr_reminders.py changelog \
             "${RUNNER_TEMP}/arch-pr.json" "${RUNNER_TEMP}/arch-files.json"
+      - name: Recheck live pilot evidence and apply the candidate fixture policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${PILOT_PR_NUMBER:-}" ]]; then
+            uv run --no-project --python "${PYTHON_VERSION}" python \
+              "${RUNNER_TEMP}/pilot-base/scripts/ci/mq_pilot.py" --confirm "${RUNNER_TEMP}/pilot-snapshot.json"
+          fi
