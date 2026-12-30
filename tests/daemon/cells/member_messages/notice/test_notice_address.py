@@ -20,8 +20,10 @@ def desk(cells: Cells):
     """The Agent's own member and one called ``harness``, both idle in their terminals."""
 
     host = Supervisor()
-    unread = SimpleNamespace(has_pending_work=lambda address: bool(cells.rows(address)),
-                             unfetched_recipient_stats=lambda: cells.app._inbox.unfetched_recipient_stats())
+    unread = SimpleNamespace(
+        has_pending_native_work=lambda address: bool(cells.rows(address)),
+        unfetched_recipient_stats=lambda **filters: cells.app._inbox.unfetched_recipient_stats(**filters),
+    )
     connector = MemberTerminalConnector(cells.app, inbox=unread, drain_member_turns=lambda: None,
                                         supervisor_for=lambda _: host)
     cells.app._member_terminal_connector = connector

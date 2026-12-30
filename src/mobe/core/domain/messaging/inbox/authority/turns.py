@@ -10,6 +10,7 @@ from mobe.core.domain.messaging.inbox.envelope.rules import message_class_of
 
 if TYPE_CHECKING:
     from .read import InboxReadProjection
+    from ..contracts.ports import HostAttemptRecord
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,3 +57,27 @@ def turn_routes(
         grouped.setdefault((item.conversation_id, item.sender), []).append(mid)
     return tuple(TurnRoute(cid, turn_id, tuple(mids), member, sender)
                  for (cid, sender), mids in grouped.items())
+
+
+class MemberDeliveryReads:
+    """Submission and turn projections share the facade's read-only connection factory."""
+
+    _reads: InboxReadProjection
+
+    def available_for_reminder(self, message_id: str) -> bool:
+        return self._reads.available_for_reminder(message_id)
+
+    def host_attempt(self, actor: str, member: str, delivery_id: str) -> HostAttemptRecord | None:
+        return self._reads.host_attempt(actor, member, delivery_id)
+
+    def member_deliveries(self, actor: str, member: str | None = None, *, after: int = 0, limit: int = 100):
+        return self._reads.member_deliveries(actor, member, after=after, limit=limit)
+
+    def turn_routes(
+        self, actor: str, delivery_id: str, *, turn_id: str | None, member: str | None,
+    ) -> tuple[TurnRoute, ...]:
+        return turn_routes(self._reads, actor, delivery_id, turn_id=turn_id, member=member)
+
+    def member_delivery(self, actor: str, member: str, delivery_id: str) -> dict[str, object] | None:
+        rows = self._reads.member_deliveries(actor, member, delivery_id=delivery_id, limit=1)
+        return rows[0] if rows else None

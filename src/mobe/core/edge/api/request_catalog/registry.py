@@ -411,7 +411,7 @@ def _build_registry() -> MethodRegistry:
     from .adapter.authorization import ADAPTER_AUTHORIZATION_BINDINGS
     from .adapter.removal import BINDINGS as ADAPTER_REMOVAL_BINDINGS
     from .adapter.routes import BINDINGS as ADAPTER_ROUTE_BINDINGS
-    from .agent import AGENT_BINDINGS
+    from .agent import AGENT_BINDINGS, connector
     from .agent.tui import BINDING as TUI_ATTACH_BINDING
     from .agent.grant_simulation import BINDINGS as GRANT_SIMULATION_BINDINGS
     from .agent.lifecycle import AGENT_LIFECYCLE_BINDINGS
@@ -506,7 +506,11 @@ def _build_registry() -> MethodRegistry:
         OUTBOX_LIST_BINDING, MEMBER_DELIVERY_RETRY_BINDING,
         PENDING_BATCH_BINDING, *CONSUMER_BINDINGS, *CHAT_DIRECTORY_BINDINGS, *CHAT_PROGRESS_BINDINGS,
         *MESSAGE_SEND_BINDINGS, *MESSAGE_SEND_KEY_LOOKUP_BINDINGS,
-        TUI_ATTACH_BINDING, *AGENT_BINDINGS, *AGENT_LIFECYCLE_BINDINGS,
+        TUI_ATTACH_BINDING, *AGENT_BINDINGS,
+        *(BoundMethod(spec, handler, preauthorize=connector.admit) for spec, handler in connector.BINDINGS),
+        *(BoundMethod(spec, handler, presenter,
+                      preauthorize=connector.admit_start if spec.name == "agent.start" else None)
+          for spec, handler, presenter in AGENT_LIFECYCLE_BINDINGS),
         *AGENT_PROVIDER_BINDINGS, *AGENT_RENAME_BINDINGS,
         *(BoundMethod(spec, handler, preauthorize=destroy_admit) for spec, handler in AGENT_DESTROY_BINDINGS),
         *(BoundMethod(spec, handler, preauthorize=reset_admit) for spec, handler in AGENT_RESET_BINDINGS),
