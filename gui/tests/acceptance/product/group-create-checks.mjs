@@ -66,14 +66,17 @@ export function observeCreation(page) {
     noWrites,
     confirm() { noWrites(); confirmed = true; },
     async verify(expected) {
-      const rows = [...events.entries()];
-      await Promise.all(rows.map(async ([request, event]) => {
-        if (!event.end || !event.start) return;
-        const response = await request.response();
-        const body = response?.ok() ? await response.json().catch(() => null) : null;
-        if (body?.ok) event.result = body.result;
-      }));
-      return verifyCreation([...events.values()], expected);
+      const decoded = new Set();
+      for (;;) {
+        const rows = [...events.entries()].filter(([request, event]) => event.start && event.end && !decoded.has(request));
+        if (!rows.length) return verifyCreation([...events.values()], expected);
+        await Promise.all(rows.map(async ([request, event]) => {
+          const response = await request.response();
+          const body = response?.ok() ? await response.json().catch(() => null) : null;
+          if (body?.ok) event.result = body.result;
+          decoded.add(request);
+        }));
+      }
     },
     stop() {
       page.off('request', started);
