@@ -33,15 +33,21 @@ function firstPages(reads) {
   const pages = new Set();
   const pending = new Set();
   let scope;
+  let root;
+  let terminal;
   let state;
   for (const read of reads) {
     if (!read || !['feed.blocks.list', 'feed.blocks.recover'].includes(read.method)) continue;
     const { params } = read;
     if (!ordinaryFirstPage(params) || params.blockId !== undefined) continue;
-    if (!scope && params.ticket === undefined) scope = params;
+    if (!scope && params.ticket === undefined) {
+      scope = params;
+      root = read;
+    }
     if (!scope || params.org !== scope.org || params.limit !== scope.limit) continue;
     if (read.method === 'feed.blocks.list') {
       if (params.ticket === undefined) pages.add(read);
+      if (root === read) terminal = read;
       continue;
     }
     const result = read.body?.result;
@@ -55,10 +61,13 @@ function firstPages(reads) {
       pending.add(result.ticket);
     } else {
       pages.add(read);
+      if (root === read || (params.ticket !== undefined && params.ticket === root.body?.result?.ticket)) {
+        terminal ??= read;
+      }
       state = result?.state;
     }
   }
-  return { pages, state, waiting: pending.size > 0 };
+  return { pages, state, terminal, waiting: pending.size > 0 };
 }
 
 export function confirmsEntry(original, route, reads, notices) {
@@ -108,15 +117,26 @@ export async function backToPost(page, ref) {
   assert.equal(await recentConversation(page, ref.conversationId).getAttribute('aria-current'), 'true');
 }
 
+function firstRender(reads, frames) {
+  const { terminal } = firstPages(reads);
+  if (!terminal || !reads.every(read => Number.isFinite(read?.completedAt))) return false;
+  const frame = frames.find(frame => frame.at >= terminal.completedAt);
+  if (!frame?.matched) return false;
+  return reads.every(read => read === terminal ||
+    read.completedAt < terminal.completedAt || read.completedAt > frame.at);
+}
+
 function watchEntry(button, ref) {
-  const result = { seen: false, first: null };
+  const result = { seen: false, frames: [] };
   const visible = el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-  const sample = () => {
+  const sample = records => {
     if (Array.from(document.querySelectorAll('.toast-host .toast')).some(el =>
       visible(el) && el.innerText.includes('原动态已不存在或你无权查看'))) result.seen = true;
-    if (!ref || result.first !== null) return;
+    if (!ref) return;
     const feed = Array.from(document.querySelectorAll('[data-page="feed"]')).find(visible);
     if (!feed || feed.querySelector('[aria-busy="true"].ui-state')) return;
+    if (!records.some(record => feed.contains(record.target) ||
+      Array.from(record.addedNodes).some(node => node.contains(feed)))) return;
     const hint = Array.from(feed.querySelectorAll('.feed-notice__text')).find(visible)?.innerText;
     if (hint === '正在同步动态…') return;
     if (!feed.querySelector('.feed-list, .ui-state--neutral') && !['当前仅显示本机动态。', '部分动态尚未同步'].includes(hint)) return;
@@ -124,11 +144,12 @@ function watchEntry(button, ref) {
     const matching = Array.from(feed.querySelectorAll('.feed-list [data-block-key]')).filter(el =>
       el.dataset.blockKey === ref.conversationId + '/' + ref.blockId);
     const card = matching[0];
-    result.first = shell?.querySelector('h1')?.innerText === '动态' &&
+    const matched = shell?.querySelector('h1')?.innerText === '动态' &&
       !shell.querySelector('.feed-header__subtitle') &&
       !Array.from(shell.querySelectorAll('.feed-header__actions button')).some(el => el.innerText === '退出筛选') &&
       !feed.querySelector('.feed-card--target') && matching.length === 1 && visible(card) &&
       card.dataset.conversationId === ref.conversationId && card.dataset.blockId === ref.blockId;
+    result.frames.push({ at: performance.timeOrigin + performance.now(), matched });
   };
   const observer = new MutationObserver(sample);
   const start = () => observer.observe(document.body, { attributes: true, childList: true, characterData: true, subtree: true });
@@ -154,7 +175,11 @@ export async function viewPublication(session, original, route) {
     if (url.origin !== origin || !['feed.blocks.get', 'feed.blocks.list', 'feed.blocks.recover'].includes(method)) return;
     const index = reads.push(null) - 1;
     request.response().then(async response => {
-      if (response) reads[index] = { method, params: request.postDataJSON(), status: response.status(), body: await response.json() };
+      if (!response) return;
+      const body = await response.json();
+      const { startTime, responseEnd } = request.timing();
+      const completedAt = startTime > 0 && responseEnd >= 0 ? startTime + responseEnd : null;
+      reads[index] = { method, params: request.postDataJSON(), status: response.status(), body, completedAt };
     }).catch(() => {});
   };
   page.on('request', record);
@@ -176,7 +201,10 @@ export async function viewPublication(session, original, route) {
     await waitFor(settled, 'publication recovery completed', 10000);
     await delay(1100);
     await waitFor(settled, 'late publication recovery completed', 5000);
-    if (route === 'list') assert.equal(await warning.evaluate(({ result }) => result.first), true);
+    if (route === 'list') {
+      const frames = await warning.evaluate(({ result }) => result.frames);
+      assert.ok(firstRender(reads, frames), 'ordinary first render must show the original post');
+    }
     assert.equal(await card.count(), 1);
     assert.ok(await card.isVisible());
     assert.equal(await card.getAttribute('data-conversation-id'), original.conversationId);

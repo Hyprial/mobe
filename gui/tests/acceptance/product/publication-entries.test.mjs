@@ -212,12 +212,22 @@ async function ordinaryEntry(frames) {
   let marker;
   const key = ref.conversationId + '/' + ref.blockId;
   const handle = value => ({ evaluate: async fn => fn(value), dispose() {} });
-  const schedule = ({ at, cards = [ref], state, read, filtered = false, pinned = false }) => {
+  const schedule = ({ at, cards = [ref], state, read, duration = 0, paint = true, filtered = false, pinned = false }) => {
     setTimeout(() => {
+      const startTime = performance.timeOrigin + performance.now();
       if (read) browser.emit('request', {
+        timing: () => ({ startTime, responseEnd: duration }),
         method: () => 'POST', url: () => browser.url() + read.method, frame: () => frame,
-        postDataJSON: () => read.params, response: async () => ({ status: () => read.status, json: async () => read.body }),
+        postDataJSON: () => read.params,
+        response: async () => ({
+          status: () => read.status,
+          json: async () => {
+            if (duration > 0) await new Promise(resolve => setTimeout(resolve, duration));
+            return read.body;
+          },
+        }),
       });
+      if (!paint) return;
       const notice = state === 'syncing' ? '正在同步动态…' : state === 'unpaired' ? '当前仅显示本机动态。' : '';
       const header = host.querySelector('h1');
       header.textContent = filtered ? '#progress' : '动态';
@@ -300,6 +310,53 @@ test('an unrelated refresh during the gap between polls cannot end the wait', as
   const end = { at: 3100, state: 'unpaired', read: withTicket('unpaired', 'first', { ticket: 'first' }) };
   assert.equal(await ordinaryEntry([start, unrelated, end]), true);
   assert.ok(await ordinaryEntry([start, unrelated]) instanceof Error);
+});
+
+for (const [name, params] of Object.entries({
+  filtered: { tag: 'x' }, paged: { cursor: 'next' }, organization: { org: 'other' }, size: { limit: 5 },
+})) {
+  const start = { at: 10, state: 'syncing', read: withTicket('syncing', 'first') };
+  const other = { at: 200, read: withTicket('complete', 'other', params) };
+  const end = { at: 3100, state: 'unpaired', read: withTicket('unpaired', 'first', { ticket: 'first' }) };
+  const retry = { at: 3400, state: 'unpaired', read: page([post]) };
+  test('an unrelated ' + name + ' render cannot hide a missing terminal card', async () => {
+    assert.ok(await ordinaryEntry([start, other, { ...end, cards: [] }, retry]) instanceof assert.AssertionError);
+  });
+  test('an unrelated empty ' + name + ' render cannot disprove the terminal card', async () => {
+    assert.equal(await ordinaryEntry([start, { ...other, cards: [] }, end]), true);
+  });
+}
+
+test('a fresh response cannot supply an unobserved first render', async () => {
+  const first = { at: 100, read: page([post], 'complete'), paint: false };
+  const retry = { at: 400, read: page([post], 'complete') };
+  assert.ok(await ordinaryEntry([first, retry]) instanceof assert.AssertionError);
+});
+
+test('only the first poll ticket can identify the original terminal render', async () => {
+  const start = { at: 10, state: 'syncing', read: withTicket('syncing', 'first') };
+  const overlap = { at: 500, read: withTicket('complete', 'other') };
+  const end = { at: 2500, read: withTicket('complete', 'first', { ticket: 'first' }) };
+  const retry = { at: 2700, read: page([post], 'complete') };
+  assert.ok(await ordinaryEntry([start, overlap, { ...end, cards: [] }, retry]) instanceof assert.AssertionError);
+  assert.equal(await ordinaryEntry([start, { ...overlap, cards: [] }, end]), true);
+});
+
+test('the response finish, not the poll start, bounds the first render', async () => {
+  const start = { at: 10, state: 'syncing', read: withTicket('syncing', 'first') };
+  const poll = { at: 200, read: withTicket('unpaired', 'first', { ticket: 'first' }), paint: false, duration: 600 };
+  const other = { at: 410, read: withTicket('complete', 'other', { org: 'elsewhere' }) };
+  const retry = { at: 1100, state: 'unpaired', read: page([post]) };
+  const shown = { at: 815, state: 'unpaired' };
+  assert.ok(await ordinaryEntry([start, poll, other, { ...shown, cards: [] }, retry]) instanceof assert.AssertionError);
+  assert.equal(await ordinaryEntry([start, poll, { ...other, cards: [] }, shown]), true);
+});
+
+test('unknown completion cannot prove which first page was rendered', async () => {
+  const other = { at: 20, read: withTicket('complete', 'other', { tag: 'x' }), duration: -1 };
+  const shown = { at: 40, read: page([post], 'complete') };
+  assert.ok(await ordinaryEntry([other, shown]) instanceof assert.AssertionError);
+  assert.ok(await ordinaryEntry([{ ...shown, duration: -1 }]) instanceof assert.AssertionError);
 });
 
 const firstView = { at: 20, read: page([post], 'complete') };
