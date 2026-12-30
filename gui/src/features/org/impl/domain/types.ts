@@ -84,6 +84,7 @@ export interface OrgAgentRecord {
   readonly ownerLabel: string;
   readonly machineLabel: string;
   readonly runState: AgentRunState;
+  readonly presence?: 'online' | 'offline';
   readonly orgIds: readonly string[];
   /** 当前用户是该 Agent 的主人（含其它设备上的）；当前用户未能确定时缺省，表示未判定，不是 false。 */
   readonly mine?: boolean;

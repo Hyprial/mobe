@@ -82,6 +82,17 @@ function ContactsRoute({ ctx }: { readonly ctx: RouteContext<OrgPorts> }) {
   );
 }
 
+function OrgManageRoute({ ctx, route }: {
+  readonly ctx: RouteContext<OrgPorts>;
+  readonly route: Extract<GuiRoute, { page: 'org-manage' }>;
+}) {
+  const { account } = useAccountSettings(ctx.capabilities.account).snapshot;
+  const createAgent = usePageAvailable('agent-create');
+  const owner = account.status === 'authenticated' ? account.owner?.replace(/^user:/, '') : undefined;
+  return <OrgManageScreen shell={ctx.shell} route={{ orgId: route.orgId, tab: route.tab }} avatarPorts={ctx.ports?.avatar}
+    agentAccess={owner ? { owner, createAgent } : undefined} />;
+}
+
 function OrgOverviewRoute({ ctx, route }: {
   readonly ctx: RouteContext<OrgPorts>;
   readonly route: Extract<GuiRoute, { page: 'org' }>;
@@ -141,9 +152,7 @@ export const orgModule = defineRouteModule<OrgPorts>({
   pages: {
     contacts: (ctx) => <ContactsRoute ctx={ctx} />,
     org: (ctx) => <OrgOverviewRoute ctx={ctx} route={ctx.route} />,
-    'org-manage': (ctx) => (
-      <OrgManageScreen shell={ctx.shell} route={{ orgId: ctx.route.orgId, tab: ctx.route.tab }} avatarPorts={ctx.ports?.avatar} />
-    ),
+    'org-manage': (ctx) => <OrgManageRoute ctx={ctx} route={ctx.route} />,
   },
   available: {
     contacts: ({ capabilities, ports }) => capabilities.agents?.list !== undefined || ports?.users !== undefined,
