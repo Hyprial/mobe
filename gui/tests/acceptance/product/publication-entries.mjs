@@ -135,32 +135,48 @@ function firstRender(reads, frames) {
 function watchEntry(button, ref) {
   const result = { seen: false, frames: [] };
   const visible = el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-  const sample = records => {
-    if (Array.from(document.querySelectorAll('.toast-host .toast')).some(el =>
-      visible(el) && el.innerText.includes('原动态已不存在或你无权查看'))) result.seen = true;
+  const shown = (scope, selector) => Array.from(scope.querySelectorAll(selector)).filter(visible);
+  let previous = [];
+  const sample = (record) => {
+    if (record && shown(document, '.toast-host .toast').some(el =>
+      el.innerText.includes('原动态已不存在或你无权查看'))) result.seen = true;
     if (!ref) return;
-    const feed = Array.from(document.querySelectorAll('[data-page="feed"]')).find(visible);
-    if (!feed || feed.querySelector('[aria-busy="true"].ui-state')) return;
-    if (!records.some(record => feed.contains(record.target) ||
-      Array.from(record.addedNodes).some(node => node.contains(feed)))) return;
-    const hints = Array.from(feed.querySelectorAll('.feed-notice__text')).filter(visible).map(el => el.innerText);
-    if (hints.includes('正在同步动态…')) return;
+    const feed = shown(document, '[data-page="feed"]')[0];
+    if (!feed || shown(feed, ':scope > [aria-busy="true"].ui-state').length) {
+      previous = [];
+      return;
+    }
+    const hints = shown(feed, '.feed-notice__text').map(el => el.innerText);
     const local = hints.includes('当前仅显示本机动态。');
     const partial = hints.includes('部分动态尚未同步');
-    if (!feed.querySelector('.feed-list, .ui-state--neutral') && !local && !partial) return;
+    const lists = shown(feed, ':scope > .feed-list');
+    const empty = shown(feed, ':scope > .ui-state--neutral');
+    if (hints.includes('正在同步动态…') || !(lists.length || empty.length || local || partial)) {
+      previous = [];
+      return;
+    }
     const shell = feed.closest('.ui-shell-page');
-    const matching = Array.from(feed.querySelectorAll('.feed-list [data-block-key]')).filter(el =>
-      el.dataset.blockKey === ref.conversationId + '/' + ref.blockId);
-    const card = matching[0];
-    const matched = shell?.querySelector('h1')?.innerText === '动态' &&
-      !shell.querySelector('.feed-header__subtitle') &&
-      !Array.from(shell.querySelectorAll('.feed-header__actions button')).some(el => el.innerText === '退出筛选') &&
-      !feed.querySelector('.feed-card--target') && matching.length === 1 && visible(card) &&
-      card.dataset.conversationId === ref.conversationId && card.dataset.blockId === ref.blockId;
+    const title = shell?.querySelector('h1')?.innerText;
+    const filtered = !shell || shown(shell, '.feed-header__subtitle').length > 0 ||
+      shown(shell, '.feed-header__actions button').some(el => el.innerText === '退出筛选');
+    const pinned = shown(feed, '.feed-card--target').length > 0;
+    const cards = lists.flatMap(list => shown(list, '[data-block-key]'));
+    const view = [feed, title, filtered, pinned, local, partial, lists.length, ...lists, empty.length, ...empty];
+    for (const card of cards) view.push(card, card.dataset.blockKey, card.dataset.conversationId, card.dataset.blockId);
+    if (view.length === previous.length && view.every((value, index) => value === previous[index])) return;
+    previous = view;
+    if (!record) return;
+    const matching = cards.filter(el => el.dataset.blockKey === ref.conversationId + '/' + ref.blockId);
+    const matched = title === '动态' && !filtered && !pinned && lists.length === 1 && !empty.length &&
+      matching.length === 1 && matching[0].dataset.conversationId === ref.conversationId &&
+      matching[0].dataset.blockId === ref.blockId;
     result.frames.push({ at: performance.timeOrigin + performance.now(), matched, local, partial });
   };
-  const observer = new MutationObserver(sample);
-  const start = () => observer.observe(document.body, { attributes: true, childList: true, characterData: true, subtree: true });
+  const observer = new MutationObserver(() => sample(true));
+  const start = () => {
+    sample(false);
+    observer.observe(document.body, { attributes: true, childList: true, characterData: true, subtree: true });
+  };
   button.addEventListener('click', start, { capture: true, once: true });
   return { result, stop: () => { button.removeEventListener('click', start, true); observer.disconnect(); } };
 }

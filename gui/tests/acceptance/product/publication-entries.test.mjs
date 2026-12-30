@@ -206,13 +206,14 @@ async function ordinaryEntry(frames) {
   host.innerHTML = '<button>动态</button><section class="ui-shell-page"><h1>动态</h1><div data-page="feed"></div></section>';
   document.body.append(host);
   const feed = host.querySelector('[data-page]');
+  feed.checkVisibility = () => !feed.hidden;
   const button = host.querySelector('button');
   const browser = new EventEmitter();
   const frame = {};
   let marker;
   const key = ref.conversationId + '/' + ref.blockId;
   const handle = value => ({ evaluate: async fn => fn(value), dispose() {} });
-  const schedule = ({ at, cards = [ref], state, read, duration = 0, paint = true, filtered = false, pinned = false }) => {
+  const schedule = ({ at, cards = [ref], state, read, mutate, duration = 0, paint = true, filtered = false, pinned = false }) => {
     setTimeout(() => {
       const startTime = performance.timeOrigin + performance.now();
       if (read) browser.emit('request', {
@@ -227,6 +228,7 @@ async function ordinaryEntry(frames) {
           },
         }),
       });
+      if (mutate) return mutate(feed);
       if (!paint) return;
       const notice = state === 'syncing' ? '正在同步动态…' : state === 'unpaired' ? '当前仅显示本机动态。'
         : state === 'partial' ? '部分动态尚未同步' : '';
@@ -382,6 +384,55 @@ for (const [originalState, earlierState] of [
     assert.ok(await ordinaryEntry([start, poll, other, wrong]) instanceof assert.AssertionError);
   });
 }
+
+const mutations = {
+  title: feed => feed.querySelector('[data-block-key]').setAttribute('title', 'hover'),
+  counter: feed => { feed.querySelector('[data-block-key]').append('评论 2'); },
+  footer: feed => { feed.append(document.createElement('button')); },
+  style: feed => feed.querySelector('[data-block-key]').classList.add('hover'),
+};
+
+for (const [name, mutate] of Object.entries(mutations)) {
+  const start = { at: 10, state: 'syncing', read: withTicket('syncing', 'first') };
+  const poll = { at: 200, duration: 600, paint: false, read: withTicket('unpaired', 'first', { ticket: 'first' }) };
+  const old = { at: 410, state: 'unpaired', read: withTicket('unpaired', 'other') };
+  const rendered = { at: 815, state: 'unpaired' };
+  const retry = { at: 1100, state: 'unpaired', read: withTicket('unpaired', 'last') };
+  test('an unrelated ' + name + ' change cannot stand in for the original list', async () => {
+    const setup = [start, poll, old, { at: 805, mutate }];
+    assert.ok(await ordinaryEntry([...setup, { ...rendered, cards: [] }, retry]) instanceof assert.AssertionError);
+    assert.ok(await ordinaryEntry([...setup, { ...rendered, state: 'complete' }, retry]) instanceof assert.AssertionError);
+    assert.ok(await ordinaryEntry([...setup, retry]) instanceof assert.AssertionError);
+    assert.equal(await ordinaryEntry([...setup, rendered, retry]), true);
+    assert.equal(await ordinaryEntry([start, poll, { ...old, state: 'complete' }, { at: 805, mutate }, rendered]), true);
+  });
+  test('an unrelated ' + name + ' change cannot apply an unpainted refresh', async () => {
+    const extra = { at: 900, read: withTicket('complete', 'other'), paint: false };
+    assert.equal(await ordinaryEntry([start, poll, rendered, extra, { at: 950, mutate }]), true);
+  });
+}
+
+test('a change to the visible recovery status can complete an existing list', async () => {
+  const start = { at: 10, state: 'syncing', read: withTicket('syncing', 'first') };
+  const poll = { at: 200, paint: false, read: withTicket('complete', 'first', { ticket: 'first' }) };
+  const clear = { at: 215, mutate: feed => feed.querySelector('.feed-notice__text').remove() };
+  assert.equal(await ordinaryEntry([start, poll, clear]), true);
+});
+
+test('a visible list with unchanged nodes needs evidence of the original update', async () => {
+  const start = { at: 10, state: 'syncing', read: withTicket('syncing', 'first') };
+  const old = { at: 170, read: withTicket('complete', 'other') };
+  const poll = { at: 200, paint: false, read: withTicket('complete', 'first', { ticket: 'first' }) };
+  const touch = { at: 215, mutate: mutations.title };
+  const repaint = { at: 225, mutate: feed => {
+    const card = feed.querySelector('[data-block-key]');
+    const next = card.cloneNode(true);
+    next.checkVisibility = card.checkVisibility;
+    card.replaceWith(next);
+  } };
+  assert.ok(await ordinaryEntry([start, old, poll, touch]) instanceof assert.AssertionError);
+  assert.equal(await ordinaryEntry([start, old, poll, repaint]), true);
+});
 
 test('unknown completion cannot prove which first page was rendered', async () => {
   const other = { at: 20, read: withTicket('complete', 'other', { tag: 'x' }), duration: -1 };
