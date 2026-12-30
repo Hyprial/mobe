@@ -122,6 +122,44 @@ describe('notifications adapter and store', () => {
     expect(seen).toHaveBeenCalledWith({ eventId: THREE[0].id });
   });
 
+  it('shows the unread empty state after the last filtered row is acknowledged', async () => {
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok', value: { items: [THREE[0]], nextCursor: null } }),
+      seen: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+      status: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load(true);
+    await store.markSeen(THREE[0].id);
+    expect(store.get().status).toBe('empty');
+    expect(store.get().items).toEqual([]);
+  });
+
+  it('keeps a filtered page loadable when confirmed rows hide the first page', async () => {
+    let firstPage = true;
+    const port: NotificationsPort = {
+      list: async (params) => {
+        if (params.cursor !== undefined) return { status: 'ok', value: { items: [THREE[1]], nextCursor: null } };
+        if (firstPage) {
+          firstPage = false;
+          return { status: 'ok', value: { items: [THREE[0]], nextCursor: 'next' } };
+        }
+        return { status: 'ok', value: { items: [THREE[0]], nextCursor: 'next' } };
+      },
+      seen: async () => ({ status: 'ok', value: { unseenCount: 1 } }),
+      status: async () => ({ status: 'ok', value: { unseenCount: 1 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load(true);
+    await store.markSeen(THREE[0].id);
+    await store.load(true);
+    expect(store.get().status).toBe('ready');
+    expect(store.get().items).toEqual([]);
+    expect(store.get().nextCursor).toBe('next');
+    await store.loadMore();
+    expect(store.get().items.map((item) => item.id)).toEqual([THREE[1].id]);
+  });
+
   it('waits for the notification list before marking a presented target, but drops an unmounted queue', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });

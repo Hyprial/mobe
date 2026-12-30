@@ -213,7 +213,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     }
     const localCount = visible.filter((item) => item.unseen).length;
     set({
-      status: visible.length === 0 ? 'empty' : 'ready',
+      status: visible.length === 0 && nextCursor === null ? 'empty' : 'ready',
       items: visible,
       nextCursor,
       unseenCount: Math.max(state.unseenCount, localCount),
@@ -283,6 +283,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
         ? Math.max(outcome.value.unseenCount, state.unseenCount, localFloor)
         : Math.max(outcome.value.unseenCount, localFloor);
       set({
+        status: items.length === 0 && state.unseenOnly ? 'empty' : state.status,
         items,
         unseenCount,
       });
