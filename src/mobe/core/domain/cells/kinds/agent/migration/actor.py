@@ -36,7 +36,7 @@ from mobe.core.domain.cells.kinds.agent.config_rebind import (
 )
 from mobe.core.runtime.agent.home.effects import HomeRuntimePreparer
 from mobe.core.domain.cells.kinds.agent.runtime.context import AgentRuntimeContext
-from mobe.kernel import DECLARED_HARNESSES, ipc_errors
+from mobe.kernel import MEMBER_HARNESSES, ipc_errors
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,9 +186,10 @@ def config_rebind_quiescence(
 
     state = desired_state.load() if desired_state is not None else None
     desired_rows: list[dict[str, object]] = [
-        {"kind": "headless", "harness": spec.harness, "name": spec.name}
+        {"kind": "headless" if getattr(spec, "headless", True) else "interactive",
+         "harness": spec.harness, "name": spec.name}
         for spec in getattr(state, "harnesses", ())
-        if spec.harness in DECLARED_HARNESSES and spec.name in {agent.actor, agent.uri}
+        if spec.harness in MEMBER_HARNESSES and spec.name in {agent.actor, agent.uri}
     ]
     supervisor_running = liveness.verdict(agent.uri, state)
     binding = liveness.binding(agent.uri)

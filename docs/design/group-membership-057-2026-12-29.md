@@ -1,6 +1,6 @@
 # 0.5.7 群成员管理与重新加入
 
-当前状态：未实现
+当前状态：已由 #3368 实现
 
 [产品决定](https://github.com/Hyprial/mobe/issues/3139#issuecomment-8151393280)和[本版操作清单](https://github.com/Hyprial/mobe/issues/3139)限定了 #3177 的 24 项验收。设计 #3287，实施 #3289。本次补上组织所有者选真人建群、取消添加的返回位置和对应回归。沿用已交付的[成员管理](group-member-management-2026-12-24.md)、[增删与重试](group-member-commit-2026-12-24.md)和[本人退出](group-self-leave-2026-12-25.md)。
 

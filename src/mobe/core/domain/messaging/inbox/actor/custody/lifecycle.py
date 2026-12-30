@@ -20,6 +20,7 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
     AckMemberTurnCommand,
     CompleteMemberTurnsCommand,
     ConfirmMemberDelivery,
+    ExpireMemberRetries,
     MemberDeliveryResult,
     ReserveMemberDelivery,
     RetryMemberDelivery,
@@ -395,6 +396,11 @@ class DeliveryCustodyLifecycleMixin:
                 changed = result["authorized"]
             version = self._committed_version() if changed else self._version
             self._publish(MemberDeliveryResult(command.correlation_id, self._generation, version, result))
+            return
+        if isinstance(command, ExpireMemberRetries):
+            if member_deliveries.expire_retries(self._service._db, command):
+                self._committed_version()
+            self._publish_bool(command.correlation_id, "expire_member_retries", True)
             return
         if isinstance(command, ConfirmMemberDelivery):
             confirmed, changed = member_deliveries.confirm(self._service._db, command)

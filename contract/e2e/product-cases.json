@@ -130,13 +130,13 @@
           {"id": "G01", "name": "新建群聊", "test": "contract/e2e/product/group_members.py"},
           {"id": "G02", "name": "返回建群草稿", "test": null},
           {"id": "G03", "name": "通过群名片或邀请链接申请入群", "test": null},
-          {"id": "G04", "name": "选择要添加的人", "test": null},
+          {"id": "G04", "name": "选择要添加的人", "test": "contract/e2e/product/group_members.py"},
           {"id": "G05", "name": "取消添加", "test": "contract/e2e/product/group_members.py"},
           {"id": "G06", "name": "确认添加", "test": "contract/e2e/product/group_members.py"},
           {"id": "G07", "name": "防止重复加入", "test": "contract/e2e/product/group_members.py"},
-          {"id": "G08", "name": "找到新群并核对名单", "test": null},
+          {"id": "G08", "name": "找到新群并核对名单", "test": "contract/e2e/product/group_members.py"},
           {"id": "G09", "name": "拒绝越权添加", "test": "contract/e2e/product/group_members.py"},
-          {"id": "G10", "name": "处理添加结果未知", "test": null}
+          {"id": "G10", "name": "处理添加结果未知", "test": "contract/e2e/product/group_receipts.py"}
         ]},
         {"section": "群资料与成员移除", "cases": [
           {"id": "G18", "name": "修改群聊名称和头像", "test": null},
@@ -144,19 +144,19 @@
           {"id": "G20", "name": "取消移除", "test": "contract/e2e/product/group_members.py"},
           {"id": "G21", "name": "确认移除", "test": "contract/e2e/product/group_members.py"},
           {"id": "G22", "name": "离群后隐藏群聊，重新加入后仅显示本次加入后的消息", "test": "contract/e2e/product/group_members.py", "also": ["leave", "remove", "rejoin", "loss-of-org"]},
-          {"id": "G23", "name": "保护群主及其他成员", "test": "contract/e2e/product/group_members.py"},
-          {"id": "G24", "name": "处理移除结果未知", "test": null},
+          {"id": "G23", "name": "保护群主及其他成员", "test": "contract/e2e/product/group_authority.py"},
+          {"id": "G24", "name": "处理移除结果未知", "test": "contract/e2e/product/group_receipts.py"},
           {"id": "G25", "name": "阻止旧窗口发送", "test": "contract/e2e/product/group_members.py"}
         ]},
         {"section": "退出、离线、重入与重启", "cases": [
-          {"id": "G26", "name": "找到退出入口", "test": null},
-          {"id": "G27", "name": "取消退出", "test": null},
-          {"id": "G28", "name": "在线确认退出", "test": null},
-          {"id": "G29", "name": "本机未保存成功", "test": null},
-          {"id": "G30", "name": "离线等待并取消", "test": null},
-          {"id": "G31", "name": "退出结果未知", "test": null},
-          {"id": "G32", "name": "退出时先被移除", "test": null},
-          {"id": "G33", "name": "再次加入后收到旧回执", "test": null},
+          {"id": "G26", "name": "找到退出入口", "test": "contract/e2e/product/group_departure.py"},
+          {"id": "G27", "name": "取消退出", "test": "contract/e2e/product/group_departure.py"},
+          {"id": "G28", "name": "在线确认退出", "test": "contract/e2e/product/group_departure.py"},
+          {"id": "G29", "name": "本机未保存成功", "test": "contract/e2e/product/group_offline.py"},
+          {"id": "G30", "name": "离线等待并取消", "test": "contract/e2e/product/group_offline.py"},
+          {"id": "G31", "name": "退出结果未知", "test": "contract/e2e/product/group_offline.py"},
+          {"id": "G32", "name": "退出时先被移除", "test": "contract/e2e/product/group_offline.py"},
+          {"id": "G33", "name": "再次加入后收到旧回执", "test": "contract/e2e/product/group_rejoin.py"},
           {"id": "G39", "name": "撤销本次改名", "test": null},
           {"id": "F29.02", "name": "离群后重开客户端", "test": "contract/e2e/product/group_members.py", "also": ["leave", "remove", "reopen"]}
         ]}
@@ -168,11 +168,11 @@
         {"section": "私聊与最近会话", "cases": [
           {"id": "F07.03", "name": "从名册发私聊", "test": "gui/tests/acceptance/product/direct.mjs", "also": ["no-refresh", "draft", "roundtrip", "roster", "add-member", "group-exchange", "history-before", "denial", "zero-writes", "history-kept"]},
           {"id": "F10.01", "name": "从最近会话返回", "test": "gui/tests/acceptance/product/agent-chats.mjs", "also": ["aggregate"]},
-          {"id": "F10.02", "name": "新建真人私聊", "test": null},
+          {"id": "F10.02", "name": "新建真人私聊", "test": "gui/tests/acceptance/product/private-reply.mjs", "also": ["cancel", "roundtrip", "isolation"]},
           {"id": "F10.03", "name": "给指定 Agent 发消息", "test": "gui/tests/acceptance/product/agent-choice.mjs", "also": ["target"]},
           {"id": "F10.04", "name": "再开一个对话", "test": "gui/tests/acceptance/product/agent-chats.mjs", "also": ["drafts"]},
           {"id": "F10.07", "name": "置顶与取消置顶", "test": null},
-          {"id": "F10.08", "name": "标为未读以便稍后处理", "test": null}
+          {"id": "F10.08", "name": "标为未读以便稍后处理", "test": "gui/tests/acceptance/product/group-read.mjs", "also": ["visible", "independent"]}
         ]},
         {"section": "群内问答和定位", "cases": [
           {"id": "G11", "name": "双向发送普通消息", "test": "gui/tests/acceptance/product/group-exchange.mjs", "also": ["authors"]},
@@ -185,7 +185,7 @@
         {"section": "消息与输入", "cases": [
           {"id": "F12.01", "name": "保留编辑中的消息", "test": null},
           {"id": "F12.02", "name": "发送与重试文字", "test": "gui/tests/acceptance/product/send-recovery.mjs", "also": ["before-write"]},
-          {"id": "F12.03", "name": "引用原消息", "test": null},
+          {"id": "F12.03", "name": "引用原消息", "test": "gui/tests/acceptance/product/quote-reply.mjs", "also": ["target", "cancel", "replace", "manual"]},
           {"id": "F12.04", "name": "区分文字和真正提及", "test": "gui/tests/acceptance/product/selected-mention.mjs", "also": ["literal"]},
           {"id": "F12.05", "name": "添加或移除附件", "test": null},
           {"id": "F12.08", "name": "保存与取消保存消息", "test": null},

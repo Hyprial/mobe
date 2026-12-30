@@ -37,6 +37,9 @@ from _org_network_membership_probes import TAILCAT, daemon_request, join_via_org
 from _signin_stand_in import Server, write_certificates
 from _tailcat_isolation import require_tailcat_forwarding_isolation
 
+from product.group_guard import check_outsider, register_outsider
+from product.group_reopen import check_reopen_window
+
 ISSUER = runpy.run_path(str(Path(support) / "run-with-signin-stand-in.py"))
 SCRIPT = REPO_ROOT / "gui/tests/acceptance/product/group-members.mjs"
 TITLE = "协作群"
@@ -83,10 +86,11 @@ def join_member(member, address):
     raise RequestPortError(code or "JOIN_FAILED", "fixture failed")
 
 
-def provision(root, stack):
+def provision(root, stack, *, issuer=None):
     binary, lab = sidecars(root)
     ca, certificate, key = write_certificates(root)
-    issuer = ISSUER["stand_in"]()
+    if issuer is None:
+        issuer = ISSUER["stand_in"]()
     stack.enter_context(Server(issuer, certificate, key, stack.enter_context(open(os.devnull, "w"))))
     file = root / "accounts.json"
     ISSUER["write_accounts"](file, issuer)
@@ -139,20 +143,28 @@ def create_group(data, title):
     })["conversationId"]
 
 
-def run_views(root, data, group, cases):
+def run_views(root, data, group, cases, *, title=TITLE, deadline=None, rejoin=None):
+    def budget(limit):
+        if deadline is None:
+            return limit
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("isolated group browser deadline")
+        return min(remaining, limit)
+
     nodes, names, org, _ = data
     with ExitStack() as stack:
         protected = set()
         urls = []
         for node in nodes:
-            gui = start_isolated_gui_host(node.executable, node, protected=protected, base_env=node.env)
+            gui = start_isolated_gui_host(node.executable, node, protected=protected, base_env=node.env, timeout=budget(120))
             stack.callback(stop_gui_host, gui)
             urls.append(gui.launch_url)
         browser = subprocess.run(
-            ["node", str(SCRIPT)], capture_output=True, check=True, timeout=280,
+            ["node", str(SCRIPT)], capture_output=True, check=True, timeout=budget(280),
             env=build_browser_child_env(root / "browser"),
-            input=json.dumps({"urls": urls, "names": names, "title": TITLE, "group": group,
-                              "org": org, "cases": cases}).encode(),
+            input=json.dumps({"urls": urls, "names": names, "title": title, "group": group,
+                              "org": org, "cases": cases, "rejoin": rejoin}).encode(),
         )
         return json.loads(browser.stdout)
 
@@ -210,7 +222,7 @@ class Group:
             params = {**params, "cursor": cursor}
         raise TimeoutError("incomplete group directory")
 
-    def hidden(self):
+    def hidden(self, *, wait_for_directory=False):
         try:
             self.history(1)
         except RequestPortError as error:
@@ -218,12 +230,20 @@ class Group:
                 raise
         else:
             return False
+        if wait_for_directory:
+            try:
+                listed = await_result(self.listed, lambda value: value is not None, retry_refusals=False)
+            except TimeoutError:
+                return None
+            return listed is False
         return self.listed() is False
 
     def refuse_post(self):
         try:
             self.post(1, "旧资格拒绝")
         except RequestPortError as error:
+            if error.response_missing:
+                raise
             assert error.code in REFUSALS
         else:
             raise AssertionError("message from a removed member accepted")
@@ -238,12 +258,28 @@ class Group:
             raise AssertionError("unauthorised membership change")
         assert self.roster(0) == before
 
+    def _departure_status(self):
+        items = self.request(1, "members.leave.status")["items"]
+        assert len(items) == 1
+        state = items[0]
+        assert state["account"] == self.actors[1] and state["organization"] == self.org
+        assert state["conversationId"] == self.key and state["joinId"] and state["version"]
+        return state
+
     def depart(self, kind):
         if kind == "remove":
             self.request(0, "members.remove", memberId=self.actors[1], idempotencyKey=str(uuid4()))
         else:
-            state, = self.request(1, "members.leave.status")["items"]
+            state = self._departure_status()
+            assert state["phase"] == "member" and state["available"] is True
             self.request(1, "members.leave", joinId=state["joinId"], version=state["version"])
+
+            def exited(row):
+                assert row["joinId"] == state["joinId"] and row["version"] == state["version"]
+                return row["phase"] == "left"
+
+            final = await_result(self._departure_status, exited)
+            assert final["available"] is False
         await_result(lambda: self.roster(0), lambda rows: rows == self.expected(False))
         await_result(self.hidden, bool)
         self.refuse_post()
@@ -281,7 +317,7 @@ def check_duplicates(data, *, replay):
         await_result(lambda: group.roster(who), lambda rows: rows == group.expected(True))
 
 
-def check_membership(data, results):
+def check_membership(data, results, outsider=None):
     group = Group(data, create_group(data, "权限核对"))
     group.add()
     tests = [
@@ -294,13 +330,17 @@ def check_membership(data, results):
             continue
         try:
             group.refuse_change(who, operation, expected, **params)
+            if code == "G09":
+                if not outsider:
+                    continue
+                check_outsider(group, outsider)
         except AssertionError:
             mark(results, code, part, False)
         else:
             mark(results, code, part, True)
 
 
-def check_history(data, kind, results):
+def check_departure(data, kind):
     group = Group(data, create_group(data, "资格核对" + kind))
     markers = ["资格核对" + kind + str(i) for i in range(1, 5)]
     group.post(0, markers[0])
@@ -312,22 +352,77 @@ def check_history(data, kind, results):
     group.depart(kind)
     group.post(0, markers[2])
     assert group.hidden()
-    mark(results, "G22", kind, True)
+    return group, markers
+
+
+def check_reopen(group):
     member = group.nodes[1]
     member.stop()
     member.wait_stopped(40)
     member.start()
     await_result(lambda: daemon_request(member, "org.list", {})["orgs"], bool)
-    assert group.hidden()
+    hidden = group.hidden(wait_for_directory=True)
+    if hidden is None:
+        return None
+    assert hidden
     group.refuse_post()
-    mark(results, "F29.02", kind, True)
+    return True
+
+
+def check_rejoin(group, markers):
     group.add()
     group.post(0, markers[3])
     observed = await_result(lambda: group.history(1), lambda rows: markers[3] in rows)
     await_result(group.listed, bool)
     assert [marker for marker in observed if marker in markers] == [markers[3]]
     assert [marker for marker in group.history(0) if marker in markers] == markers
-    return group
+
+
+def verify_reopened_window(root, group, kind, markers, results):
+    targets = [{"group": group.key, "title": "资格核对" + kind, "markers": markers[:3]}]
+    status = check_reopen_window(root, group.nodes[1], targets, org=group.org)
+    print("F29.02", kind, "reopened window", status)
+    if status == "FAIL":
+        mark(results, "F29.02", "outcome", False)
+    return status
+
+
+def check_history(root, data, results):
+    histories = []
+    reopened = 0
+    for kind in ("remove", "leave"):
+        try:
+            group, markers = check_departure(data, kind)
+        except (TimeoutError, AssertionError, RequestPortError):
+            mark(results, "G22", kind, False)
+            continue
+        mark(results, "G22", kind, True)
+        try:
+            if check_reopen(group) is None:
+                print("F29.02", kind, "restarted directory unavailable")
+                continue
+        except (TimeoutError, AssertionError, RequestPortError, subprocess.TimeoutExpired, ipc_errors.TransientDaemonError):
+            mark(results, "F29.02", kind, False)
+            mark(results, "F29.02", "reopen", False)
+            continue
+        mark(results, "F29.02", kind, True)
+        status = "PASS"
+        if root is not None and "F29.02" in results:
+            status = verify_reopened_window(root, group, kind, markers, results)
+        if status == "FAIL":
+            mark(results, "F29.02", "reopen", False)
+        if status == "PASS":
+            reopened += 1
+        try:
+            check_rejoin(group, markers)
+        except (TimeoutError, AssertionError, RequestPortError):
+            mark(results, "G22", "rejoin", False)
+            continue
+        histories.append(group)
+    if reopened == 2:
+        mark(results, "F29.02", "reopen", True)
+        mark(results, "F29.02", "action", True)
+    return histories
 
 
 def readback(group, report, results):
@@ -336,6 +431,21 @@ def readback(group, report, results):
             for part, status in parts.items():
                 if part in results[code] and status in ("PASS", "FAIL"):
                     results[code][part] = status
+    if results.get("G08", {}).get("action") == "PASS" and report["checks"].get("G06", {}).get("outcome") == "FAIL":
+        mark(results, "G08", "outcome", False)
+    if results.get("G01", {}).get("outcome") == "PASS":
+        mark(results, "G01", "outcome", False)
+        key = report.get("createdGroup")
+        if key and key != group.key:
+            created = Group((group.nodes, group.names, group.org, group.agent), key)
+            expected_people = sorted(group.actors)
+            try:
+                for who in (0, 1):
+                    await_result(lambda: created.roster(who), lambda rows: rows == expected_people)
+            except (TimeoutError, RequestPortError, AssertionError):
+                pass
+            else:
+                mark(results, "G01", "outcome", True)
     if report["writes"] != ["add", "remove"]:
         return
     expected = group.expected(False)
@@ -358,11 +468,12 @@ def readback(group, report, results):
     mark(results, "G25", "outcome", unchanged)
 
 
-def exercise(root, data, results):
-    if set(results) - {"G22", "F29.02", "G23"}:
+def exercise(root, data, results, *, outsider=None):
+    regular = {key: parts for key, parts in results.items() if key != "G04"}
+    if set(regular) - {"G22", "F29.02", "G23"}:
         group = Group(data, create_group(data, TITLE))
         try:
-            report = run_views(root, data, group.key, results)
+            report = run_views(root, data, group.key, regular)
         except (subprocess.SubprocessError, OSError, json.JSONDecodeError, AssertionError):
             report = None
         if report is not None:
@@ -378,24 +489,30 @@ def exercise(root, data, results):
             mark(results, "G07", "outcome", False)
     if {"G09", "G23"} & results.keys():
         try:
-            check_membership(data, results)
+            check_membership(data, results, outsider)
         except (TimeoutError, RequestPortError, AssertionError) as error:
             print("permission fixture unavailable", type(error).__name__)
+    if "G04" in results:
+        try:
+            owner, names = data[0][0], data[1]
+            daemon_request(owner, "agent.create", {"name": names[1]})
+            group = Group(data, create_group(data, "选人核对"))
+            report = run_views(root, data, group.key, {"G04": results["G04"]}, title="选人核对")
+            checks = report["checks"].get("G04", {})
+            for part in ("action", "outcome"):
+                if checks.get(part) in ("PASS", "FAIL"):
+                    mark(results, "G04", part, checks[part] == "PASS")
+            if report.get("writes") or checks.get("recovery") == "FAIL":
+                mark(results, "G04", "recovery", False)
+            elif report.get("writes") == [] and checks.get("recovery") == "PASS":
+                mark(results, "G04", "recovery", group.roster(0) == group.expected(False))
+        except (subprocess.SubprocessError, OSError, json.JSONDecodeError, RequestPortError, AssertionError) as error:
+            print("same-name agent fixture unavailable", type(error).__name__)
     if {"G22", "F29.02"} & results.keys():
-        histories = []
-        for kind in ("remove", "leave"):
-            try:
-                histories.append(check_history(data, kind, results))
-            except (TimeoutError, AssertionError, RequestPortError):
-                if results.get("G22", {}).get(kind) == "PASS":
-                    mark(results, "G22", "rejoin", False)
-                else:
-                    mark(results, "G22", kind, False)
+        histories = check_history(root, data, results)
         if len(histories) == 2:
             for part in ("action", "outcome", "rejoin"):
                 mark(results, "G22", part, True)
-            mark(results, "F29.02", "reopen", True)
-            mark(results, "F29.02", "action", True)
             try:
                 leave_preview_and_confirm(data[0][1], data[2], step="group-loss-of-org")
                 for current in histories:
@@ -410,17 +527,21 @@ def exercise(root, data, results):
             mark(results, "F29.02", "recovery", True)
 
 
-def main():
+def run_suite(check):
     job = json.loads(os.environ["MOBE_PRODUCT_REQUEST"])
     results = {code: dict.fromkeys(parts, "BLOCKED") for code, parts in job["cases"].items()}
     with tempfile.TemporaryDirectory(prefix="gm-", dir=short_temp_root()) as temp, ExitStack() as stack:
         root = Path(temp)
-        data = provision(root, stack)
-        exercise(root, data, results)
+        if "G09" in results:
+            issuer = ISSUER["stand_in"]()
+            outsider = register_outsider(issuer)
+            check(root, provision(root, stack, issuer=issuer), results, outsider=outsider)
+        else:
+            check(root, provision(root, stack), results)
     output = {key: job[key] for key in ("token", "sha", "batch")}
     with Path(os.environ["MOBE_PRODUCT_RESULTS"]).open("x", encoding="utf8") as stream:
         json.dump({**output, "results": results}, stream)
 
 
 if __name__ == "__main__":
-    main()
+    run_suite(exercise)

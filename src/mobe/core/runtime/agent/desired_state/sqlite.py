@@ -54,9 +54,9 @@ from .services import (
 )
 
 _MEMBER_PRIMARY_KEY = {"harness", "name", "member"}
-_HARNESS_COLUMN_ORDER = "harness name member headless args_json ownership nickname cwd endpoint session_ref command_json turn_timeout_seconds idle_timeout_seconds containerized pinned_owner container_image model_vendor model status model_binding_json".split()
+_HARNESS_COLUMN_ORDER = "harness name member headless args_json ownership nickname cwd endpoint session_ref command_json turn_timeout_seconds idle_timeout_seconds containerized pinned_owner container_image model_vendor model status model_binding_json connector_version".split()
 _HARNESS_COMPAT_COLUMNS = {"containerized", "container_image"}
-_HARNESS_COLUMNS = set(_HARNESS_COLUMN_ORDER).difference(_HARNESS_COMPAT_COLUMNS, {"model_binding_json"})
+_HARNESS_COLUMNS = set(_HARNESS_COLUMN_ORDER).difference(_HARNESS_COMPAT_COLUMNS, {"model_binding_json", "connector_version"})
 
 _HARNESS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS harnesses (
@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS harnesses (
     nickname TEXT, cwd TEXT, endpoint TEXT, session_ref TEXT, command_json TEXT NOT NULL,
     turn_timeout_seconds REAL, idle_timeout_seconds REAL, containerized INTEGER NOT NULL DEFAULT 0,
     pinned_owner TEXT, container_image TEXT, model_vendor TEXT, model TEXT,
-    status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'failed', 'stopped')), model_binding_json TEXT, PRIMARY KEY (harness, name, member)
+    status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'failed', 'stopped')), model_binding_json TEXT, connector_version TEXT, PRIMARY KEY (harness, name, member)
 );
 """
 
@@ -202,6 +202,8 @@ class DesiredStateSqliteShadow:
         with self._state_db.transaction(schema=_SCHEMA) as db:
             binding_schema.guard_replace(db, document)
             columns = {row[1] for row in db.execute("PRAGMA table_info(harnesses)")}
+            if "connector_version" not in columns:
+                db.execute("ALTER TABLE harnesses ADD COLUMN connector_version TEXT")
             if "model_binding_json" not in columns:
                 db.execute("ALTER TABLE harnesses ADD COLUMN model_binding_json TEXT")
             if "member" not in columns:
@@ -570,6 +572,7 @@ class DesiredStateSqliteShadow:
         command = json.loads(row["command_json"])
         return {
             "provider": row["harness"],
+            **({"connectorVersion": row["connector_version"]} if "connector_version" in row.keys() and row["connector_version"] is not None else {}),
             **({"modelBinding": json.loads(row["model_binding_json"])} if "model_binding_json" in row.keys() and row["model_binding_json"] is not None else {}),
             **({"executionRuntime": json.loads(row["execution_runtime_json"])}
                if "execution_runtime_json" in row.keys() and row["execution_runtime_json"] is not None else {}),
@@ -701,8 +704,8 @@ class DesiredStateSqliteShadow:
             "harness, name, member, headless, args_json, ownership, nickname, cwd, "
             "endpoint, session_ref, command_json, turn_timeout_seconds, "
             "idle_timeout_seconds, pinned_owner, "
-            "model_vendor, model, status, model_binding_json) "
-            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "model_vendor, model, status, model_binding_json, connector_version) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     spec["provider"],
@@ -723,6 +726,7 @@ class DesiredStateSqliteShadow:
                     spec.get("model"),
                     spec.get("status", "running"),
                     _json_text(spec["modelBinding"]) if spec.get("modelBinding") is not None else None,
+                    spec.get("connectorVersion"),
                 )
                 for spec in _items(document, "providers")
             ],

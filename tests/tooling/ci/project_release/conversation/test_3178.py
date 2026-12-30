@@ -59,3 +59,32 @@ def test_readback_keeps_group_and_direct_messages_separate(suite, monkeypatch):
     completeness.clear()
     with pytest.raises(AssertionError):
         suite.history(None, info)
+
+
+@pytest.mark.parametrize(("result", "expected"), [
+    ("CONVERSATION_NOT_FOUND", True),
+    ("CONVERSATION_NOT_MEMBER", True),
+    ("timeout", False),
+    ("listed", False),
+    ("readable", False),
+    ("other-error", False),
+])
+def test_namesake_cannot_read_the_selected_document(suite, monkeypatch, result, expected):
+    from mobe.kernel import RequestPortError
+
+    observer = object()
+
+    def request(peer, method, params):
+        assert peer is observer and params["from"] == "user:u.third"
+        if method == "conversations.list":
+            rows = [{"conversationId": "private"}] if result == "listed" else []
+            return {"ok": True, "conversations": rows, "nextCursor": None}
+        assert method == "conversations.history" and params["conversationId"] == "private"
+        if result == "readable":
+            return {"entries": []}
+        if result == "timeout":
+            raise RequestPortError("CONVERSATION_NOT_FOUND", "", response_missing=True)
+        raise RequestPortError(result, "")
+
+    monkeypatch.setattr(suite, "daemon_request", request)
+    assert suite.denied_to_observer(observer, "u.third", "private") is expected

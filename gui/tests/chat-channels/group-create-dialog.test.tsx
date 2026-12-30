@@ -220,18 +220,20 @@ describe('GroupNewView and useGroupNewController extended group creation', () =>
     await user.click(workerSwitch);
     await user.click(screen.getByRole('button', { name: '创建群聊' }));
 
-    expect(await screen.findByText('结果未知。')).toBeVisible();
+    expect(await screen.findByText(/建群结果未知/)).toBeVisible();
     expect(seenKeys).toHaveLength(1);
     const readsBeforeRetry = conversationsSpy.mock.calls.length;
     first.unmount();
 
     render(<GroupNewHarness capabilities={capabilities} navigate={navigate} />);
-    expect(await screen.findByText('结果未知。')).toBeVisible();
+    expect(await screen.findByText(/建群结果未知/)).toBeVisible();
     expect(screen.getByLabelText('群聊名称')).toHaveValue('release-v2');
     expect(screen.getByRole('switch', { name: 'worker · Agent' })).toHaveAttribute('aria-checked', 'true');
 
     shouldFailUnknown = false;
-    await user.click(screen.getByRole('button', { name: '重试' }));
+    await user.click(screen.getByRole('button', { name: '重试建群' }));
+    expect(seenKeys).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: '确认重试' }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({
       page: 'chat',
       conversationId: 'g.newgroupaaaaaaaaaaaaaaaaaa',
