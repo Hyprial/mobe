@@ -11,8 +11,7 @@
  *   it as a deliverable target), only the harness prompt is shown, so the 运行 settings stay one step away.
  * - #1304: keep the original draft out of the contact picker and off the send path during first setup. The
  *   existing quick actions are local. The user can still open a contact or create a group without an AI.
- * - 「给联系人发消息」 and 「新建群聊」 are quick actions of this conversation; the header's group shortcut is folded
- *   into them so it shows once.
+ * - Contact selection stays local. Group creation is offered under the answer to a group request.
  */
 import { useState, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
@@ -143,7 +142,7 @@ export function useMainAgentChat<T extends Chat>(chat: T, { capabilities, contro
     ...chat,
     actions: {
       ...chat.actions,
-      onNewGroup: undefined,
+      onNewGroup: settingUp ? undefined : mainAgent.onNewGroup,
       onSend: send ? (text, options) => {
         if (parseRecipient(text)) setContact({ key, draft: text, recap, automatic: true });
         else send(text, options);

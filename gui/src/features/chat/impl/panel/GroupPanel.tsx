@@ -22,7 +22,7 @@ import { ObjectOrgPill, ObjectPanelFrame } from '../../../../components/shell';
 import { GROUP_TITLE_MAX_LENGTH } from '../new/new-view-model';
 import type { GroupPanelActions, GroupPanelModel } from './group-panel-model';
 
-interface Props { readonly model: GroupPanelModel; readonly actions: GroupPanelActions }
+interface Props { readonly search?: import('react').ReactNode; readonly model: GroupPanelModel; readonly actions: GroupPanelActions }
 
 function AddMembers({ model, actions }: Props) {
   const { add } = model;
@@ -157,7 +157,7 @@ function GroupName({ model, actions }: Props) {
   </form>;
 }
 
-export function GroupPanel({ model, actions }: Props) {
+export function GroupPanel({ model, actions, search }: Props) {
   return (
     <ObjectPanelFrame title={model.title} onClose={actions.onClose}
       actions={model.view === 'members'
@@ -180,6 +180,7 @@ export function GroupPanel({ model, actions }: Props) {
           : model.view === 'add' ? <AddMembers model={model} actions={actions} />
           : model.view === 'manage' ? <ManageMembers model={model} actions={actions} /> : <>
             <GroupName model={model} actions={actions} />
+            {model.view === 'members' && search}
             <h3>成员</h3>
             <ul className="chat-panel__members" aria-label="群聊成员">
               {model.members.map(row => <li key={row.id} className="chat-panel__member-item">

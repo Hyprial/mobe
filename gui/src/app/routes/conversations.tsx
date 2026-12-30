@@ -48,7 +48,7 @@ import {
   usePersonPanel,
   type ConversationPorts,
 } from '../../features/chat';
-import { SearchView, useSearchController } from '../../features/chat-search';
+import { MessageLookup, SearchView, useSearchController } from '../../features/chat-search';
 import { useJoinOrCreate } from '../../features/org';
 import { useCallback, useRef } from 'react';
 import { unavailableNotice } from '../../components/notifications';
@@ -147,7 +147,12 @@ function GroupPanelRoute({ ctx, conversationId, startAdding }: { ctx: Ctx; conve
   const avatarShown = usePageAvailable('avatar');
   const view = useGroupPanel({ conversationId, startAdding, currentOrgId: ctx.shell.currentOrgId, capabilities: ctx.capabilities, ports: ctx.ports, canCall: ctx.canCall,
     canChangeAvatar: avatarShown, navigate: ctx.shell.navigate, openPanel: ctx.shell.openPanel, notify: ctx.shell.notify });
-  return <GroupPanel {...view} />;
+  return <GroupPanel {...view} search={<MessageLookup key={JSON.stringify([ctx.shell.currentOrgId, conversationId, ctx.capabilities.chatSession?.generation])}
+    groupId={conversationId} groups={ctx.capabilities.groupChatRead} watch={ctx.capabilities.watchGroupList}
+    memory={ctx.shell.lookupMemory} onOpen={(id, focusMessageId) => {
+      ctx.shell.openPanel(null);
+      ctx.shell.navigate({ page: 'chat', conversationId: id, focusMessageId });
+    }} />} />;
 }
 
 function PersonPanelRoute({ ctx, userId }: { readonly ctx: Ctx; readonly userId: string }) {

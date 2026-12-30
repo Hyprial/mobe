@@ -10,6 +10,8 @@
  * - (layer B) A mention is a green `@Name` token. A quoted message is a button 查看原消息 that asks the stream to
  *   find the original and highlight it; a highlighted row carries `chat-message--highlight`.
  */
+import { useContext } from 'react';
+import { DirectPeer } from './direct-peer';
 import { Avatar, defaultMobeLook } from '../../../../components/avatar';
 import { Button, Icon, TruncatedText } from '../../../../components/primitives';
 import type { MessageItemModel, TextSegment } from './message-view-model';
@@ -46,6 +48,7 @@ export interface MessageRowProps {
 
 export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, highlighted, recapActions }: MessageRowProps) {
   const mine = item.author === 'me';
+  const peer = useContext(DirectPeer);
   const inlineMentions = new Set(item.segments.flatMap(segment => segment.kind === 'mention' ? [segment.name] : []));
   const additionalMentions = [...new Set(item.mentions)].filter(name => name && !inlineMentions.has(name));
   const className = `chat-message chat-message--${item.author}${highlighted ? ' chat-message--highlight' : ''}`;
@@ -60,7 +63,7 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
     <li className={className} data-message-id={item.id} data-author={item.author}>
       {!mine && (
         <span className="chat-message__avatar">
-          <Avatar subject={{ kind: item.authorId?.startsWith('user:') ? 'person' : 'agent',
+          <Avatar subject={peer.avatar ?? { kind: item.authorId?.startsWith('user:') ? 'person' : 'agent',
             name: item.authorName, look: defaultMobeLook(item.authorId ?? item.authorName) }}
             size={28} decorative />
         </span>
@@ -89,6 +92,7 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
             </div>}
           </div>
         )}
+        {peer.replyId === item.id && peer.onNewGroup && <Button size="sm" variant="secondary" onClick={peer.onNewGroup}>新建群聊</Button>}
         {hint && <TaskHint key={hint.owner} {...hint} />}
         {(item.delivery || item.receipt || onQuote) && (
           <div className="chat-message__meta">

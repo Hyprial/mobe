@@ -243,12 +243,15 @@ function ShellBody({
   const openPanel = useCallback((subject: ObjectPanelSubject | null) => dispatch({ type: 'shell-panel', subject }), [dispatch]);
   const notify = useCallback((input: Parameters<ShellApi['notify']>[0]) => dispatch({ type: 'push-notice', ...input }), [dispatch]);
 
+  const lookupMemory = useMemo(() => ({}), [shellState.currentOrgId, capabilities.chatSession?.actor,
+    capabilities.chatSession?.generation, capabilities.account]);
   const shell = useMemo<ShellApi>(() => ({
     route,
     navigate,
     moveChat,
     backToChat: () => navigate(backToChatRoute(shellState.lastChat)),
     lastChat: shellState.lastChat,
+    lookupMemory,
     openPanel,
     openPopover: (popover) => openPopover(popover),
     closePopover,
@@ -264,7 +267,7 @@ function ShellBody({
     currentOrgId: shellState.currentOrgId,
     setCurrentOrgId: (orgId) => dispatch({ type: 'shell-current-org', orgId }),
     ...(capabilities.beginTransition ? { beginTransition: capabilities.beginTransition } : {}),
-  }), [route, navigate, moveChat, shellState.lastChat, shellState.currentOrgId, shellState.popover, openPanel, openPopover, closePopover, compact, notify, dispatch, capabilities.beginTransition, drafts]);
+  }), [route, navigate, moveChat, lookupMemory, shellState.lastChat, shellState.currentOrgId, shellState.popover, openPanel, openPopover, closePopover, compact, notify, dispatch, capabilities.beginTransition, drafts]);
 
   const contextFor = (module: RouteModule): RouteContext => ({
     shell,

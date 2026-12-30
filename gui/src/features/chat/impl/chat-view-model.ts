@@ -86,7 +86,7 @@ export interface ComposerSendOptions {
 }
 
 export interface ChatTabs {
-  readonly items: readonly { id: string; label: string }[];
+  readonly items: readonly { id: string; label: string; title?: string }[];
   readonly selected: string;
   readonly select: (id: string) => void;
   readonly add?: () => void;

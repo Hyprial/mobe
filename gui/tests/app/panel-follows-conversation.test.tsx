@@ -127,12 +127,19 @@ describe('the object panel and the open conversation', () => {
     const first = appReducer(createEmptyState(), { type: 'navigate', page: 'chat', conversationId: FIRST });
     const withPanel = appReducer(first, { type: 'shell-panel', subject: { kind: 'group', conversationId: FIRST } });
     const contacts = appReducer(withPanel, { type: 'navigate', page: 'contacts' });
-    expect(contacts.shell?.panel).toEqual({ kind: 'group', conversationId: FIRST });
-    expect(appReducer(contacts, { type: 'navigate', page: 'chat', conversationId: FIRST }).shell?.panel).not.toBeNull();
+    expect(contacts.shell?.panel).toBeNull();
+    expect(appReducer(contacts, { type: 'navigate', page: 'chat', conversationId: FIRST }).shell?.panel).toBeNull();
     expect(appReducer(contacts, { type: 'navigate', page: 'chat', conversationId: SECOND }).shell?.panel).toBeNull();
     expect(appReducer(withPanel, { type: 'navigate', page: 'chat', targetUri: WORKER_URI }).shell?.panel).toBeNull();
     expect(appReducer(withPanel, { type: 'open-agent-chat', targetId: WORKER_URI }).shell?.panel).toBeNull();
     expect(appReducer(withPanel, { type: 'navigate', page: 'chat' }).shell?.panel).toBeNull();
+  });
+
+  it('F10.01 closes the Agent panel on leaving chat without losing the last conversation', () => {
+    const opened = appReducer(createEmptyState(), { type: 'navigate', page: 'chat', targetUri: WORKER_URI });
+    const before = appReducer(opened, { type: 'shell-panel', subject: { kind: 'agent', agentId: WORKER_ID } });
+    const after = appReducer(before, { type: 'navigate', page: 'contacts' });
+    expect(after.shell).toMatchObject({ panel: null, lastChat: opened.route });
   });
 
   it('shows the panel a control opens for the conversation it has just opened', () => {

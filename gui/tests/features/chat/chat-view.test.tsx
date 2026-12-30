@@ -600,7 +600,7 @@ describe('useChatController', () => {
     expect(fresh.draftId).not.toEqual(SEND_ID);
   });
 
-  it('opens a title dialog only when creation inside a group is provided', () => {
+  it('F14.01 #3440 rejects a duplicate in the current group and accepts the corrected title', () => {
     const subject: ChatSubjectModel = { kind: 'group', id: GROUP, title: '项目群',
       avatar: { kind: 'group', name: '项目群', members: [] }, panel: null };
     const model = chatViewModel({ subject, now: NOW });
@@ -609,7 +609,13 @@ describe('useChatController', () => {
       tabs: { items: [{ id: GROUP, label: subject.title }], selected: GROUP, select: vi.fn(), create } }} />);
     fireEvent.click(screen.getByRole('button', { name: '在 项目群 新建对话' }));
     expect(screen.getByRole('button', { name: '创建对话' })).toBeDisabled();
-    fireEvent.change(screen.getByRole('textbox', { name: '对话标题' }), { target: { value: '  进度  ' } });
+    const field = screen.getByRole('textbox', { name: '对话标题' });
+    fireEvent.change(field, { target: { value: '  项目群  ' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建对话' }));
+    expect(create).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('同名');
+    expect(field).toHaveValue('  项目群  ');
+    fireEvent.change(field, { target: { value: '  进度  ' } });
     fireEvent.click(screen.getByRole('button', { name: '创建对话' }));
     expect(create).toHaveBeenCalledWith('进度');
   });
@@ -624,11 +630,11 @@ describe('useChatController', () => {
     expect(calls.posts).toHaveLength(0);
   });
 
-  it('offers no device pairing help in an Agent or a group conversation', async () => {
+  it('F10.03 #3450 hides the permanent refresh shortcut and pairing help', async () => {
     const { capabilities } = world();
     const { navigate, rerender } = open(capabilities, { conversationId: DOCUMENT });
     expect(await screen.findByRole('textbox', { name: '发消息' })).toBeVisible();
-    expect(screen.getByRole('button', { name: '刷新消息' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '刷新消息' })).toBeNull();
     expect(screen.queryByRole('button', { name: '跨设备记录' })).toBeNull();
     expect(document.body).not.toHaveTextContent('配对');
     rerender(<Harness capabilities={capabilities} navigate={navigate} route={{ conversationId: GROUP }} />);
@@ -637,16 +643,34 @@ describe('useChatController', () => {
     expect(document.body).not.toHaveTextContent('配对');
   });
 
-  it('lets the operator continue in the group form from a personal Agent conversation without resending or sharing the draft', async () => {
+  it('F15.03 #3449 #3461 keeps the same avatar and hides group creation for unrelated replies', async () => {
+    const { capabilities } = world({ directHistory: async () => ({
+      entries: [entry('a', OWNER, WORKER, '整理资料'), entry('b', WORKER, OWNER, '已整理')],
+      nextCursor: null, recordAvailable: true,
+    }) });
+    open(capabilities, { conversationId: DOCUMENT });
+    await screen.findByText('已整理');
+    expect(screen.queryByRole('button', { name: '新建群聊' })).toBeNull();
+    expect(document.querySelector('.chat-view__subject .ui-avatar')).toBeInTheDocument();
+    expect(document.querySelector('.chat-view__subject .ui-avatar')?.outerHTML)
+      .toEqual(document.querySelector('.chat-message__avatar .ui-avatar')?.outerHTML);
+  });
+
+  it('F12.01 F15.03 #3463 keeps edits in the composer and offers manual group creation under the answer', async () => {
     const { capabilities, calls } = world({ directHistory: async () => ({
-      entries: [entry('m-1', WORKER, OWNER, '没有权限执行此操作。')], nextCursor: null, recordAvailable: true,
+      entries: [entry('m-0', OWNER, WORKER, '请帮我建群'), entry('m-1', WORKER, OWNER, '没有权限执行此操作。')], nextCursor: null, recordAvailable: true,
     }) });
     const { navigate, rerender } = open(capabilities, { conversationId: DOCUMENT });
     expect(await screen.findByText('没有权限执行此操作。')).toBeVisible();
     const input = screen.getByRole('textbox', { name: '发消息' });
     fireEvent.change(input, { target: { value: '保留在这里' } });
-    fireEvent.click(screen.getByRole('button', { name: '新建群聊' }));
+    const action = screen.getByRole('button', { name: '新建群聊' });
+    expect(action.closest('[data-message-id]')).toHaveAttribute('data-message-id', 'm-1');
+    fireEvent.click(action);
     expect(navigate.mock.calls).toEqual([[{ page: 'group-new' }]]);
+    expect(input).toHaveValue('保留在这里');
+    expect(fireEvent.keyDown(action, { key: 'Backspace' })).toBe(false);
+    expect(fireEvent.keyDown(input, { key: 'Backspace' })).toBe(true);
     expect(input).toHaveValue('保留在这里');
     expect([...calls.sent, ...calls.posts]).toHaveLength(0);
     rerender(<Harness capabilities={{ ...capabilities, groupAdmin: undefined }} navigate={navigate} route={{ conversationId: DOCUMENT }} />);

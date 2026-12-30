@@ -82,6 +82,7 @@ import {
   type DeviceSectionLink,
 } from '../../features/settings';
 import type { GuiRoute, DeviceSection } from '../../state/routes';
+import { MessageLookup } from '../../features/chat-search';
 import { DeviceSettings } from '../first-use/DeviceSettings';
 import { FirstUseSetupCard } from '../first-use';
 import { usePageAvailable } from '../page-availability';
@@ -237,6 +238,11 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
     onAskLogout: () => ctx.shell.openPopover('logout-confirm'),
   });
   const sub = model.section !== 'list';
+  const search = !sub && ctx.authenticated && ctx.capabilities.messageRead ? (
+    <MessageLookup key={JSON.stringify([owner, ctx.shell.currentOrgId, ctx.capabilities.chatSession?.generation])}
+      read={ctx.capabilities.messageRead} groups={ctx.capabilities.groupChatRead} watch={ctx.capabilities.watchGroupList}
+      memory={ctx.shell.lookupMemory} onOpen={(conversationId, focusMessageId) => ctx.shell.navigate({ page: 'chat', conversationId, focusMessageId })} />
+  ) : null;
   const applicationSettings = !sub && ctx.authenticated && ctx.ports?.device.autoupdate ? (
     <div className="user-settings">
       <section className="user-settings__group" aria-label="应用设置">
@@ -267,6 +273,7 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
   if (!sub && account.status === 'authenticated' && canOpenProviderKeys && ctx.ports?.providers?.tools) {
     return <DeviceSettings key={owner} api={ctx.ports.providers}>
       <UserSettingsView model={model} actions={actions} />
+      {search}
       {applicationSettings}
       {onboarding}
     </DeviceSettings>;
@@ -277,6 +284,7 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
       {...(sub ? { onBack: () => ctx.shell.navigate({ page: 'settings' }), backLabel: '返回用户设置' } : {})}
     >
       <UserSettingsView model={model} actions={actions} onboarding={onboarding} />
+      {search}
       {applicationSettings}
     </ShellPage>
   );
