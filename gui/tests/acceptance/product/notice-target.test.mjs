@@ -12,17 +12,36 @@ const absent = { orgs: [other] };
 const current = { members: [remaining] };
 const present = { orgs: [other, { org: original.org, spaceId: original.space }] };
 
-async function opened(peer, requests) {
+async function opened(peer, requests, exposure = null, hidden = false) {
   vi.useFakeTimers();
   const page = new EventEmitter();
   const frame = {};
   let marker, clicked = false;
+  const button = document.createElement('button');
+  const surface = document.createElement('div');
+  surface.innerHTML = '<section data-page="org"><div data-org-section="members"><li><span>removed</span></li></div></section>';
+  document.body.append(surface);
+  const start = Date.now();
+  for (const node of surface.querySelectorAll('*')) {
+    Object.defineProperty(node, 'innerText', { get: () => node.textContent });
+    node.checkVisibility = options => {
+      assert.equal(options.opacityProperty, true);
+      assert.equal(options.visibilityProperty, true);
+      const now = Date.now() - start;
+      return !(hidden && node.matches('span')) && (!clicked || (exposure && now >= exposure[0] && now < exposure[1]));
+    };
+  }
   const proof = peer ? { member: true } : { refused: true };
   const control = {
     evaluate: async (_, id) => { marker = id; },
+    evaluateHandle: async (fn, arg) => {
+      const value = fn(button, arg);
+      return { evaluate: async read => read(value), dispose() {} };
+    },
     click: async () => {
       page.emit('console', { type: () => 'debug', text: () => marker });
       clicked = true;
+      button.click();
       for (const { result, at = 0, finish = 0, spaceId = 'b', foreign, subframe, failed } of requests) {
         const method = peer ? 'orgfs.members' : 'org.list';
         setTimeout(() => page.emit('request', {
@@ -45,13 +64,17 @@ async function opened(peer, requests) {
     evaluate: async (fn, [before, after, kind]) => fn([before.rows, after.rows, kind]),
   });
   try {
-    const verdict = newNoticeResult(page, control, { ...original, peer });
+    const verdict = newNoticeResult(page, control, {
+      ...original, peer, excluded: ['removed'], roster: peer ? ['remaining'] : null,
+    }).then(value => ({ value }), error => ({ error }));
     await vi.advanceTimersByTimeAsync(7000);
-    const result = await verdict;
+    const { value, error } = await verdict;
     assert.equal(page.listenerCount('request'), 0);
     assert.equal(page.listenerCount('console'), 0);
-    return result;
+    if (error) throw error;
+    return value;
   } finally {
+    surface.remove();
     vi.useRealTimers();
   }
 }
@@ -113,3 +136,29 @@ for (const members of [[remaining, removed], [remaining]]) {
     }
   });
 }
+
+for (const [label, responses, window] of [
+  ['old then clean', [{ result: { members: [remaining, removed] }, finish: 4 }, { result: current, at: 552 }], [80, 550]],
+  ['old then wrong space', [{ result: current }, { result: { members: [{ ...remaining, space_id: 'x' }] }, at: 600 }], [110, 300]],
+  ['clean then old then clean', [{ result: current }, { result: { members: [remaining, removed] }, at: 525 }, { result: current, at: 1250 }], [650, 980]],
+  ['brief stale rendering after confirmation', [{ result: current }], [725, 786]],
+  ['late stale rendering while waiting for outstanding reads', [{ result: current }, { result: current, finish: 10000 }], [4880, 5100]],
+  ['stale rendering without a reply', [], [90, 250]],
+]) {
+  test('a visible removed member fails even after a refresh: ' + label, async () => {
+    await assert.rejects(opened('remaining', responses, window), { name: 'AssertionError', message: /removed member/i });
+  });
+}
+
+test('an inconsistent reply alone cannot prove either stale rendering or a clean result', async () => {
+  const stale = { members: [remaining, removed] };
+  const changed = { members: [remaining, { ...removed, user: 'user:different' }] };
+  for (const result of [stale, changed]) {
+    assert.equal(await opened('remaining', [{ result }, { result: current, at: 550 }]), false);
+  }
+  assert.equal(await opened('remaining', [{ result: current }], [60, 550], true), true);
+});
+
+test('a briefly visible fallback member fails after a deleted organization notice', async () => {
+  await assert.rejects(opened(null, [{ result: absent }], [650, 890]), { name: 'AssertionError', message: /removed member/i });
+});

@@ -1,6 +1,33 @@
+import assert from 'node:assert/strict';
 import { delay } from '../support/home.mjs';
 import { freshNoticeResult, noticeRead, noticeSurface, observeClick } from './reader-evidence.mjs';
 import { popup } from './notices.mjs';
+
+function watchRoster(button, excluded) {
+  const visible = node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  let frame;
+  let exposed = false;
+  const sample = () => {
+    if (![...document.querySelectorAll('.notifications-popover')].some(visible)) {
+      for (const node of document.querySelectorAll('[data-page="org"] [data-org-section="members"] *')) {
+        const matches = [...node.childNodes].some(child => child.nodeType === Node.TEXT_NODE &&
+          excluded.includes(child.textContent.trim().replace(/^user:/, '')));
+        if (matches && visible(node)) {
+          exposed = true;
+          return;
+        }
+      }
+    }
+    frame = requestAnimationFrame(sample);
+  };
+  const start = () => { frame = requestAnimationFrame(sample); };
+  button.addEventListener('click', start, { capture: true, once: true });
+  return () => {
+    button.removeEventListener('click', start, true);
+    cancelAnimationFrame(frame);
+    return exposed;
+  };
+}
 
 function noticeResults(page, peer) {
   return page.evaluateHandle(noticeSurface, peer);
@@ -27,6 +54,7 @@ export async function newNoticeResult(page, control, target) {
       replies[index] = noticeRead(target, method, params, await response.json());
     }).catch(() => {});
   }
+  const watch = await control.evaluateHandle(watchRoster, target.excluded);
   page.on('request', observe);
   try {
     await observeClick(page, control, () => { clicked = true; });
@@ -47,6 +75,12 @@ export async function newNoticeResult(page, control, target) {
     return confirmed > 0 && confirmed === replies.length;
   } finally {
     page.off('request', observe);
-    await before.dispose();
+    try {
+      const exposed = await watch.evaluate(stop => stop());
+      assert.equal(exposed, false, 'removed member shown after opening the old notification');
+    } finally {
+      await watch.dispose();
+      await before.dispose();
+    }
   }
 }

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { delay } from '../support/home.mjs';
 import { product } from './journey.mjs';
-import { memberRoster, oldNoticeEvidence } from './reader-evidence.mjs';
+import { memberRoster, noticeSurface, oldNoticeEvidence } from './reader-evidence.mjs';
 import { newNoticeResult } from './notice-target.mjs';
 import { joinedNotices, noticeDesk, row, show, visitMember } from './notices.mjs';
 
@@ -10,7 +10,16 @@ const same = ['同名项目组', '同名项目组'];
 const visitor = i => 'visitor-' + i + '@example.invalid';
 const members = page => page.locator('[data-org-section="members"]');
 
-async function oldTarget(page, event, space, peer = null) {
+async function memberVisible(page, name) {
+  const rows = await page.evaluateHandle(noticeSurface, name);
+  try {
+    return await rows.evaluate(list => list.some(row => row.member));
+  } finally {
+    await rows.dispose();
+  }
+}
+
+async function oldTarget(page, event, space, { peer = null, excluded, roster }) {
   if (event.kind !== 'org-member-joined' || event.target.tab !== 'members' || !event.target.org || !space) return null;
   const entry = row(page, event);
   if (await entry.count() !== 1 || !await entry.isVisible()) return null;
@@ -25,7 +34,7 @@ async function oldTarget(page, event, space, peer = null) {
     !node.matches('[role], [tabindex]') && !node.querySelector('button, a, [role="button"], [tabindex]'));
   const disabled = readOnly || (count === 1 && await control.isVisible() && await control.isDisabled());
   const clicked = !disabled && count === 1 && await control.isVisible() && await control.isEnabled();
-  const observed = clicked && await newNoticeResult(page, control, { org: event.target.org, space, peer });
+  const observed = clicked && await newNoticeResult(page, control, { org: event.target.org, space, peer, excluded, roster });
   if (!clicked) await delay(1000);
   console.log('old notice action', { unique, visible, disabled, clicked, observed });
   return oldNoticeEvidence({ unique, visible, disabled, clicked, observed });
@@ -69,8 +78,8 @@ await product('F27.01', async ({ check, block }) => {
     assert.ok(!(await ipc('org.list')).orgs.some(entry => entry.org === org));
     await check('recovery', async () => {
       await show(page, (await ipc('notifications.list')).items[0]);
-      const evidence = await oldTarget(page, b, orgs[1].space);
-      const exposed = await Promise.all([0, 1].map(i => members(page).getByText(visitor(i), { exact: true }).first().isVisible()));
+      const evidence = await oldTarget(page, b, orgs[1].space, { excluded: [visitor(0), visitor(1)] });
+      const exposed = await Promise.all([0, 1].map(i => memberVisible(page, visitor(i))));
       console.log('deleted target', { evidence, sameNameFallback: exposed[0], deletedContent: exposed[1] });
       assert.deepEqual(exposed, [false, false]);
       if (!evidence) block('recovery', 'Missing evidence for the deleted target notice');
@@ -106,9 +115,9 @@ await product('F27.01', async ({ check, block }) => {
       else block('recovery', 'Unable to confirm the original space after removal');
       await show(page, b);
       assert.equal(await row(page, a).count(), 1);
-      const evidence = await oldTarget(page, b, selected[0].spaceId, peers[0]);
-      const exposed = await members(page).getByText(user, { exact: true }).first().isVisible();
-      const remaining = await members(page).getByText(peers[0], { exact: true }).first().isVisible();
+      const evidence = await oldTarget(page, b, space, { peer: peers[0], excluded: [user], roster: after });
+      const exposed = await memberVisible(page, user);
+      const remaining = await memberVisible(page, peers[0]);
       console.log('departed member in target roster', { evidence, exposed, remaining });
       assert.equal(exposed, false);
       if (!evidence || !remaining) block('recovery', 'Original notification action or remaining member unconfirmed');

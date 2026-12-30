@@ -133,7 +133,12 @@ export function noticeRead(target, method, params, body) {
   if (!target.org || !target.space || body?.ok !== true) return null;
   const result = body.result;
   if (method === 'orgfs.members' && target.peer && params?.spaceId === target.space) {
-    return memberRoster(result, target.space)?.includes(target.peer) ? 'member' : null;
+    const names = memberRoster(result, target.space);
+    if (!names?.includes(target.peer)) return null;
+    if (target.excluded?.some(name => names.includes(name))) return null;
+    if (target.roster !== undefined && (!Array.isArray(target.roster) || names.length !== target.roster.length ||
+        !names.every((name, index) => name === target.roster[index]))) return null;
+    return 'member';
   }
   if (method === 'org.list' && target.peer === null && Array.isArray(result?.orgs) &&
       result.orgs.every(row => typeof row?.org === 'string' && row.org && row.org !== target.org &&
@@ -149,7 +154,8 @@ export function noticeSurface(expected) {
     .map(node => {
       const text = node.innerText.trim();
       const member = node.matches('[data-org-section="members"]') && Boolean(expected) &&
-        [...node.querySelectorAll('*')].some(child => child.innerText?.trim() === expected &&
+        [...node.querySelectorAll('*')].some(child => [...child.childNodes].some(part =>
+          part.nodeType === Node.TEXT_NODE && part.textContent.trim().replace(/^user:/, '') === expected) &&
           child.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
       const refused = !expected && (node.matches('[role="alert"], ' + toast)
         ? text === '暂时无法打开成员名册，请检查网络和组织访问权限。'
