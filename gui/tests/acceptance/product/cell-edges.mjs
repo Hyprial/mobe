@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { waitFor } from '../support/home.mjs';
 import { button } from './support/chat.mjs';
 import { run } from './support/runtime.mjs';
-import { edit, fixture, publish, verifyEdge } from './edit-journey.mjs';
+import { edit, fixture, publish, verifyEdge, verifyRejectedEdge } from './edit-journey.mjs';
 
 await run({
-  'F17.11': ({ step, probe }) => fixture('edges', async ({ views: [{ page }], control }) => {
+  'F17.11': ({ step, probe }) => fixture('edges', async ({ views: [{ page, calls }], control }) => {
     const original = await control('cell');
     const refs = original.members.filter(m => m.role === 'harness').map(m => m.ref);
     assert.equal(refs.length, 2);
@@ -29,13 +30,26 @@ await run({
     await probe('duplicate', async () => {
       await page.reload({ waitUntil: 'domcontentloaded' });
       await edit(page, '平台接入');
+      const before = await control('cell');
+      const since = calls.length;
       await add.click();
       await done.click();
       await button(region, '检查并发布').click();
       const review = button(page, '发布');
-      if (await review.isVisible() && await review.isEnabled()) await review.click();
-      await page.getByText(/重复|相同的连接|连接已存在/).first().waitFor();
-      verifyEdge(await control('cell'), from, 'done', to);
+      await review.click();
+      await page.locator('.toast-host').getByText('参数或 cell 结构未通过校验，修改未执行。', { exact: true }).waitFor();
+      const writes = () => calls.slice(since).filter(call => call.method === 'agent.cell.update');
+      await waitFor(() => writes()[0]?.answer, 'duplicate connection refusal');
+      const [call] = writes();
+      const edges = call.params.params['cell.connections'];
+      assert.equal(edges.length, 2);
+      for (const edge of edges) {
+        assert.deepEqual([edge.from, edge.on, edge.to], [from, 'done', to]);
+      }
+      const after = await control('cell');
+      verifyRejectedEdge(before, after, call.answer);
+      verifyEdge(after, from, 'done', to);
+      assert.equal(writes().length, 1);
     });
     await step('outcome', async () => {
       await open('完成后交给');

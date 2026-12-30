@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { waitFor } from '../support/home.mjs';
 import { button } from './support/chat.mjs';
 import { run } from './support/runtime.mjs';
-import { edit, fixture } from './edit-journey.mjs';
+import { edit, fixture, verifyStaleModel } from './edit-journey.mjs';
 
 await run({
   'F17.04': ({ step }) => fixture('editor', async ({ views: [{ page, calls }], control }) => {
@@ -29,6 +29,20 @@ await run({
       assert.equal((await control('model')).binding, null);
       assert.ok((await region.innerText()).includes('e2e-model'));
       assert.equal(calls.filter(c => c.method === 'agent.model.configure').length, 0);
+    });
+    await step('stale', async () => {
+      await button(region, '检查并发布').click();
+      assert.equal(await control('advance-revision'), before.cell.revision + 1);
+      await button(page, '发布').click();
+      const conflict = page.getByRole('alert').filter({ hasText: '版本冲突' });
+      await conflict.waitFor();
+      verifyStaleModel(before, await control('model'), calls);
+      await button(conflict, '刷新').click();
+      await conflict.waitFor({ state: 'hidden' });
+      const back = button(page, '返回修改');
+      if (await back.isVisible()) await back.click();
+      await region.getByText(/e2e-model/).first().waitFor();
+      verifyStaleModel(before, await control('model'), calls);
     });
     const saved = await step('outcome', async () => {
       await button(region, '检查并发布').click();

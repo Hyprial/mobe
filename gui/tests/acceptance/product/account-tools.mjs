@@ -20,15 +20,16 @@ export async function device(page) {
   await button(page, '第三方依赖').waitFor();
 }
 
-export async function accounts(page) {
+export async function accounts(page, { failure = false } = {}) {
   const add = button(page, '添加供应商');
   if (await add.isVisible()) return;
-  await device(page);
+  if (!await button(page, '第三方依赖').isVisible()) await device(page);
   await page.getByText('本机模型账号', { exact: true }).first().click();
   const consent = page.getByRole('button', { name: /^允许并(读取服务商|查看账号列表)$/ });
-  await waitFor(async () => await consent.isVisible() || await add.isVisible(), 'provider directory or consent');
+  const ready = failure ? button(page, '重新读取').first() : add;
+  await waitFor(async () => await consent.isVisible() || await ready.isVisible(), 'provider directory or consent');
   if (await consent.isVisible()) await consent.click();
-  await add.waitFor();
+  await ready.waitFor();
 }
 
 export async function add(page, method, provider) {
@@ -47,4 +48,20 @@ export function verifyRemoved(before, after, target) {
 
 export function redacted(secret, ...values) {
   assert.ok(secret && !JSON.stringify(values).includes(secret));
+}
+
+export function addedKey(previous, current) {
+  assert.equal(current.length, previous.length + 1);
+  assert.equal(new Set(current).size, current.length);
+  assert.ok(previous.every(id => current.includes(id)));
+  const added = current.find(id => !previous.includes(id));
+  assert.ok(added);
+  return added;
+}
+
+export function verifyLogout(params, provider, keyId) {
+  assert.ok(keyId && provider);
+  assert.equal(params.provider, provider);
+  assert.equal(params.keyId, keyId);
+  assert.equal(params.accountId, undefined);
 }

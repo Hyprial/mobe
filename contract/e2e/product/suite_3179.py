@@ -191,6 +191,12 @@ def setup(mode, root, stack):
             elif unavailable.exists():
                 unavailable.rename(folder)
             return folder.is_dir()
+        if mode == "editor" and op == "advance-revision":
+            cell = daemon_request(peer, "agent.cell.get", {"name": "Code"})["cell"]
+            return daemon_request(peer, "agent.cell.update", {
+                "name": "Code", "expectedRevision": cell["revision"], "members": cell["members"],
+                "params": {**cell["params"], "responsibility": "独立修订"},
+            })["revision"]
         if mode == "editor" and op == "model":
             return daemon_request(peer, "agent.model.status", {"name": "Code"})
         if op == "access":

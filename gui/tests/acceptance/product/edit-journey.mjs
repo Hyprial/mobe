@@ -33,3 +33,19 @@ export function verifyEdge(cell, from, on, to) {
   assert.equal(edges[0].to, to);
   assert.equal(edges[0].on, on);
 }
+
+export function verifyRejectedEdge(before, after, answer) {
+  assert.equal(answer?.ok, false);
+  assert.equal(answer.code, 'INVALID_ARGUMENT');
+  assert.ok(Number.isInteger(before.revision));
+  assert.equal(after.revision, before.revision);
+  assert.deepEqual(after, before);
+}
+
+export function verifyStaleModel(before, current, calls) {
+  assert.equal(current.agentId, before.agentId);
+  assert.equal(current.member, before.member);
+  assert.equal(current.cell.revision, before.cell.revision + 1);
+  assert.equal(current.binding, null);
+  assert.deepEqual(calls.filter(c => ['agent.cell.update', 'agent.model.configure'].includes(c.method)), []);
+}
