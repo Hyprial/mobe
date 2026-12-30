@@ -11,12 +11,13 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from mobe.core.domain.messaging.conversations.merge import visible_messages
 from mobe.core.domain.messaging.conversations.record.blocks import (
     ROOT,
     SUFFIX,
@@ -101,13 +102,19 @@ class ConversationDocuments:
             fs, spaces = self._open()
             return self._list_cell(fs, spaces, cell_id, with_bodies=True)
 
-    def watch_cells(self) -> dict[str, tuple[RecordEntry, ...] | None]:
+    def watch_cells(self, keys: Collection[str]) -> dict[str, bool | None]:
         """Refresh the subscription baseline, reporting unreadable documents individually."""
         with self._lock:
             fs, spaces = self._open()
             unreadable: set[str] = set()
             self._sweep(fs, spaces, unreadable=unreadable)
-            return {**self._cached_cells(), **dict.fromkeys(unreadable | self._pending_cells)}
+            cells = self._cached_cells()
+            unreadable.update(self._pending_cells)
+        visibility: dict[str, bool | None] = {
+            cell: bool(visible_messages(entries, keys)) for cell, entries in cells.items()
+        }
+        visibility.update(dict.fromkeys(unreadable))
+        return visibility
 
     def known_cells(self) -> dict[str, tuple[RecordEntry, ...]]:
         """Every known conversation's entries without bodies; raises ``RecordUnavailable``."""

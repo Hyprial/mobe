@@ -102,13 +102,7 @@ def record_heads_for(
 
 def record_directory_for(app: Any, *, keys: Collection[str], authority: str) -> dict[str, bool | None]:
     """Current visibility by document for a new subscription, or None for a pending read."""
-    from mobe.core.domain.messaging.conversations import visible_messages
-
-    cells = _documents(app, authority).watch_cells()
-    return {
-        cell: None if entries is None else bool(visible_messages(entries, keys))
-        for cell, entries in cells.items()
-    }
+    return _documents(app, authority).watch_cells(keys)
 
 
 def read_record_cell(app: Any, cell_id: str, *, authority: str) -> Any:
