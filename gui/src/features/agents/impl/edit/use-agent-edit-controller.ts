@@ -737,8 +737,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       const after = afterResult?.row ?? null;
       const sessionLost = before.hasLastSessionId === true && (!after || after.hasLastSessionId !== true || after.newSession === true
         || (sessionRef !== undefined && after.sessionRef !== sessionRef));
-      if (!after || (after.cwd ?? '').trim() !== selected || after.startupFailure || sessionLost) {
-        const reason = after?.startupFailure?.message ?? (sessionLost ? '已有会话未能保留' : '工作目录回读未确认');
+      if (!after || afterResult?.cell === null || (after.cwd ?? '').trim() !== selected || after.startupFailure || sessionLost) {
+        const reason = after?.startupFailure?.message ?? (sessionLost ? '已有会话未能保留' : afterResult?.cell === null ? 'cell 回读未确认' : '工作目录回读未确认');
         const runtime = after ? runStateOf(after) ?? '状态未确认' : '状态未确认';
         patch({
           runState: runtime,
