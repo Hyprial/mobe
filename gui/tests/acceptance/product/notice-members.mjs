@@ -2,12 +2,39 @@
 import assert from 'node:assert/strict';
 import { delay } from '../support/home.mjs';
 import { product } from './journey.mjs';
-import { oldNoticeEvidence } from './reader-evidence.mjs';
+import { oldNoticeEvidence, freshNoticeResult } from './reader-evidence.mjs';
 import { joinedNotices, noticeDesk, popup, row, show, visitMember } from './notices.mjs';
 
 const same = ['同名项目组', '同名项目组'];
 const visitor = i => 'visitor-' + i + '@example.invalid';
 const members = page => page.locator('[data-org-section="members"]');
+
+function noticeResults(page) {
+  return page.evaluateHandle(() => [...document.querySelectorAll('[data-org-section="members"], [role="alert"]')]
+    .filter(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+    .map(node => ({ node, text: node.innerText.trim() })));
+}
+
+async function newNoticeResult(page, control) {
+  const before = await noticeResults(page);
+  try {
+    await control.click();
+    const deadline = Date.now() + 4500;
+    while (Date.now() < deadline) {
+      await delay(150);
+      if (await popup(page).isVisible()) continue;
+      const after = await noticeResults(page);
+      try {
+        if (await page.evaluate(freshNoticeResult, [before, after])) return true;
+      } finally {
+        await after.dispose();
+      }
+    }
+    return false;
+  } finally {
+    await before.dispose();
+  }
+}
 
 async function oldTarget(page, event) {
   const entry = row(page, event);
@@ -23,10 +50,8 @@ async function oldTarget(page, event) {
     !node.matches('[role], [tabindex]') && !node.querySelector('button, a, [role="button"], [tabindex]'));
   const disabled = readOnly || (count === 1 && await control.isVisible() && await control.isDisabled());
   const clicked = !disabled && count === 1 && await control.isVisible() && await control.isEnabled();
-  if (clicked) await control.click();
+  const observed = clicked && await newNoticeResult(page, control);
   await delay(1000);
-  const observed = clicked && await popup(page).isHidden() &&
-    (await members(page).isVisible() || await page.getByRole('alert').first().isVisible());
   console.log('old notice action', { unique, visible, disabled, clicked, observed });
   return oldNoticeEvidence({ unique, visible, disabled, clicked, observed });
 }

@@ -73,8 +73,9 @@ async function hidden(lab) {
   const own = await history(writer, conversationId);
   assert.ok(own.some(row => row.messageId === blockId && row.message === post.message && row.published === true));
   assert.ok(!own.some(row => row.message === stale));
+  let groupState;
   if (lab.chat) {
-    await removedChat(lab, own);
+    groupState = await removedChat(lab, own);
     await page.bringToFront();
   }
   if (mode === 'comment' || mode === 'retry') assert.ok(!own.some(row => row.message === answer));
@@ -98,6 +99,7 @@ async function hidden(lab) {
   await absent();
   if (mode === 'link') await follow(page, post, link, false);
   await absent();
+  if (lab.chat && !groupState) throw new Error('Original group entry or read result unconfirmed after reload');
 }
 
 async function exercise(writer, reader, post, original, authorPage, page, chat) {
