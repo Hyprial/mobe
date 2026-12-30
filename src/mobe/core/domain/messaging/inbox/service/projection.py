@@ -25,6 +25,7 @@ from mobe.core.domain.messaging.inbox.links.pull  import (
     DeliveryStatus,
     DeliveryStatusStore,
 )
+from mobe.core.domain.messaging.inbox.service.state import NATIVE_INPUT
 from mobe.core.domain.messaging.inbox.service.delivery.notices import _ExpiredSenderNotice
 from mobe.core.domain.messaging.inbox.service.synchronization import (
     _record_committed_change,
@@ -224,7 +225,7 @@ class InboxServiceProjectionMixin:
         ).fetchall()
         return tuple((str(row["recipient"]), int(row["pending"])) for row in rows)
     @_synchronized
-    def unfetched_recipient_stats(self) -> tuple[tuple[str, int, int], ...]:
+    def unfetched_recipient_stats(self, *, native_only: bool = False) -> tuple[tuple[str, int, int], ...]:
         """Per-recipient depth and oldest arrival over mail NOBODY HAS TAKEN.
 
         "Taken" has TWO spellings, because the two dispatch paths mark
@@ -245,9 +246,10 @@ class InboxServiceProjectionMixin:
         """
 
         rows = self._db.execute(
-            """SELECT recipient, COUNT(*) AS pending, MIN(received_at_ms) AS oldest
+            f"""SELECT recipient, COUNT(*) AS pending, MIN(received_at_ms) AS oldest
                FROM inbox
                WHERE consumed = 0
+                 AND {NATIVE_INPUT if native_only else "1"}
                  AND fetched_at_ms IS NULL
                  AND (message_expires_at_ms IS NOT NULL
                       OR expires_at_ms <= received_at_ms + ?)
@@ -290,11 +292,13 @@ class InboxServiceProjectionMixin:
         recipient: str,
         *,
         now_ms: int | None = None,
+        native_only: bool = False,
     ) -> tuple[InboxMessage, ...]:
         now = self._now_ms() if now_ms is None else now_ms
         rows = self._db.execute(
-            """SELECT * FROM inbox
+            f"""SELECT * FROM inbox
                WHERE recipient = ? AND consumed = 0
+                 AND {NATIVE_INPUT if native_only else "1"}
                  AND (expires_at_ms IS NULL OR expires_at_ms > ?)
                  AND NOT EXISTS (
                      SELECT 1 FROM harness_failure_settlements
@@ -335,8 +339,9 @@ class InboxServiceProjectionMixin:
 
         now = self._now_ms() if now_ms is None else now_ms
         rows = self._db.execute(
-            """SELECT * FROM inbox
+            f"""SELECT * FROM inbox
                WHERE recipient = ? AND consumed = 0
+                 AND {NATIVE_INPUT}
                  AND (expires_at_ms IS NULL OR expires_at_ms > ?)
                  AND NOT EXISTS (
                      SELECT 1 FROM harness_failure_settlements
@@ -405,19 +410,7 @@ class InboxServiceProjectionMixin:
         if completed_turn and only is None:
             raise ValueError("completed_turn requires an explicit candidate id")
         now = self._now_ms() if now_ms is None else now_ms
-        rows = self._db.execute(
-            """SELECT * FROM inbox
-               WHERE recipient = ? AND consumed = 0
-                 AND (expires_at_ms IS NULL OR expires_at_ms > ?)
-                 AND NOT EXISTS (
-                     SELECT 1 FROM harness_failure_settlements
-                      WHERE harness_failure_settlements.message_id = inbox.message_id
-                        AND harness_failure_settlements.terminal = 1
-                 )
-               ORDER BY arrival_id""",
-            (recipient, now),
-        ).fetchall()
-        messages = tuple(self._row_message(row) for row in rows)
+        messages = self.pending_messages(recipient, now_ms=now, native_only=True)
         if only is not None:
             messages = tuple(m for m in messages if m.message_id in only)
         self._stamp_inbox_fetch(messages, now, completed_turn=completed_turn)
@@ -441,7 +434,7 @@ class InboxServiceProjectionMixin:
 
         now = self._now_ms() if now_ms is None else now_ms
         return self._admit_dispatch(
-            self.pending_messages(recipient, now_ms=now), now, exclude
+            self.pending_messages(recipient, now_ms=now, native_only=True), now, exclude
         )
 
     @_synchronized
@@ -488,7 +481,7 @@ class InboxServiceProjectionMixin:
         if completed_turn and only is None:
             raise ValueError("completed_turn requires an explicit candidate id")
         now = self._now_ms() if now_ms is None else now_ms
-        candidates = self.pending_messages(recipient, now_ms=now)
+        candidates = self.pending_messages(recipient, now_ms=now, native_only=True)
         if only is not None:
             candidates = tuple(m for m in candidates if m.message_id in only)
         admitted = self._admit_dispatch(candidates, now, frozenset())
@@ -560,6 +553,7 @@ class InboxServiceProjectionMixin:
         params: tuple[object, ...] = (*keys, now, *since_params)
         rows = self._db.execute(
             f"""SELECT * FROM inbox WHERE recipient IN ({placeholders})
+                  AND {NATIVE_INPUT}
                   AND consumed = 0 AND (expires_at_ms IS NULL OR expires_at_ms > ?)
                   AND NOT EXISTS (SELECT 1 FROM harness_failure_settlements
                                    WHERE harness_failure_settlements.message_id = inbox.message_id
