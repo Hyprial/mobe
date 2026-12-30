@@ -825,6 +825,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/actors/communications/operator/handover.py": ("resident", ("new-module: verified terminal handover and release (#3145)",)),
     "core/app/application/actors/communications/operator/lifecycle.py": ("resident", ("new-module: operator start and status (#3145)",)),
     "core/app/application/actors/communications/operator/native.py": ("resident", ("new-module: native return preflight (#3145)",)),
+    "core/app/application/actors/communications/operator/recovery.py": ("resident", ("new-module: pending connector stop verification (#3145)",)),
     "core/app/application/actors/communications/operator/source.py": ("resident", ("new-module: current member launch snapshot (#3145)",)),
     "core/app/application/messaging/inbox_surface/external/__init__.py": ("resident", ("new-module: authenticated member message view (#3145)",)),
     "core/app/application/messaging/inbox_surface/external/actions.py": ("resident", ("new-module: caller-bound message dispatch (#3145)",)),

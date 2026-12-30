@@ -147,6 +147,26 @@ class DesiredState:
         return any(r.domain == "harness" and r.resource_key == f"harness:external:{name}"
                    and CONNECTOR_STOP_ATTEMPT in r.payload for r in self.lifecycle_resources)
 
+    def connector_stop_operations(self):
+        """Limit restart checks to the operations named by outstanding stops."""
+        for resource in self.lifecycle_resources:
+            attempt = resource.payload.get(CONNECTOR_STOP_ATTEMPT)
+            if (resource.domain == "harness" and resource.resource_key.startswith("harness:external:")
+                    and isinstance(attempt, str) and attempt.count(":") >= 2):
+                yield attempt.rsplit(":", 2)[0]
+
+    def confirmed_connector_stop(self, stopped, token, forward, inverse) -> Self | None:
+        """Build a candidate for compare-and-save, contingent on checking hc at this version."""
+        key = f"harness:external:{stopped.member or stopped.name}"
+        resource = _resource_map(self).get(("harness", key))
+        if (stopped.status != "stopped" or stopped.harness != "external" or not token
+                or stopped not in self.harnesses or resource is None or resource.resource_token != token
+                or resource.payload != {**stopped.to_json(), CONNECTOR_STOP_ATTEMPT: forward if resource.active else inverse}
+                or any(r.domain == "harness" and r.resource_key == key and not r.completed
+                       for r in self.lifecycle_receipts)):
+            return None
+        return _with_external_resource(self, "harness", key, True, stopped.to_json())
+
     def provisional_connector(self, receipt: StoredLifecycleReceipt) -> bool:
         return (receipt.domain == "harness" and receipt.resource_key.startswith("harness:external:")
                 and self.connector_stop_pending(receipt.resource_key.removeprefix("harness:external:")))

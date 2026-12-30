@@ -49,6 +49,8 @@
 
 若恢复已进入启动流程，通信程序启动失败后须等回滚完成。若程序已启动，后续路由配置失败，还须确认这次启动的程序已经停妥。两种情况都要核对原停止记录和本次操作。安装资格仍有效时，可用原版本显式恢复。安装核验失败时，仍须重新批准、撤销或切回原生。缺少原记录、记录不符或结束未确认时，不能推断回滚成功。
 
+恢复过程中 daemon 重启时，若无法核实旧终端，成员保持 `needs-recovery`。若补偿超时，原操作仍是失败。下次启动 daemon 时会再次核对原操作、成员、版本和启动记录。只有确认终端不存在，或找到这次启动的确切终端、将它停止并重新查空，成员才恢复到 `stopped`，由操作者重新决定下一步。此过程不会自动重启外部 Bot、重新授权或重发消息。
+
 通信绑定操作只允许本机直接 IPC。桌面页面和配对设备的 `agent.start` 不接受 `connector` 参数或 `harness=external`，在派发前返回 `INVALID_ARGUMENT`。原生启动仍沿用原有权限。
 
 `prepare` 和 `release` 在写入前检查成员与本机终端。遇到 `TERMINAL_SOCKET_PATH_TOO_LONG` 请缩短测试或安装目录，`TERMINAL_HOST_UNAVAILABLE` 请先检查终端宿主，`MODEL_COMBINATION_UNSUPPORTED` 且 `phase=admission`、`reason=mode` 表示宿主不支持所需模式，`AGENT_EXISTS` 表示该名称正在删除。以上拒绝均不会提交新绑定或解除现有绑定。
