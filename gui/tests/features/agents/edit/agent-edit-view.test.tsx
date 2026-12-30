@@ -464,7 +464,7 @@ describe('AgentEditView', () => {
     expect(onPublish).not.toHaveBeenCalled();
   });
 
-  it('keeps failed, empty and stale catalogs separate and never posts a typed query', async () => {
+  it('F16.09 keeps failed, empty and stale catalogs separate and never posts a typed query', async () => {
     const onSetModel = vi.fn();
     const readModelChoices = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ models: [] })
       .mockResolvedValueOnce({ models: [{ kind: 'group', id: 'group/new', name: 'New' }] });
@@ -479,6 +479,7 @@ describe('AgentEditView', () => {
     expect(await dialog.findByText('当前引擎没有可用模型。')).toBeVisible();
     fireEvent.click(dialog.getByText('刷新模型'));
     expect(await dialog.findByText(/当前选择已不在/)).toBeVisible();
+    expect(dialog.getByText(/目录不代表模型服务在线/)).toBeVisible();
     const search = dialog.getByRole('searchbox');
     fireEvent.change(search, { target: { value: 'arbitrary' } });
     fireEvent.keyDown(search, { key: 'Enter' });

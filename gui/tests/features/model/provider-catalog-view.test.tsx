@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, waitFor, fireEvent, screen, within } from '@testing-library/react';
 import { useLayoutEffect, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type {
@@ -154,7 +154,18 @@ describe('catalog add flow', () => {
     expect(screen.queryByRole('switch')).toBeNull();
   });
 
-  it('passes a custom configuration through a single explicit action and clears the secret input', () => {
+  it('F16.02 F16.03 opens AI setup from the directory and restores focus on cancel', async () => {
+    renderView(makeModel({ catalog: contractCatalog('directory') }), makeActions({ onUpdate: vi.fn() }));
+    const add = screen.getByRole('button', { name: '接入新的 AI' });
+    expect(screen.getByRole('heading', { name: '接入 AI' })).toBeVisible();
+    fireEvent.click(add);
+    const sheet = within(screen.getByRole('region', { name: '添加供应商' }));
+    expect(sheet.getByRole('heading', { name: '接入新的 AI' })).toBeVisible();
+    fireEvent.keyDown(sheet.getByRole('searchbox'), { key: 'Escape' });
+    await waitFor(() => expect(add).toHaveFocus());
+  });
+
+  it('F16.10 validates the host before passing a custom configuration through a single explicit action and clears the secret input', () => {
     const onUpdate = vi.fn();
     renderView(makeModel({ catalog: contractCatalog('directory') }), makeActions({ onUpdate }));
     fireEvent.click(screen.getByRole('button', { name: '添加供应商' }));
@@ -163,7 +174,16 @@ describe('catalog add flow', () => {
     fireEvent.change(dialog.getByLabelText('名称'), { target: { value: 'Sample' } });
     fireEvent.change(dialog.getByLabelText('ID'), { target: { value: 'sample' } });
     const entered = dialog.getByLabelText('ID') as HTMLInputElement;
-    fireEvent.change(dialog.getByLabelText('Base URL'), { target: { value: `https://${entered.value}/v1` } });
+    const address = dialog.getByLabelText('Base URL');
+    for (const value of ['https://', 'https:///v1', 'http://example.com', 'https://example.com:99999', 'https://user@host']) {
+      fireEvent.change(address, { target: { value } });
+      fireEvent.click(dialog.getByRole('button', { name: '保存' }));
+      expect(onUpdate).not.toHaveBeenCalled();
+      expect(dialog.getByRole('alert')).toHaveTextContent('地址');
+      expect(address).toHaveFocus();
+      expect(entered).toHaveValue('sample');
+    }
+    fireEvent.change(address, { target: { value: `https://${entered.value}/v1` } });
     const key = dialog.getByLabelText('API 密钥');
     fireEvent.change(key, { target: { value: 'example-not-a-credential' } });
     expect(onUpdate).not.toHaveBeenCalled();

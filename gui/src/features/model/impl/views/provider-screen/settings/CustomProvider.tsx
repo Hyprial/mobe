@@ -11,6 +11,20 @@ const protocols: ReadonlyArray<{ value: Custom['protocol']; label: string }> = [
   { value: 'decide', label: 'System One' },
 ];
 
+function validEndpoint(value: string) {
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(value)?.[1];
+  if (!authority || /[?#@\\\s]/.test(value) || authority.includes('%')) return false;
+  try {
+    const url = new URL(value);
+    if (!url.hostname || url.port === '0') return false;
+    if (url.protocol === 'https:') return true;
+    if (url.hostname === '[::1]') return true;
+    return /^127(?:\.\d{1,3}){3}$/.test(url.hostname) && authority.split(':')[0] === url.hostname;
+  } catch {
+    return false;
+  }
+}
+
 export function CustomProvider({ configured, onClose, onSubmit }: {
   readonly configured: ReadonlySet<string>;
   readonly onClose: () => void;
@@ -41,7 +55,8 @@ export function CustomProvider({ configured, onClose, onSubmit }: {
       setError('此 ID 已存在，请改用其他 ID。');
       return;
     }
-    if (!/^https?:\/\//.test(baseUrl) || /[?#@\\\s]/.test(baseUrl)) {
+    if (!validEndpoint(baseUrl)) {
+      form.current.querySelector<HTMLInputElement>('[name=baseUrl]')?.focus();
       setError('请填写 HTTPS 地址或本机回环服务地址，移除账号、查询参数和片段。');
       return;
     }

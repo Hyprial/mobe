@@ -65,6 +65,8 @@ export function ProviderKeysView({ model, actions, setup, onOpenTools }: Provide
   const [disabledExpanded, setDisabledExpanded] = useState(false);
   const [choiceOpen, setChoiceOpen] = useState(false);
   const setupPending = useRef(Boolean(setup));
+  const connectTrigger = useRef<HTMLButtonElement>(null);
+  const fromConnect = useRef(false);
   const addTrigger = useRef<HTMLButtonElement>(null);
   const [preferred, setPreferred] = useState(setup);
   const [masked, setMasked] = useState(false);
@@ -307,6 +309,13 @@ export function ProviderKeysView({ model, actions, setup, onOpenTools }: Provide
 
   return (
     <section className="model-providers" data-directory={directory ? 'true' : undefined} aria-busy={model.refreshing || model.gateway === 'loading' || switchBusy}>
+      {directory && !selection && (
+        <div className="model-providers__toolbar">
+          <h2>接入 AI</h2>
+          <Button ref={connectTrigger} variant="primary" size="sm" disabled={writeBlocked || choiceOpen}
+            onClick={() => { fromConnect.current = true; handleOpenAdd(); }}>接入新的 AI</Button>
+        </div>
+      )}
       {model.gateway === 'running' && !directory ? <p className="model-providers__intro">{PAGE_COPY.running}</p> : null}
       {!directory && <div className="model-providers__toolbar">
         <div className="model-providers__actions">
@@ -393,7 +402,8 @@ export function ProviderKeysView({ model, actions, setup, onOpenTools }: Provide
       ) : null}
       {renderBody()}
       {directory && !selection && !choiceOpen && (
-        <Button ref={addTrigger} variant="ghost" size="sm" disabled={writeBlocked} onClick={handleOpenAdd}>
+        <Button ref={addTrigger} variant="ghost" size="sm" disabled={writeBlocked}
+          onClick={() => { fromConnect.current = false; handleOpenAdd(); }}>
           <Icon name="plus" size="sm" />添加供应商
         </Button>
       )}
@@ -411,7 +421,10 @@ export function ProviderKeysView({ model, actions, setup, onOpenTools }: Provide
         onUnavailable={handleUnavailable}
         onClose={() => {
           setChoiceOpen(false);
-          if (directory) requestAnimationFrame(() => addTrigger.current?.focus());
+          if (directory) {
+            const trigger = fromConnect.current ? connectTrigger : addTrigger;
+            requestAnimationFrame(() => trigger.current?.focus());
+          }
         }}
       />
       {dialog?.kind === 'add' ? (
