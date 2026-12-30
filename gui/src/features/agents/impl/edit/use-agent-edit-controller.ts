@@ -678,7 +678,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       const readback = async () => {
         try {
           const observed = directoryRow(await write.list!(), agentId);
-          await write.cellGet!(agentId);
+          const cell = await write.cellGet!(agentId).catch(() => null);
+          void cell;
           if (!observed || observed.uri !== before.uri || observed.actor !== before.actor) return null;
           return observed;
         } catch {
