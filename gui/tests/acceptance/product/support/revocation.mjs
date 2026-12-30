@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { chatPage, recentConversation } from '../../support/browser.mjs';
 import { button, input } from './chat.mjs';
+import { Unavailable } from './runtime.mjs';
 
 export function verifyRoster(info, members, { rows, hints, actions }) {
   const named = name => members.filter(m => m.user.replace(/^user:/, '') === name);
@@ -15,21 +16,52 @@ export function verifyRoster(info, members, { rows, hints, actions }) {
   assert.equal(actions, 0);
 }
 
-export function verifyDenial({ opened, refused, editable, sendable, writes }, before, after) {
+export function verifyDenial({ opened, refused, editable, sendable }) {
   assert.ok(opened && refused);
   assert.equal(editable, false);
   assert.equal(sendable, false);
-  assert.equal(writes, 0);
-  assert.ok(before.directId);
-  assert.equal(after.directId, before.directId);
-  for (const key of ['group', 'direct']) {
+}
+
+export function verifySnapshot(before, receipts) {
+  const ids = [...receipts.direct, ...receipts.group];
+  if (!receipts.directId || !receipts.groupId || receipts.direct.length !== 2 ||
+      receipts.group.length !== 2 || !ids.every(Boolean)) throw new Unavailable();
+  assert.notEqual(receipts.directId, receipts.groupId);
+  assert.ok(before);
+  assert.equal(new Set(ids).size, 4);
+  for (const [key, other] of [['direct', 'group'], ['group', 'direct']]) {
+    assert.equal(before[key + 'Id'], receipts[key + 'Id']);
     assert.ok(Array.isArray(before[key]));
-    assert.deepEqual(after[key], before[key]);
+    for (const id of receipts[key]) assert.equal(before[key].filter(value => value === id).length, 1);
+    assert.ok(!receipts[other].some(id => before[key].includes(id)));
   }
+}
+
+export async function checkRevocation({ probe, combine }, receipts, { control, writes, check, checkRoster }) {
+  let before;
+  const baseline = await probe('history-before', async () => {
+    before = await control('history');
+    verifySnapshot(before, receipts);
+  });
+  const count = writes();
+  if (!await probe('recovery', () => control('revoke'))) return;
+  let denial;
+  await probe('denial', async () => {
+    denial = await check(receipts.directId ?? before?.directId);
+    await checkRoster();
+    verifyDenial(denial);
+  });
+  if (baseline) await probe('history-kept', async () => assert.deepEqual(await control('history'), before));
+  await probe('zero-writes', () => {
+    assert.equal(writes() - count, 0);
+    if (!denial?.opened) throw new Unavailable();
+  });
+  combine('recovery', 'history-before', 'denial', 'zero-writes', 'history-kept');
 }
 
 export async function attempt(page, contact, directId) {
   const member = await contact.isVisible() && await contact.isEnabled();
+  if (!member && !directId) throw new Unavailable();
   const old = member ? contact : recentConversation(page, directId).first();
   const opened = await old.isVisible() && await old.isEnabled();
   if (opened) await old.click();

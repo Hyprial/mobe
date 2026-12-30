@@ -166,7 +166,7 @@
       "deferred": ["F10.07", "G38", "F12.05", "F12.08", "F13.05", "F13.06", "F14.04"],
       "sections": [
         {"section": "私聊与最近会话", "cases": [
-          {"id": "F07.03", "name": "从名册发私聊", "test": "gui/tests/acceptance/product/direct.mjs", "also": ["no-refresh", "draft", "roundtrip", "roster", "add-member", "group-exchange"]},
+          {"id": "F07.03", "name": "从名册发私聊", "test": "gui/tests/acceptance/product/direct.mjs", "also": ["no-refresh", "draft", "roundtrip", "roster", "add-member", "group-exchange", "history-before", "denial", "zero-writes", "history-kept"]},
           {"id": "F10.01", "name": "从最近会话返回", "test": null},
           {"id": "F10.02", "name": "新建真人私聊", "test": null},
           {"id": "F10.03", "name": "给指定 Agent 发消息", "test": null},

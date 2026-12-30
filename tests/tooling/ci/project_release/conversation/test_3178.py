@@ -32,7 +32,7 @@ def test_reverse_requires_more_than_the_message_id(suite):
 
 
 def test_readback_keeps_group_and_direct_messages_separate(suite, monkeypatch):
-    completeness = {"pageCompleteness": "complete"}
+    completeness = {"pageCompleteness": "complete", "recordAvailable": True}
 
     def request(peer, method, params):
         if method == "conversations.list":
@@ -47,7 +47,15 @@ def test_readback_keeps_group_and_direct_messages_separate(suite, monkeypatch):
 
     monkeypatch.setattr(suite, "daemon_request", request)
     info = {"uidA": "a", "uidB": "b", "group": "g"}
-    assert suite.history(None, info) == {"directId": "dm", "direct": ["dm-send"], "group": ["g-send"]}
+    assert suite.history(None, info) == {
+        "directId": "dm", "groupId": "g", "direct": ["dm-send"], "group": ["g-send"],
+    }
+    for invalid in ({"recordAvailable": False}, {"nextOlderCursor": "more"}, {"conversationId": "other"}):
+        completeness.update(invalid)
+        with pytest.raises(AssertionError):
+            suite.history(None, info)
+        completeness.clear()
+        completeness.update(pageCompleteness="complete", recordAvailable=True)
     completeness.clear()
     with pytest.raises(AssertionError):
         suite.history(None, info)

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
-import { bubble, button, group, ids, submit, token } from './support/chat.mjs';
-import { addHarness, command, panel, preserved, question, recoverReset, running, state, verifyBinding, verifyHistory } from './support/agents.mjs';
-import { receipt } from './support/runtime.mjs';
+import { bubble, button, group, submit, token } from './support/chat.mjs';
+import { addHarness, checkResetHistory, command, panel, preserved, question, recoverReset, running, state, verifyBinding } from './support/agents.mjs';
+import { receipt, Unavailable } from './support/runtime.mjs';
 import { fixture } from './support/fixture-3179.mjs';
 
 const configuration = ({ agentId, provider, model, preferredHarness, harnessArgs }) =>
@@ -76,6 +76,7 @@ export async function reset({ step, probe, combine }, { info, control, views: [v
   const grants = main ? null : await control('grants');
   const binding = main ? null : await control('binding');
   let identity;
+  let second;
   const old = await question(view, before, '按顺序编号：红茶、咖啡', '1. 红茶\n2. 咖啡');
   const cancelled = await probe('cancel', async () => {
     const { dialog } = await preview(view, before);
@@ -97,7 +98,7 @@ export async function reset({ step, probe, combine }, { info, control, views: [v
       assert.deepEqual(await control('grants'), grants);
       assert.equal(await control('files'), true);
     }
-    await question(view, before, '反过来', '1. 咖啡\n2. 红茶', false);
+    second = await question(view, before, '反过来', '1. 咖啡\n2. 红茶', false);
   });
   const after = await step('action', async () => {
     const { dialog, operationId } = await preview(view, before);
@@ -118,11 +119,8 @@ export async function reset({ step, probe, combine }, { info, control, views: [v
     const since = calls.length;
     await page.reload({ waitUntil: 'domcontentloaded' });
     await openTargetChat(page, name);
-    await waitFor(() => calls.slice(since).some(c => c.method === 'conversations.history' &&
-      c.params.conversationId === old.documentId && c.answer?.ok), 'reloaded conversation');
-    const history = calls.slice(since).filter(c => c.method === 'conversations.history' &&
-      c.params.conversationId === old.documentId && c.answer?.ok).flatMap(c => c.answer.result.entries);
-    verifyHistory(old, history, await ids(page));
+    await checkResetHistory(view, since, old, second);
+    if (!second) throw new Unavailable();
   });
   if (main) {
     await probe('configuration', async () => {
@@ -248,10 +246,7 @@ async function unknown({ control, views: [view] }) {
   const { dialog, operationId } = await preview(view, old);
   const since = await recoverReset(view, dialog, old, operationId);
   assert.equal((await state(control, 'Code')).agentId, old.agentId);
-  const history = () => view.calls.slice(since).filter(c => c.method === 'conversations.history' &&
-    c.params.conversationId === prior.documentId && c.answer?.ok);
-  await waitFor(() => history().length > 0, 'history after reset');
-  verifyHistory(prior, history().flatMap(c => c.answer.result.entries), await ids(view.page));
+  await checkResetHistory(view, since, prior);
   const writes = view.calls.filter(c => c.method === 'agent.reset');
   assert.equal(writes.length, 1);
   assert.deepEqual(writes[0].params, { operationId });

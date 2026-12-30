@@ -13,10 +13,49 @@ export function verifyStart(params, result, id, cwd) {
   assert.equal(result.running, true);
 }
 
-export function verifyHistory(old, history, visible) {
+function completeHistory(old, calls) {
+  let complete = false;
+  for (const { params, answer } of calls) {
+    const page = answer?.result;
+    if (!answer?.ok || page?.ok !== true || page.conversationId !== old.documentId ||
+        page.mode !== params.mode || page.recordAvailable !== true || page.pageCompleteness !== 'complete' ||
+        !Array.isArray(page.entries) || (page.legacyConversationId !== old.chat &&
+          !(page.legacyConversationId === null && !page.entries.length))) {
+      complete = false;
+    } else if (params.mode === 'after') {
+      complete = complete && page.nextCursor === null && page.nextOlderCursor == null;
+    } else {
+      const whole = params.mode === undefined && page.nextOlderCursor == null;
+      const tail = params.mode === 'tail' && page.nextOlderCursor === null;
+      complete = params.cursor === undefined && page.nextCursor === null && (whole || tail);
+    }
+  }
+  return complete;
+}
+
+function reads(old, calls) {
+  return calls.filter(c => c.method === 'conversations.history' && c.params.conversationId === old.documentId);
+}
+
+export function verifyHistory(old, calls, visible, second) {
+  const history = reads(old, calls);
+  assert.ok(old.documentId && old.chat && completeHistory(old, history));
   const prior = [old.id, old.sent];
-  assert.ok(!history.some(e => prior.includes(e.messageId) || /红茶|咖啡/.test(e.message)));
+  if (second) {
+    assert.equal(second.documentId, old.documentId);
+    assert.equal(second.chat, old.chat);
+    prior.push(second.id, second.sent);
+  }
+  assert.ok(prior.every(Boolean) && new Set(prior).size === prior.length);
+  const entries = history.flatMap(c => c.answer?.ok ? c.answer.result.entries : []);
+  assert.ok(!entries.some(e => prior.includes(e.messageId) || /红茶|咖啡/.test(e.message)));
   assert.ok(!visible.some(id => prior.includes(id)));
+}
+
+export async function checkResetHistory({ page, calls }, since, old, second) {
+  await waitFor(() => completeHistory(old, reads(old, calls.slice(since))), 'complete original conversation');
+  const visible = await ids(page);
+  verifyHistory(old, calls.slice(since), visible, second);
 }
 
 export function verifyBinding(before, after, id) {
@@ -168,6 +207,8 @@ export async function question(view, agent, text = token(), expected = text, ope
   assert.ok([agent.agentId, agent.uri, agent.actor].includes(row.from));
   if (row.replyTo) assert.equal(row.replyTo.messageId, result.messageId);
   assert.ok(record.params.conversationId && result.conversationId);
+  assert.equal(record.answer.result.conversationId, record.params.conversationId);
+  assert.equal(record.answer.result.legacyConversationId, result.conversationId);
   return { id, sent: result.messageId, chat: result.conversationId, documentId: record.params.conversationId, expected };
 }
 

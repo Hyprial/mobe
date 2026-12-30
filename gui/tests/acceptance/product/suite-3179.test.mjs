@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { checkJourneys } from './support/registration.mjs';
 import {
-  running, stopped, verifyStart, verifyHistory, verifyBinding, verifyCreated, reconciled, reviewPlan, recoverReset,
+  running, stopped, verifyStart, verifyHistory, checkResetHistory, verifyBinding, verifyCreated, reconciled, reviewPlan, recoverReset,
 } from './support/agents.mjs';
 
 const cases = {
@@ -229,14 +229,58 @@ describe('agent journeys', () => {
     expect(() => check({}, { running: false })).toThrow();
   });
 
+  const old = { id: 'answer', sent: 'question', documentId: 'doc', chat: 'chat' };
+  const second = { ...old, id: 'answer2', sent: 'question2' };
+  const page = (overrides = {}, params = {}) => ({
+    method: 'conversations.history', params: { conversationId: 'doc', mode: 'tail', ...params },
+    answer: { ok: true, result: { ok: true, conversationId: 'doc', legacyConversationId: 'chat',
+      mode: 'tail', nextCursor: null, nextOlderCursor: null, entries: [],
+      pageCompleteness: 'complete', recordAvailable: true, ...overrides } },
+  });
+
+  it.each([
+    page({ pageCompleteness: 'syncing' }), page({ pageCompleteness: 'unknown' }),
+    page({ pageCompleteness: undefined }), page({ recordAvailable: false }), page({ recordAvailable: undefined }),
+    page({ nextCursor: 'more' }), page({ nextOlderCursor: 'more' }), page({ nextCursor: undefined }),
+    page({ conversationId: 'other' }), page({ legacyConversationId: 'other' }),
+    page({}, { conversationId: 'other' }), page({}, { cursor: 'end' }),
+    page({ mode: 'after' }, { mode: 'after', cursor: 'end' }), page({ mode: 'older' }),
+    page({}, { mode: 'after' }),
+  ].map(call => [call]))('rejects insufficient reset readback %#', call => {
+    expect(() => verifyHistory(old, [call], [])).toThrow();
+  });
+
+  it('waits for a complete read before checking the UI and catches a late reply', async () => {
+    const calls = [page(), page({ pageCompleteness: 'syncing' })];
+    let reads = 0;
+    const ui = { locator: () => ui, evaluateAll: async () => { reads++; return []; } };
+    const result = checkResetHistory({ page: ui, calls }, 1, old);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(reads).toBe(0);
+    calls.push(page({ entries: [{ messageId: old.id }] }));
+    await expect(result).rejects.toThrow();
+    expect(reads).toBe(1);
+  });
+
+  it('checks the later page after a syncing empty page', () => {
+    const syncing = page({ pageCompleteness: 'syncing' });
+    verifyHistory(old, [syncing, page()], []);
+    const delta = page({ mode: 'after' }, { mode: 'after', cursor: 'end' });
+    expect(() => verifyHistory(old, [syncing, delta], [])).toThrow();
+    verifyHistory(old, [page(), delta], []);
+    verifyHistory(old, [page({ mode: undefined, nextOlderCursor: undefined }, { mode: undefined })], []);
+    expect(() => verifyHistory(old, [page(), page({ pageCompleteness: 'unknown' })], [])).toThrow();
+    expect(() => verifyHistory(old, [syncing, page({ entries: [{ messageId: old.id }] })], [])).toThrow();
+  });
+
   it('rejects old questions, replies and copied content in readback or visible history', () => {
-    const old = { id: 'answer', sent: 'question' };
-    verifyHistory(old, [], []);
-    for (const messageId of [old.id, old.sent]) {
-      expect(() => verifyHistory(old, [{ messageId }], [])).toThrow();
-      expect(() => verifyHistory(old, [], [messageId])).toThrow();
+    verifyHistory(old, [page()], [], second);
+    for (const messageId of [old.id, old.sent, second.sent, second.id]) {
+      expect(() => verifyHistory(old, [page({ entries: [{ messageId }] })], [], second)).toThrow();
+      expect(() => verifyHistory(old, [page()], [messageId], second)).toThrow();
     }
-    expect(() => verifyHistory(old, [{ messageId: 'copy', message: '红茶' }], [])).toThrow();
+    expect(() => verifyHistory(old, [page({ entries: [{ messageId: 'copy', message: '红茶' }] })], [])).toThrow();
+    expect(() => verifyHistory(old, [page()], [], { ...second, documentId: 'other' })).toThrow();
   });
 
   it('never treats a missing or stale run state as a running Agent', () => {

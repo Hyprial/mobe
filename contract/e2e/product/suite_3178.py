@@ -26,14 +26,18 @@ def history(peer, info):
     query = {"from": "user:" + info["uidA"], "limit": 100}
     listing = daemon_request(peer, "conversations.list", query)
     assert listing["ok"] and listing["nextCursor"] is None
-    direct, = (head["conversationId"] for head in listing["conversations"]
-               if head.get("peer") == "user:" + info["uidB"])
+    matches = [head["conversationId"] for head in listing["conversations"]
+               if head.get("peer") == "user:" + info["uidB"]]
+    assert len(matches) == 1
+    direct = matches[0]
     assert direct and direct != info["group"]
-    result = {"directId": direct}
+    result = {}
     for key, document in (("group", info["group"]), ("direct", direct)):
         page = daemon_request(peer, "conversations.history", {**query, "conversationId": document})
         assert page["ok"] and page["nextCursor"] is None and page["conversationId"] == document
-        assert page.get("recordAvailable", True) and page.get("pageCompleteness") == "complete"
+        assert page.get("recordAvailable") is True and page.get("pageCompleteness") == "complete"
+        assert page.get("nextOlderCursor") is None and page.get("mode") is None
+        result[key + "Id"] = page["conversationId"]
         result[key] = sorted(row["messageId"] for row in page["entries"] if row.get("messageClass") != "system")
     return result
 
@@ -49,7 +53,10 @@ def setup(mode, root, stack):
 
     def control(op):
         if op == "history" and mode == "direct":
-            return history(peer, info)
+            try:
+                return history(peer, info)
+            except AssertionError:
+                return None
         if op.startswith("turns:") and mode in {"questions", "membership"}:
             group, entry = json.loads(op.removeprefix("turns:"))
             return turns(model, group, entry, info["agent"])

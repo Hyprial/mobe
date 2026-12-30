@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { checkJourneys } from './support/registration.mjs';
 import { evaluate } from './support/runtime.mjs';
 import { reselectAndCheck, verifyReply, verifyQuestion, verifyPlainText } from './support/replies.mjs';
-import { attempt, verifyRoster, verifyDenial } from './support/revocation.mjs';
+import { attempt, checkRevocation, verifyRoster, verifyDenial, verifySnapshot } from './support/revocation.mjs';
 
 const cases = {
   'F07.03': [
@@ -13,7 +13,11 @@ const cases = {
     'roundtrip',
     'roster',
     'add-member',
-    'group-exchange'
+    'group-exchange',
+    'history-before',
+    'denial',
+    'zero-writes',
+    'history-kept'
   ],
   'G12': [
     'questions',
@@ -66,8 +70,63 @@ describe('conversation journeys', () => {
   const peer = { user: 'user:peer' };
   const absent = { rows: 0, hints: 0, actions: 0 };
   const hint = { rows: 1, hints: 1, actions: 0 };
-  const history = { directId: 'verified', group: ['g1'], direct: ['d1'] };
+  const history = { directId: 'verified', groupId: 'room', group: ['g1', 'g2'], direct: ['d1', 'd2'] };
+  const receipts = structuredClone(history);
   const denial = { opened: true, refused: true, editable: false, sendable: false, writes: 0 };
+
+  it.each([
+    { direct: [] }, { group: [] }, { group: [], direct: [] }, { directId: 'elsewhere' }, { groupId: 'wrong' },
+    { direct: history.group, group: history.direct }, { direct: ['d2'] }, { group: ['g1'] },
+    { direct: ['d1', 'd2', 'g1'] }, { group: ['g1', 'g2', 'd1'] }, { direct: ['d1', 'd2', 'd2'] },
+  ])('rejects equal but unrelated snapshots %#', changes => {
+    const unrelated = { ...history, ...changes };
+    expect(() => verifySnapshot(unrelated, receipts)).toThrow();
+  });
+
+  async function revoke({ evidence = receipts, before = history, after = history, sent = 0, refusal = denial }) {
+    const events = [];
+    const cases = { direct: ['recovery', 'history-before', 'history-kept', 'denial', 'zero-writes'] };
+    const report = await evaluate({ cases }, {
+      direct: steps => checkRevocation(steps, evidence, {
+        control: async op => {
+          events.push(op);
+          return events.length === 1 ? before : op === 'revoke' ? true : after;
+        },
+        writes: () => events.includes('check') ? sent : 0,
+        check: async id => {
+          expect(id).toBe('verified');
+          events.push('check');
+          return refusal;
+        },
+        checkRoster: async () => events.push('roster'),
+      }),
+    });
+    return { events, ...report.results.direct };
+  }
+
+  it('keeps refusal and zero writes independent of unavailable or incorrect evidence', async () => {
+    expect(await revoke({})).toEqual({
+      events: ['history', 'revoke', 'check', 'roster', 'history'], recovery: 'PASS',
+      'history-before': 'PASS', 'history-kept': 'PASS', denial: 'PASS', 'zero-writes': 'PASS',
+    });
+    for (const key of ['group', 'direct']) {
+      expect(await revoke({ evidence: { ...receipts, [key]: [] } })).toMatchObject({
+        'history-before': 'BLOCKED', 'history-kept': 'BLOCKED', recovery: 'BLOCKED',
+        denial: 'PASS', 'zero-writes': 'PASS',
+      });
+      expect(await revoke({ before: { ...history, [key]: [] } })).toMatchObject({
+        'history-before': 'FAIL', 'history-kept': 'BLOCKED', recovery: 'FAIL', denial: 'PASS', 'zero-writes': 'PASS',
+      });
+      expect(await revoke({ after: { ...history, [key]: [...history[key], 'new'] } })).toMatchObject({
+        'history-kept': 'FAIL', recovery: 'FAIL', 'zero-writes': 'PASS',
+      });
+    }
+    expect(await revoke({ after: { ...history, directId: 'wrong' } })).toMatchObject({ 'history-kept': 'FAIL' });
+    expect(await revoke({ sent: 1 })).toMatchObject({ recovery: 'FAIL', 'zero-writes': 'FAIL', denial: 'PASS' });
+    expect(await revoke({ refusal: { ...denial, refused: false } })).toMatchObject({
+      recovery: 'FAIL', denial: 'FAIL', 'zero-writes': 'PASS', 'history-kept': 'PASS',
+    });
+  });
 
   it.each([false, true])('opens the verified read-only conversation after removal (hint=%s)', async hinted => {
     const events = [];
@@ -96,11 +155,7 @@ describe('conversation journeys', () => {
     const refusal = await attempt(page, hidden, before.directId);
     verifyRoster(info, hinted ? [owner, peer] : [owner], hinted ? hint : absent);
     events.push('roster');
-    verifyDenial({ ...refusal, writes: 0 }, before, structuredClone(before));
-    expect(() => verifyDenial({ ...refusal, writes: 0 }, before, { ...before, directId: 'wrong' })).toThrow();
-    for (const key of ['group', 'direct']) {
-      expect(() => verifyDenial({ ...refusal, writes: 0 }, before, { ...before, [key]: ['new'] })).toThrow();
-    }
+    verifyDenial(refusal);
     expect(events).toEqual(['direct', 'reason', 'roster']);
   });
 
@@ -115,12 +170,9 @@ describe('conversation journeys', () => {
   });
 
   it('requires a refusal through the old entry and no possible or actual send', () => {
-    verifyDenial(denial, history, history);
-    for (const change of [{ opened: false }, { refused: false }, { editable: true }, { sendable: true }, { writes: 1 }]) {
-      expect(() => verifyDenial({ ...denial, ...change }, history, history)).toThrow();
-    }
-    for (const key of ['group', 'direct']) {
-      expect(() => verifyDenial(denial, history, { ...history, [key]: [...history[key], 'new'] })).toThrow();
+    verifyDenial(denial);
+    for (const change of [{ opened: false }, { refused: false }, { editable: true }, { sendable: true }]) {
+      expect(() => verifyDenial({ ...denial, ...change })).toThrow();
     }
   });
 

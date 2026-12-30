@@ -5,7 +5,7 @@ import { waitFor } from '../support/home.mjs';
 import { bubble, button, group, input, messages, submit, token } from './support/chat.mjs';
 import { receipt, run } from './support/runtime.mjs';
 import { fixture } from './support/fixture-3178.mjs';
-import { attempt, verifyDenial, verifyRoster } from './support/revocation.mjs';
+import { attempt, checkRevocation, verifyRoster } from './support/revocation.mjs';
 
 async function roster({ page, calls }, info, side) {
   const since = calls.length;
@@ -31,12 +31,20 @@ async function send(view, info, side) {
 
 async function receive({ page, calls }, info, side, id) {
   const writer = side === 'A' ? 'B' : 'A';
-  const read = method => calls.filter(c => c.method === method && c.answer?.ok).map(c => c.answer.result);
+  const read = method => calls.filter(c => c.method === method && c.answer?.ok &&
+    (method !== 'conversations.history' || c.params.conversationId === c.answer.result.conversationId))
+    .map(c => c.answer.result);
   await waitFor(() => historyId(info, side, writer, read('conversations.list').flatMap(r => r.conversations),
     read('conversations.history'), id) === id, 'direct history');
   await bubble(page, id).waitFor();
   assert.equal((await bubble(page, id).innerText()).trim(), info['body' + writer]);
   assert.equal(await messages(page).filter({ hasText: info['body' + writer] }).count(), 1);
+  const heads = read('conversations.list').flatMap(r => r.conversations);
+  const documents = new Set(read('conversations.history')
+    .filter(row => historyId(info, side, writer, heads, [row], id) === id)
+    .map(row => row.conversationId));
+  assert.equal(documents.size, 1);
+  return [...documents][0];
 }
 
 const draft = '待办草稿';
@@ -67,6 +75,7 @@ async function exchange(from, to, info) {
   await received.waitFor({ timeout: 30_000 });
   assert.equal((await received.innerText()).trim(), text);
   assert.equal(await messages(to.page).filter({ hasText: text }).count(), 1);
+  return result.messageId;
 }
 
 async function exercise({ step, probe, combine }, { views: [recipient, sender], info, control }) {
@@ -96,6 +105,7 @@ async function exercise({ step, probe, combine }, { views: [recipient, sender], 
     await button(chatPage(page), '打开对象面板').filter({ hasText: '每周同步' }).waitFor();
     assert.equal(await messages(page).filter({ hasText: info.bodyB }).count(), 0);
   });
+  const receipts = { groupId: info.group, direct: [], group: [] };
   const arrived = await probe('roundtrip', async () => {
     if (!appeared) {
       await page.reload({ waitUntil: 'domcontentloaded' });
@@ -103,9 +113,10 @@ async function exercise({ step, probe, combine }, { views: [recipient, sender], 
     }
     assert.equal(await recent.count(), 1);
     await recent.getByRole('button').first().click();
-    await receive(recipient, info, 'A', id);
+    receipts.directId = await receive(recipient, info, 'A', id);
     const response = await send(recipient, info, 'A');
     await receive(sender, info, 'B', response);
+    receipts.direct.push(id, response);
     assert.equal(writes(sender).length, 1);
     assert.equal(writes(recipient).length, 1);
     await group(recipient, info);
@@ -122,18 +133,18 @@ async function exercise({ step, probe, combine }, { views: [recipient, sender], 
       await recentConversation(sender.page, info.group).first().waitFor({ timeout: 30_000 });
       assert.ok(await original.evaluate(node => node === window.document));
       await group(sender, info);
-      await exchange(sender, recipient, info);
-      await exchange(recipient, sender, info);
+      receipts.group.push(await exchange(sender, recipient, info));
+      receipts.group.push(await exchange(recipient, sender, info));
     });
   }
-  await probe('recovery', async () => {
+  let contact;
+  const ready = await probe('recovery', async () => {
     const original = await roster(recipient, info, 'B');
-    const contact = button(original, '给 ' + info.nameB + ' 发消息');
+    contact = button(original, '给 ' + info.nameB + ' 发消息');
     await contact.waitFor();
-    const history = await control('history');
-    const before = writes(recipient).length;
-    await control('revoke');
-    const denial = await attempt(page, contact, history.directId);
+  });
+  if (!ready) return;
+  const checkRoster = async () => {
     const since = recipient.calls.length;
     await page.reload({ waitUntil: 'domcontentloaded' });
     await openOrganisation(page, 'members');
@@ -149,8 +160,9 @@ async function exercise({ step, probe, combine }, { views: [recipient, sender], 
       hints: await match.getByText('成员身份尚未核验，暂时无法私聊', { exact: true }).count(),
       actions: await button(list, '给 ' + info.nameB + ' 发消息').count(),
     });
-    const after = await control('history');
-    verifyDenial({ ...denial, writes: writes(recipient).length - before }, history, after);
+  };
+  await checkRevocation({ probe, combine }, receipts, {
+    control, writes: () => writes(recipient).length, check: id => attempt(page, contact, id), checkRoster,
   });
 }
 
