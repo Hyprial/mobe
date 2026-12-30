@@ -162,6 +162,141 @@ def test_only_the_current_failed_choice_can_be_released_or_replaced(configured, 
     assert len(rig.supervisor.launches) == 1
 
 
+@pytest.fixture
+def retained(configured, monkeypatch):
+    app = configured.app
+    monkeypatch.setattr(app._harnesses.actor, "_automatic_restore_allowed",
+                        app._member_terminal_connector.automatic_restore_allowed)
+    return configured
+
+
+def ended_member(rig):
+    from mobe.core.app.terminals.members import launch_resource_token
+    from tests.daemon.harnesses.external.link.test_wire import wait_for
+
+    app = rig.app
+    version = start(rig)
+    with connected(rig) as (member, _):
+        row, = app.desired_state.load().harnesses
+        assert row.connector_version == version and row.status == "running"
+        terminal, = rig.supervisor.rows
+        rig.supervisor.rows = (replace(terminal, evidence=TerminalEvidence.PROGRAM_ENDED),)
+
+        def ended():
+            app._harnesses.reconcile()
+            return app.desired_state.load().harnesses == (replace(row, status="stopped"),)
+
+        wait_for(ended)
+        assert not member.running
+    stopped = replace(row, status="stopped")
+    state = app.desired_state.load()
+    assert state.harnesses == (stopped,) and not rig.supervisor.rows
+    assert status(rig)["state"] == "stopped"
+    return stopped, launch_resource_token(state, stopped)
+
+
+def expired_stop(rig, monkeypatch):
+    row, token = ended_member(rig)
+    assert token and rig.app.desired_state.confirm_terminal_end(token)
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.app._communication_offers, "resolve", lambda _: None)
+        with pytest.raises(DaemonRequestError):
+            resume(rig, row.connector_version)
+    assert rig.app.desired_state.load().harnesses == (row,)
+    failed = status(rig)
+    assert failed["state"] == "needs-recovery" and failed["version"] == row.connector_version
+    with pytest.raises(DaemonRequestError):
+        resume(rig, row.connector_version)
+    assert status(rig) == failed
+    return row
+
+
+@pytest.mark.parametrize("target", ["new-approval", "release", "native"])
+def test_retained_external_stop_after_failed_resume_accepts_a_new_decision(retained, monkeypatch, target):
+    rig = retained
+    app = rig.app
+    identity = app.agents.require("foo").uri
+    model = binding(app)["binding"]
+    stopped = expired_stop(rig, monkeypatch)
+    version = stopped.connector_version
+    if target == "new-approval":
+        request = switch(rig, version)
+        assert app.start_agent(request)["accepted"]
+        with connected(rig) as (replacement, _):
+            assert replacement.reachable()
+            assert status(rig)["version"] == request["connector"]["version"] != version
+        assert len(rig.supervisor.launches) == 2
+    elif target == "release":
+        assert release(rig, version)["state"] == "revoked"
+        assert not app.desired_state.load().harnesses and not rig.supervisor.rows
+    else:
+        assert app.start_agent(takeover(version))["accepted"]
+        assert status(rig)["state"] == "native"
+        native, = app.desired_state.load().harnesses
+        assert native.harness == "claude" and native.connector_version is None
+    assert stopped not in app.desired_state.load().harnesses
+    assert status(rig, operation="connect")["state"] == "superseded"
+    with pytest.raises(DaemonRequestError):
+        resume(rig, version)
+    assert app.agents.require("foo").uri == identity
+    assert binding(app)["binding"] == model
+    assert len(rig.supervisor.removed) == 1
+
+
+def test_retained_stop_requires_final_confirmation_before_changing_members(retained):
+    rig = retained
+    row, token = ended_member(rig)
+    version = row.connector_version
+    for action in (lambda: switch(rig, version), lambda: release(rig, version),
+                   lambda: rig.app.start_agent(takeover(version)), lambda: resume(rig, version)):
+        with pytest.raises(DaemonRequestError):
+            action()
+        assert status(rig)["state"] == "stopped"
+        assert rig.app.desired_state.load().harnesses == (row,)
+    assert rig.app.desired_state.confirm_terminal_end(token)
+    assert resume(rig, version)["accepted"]
+    with connected(rig) as (active, _):
+        assert active.reachable() and status(rig)["version"] == version
+
+
+@pytest.mark.parametrize("change", ["version", "owner", "pending", "live", "unknown", "running", "no-token"])
+def test_retained_stop_recovery_is_fenced_by_the_original_record(retained, monkeypatch, change):
+    rig = retained
+    app = rig.app
+    row = expired_stop(rig, monkeypatch)
+    version = row.connector_version
+    state = app.desired_state.load()
+    prior = rig.supervisor.removed[0]
+    snapshot = state
+    if change in {"live", "unknown"}:
+        evidence = TerminalEvidence.LIVE if change == "live" else TerminalEvidence.UNKNOWN
+        rig.supervisor.rows = (replace(prior, evidence=evidence),)
+    elif change == "pending":
+        resource = next(r for r in state.lifecycle_resources if r.domain == "harness")
+        pending = SimpleNamespace(domain="harness", resource_key=resource.resource_key, completed=False)
+        snapshot = replace(state, lifecycle_receipts=(*state.lifecycle_receipts, pending))
+    elif change == "no-token":
+        snapshot = replace(state, lifecycle_resources=())
+    else:
+        options = {"version": {"connector_version": "0" * 32}, "owner": {"pinned_owner": "other"},
+                   "running": {"status": "running"}}
+        altered = replace(row, **options[change])
+        resources = tuple(replace(r, payload=altered.to_json()) if r.domain == "harness" else r
+                          for r in state.lifecycle_resources)
+        snapshot = replace(state, harnesses=(altered,), lifecycle_resources=resources)
+    with monkeypatch.context() as patch:
+        patch.setattr(app.desired_state, "load", lambda: snapshot)
+        with pytest.raises(DaemonRequestError):
+            switch(rig, version)
+        with pytest.raises(DaemonRequestError):
+            release(rig, version)
+        with pytest.raises(DaemonRequestError):
+            app.start_agent(takeover(version))
+    assert status(rig)["state"] == "needs-recovery"
+    assert app.desired_state.load().harnesses == (row,)
+    assert len(rig.supervisor.removed) == len(rig.supervisor.launches) == 1
+
+
 def authorize(app, actor, delivery):
     return app.handle("message.member_delivery.retry", {
         "recipient": actor, "member": "foo", "deliveryId": delivery,

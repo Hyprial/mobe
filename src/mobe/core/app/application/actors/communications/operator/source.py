@@ -88,7 +88,8 @@ def current_terminals(app, agent):
     return live
 
 
-def current_launch(app, name):
+def current_launch(app, name, *, for_change=False):
+    """A stop is actionable only after the active launch payload no longer carries a provisional end."""
     state = app.desired_state.load()
     candidates = [r for r in state.harnesses if (r.member or r.name) == name]
     if len(candidates) > 1 or any(row.name != name for row in candidates):
@@ -104,6 +105,12 @@ def current_launch(app, name):
     token = launch_resource_token(state, row)
     if row.status == "running" and not token:
         raise unavailable()
+    if for_change and row.harness == "external" and row.status == "stopped":
+        if not token or not any(
+            r.domain == "harness" and r.resource_key == f"harness:external:{name}" and r.active
+            and r.resource_token == token and r.payload == row.to_json() for r in state.lifecycle_resources
+        ):
+            raise unavailable()
     return row, token
 
 
@@ -115,7 +122,7 @@ def source_for(app, name, *, stopping=None):
         validate_hc_socket_paths(app.mobe_home)
     require_agent_name_available(app, name)
     agent = app.agents.get(name)
-    row, token = current_launch(app, name)
+    row, token = current_launch(app, name, for_change=True)
     if agent is None:
         principal = app._bound_grantor(app.owner)
         if not principal or row or app.agents.native_actor(name) != name:
@@ -132,9 +139,14 @@ def source_for(app, name, *, stopping=None):
     if choice and choice.phase == "stopping" and not stopping:
         raise unavailable()
     version = stopping.intent.previous if stopping else (choice.version if choice else None)
-    if row and (row.pinned_owner not in (None, app.owner) or row.harness == "external" and (
-            not choice or (not stopping and choice.phase != "external") or row.connector_version != version)):
+    if row and row.pinned_owner not in (None, app.owner):
         raise denied()
+    if row and row.harness == "external":
+        if not choice or row.connector_version != version:
+            raise denied()
+        recovering_stop = choice.phase == "needs-recovery" and row.status == "stopped"
+        if not stopping and choice.phase != "external" and not recovering_stop:
+            raise denied()
     live = current_terminals(app, agent)
     if live and (not row or row.headless or row.status != "running" or not token
                  or row.harness != "codex" and any(r.key.role != "tui" for r in live)):
