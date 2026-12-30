@@ -164,6 +164,20 @@ def _render_change(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _remove_credential(services: Any, target: dict[str, str], version: str | None) -> dict[str, Any]:
+    payload = {**target, "impactVersion": version} if version is not None else target
+    return services.runtime.request("user.provider.logout", payload)
+
+
+def _set_enabled(
+    services: Any, target: dict[str, str], scope: str, enabled: bool, version: str | None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {**target, "scope": scope, "enabled": enabled}
+    if version is not None:
+        payload["impactVersion"] = version
+    return services.runtime.request("user.provider.setEnabled", payload)
+
+
 def _change(action, provider, wide, key, account, dry, version, yes, json_output):
     from mobe.cli.output import CliResult
 
@@ -201,13 +215,10 @@ def _change(action, provider, wide, key, account, dry, version, yes, json_output
                 token = impact["impactVersion"]
             if not confirm(f"Confirm {action}?", preview=preview):
                 raise services.CliError("CONFIRMATION_REQUIRED", "Change canceled.")
-        if token is not None:
-            target["impactVersion"] = token
-        method = "user.provider.logout"
-        if action != "logout":
-            method = "user.provider.setEnabled"
-            target.update(scope=scope, enabled=action == "enable")
-        result = services.runtime.request(method, target)
+        if action == "logout":
+            result = _remove_credential(services, target, token)
+        else:
+            result = _set_enabled(services, target, scope, action == "enable", token)
         return CliResult({"ok": True, **result}, render=_render_change)
 
     services.runtime.execute(operation, json_output=json_output)
