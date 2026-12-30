@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { AgentCellGetResult } from '../../../../src/client/generated/types';
 import type { AgentDirectoryRow } from '../../../../src/features/agents/impl/api';
-import type { RuntimeActionHandler, RuntimeActionOutcome } from '../../../../src/features/agents/impl/api/contract-gateway';
+import type { RuntimeActionHandler } from '../../../../src/features/agents/impl/api/contract-gateway';
 import { AgentPanelView } from '../../../../src/features/agents/impl/panel/AgentPanelView';
 import {
   useAgentPanelController,
@@ -51,12 +51,6 @@ function cell(harness: readonly string[], entry: string | null = null): AgentCel
     snapshot: null,
   } as AgentCellGetResult;
 }
-
-const NOT_WOKEN = 'This Agent runs in a terminal with a Magpie model, so new messages do not wake it by themselves: '
-  + 'type in the terminal. To receive messages automatically, run it in the background.';
-const notWokenNotice = (name: string) => ({
-  tone: 'warning', text: name + ' 在终端里用 Magpie 模型，新消息不会自动叫醒它，需要在终端里输入；要自动收消息，请用后台方式。',
-});
 
 const head = (container: HTMLElement) => container.querySelector('.agent-panel__head') as HTMLElement;
 const bar = (container: HTMLElement) => container.querySelector('.ui-object-panel__bar') as HTMLElement;
@@ -150,56 +144,5 @@ describe('Agent panel 启用 reason in place', () => {
     expect(screen.getByText(/刷新/).closest('.agent-panel__reason')).not.toBeNull();
     expect(shell.notify).not.toHaveBeenCalled();
     expect(runtime).not.toHaveBeenCalled();
-  });
-});
-
-describe('Agent panel start warnings (#2874)', () => {
-  const start = async (warnings?: readonly string[]) => {
-    const runtime = vi.fn<RuntimeActionHandler>(async () => ({
-      tone: 'status', text: '启动已受理，运行中。', dispatched: true, ...(warnings ? { warnings } : {}),
-    }));
-    const { shell } = mount({
-      list: async () => [row('offline')], runtime, cellGet: async () => cell(['lead']),
-      readMember: async () => ({
-        agentId: 'a.worker', member: 'lead', binding: null, operation: null, cleanupPending: false,
-        cell: { revision: 3, intentMatches: null },
-      }),
-    });
-    const toggle = await screen.findByRole('switch', { name: '启用' });
-    await act(async () => { fireEvent.click(toggle); });
-    await waitFor(() => expect(shell.toast).toHaveBeenCalledExactlyOnceWith('启动已受理，运行中。'));
-    return shell;
-  };
-
-  it('says once that new messages do not wake the Agent, next to the usual result', async () => {
-    const shell = await start(['other warning', NOT_WOKEN]);
-    expect(shell.notify).toHaveBeenCalledExactlyOnceWith(notWokenNotice('Worker'));
-  });
-
-  it('names the Agent that was started when the panel shows another one before the answer', async () => {
-    let finish: (outcome: RuntimeActionOutcome) => void = () => {};
-    const runtime = vi.fn(() => new Promise<RuntimeActionOutcome>((resolve) => { finish = resolve; }));
-    const other = { ...row('offline'), actor: 'other', agentId: 'a.other', uri: 'agent:acme:node-1:other', displayName: 'Other' };
-    const ports: AgentPanelPorts = {
-      list: async () => [row('offline'), other], runtime, cellGet: async () => cell(['lead']),
-      readMember: async () => ({
-        agentId: 'a.worker', member: 'lead', binding: null, operation: null, cleanupPending: false,
-        cell: { revision: 3, intentMatches: null },
-      }),
-    };
-    const { shell, rerender } = mount(ports, { sessionIdentity: 'user-a' });
-    const toggle = await screen.findByRole('switch', { name: '启用' });
-    await act(async () => { fireEvent.click(toggle); });
-    expect(runtime).toHaveBeenCalledTimes(1);
-    rerender(<Panel agentId="other" ports={ports} shell={shell} avatar={{ look: null, image: null }} sessionIdentity="user-a" />);
-    await screen.findByRole('heading', { name: 'Other' });
-    await act(async () => { finish({ tone: 'status', text: '启动已受理。', dispatched: true, warnings: [NOT_WOKEN] }); });
-    expect(shell.notify).toHaveBeenCalledExactlyOnceWith({ ...notWokenNotice('Worker'), identity: 'user-a' });
-    expect(shell.toast).not.toHaveBeenCalled();
-  });
-
-  it.each([[undefined], [[]], [['other warning']]])('shows only the usual result for %o', async (warnings) => {
-    const shell = await start(warnings);
-    expect(shell.notify).not.toHaveBeenCalled();
   });
 });

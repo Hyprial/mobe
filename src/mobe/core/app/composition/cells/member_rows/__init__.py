@@ -11,6 +11,7 @@ from mobe.core.app.composition.cells.member_rows.rows import (
     _restore_launch_row,
     live_member_digest,
 )
+from mobe.core.app.composition.cells.member_rows.start_text import member_start_text
 
 __all__ = [
     "CellReconcileStartBarrier",
@@ -22,4 +23,5 @@ __all__ = [
     "_model_vendor",
     "_restore_launch_row",
     "live_member_digest",
+    "member_start_text",
 ]

@@ -212,6 +212,7 @@ class ChildEnvironmentLaunch:
         default=False, repr=False, compare=False
     )
     managed_creation: bool = False
+    withheld_services: tuple[str, ...] = ()
     native_auth_launch: NativeAuthLaunchPort | None = field(
         default=None, repr=False, compare=False
     )

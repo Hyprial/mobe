@@ -30,7 +30,7 @@
       "model": null,
       "capabilities": {
        "harness": "claude",
-       "interactive": true,
+       "interactive": false,
        "model": null,
        "proactive_send": true,
        "provider": null,
@@ -107,7 +107,7 @@
       "model": null,
       "capabilities": {
        "harness": "claude",
-       "interactive": true,
+       "interactive": false,
        "model": null,
        "proactive_send": true,
        "provider": null,
@@ -184,7 +184,7 @@
       "model": null,
       "capabilities": {
        "harness": "claude",
-       "interactive": true,
+       "interactive": false,
        "model": null,
        "proactive_send": true,
        "provider": null,
@@ -278,7 +278,7 @@
      "model": null,
      "capabilities": {
       "harness": "claude",
-      "interactive": true,
+      "interactive": false,
       "model": null,
       "proactive_send": true,
       "provider": null,
@@ -557,7 +557,7 @@
       "model": null,
       "capabilities": {
        "harness": "claude",
-       "interactive": true,
+       "interactive": false,
        "model": null,
        "proactive_send": true,
        "provider": null,
@@ -634,7 +634,7 @@
       "model": null,
       "capabilities": {
        "harness": "claude",
-       "interactive": true,
+       "interactive": false,
        "model": null,
        "proactive_send": true,
        "provider": null,
@@ -779,7 +779,7 @@
       "model": null,
       "capabilities": {
        "harness": "claude",
-       "interactive": true,
+       "interactive": false,
        "model": null,
        "proactive_send": true,
        "provider": null,

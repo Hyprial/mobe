@@ -12,7 +12,7 @@ import { useAccountSettings, type AccountActions, type AccountSnapshot, type Log
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import { PageAvailabilityProvider } from '../../../src/app/page-availability';
-import { agentDirectoryOf, type AgentDirectoryRow } from '../../../src/features/agents';
+import { agentDirectoryOf, followAgentDirectory, type AgentDirectoryRow } from '../../../src/features/agents';
 import { ChatView, ConnectedRecents, MobeCard, useChatController, type ConversationPorts, type ChatControllerInput } from '../../../src/features/chat';
 import { createChatSendApi, type MessageReadApi } from '../../../src/features/chat-channels';
 import type { GuiRoute } from '../../../src/state/routes';
@@ -809,5 +809,74 @@ describe('main Agent harness rule (contract README, Main Agent and Agent reset)'
     expect(await screen.findByRole('button', { name: '新建群聊' })).toBeVisible();
     expect(screen.queryByText(/选一个 harness/)).toBeNull();
     expect(screen.queryByText(/接入 AI/)).toBeNull();
+  });
+});
+
+describe('an Agent that stands at its own question', () => {
+  const TRUST = '等你在终端里确认是否信任这个文件夹';
+  const ENTRY_LEAD: Cell = { members: [{ ref: 'lead', role: 'harness' }], params: { 'cell.entry': 'lead', 'cell.members': { lead: { kind: 'codex' } } } };
+  const forecast = (waiting: string) => ({ runtime: 'unknown', runtimeDetail: '暂无运行信息', waiting }) as Row['runState'];
+  const blocked = (waiting: string) => ({ runtime: 'online', summaryState: 'abnormal', waiting }) as Row['runState'];
+  const idle = { runtime: 'online', summaryState: 'normal' } as const;
+  const notices = () => screen.queryAllByRole('status').map(node => node.textContent);
+
+  it('says so in the chat with the command, keeps the input, and drops the notice after the answer', async () => {
+    let worker: Row = { ...workerRow, runState: blocked('trust') };
+    const { capabilities, send } = setup(async () => [mainRow({ runState: idle }), worker], null, async () => ENTRY_LEAD);
+    let changed = () => {};
+    followAgentDirectory(capabilities.agents!, notify => {
+      changed = () => notify('changed');
+      return () => {};
+    });
+    renderChat(capabilities, { conversationId: DOC_WORKER });
+    await waitFor(() => expect(notices()).toContain(`${TRUST}。请在运行它的电脑上执行 mobe agent tui attach worker --member lead`));
+    fireEvent.change(await screen.findByRole('textbox', { name: '发消息' }), { target: { value: '你好' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+
+    worker = { ...workerRow, runState: idle };
+    act(() => changed());
+    await waitFor(() => expect(screen.queryByText(new RegExp(TRUST))).toBeNull());
+  });
+
+  it.each([
+    ['permission', '等你确认权限'], ['question', '等你回答问题'], ['auth', '等你登录'],
+    ['silent', '还没到输入框，可能在等你确认，请打开终端看看'], ['unknown', '在等你处理（原因没有报告）'],
+  ])('uses the text of the edit page: %s', async (kind, text) => {
+    const { capabilities } = setup(async () => [mainRow({ runState: idle }), { ...workerRow, runState: blocked(kind) }], null, async () => ENTRY_LEAD);
+    renderChat(capabilities, { conversationId: DOC_WORKER });
+    await waitFor(() => expect(notices()).toContain(`${text}。请在运行它的电脑上执行 mobe agent tui attach worker --member lead`));
+  });
+
+  it('gives no command when the entry member cannot be read', async () => {
+    const { capabilities } = setup(async () => [mainRow({ runState: idle }), { ...workerRow, runState: blocked('trust') }], null,
+      async () => { throw new Error('unread'); });
+    renderChat(capabilities, { conversationId: DOC_WORKER });
+    await waitFor(() => expect(notices()).toContain(`${TRUST}。请到运行它的电脑上处理。`));
+    expect(screen.queryByText(/mobe agent tui attach/)).toBeNull();
+  });
+
+  it('asks for nothing while the program is still starting', async () => {
+    const { capabilities } = setup(async () => [mainRow({ runState: idle }), { ...workerRow, runState: forecast('starting') }]);
+    renderChat(capabilities, { conversationId: DOC_WORKER });
+    await waitFor(() => expect(notices()).toContain('正在启动'));
+    expect(screen.queryByText(/请在运行它的电脑上|请到运行它的电脑上/)).toBeNull();
+  });
+
+  it.each([['reported', blocked('trust')], ['expected', forecast('trust')]])(
+    'keeps the conversation with a main Agent that ran before open when the question is %s', async (_, runState) => {
+      const { capabilities } = setup(async () => [mainRow({ preferredHarness: 'codex', lastHarness: 'codex', runState })]);
+      renderChat(capabilities, { conversationId: DOC_MAIN }, new Set(), vi.fn());
+      await waitFor(() => expect(notices()).toContain(`${TRUST}。请在运行它的电脑上执行 mobe agent tui attach mobe`));
+      expect(screen.getByRole('textbox', { name: '发消息' })).toBeVisible();
+      expect(screen.queryByText(/重新读取主 Agent 状态|暂时无法核对/)).toBeNull();
+    });
+
+  it('names the question during the first start of the main Agent instead of a failed check', async () => {
+    const { capabilities } = setup(async () => [mainRow({ preferredHarness: 'codex', lastHarness: null, runState: forecast('trust') })]);
+    renderChat(capabilities, { conversationId: DOC_MAIN }, new Set(), vi.fn());
+    await waitFor(() => expect(notices()).toContain(`${TRUST}。请在运行它的电脑上执行 mobe agent tui attach mobe`));
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(screen.queryByText(/重新读取主 Agent 状态|暂时无法核对/)).toBeNull();
   });
 });

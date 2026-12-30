@@ -3,22 +3,16 @@
 Every helper here talks to one isolated daemon through its public CLI or its
 own socket.  Nothing reaches production: the daemon, home, socket and ports
 come from the caller's daemon runner.  Moved from ``_send_links/cli.py`` in
-T1b when the E2E-026/027 scenarios were deleted.  In S8b the session-lease
-helpers (the retired ``session.register`` plus a heartbeat thread) gave way
-to daemon-started members (``_fake_codex_member``): the session pair is the
-one the daemon mints for the member it launches.
+T1b when the E2E-026/027 scenarios were deleted.  The Agents themselves come
+from ``_workflow_agents.py``.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import subprocess
 import time
-from pathlib import Path
 from typing import Any
-
-from _fake_codex_member import MEMBER_START_TIMEOUT, install_fake_codex, minted_session, start_arguments
 
 
 def run_cli(
@@ -56,38 +50,6 @@ def ipc(daemon: Any, method: str, params: dict[str, Any]) -> dict[str, Any]:
     return daemon.request(method, params)
 
 
-def install_members(daemon: Any) -> Path:
-    """Put the recording fake ``codex`` on the daemon's PATH; return the member personality.
-
-    Call before the daemon starts: it launches the members with its own PATH.
-    """
-
-    turns = daemon.root / "member-turns"
-    return install_fake_codex(daemon.root, daemon.env, member_turns=turns)
-
-
-def delivered_turn(daemon: Any, session: str, row: str) -> Path:
-    """Wait for this row in the current member session, including after restart."""
-    marker = daemon.root / "member-turns" / hashlib.sha256(f"{session}/{row}".encode()).hexdigest()
-    wait_for("member turn for the requested inbox row", marker.exists, bool, timeout=12, interval=0.05)
-    return marker
-
-
-def start_member(daemon: Any, name: str, cwd: Path) -> None:
-    """Start one created agent as a daemon-managed headless member."""
-
-    cwd.mkdir(parents=True, exist_ok=True)
-    started = daemon.command(*start_arguments(name, cwd), timeout=MEMBER_START_TIMEOUT)
-    if started.get("ok") is not True or started.get("running") is not True:
-        raise AssertionError(f"member {name!r} did not start: {started}")
-
-
-def worker_session(daemon: Any, actor: str, *, after: float = 0.0) -> str:
-    """The newest session ref the daemon minted for a carrier of *actor* after *after*."""
-
-    return minted_session(daemon.root, actor, after=after)
-
-
 def pending_rows(daemon: Any, actor: str, session_ref: str, *, fetched: bool = False) -> list[dict[str, Any]]:
     params: dict[str, Any] = {"actor": actor, "sessionRef": session_ref}
     if fetched:
@@ -112,17 +74,6 @@ def wait_for(description: str, probe, accept, *, timeout: float, interval: float
             return last
         time.sleep(interval)
     raise AssertionError(f"{description} did not happen within {timeout:g}s; last={last!r}")
-
-
-def agent_uri(daemon: Any, name: str) -> str:
-    """Use the registered agent's official address instead of inventing one."""
-
-    agents = cli(daemon, "agent", "list", "--json").get("agents", [])
-    record = next((item for item in agents if item.get("actor") == name), None)
-    uri = record.get("uri") if isinstance(record, dict) else None
-    if not isinstance(uri, str) or not uri.startswith("agent:") or ":a." not in uri:
-        raise AssertionError(f"agent {name!r} did not publish an id address: {record}")
-    return uri
 
 
 def owner(daemon: Any) -> str:

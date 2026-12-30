@@ -7,6 +7,8 @@
  *   unavailable. A list failure shows the declared text with 重试. An agent missing from the list, or `AGENT_NOT_FOUND`
  *   from the cell read, means it was deleted: the panel closes itself and toasts. Any other cell failure only leaves out
  *   the rows that need the cell.
+ * - (#2907) `liveRun` is the run state the page's directory last reported. When it differs from the loaded row the panel
+ *   reads once more, so its state line follows a program that stops at a question or goes on.
  * - Rereads after a start, stop or rename keep the panel on screen; only the first read shows 加载.
  * - 启用 uses `createRuntimeActionHandler`'s wording and tone. Only a dispatched attempt rereads the row; the switch
  *   follows the reread row afterwards. Failed and unknown dispatch outcomes never receive the shell's success badge.
@@ -44,9 +46,8 @@ import {
   methodFailureMessage,
   toAgentRequestError,
 } from '../api/agent-writes';
-import { onlineEntry, type ReadTargets } from '../launch/online-entry';
+import { onlineEntry, type ReadTargets, type FollowsRun } from '../launch/online-entry';
 import { prepareLaunch, useDirectoryApproval } from '../launch/prepare';
-import { notifyStartWarnings } from '../launch/start-warnings';
 import type { HarnessModelPorts } from '../api/model-binding';
 import type { RuntimeActionHandler } from '../api/contract-gateway';
 import type { DeleteAgentDialogProps } from './DeleteAgentDialog';
@@ -81,7 +82,7 @@ export interface AgentPanelShell {
   readonly close: () => void;
 }
 
-export interface AgentPanelControllerInput {
+export interface AgentPanelControllerInput extends FollowsRun {
   readonly sessionIdentity?: string | null;
   readonly agentId: string;
   readonly ports: AgentPanelPorts | undefined;
@@ -186,6 +187,12 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     return () => { readSeq.current += 1; };
   }, [reload]);
 
+  const liveRun = input.liveRun;
+  const loadedRun = loaded.row ? JSON.stringify(loaded.row.runState) : undefined;
+  useEffect(() => {
+    if (liveRun !== undefined && loadedRun !== undefined && liveRun !== loadedRun) void reload();
+  }, [liveRun, loadedRun, reload]);
+
   useEffect(() => {
     setToggling(null);
     setLaunchReason(null);
@@ -255,7 +262,6 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   const runtime = ports?.runtime;
   const toggle = useCallback(async (on: boolean) => {
     if (!runtime || togglePending.current) return;
-    const started = loaded.row?.displayName || loaded.row?.actor || agentId;
     const current = lifecycle.current;
     togglePending.current = true;
     setToggling(on);
@@ -277,14 +283,12 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
         }
       }
       const outcome = launch ? await runtime('start', agentId, launch.options) : await runtime('stop', agentId);
-      const warn = () => notifyStartWarnings(outcome.warnings, started, shellRef.current.notify, sessionIdentity);
       if (outcome.dispatched) onRuntimeChange?.();
-      if (current !== lifecycle.current) return warn();
+      if (current !== lifecycle.current) return;
       if (outcome.refusal) shellRef.current.notify(unavailableNotice(on ? '启动 Agent' : '停止 Agent', outcome.refusal));
       else if (outcome.text && outcome.tone === 'error') {
         shellRef.current.notify({ tone: outcome.awaitingObservation ? 'warning' : 'error', text: outcome.text });
       } else if (outcome.text) shellRef.current.toast(outcome.text);
-      warn();
       if (outcome.dispatched) await reload();
     } finally {
       if (current === lifecycle.current) {
@@ -292,7 +296,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
         setToggling(null);
       }
     }
-  }, [runtime, agentId, approve, loaded, ports, reload, sessionIdentity, onRuntimeChange]);
+  }, [runtime, agentId, approve, loaded, ports, reload, onRuntimeChange]);
 
   const renamePort = ports?.rename;
   const saveRename = useCallback(async () => {

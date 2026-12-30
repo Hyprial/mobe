@@ -1,4 +1,3 @@
-from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -7,10 +6,8 @@ from mobe.core.domain.cells.reconcile.effects import (
     LocalMemberLaunchFacts,
     resolve_member_desired_spec,
 )
-from mobe.core.domain.cells.reconcile.policy import policy_digest
 from mobe.core.domain.cells.structure import StructureMember
 from mobe.core.app.composition.cells.member_rows.rows import live_member_digest
-from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
 from mobe.kernel import DesiredStateError, HarnessLaunchSpec
 
 
@@ -23,11 +20,18 @@ def test_interactive_launch_round_trips(status):
     assert HarnessLaunchSpec.from_json(record, "launch") == spec
 
 
-def test_legacy_launch_record_serialization_is_unchanged():
-    record = {"provider": "pi", "name": "agent", "headless": True, "args": [], "ownership": "managed"}
-    assert list(HarnessLaunchSpec.from_json(record, "launch").to_json().items()) == list(record.items())
-    with pytest.raises(DesiredStateError, match="launch.headless"):
-        HarnessLaunchSpec.from_json({"provider": "pi", "name": "agent"}, "launch")
+@pytest.mark.parametrize("harness", ["claude", "codex", "pi", "agy", "jev"])
+@pytest.mark.parametrize("asked", [True, False])
+def test_the_harness_alone_decides_whether_a_run_has_a_terminal(harness, asked):
+    worker = harness == "jev"
+    assert HarnessLaunchSpec(harness, "agent", asked).headless is worker
+    record = {"provider": harness, "name": "agent"}
+    assert HarnessLaunchSpec.from_json(record, "launch").to_json()["headless"] is worker
+    if asked and not worker:
+        with pytest.raises(DesiredStateError, match="launch has no terminal"):
+            HarnessLaunchSpec.from_json(record | {"headless": True}, "launch")
+    else:
+        assert HarnessLaunchSpec.from_json(record | {"headless": asked}, "launch").headless is worker
 
 
 @pytest.mark.parametrize("invalid", ["paused", None, []])
@@ -36,52 +40,30 @@ def test_unknown_status_is_refused_in_both_entry_points(invalid):
         HarnessLaunchSpec("pi", "agent", False, status=invalid)
     with pytest.raises(DesiredStateError, match="launch.status"):
         HarnessLaunchSpec.from_json(
-            {"provider": "pi", "name": "agent", "headless": True, "status": invalid}, "launch"
+            {"provider": "pi", "name": "agent", "status": invalid}, "launch"
         )
 
 
-@pytest.mark.parametrize("invalid", ["false", 0, 1, None])
-def test_headless_must_be_a_boolean(invalid):
-    with pytest.raises(DesiredStateError, match="headless"):
-        HarnessLaunchSpec("pi", "agent", invalid)
-    with pytest.raises(DesiredStateError, match="launch.headless"):
-        HarnessLaunchSpec.from_json({"provider": "pi", "name": "agent", "headless": invalid}, "launch")
-
-
-def test_member_mode_is_used_for_launch_and_digests():
+def test_running_terminals_keep_the_digests_they_were_started_with():
     facts = LocalMemberLaunchFacts(
         "agent-id", "worker", harness="claude", cwd="/workspace", command=("claude",),
         args=("--verbose",), model_vendor="anthropic", model="example-model",
     )
     member = StructureMember("worker", "harness", allow=("Read",))
-    headless, error = resolve_member_desired_spec(facts.agent_id, member, facts)
-    assert error is None and headless is not None
-    assert headless.base_digest == "5ad6ca2511d81c3c5eda40dc5bcbc49d50c2a5e89db55c5982e6dafa065b2c9f"
-    assert headless.config_digest == "6d1aaea3ab6cd175202bdc4486ed073389a44d09059f7d41789768c41622639e"
-    assert headless.policy_digest == "4bcd4257aab1775f046771eb3773bc903c24de8d426e0a46fabdfcae9462bcb9"
-    assert headless.to_launch_spec("agent") == HarnessLaunchSpec(
-        harness="claude", name="agent", member="worker", headless=True,
+    desired, error = resolve_member_desired_spec(facts.agent_id, member, facts)
+    assert error is None and desired is not None
+    assert desired.base_digest == "58f80a06535d95bf3c2f0d5a4013e76f63b2fe310bf6d9c5aed313de209ca49c"
+    assert desired.config_digest == "7e4405b7622d2db9344ef3293910bd708454dd91d9b64c884fe5ff2f5339d802"
+    assert desired.policy_digest == "567a0b324aecff1daef7ccdd27e6c6ad3c6f353ddc2bf2ace14e64e07e1339f5"
+    launched = desired.to_launch_spec("agent")
+    assert launched == HarnessLaunchSpec(
+        harness="claude", name="agent", member="worker",
         cwd="/workspace", command=("claude",), args=("--verbose",),
         model_provider="anthropic", model="example-model",
     )
-
-    interactive, error = resolve_member_desired_spec(facts.agent_id, member, replace(facts, headless=False))
-    assert error is None and interactive is not None
-    assert interactive.base_digest != headless.base_digest
-    assert interactive.config_digest != headless.config_digest
-    assert interactive.policy_digest == policy_digest(harness="claude", headless=False, allow=("Read",), deny=())
-    live_spec = interactive.to_launch_spec("agent")
-    assert live_spec.headless is False
-    app = SimpleNamespace(
-        agents=SimpleNamespace(by_agent_id=lambda _id: SimpleNamespace(agent_id=facts.agent_id, actor="agent")),
-        desired_state=SimpleNamespace(
-            load=lambda: SimpleNamespace(harnesses=(live_spec,)),
-            model_binding_store=SimpleNamespace(status=lambda *_: SimpleNamespace(cleanup=None, pending=None, binding=None)),
-        ),
-    )
-    assert AppLocalMemberFacts(app).facts_for(facts.agent_id, member.name).headless is False
-    for expected in (headless, interactive):
-        assert live_member_digest(
-            app, agent_id=facts.agent_id, member=member.name, env_ref=facts.env_ref,
-            policy_digest=expected.policy_digest, live_spec=expected.to_launch_spec("agent"),
-        ) == expected.config_digest
+    assert launched.headless is False
+    app = SimpleNamespace()
+    assert live_member_digest(
+        app, agent_id=facts.agent_id, member=member.name, env_ref=facts.env_ref,
+        policy_digest=desired.policy_digest, live_spec=launched,
+    ) == desired.config_digest

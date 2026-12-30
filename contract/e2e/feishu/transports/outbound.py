@@ -1,11 +1,9 @@
-# Decision notes (S8b, 2026-12-07, t1rd ruling A applied to the remaining runners):
-# - A sender name alone has no file-read authority, so the outbound send runs
-#   under a session whose cwd holds the attachment.  That session is now the
-#   one the daemon mints when it starts the sender as a headless fake Codex
-#   member with ``--cwd`` at the outbound workspace (``_fake_codex_member``),
-#   not one registered through the retired ``session.register``.
-# - The fake member settles nothing and needs no network; the outbound
-#   daemon's Lark gateway and credentials are untouched by this change.
+# Decisions (#2464, 2026-12-25):
+# - A sender name alone has no file-read authority, so the outbound send runs under a session whose cwd holds the
+#   attachment. It is the ``sessionRef`` that ``agent start`` printed for the sender.
+# - The sender needs no model and reads no message, so it runs without a real program (_fake_terminal_agent.py). This
+#   proves the send and the file delivery, and nothing about a program in a terminal.
+# - The outbound daemon's Lark gateway and credentials do not depend on this.
 """E2E-004 transports / outbound; explicit callbacks keep entrypoint seams live."""
 
 from __future__ import annotations
@@ -22,7 +20,13 @@ from pathlib import Path
 from typing import Any
 
 from _daemon_runner import E2E_TEST_ISSUER, E2E_TEST_OWNER, paired_user_id, stop_harness_timeout
-from _fake_codex_member import MEMBER_START_TIMEOUT, install_fake_codex, minted_session, start_arguments
+from _fake_terminal_agent import (
+    START_TIMEOUT_SECONDS,
+    install_fake_terminals,
+    start_arguments,
+    started_session,
+    stop_fake_terminals,
+)
 from feishu.evidence import ContractBlocked, ContractFailure, safe_cli_error
 from feishu.settings import TEST_ROUTE_NAME
 from mobe.identity import OIDC_IDENTITY_MODE, HomeBinding, write_settings_identity
@@ -192,12 +196,14 @@ def prepare_outbound_daemon(
         home_account=account,
         mobe_home=home,
     )
-    personality = install_fake_codex(daemon_root, environment) if renewal_lark_cli is None else None
+    if renewal_lark_cli is None:
+        install_fake_terminals(home, daemon_root / "bin", environment)
+        cleanup.callback(_try_stop_fake_terminals, daemon_root)
     version = _ports.mobe_cli(executable, environment, "version", "--json")
     cleanup.callback(_try_stop_outbound_daemon, executable, environment.copy(), _ports=_ports)
     init_flags = ("--no-service",) if renewal_lark_cli is not None else ()
     _ports.mobe_cli(executable, environment, "init", *init_flags, "--json", timeout=150.0)
-    if personality is None:
+    if renewal_lark_cli is not None:
         return executable, environment, version
     # resolve-or-reject (Allen b): the outbound send's sender must be a
     # registered identity on this daemon.  Disposable home, so no teardown
@@ -209,8 +215,6 @@ def prepare_outbound_daemon(
         "create",
         "--name",
         _ports.OUTBOUND_SENDER,
-        "--config",
-        str(personality),
         "--json",
     )
     agent = created.get("agent") if isinstance(created, dict) else None
@@ -221,11 +225,12 @@ def prepare_outbound_daemon(
         executable,
         environment,
         *start_arguments(_ports.OUTBOUND_SENDER, workspace.resolve()),
-        timeout=MEMBER_START_TIMEOUT,
+        timeout=START_TIMEOUT_SECONDS,
     )
-    if started.get("running") is not True:
-        raise ContractFailure("outbound sender member did not start")
-    session_ref = minted_session(daemon_root, actor)
+    try:
+        session_ref = started_session(started, home)
+    except AssertionError as error:
+        raise ContractFailure("outbound sender did not start in a terminal") from error
     _bind_sender_cell(executable, environment, root, _ports=_ports)
     environment["MOBE_WORKER_ACTOR"] = actor
     environment["MOBE_WORKER_SESSION_REF"] = session_ref
@@ -261,6 +266,11 @@ def _bind_sender_cell(
     )
     if not isinstance(applied, dict) or applied.get("ok") is not True:
         raise ContractFailure("outbound sender cell apply did not bind the App")
+
+
+def _try_stop_fake_terminals(root: Path) -> None:
+    if stop_fake_terminals(root):
+        print("CLEANUP WARN E2E-004 a fake terminal host did not end", file=sys.stderr)
 
 
 def _try_stop_outbound_daemon(

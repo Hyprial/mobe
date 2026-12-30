@@ -16,6 +16,8 @@
  *   更多 menu, whose one item opens the service-group application above the stream.
  * - (main-agent S3a, 2026-12-20) In the main Agent's conversation the controller supplies `mainAgent`; its harness
  *   setup guidance replaces the composer until first start (#1304). Reading history is independent of setup.
+ * - (#2907, 2026-12-25) `waiting` names the Agents of this conversation whose program stands at its own question, with
+ *   the way to open the terminal. It leaves by itself with the next directory answer. A starting one is only named.
  * - (#2881, 2026-12-25) The page publishes how much room its composer takes at the bottom (`--ui-composer-height`), so
  *   notices that stay sit directly above it. The assistant dialog's composer does not.
  */
@@ -24,6 +26,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '../../../components/avatar';
 import { Button, Chip, Dialog, EmptyState, ErrorState, Field, IconButton, LoadingState, Tabs, TruncatedText } from '../../../components/primitives';
 import { useRootLength } from '../../../components/notifications';
+import { WaitingNotice, type WaitingAgent } from '../../agents';
 import { ShellBackButton } from '../../../components/shell';
 import { ApplyForGroup } from './admission/Admission';
 import { PeerMore } from './admission/PeerMore';
@@ -215,9 +218,10 @@ export interface ChatViewProps {
   readonly actions: ChatActions;
   readonly mainAgent?: MainAgentChat;
   readonly application?: PeerApplication;
+  readonly waiting?: readonly WaitingAgent[];
 }
 
-export function ChatView({ model, actions, mainAgent, application }: ChatViewProps) {
+export function ChatView({ model, actions, mainAgent, application, waiting }: ChatViewProps) {
   const [applyingTo, setApplyingTo] = useState<string | null>(null);
   const removed = model.membership === 'removed';
   const closed = model.membership !== null && model.membership !== 'member';
@@ -255,6 +259,10 @@ export function ChatView({ model, actions, mainAgent, application }: ChatViewPro
       {model.subject && actions.tabs && <ConversationStrip key={model.subject.id} subject={model.subject} tabs={actions.tabs} closed={closed} />}
       {model.historyInterrupted && <p className="chat-view__line" role="status">实时消息更新已中断。</p>}
       {model.notice && <p className="chat-view__line" role="status">{model.notice}</p>}
+      {waiting?.map(agent => agent.needsUser
+        ? <WaitingNotice key={agent.agentId} text={agent.text} command={agent.command}
+          name={model.subject?.kind === 'group' ? agent.name : undefined} />
+        : <p key={agent.agentId} className="chat-view__line" role="status">{agent.text}</p>)}
       {model.staleNotice && (
         <div className="chat-view__line chat-view__line--stale">
           <span role="status">{model.staleNotice}</span>

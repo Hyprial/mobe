@@ -1,4 +1,8 @@
-"""A published Agent can initiate a sealed private conversation with an organization member."""
+"""A published Agent can initiate a sealed private conversation with an organization member.
+
+A named member that runs in a terminal writes such a message as its Agent, and only while it is the
+entry member of the cell.  The checks on the recipient and on the Agent's publication stay the same.
+"""
 
 import asyncio
 import json
@@ -13,6 +17,7 @@ from mobe.core.runtime.ports.interface import LEGACY_USER_DELIVERY_ABSENT, UserD
 from mobe.core.edge.api.mcp import StatelessDaemonProxy
 from mobe.core.edge.api.mcp.api import DaemonDisconnected
 from mobe.kernel import DaemonRequestError, WorkerBinding, bound_request, ipc_errors
+from tests.daemon.cells.member_messages.support import Cells
 from tests.daemon.channels.mcp.contracts.test_mcp_daemon_alignment import (
     DaemonWireBridgeConnection,
     DaemonWireBridgeFactory,
@@ -295,6 +300,87 @@ def test_agent_cannot_bypass_admission_or_fall_back_to_a_platform(people, direct
     assert failure.value.code in (ipc_errors.TARGET_UNRESOLVED, ipc_errors.MESSAGE_REPLY_UNAVAILABLE)
     assert not first._user_delivery.requests and not first._inbox.outbox_items()
     assert not second._inbox.pending_messages(BOB)
+
+
+@pytest.fixture
+def team(people, directory, tmp_path):
+    cells = Cells(people[0], tmp_path)
+    cells.publish("alpha", "router", "router", "coder")
+    return cells, cells.start("alpha", "router"), cells.start("alpha", "coder")
+
+
+def member_send(cells, member):
+    return cells.app.handle("message.send", cells.signed(
+        member, to=[BOB], idempotencyKey="member", summary="question", message="agent question",
+    ), _trusted_message_origin="ipc")
+
+
+def refuse_member(cells, people, member):
+    with pytest.raises(DaemonRequestError) as failure:
+        member_send(cells, member)
+    first, second = people
+    assert not first._inbox.outbox_items() and not first._user_delivery.requests
+    assert not second._inbox.pending_messages(BOB)
+    return failure.value.code
+
+
+def test_the_entry_member_writes_as_its_agent(people, team):
+    first, second = people
+    cells, router, _coder = team
+    agent = cells.agent("alpha")
+    sent = member_send(cells, router)
+    assert sent["ok"] and sent["actingPrincipal"] == agent
+    queued, = first._inbox.outbox_items()
+    assert (queued.message.sender, queued.message.recipient) == (agent, BOB)
+    retry(first)
+    assert [(row.message_id, row.sender) for row in second._inbox.pending_messages(BOB)] == [
+        (sent["messageId"], agent)
+    ]
+
+
+def test_a_member_that_is_not_the_entry_cannot_write_as_the_agent(people, team):
+    cells, _router, coder = team
+    assert refuse_member(cells, people, coder) == ipc_errors.SENDER_NOT_AUTHENTICATED
+
+
+@pytest.mark.parametrize("during_the_call", [False, True])
+def test_a_former_entry_cannot_write_as_the_agent(people, team, monkeypatch, during_the_call):
+    from mobe.core.app.application.messaging.direct_users import peer
+
+    cells, router, _coder = team
+    find, found = peer.recipient_pin, []
+
+    def change_entry():
+        cells.publish("alpha", "coder", "router", "coder")
+
+    def find_and_change(*args, **options):
+        found.append(find(*args, **options))
+        change_entry()
+        return found[-1]
+
+    if during_the_call:
+        monkeypatch.setattr(peer, "recipient_pin", find_and_change)
+    else:
+        change_entry()
+    assert refuse_member(cells, people, router) == ipc_errors.SENDER_NOT_AUTHENTICATED
+    assert len(found) == int(during_the_call)
+
+
+@pytest.mark.parametrize("case", ["no-organization", "unpublished", "other-space", "duplicate", "wrong-owner"])
+def test_the_entry_member_passes_the_same_checks_as_its_agent(people, directory, team, case):
+    cells, router, _coder = team
+    first, row = people[0], directory[0]
+    if case == "no-organization":
+        first._test_routes = ()
+    elif case == "unpublished":
+        first.publications.remove(row)
+    elif case == "other-space":
+        row["orgs"] = ["elsewhere"]
+    elif case == "duplicate":
+        first.publications.append(dict(row))
+    else:
+        first._test_routes[0].local["owner"] = "unrelated"
+    assert refuse_member(cells, people, router) == ipc_errors.TARGET_UNRESOLVED
 
 
 def test_sender_and_receiver_recheck_the_original_route_and_author(people, directory):

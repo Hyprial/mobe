@@ -11,22 +11,17 @@ from typing import ClassVar
 
 import pytest
 
-import mobe.core.runtime.harness.runtime.launcher as launcher_module
 import mobe.core.domain.cells.kinds.agent.config_rebind.service as rebind_service
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
-from mobe.identity import (
-    AgentConfig,
-    agent_config_digest,
-)
+from mobe.core.app.composition.cells import cell_runtime
+from mobe.core.app.terminals.connector import MemberTerminalConnector
+from mobe.identity import AgentConfig, agent_config_digest
 from mobe.kernel import (
-    HarnessLaunchSpec,
-    harden_private_path,
-    posix_metadata_enforced,
-    private_metadata_violation,
+    HarnessLaunchSpec, harden_private_path, posix_metadata_enforced, private_metadata_violation,
 )
-from mobe.core.app.daemon_wiring import (
-    daemon_dependencies as _deep_module_daemon_dependencies,
-)
+from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.members.model_binding import Provider, bind_launch
+from tests.support.runtime.environment import UNIT_USER_ID
 from tests.support.windows_suite.private_paths import make_nonprivate
 
 from .config_rebind_support import private_tree as _private_tree
@@ -82,6 +77,7 @@ def _new_application(root: Path) -> DaemonApplication:
         socket_path=state / "daemon.sock",
         node_id="node-1",
         owner="owner",
+        user_id=UNIT_USER_ID,
         mobe_home=home,
         zenoh_listen=(listen,),
         zenoh_connect=(),
@@ -102,7 +98,8 @@ def _close_application(app: DaemonApplication) -> None:
 @pytest.fixture
 def application(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
     _StubPiProcess.instances = []
-    monkeypatch.setattr(launcher_module, "PiRpcProcess", _StubPiProcess)
+    monkeypatch.setattr(MemberTerminalConnector, "__call__", lambda connector, spec, channel, *_launch: _StubPiProcess(
+        spec, worker_channel=channel, runtime_launch_custody=connector.app._agent_runtime_launch_custody))
     app = _new_application(tmp_path)
     try:
         yield app
@@ -120,11 +117,14 @@ def _routine_projection(app: DaemonApplication, actor: str) -> tuple[object, ...
     )
 
 
-def test_rebind_repairs_malformed_c_real_headless_start_and_exact_rollback(
-    application: DaemonApplication, tmp_path: Path
+def test_rebind_repairs_malformed_c_real_start_and_exact_rollback(
+    application: DaemonApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = application
+    app.model_provider = Provider()
+    assert cell_runtime(app) is not None
     app.handle("agent.create", {"name": "manager", "preferredHarness": "pi"})
+    bind_launch(app, HarnessLaunchSpec("pi", "manager", False))
     receipt_before = app._agent_registry.home_receipt("manager")
     home = Path(receipt_before.path)
     malformed = home / "config" / "AGENTS.md"
@@ -142,7 +142,6 @@ def test_rebind_repairs_malformed_c_real_headless_start_and_exact_rollback(
     start = {
         "provider": "pi",
         "name": "manager",
-        "headless": True,
         "cwd": str(home / "workspace"),
     }
     with pytest.raises(DaemonRequestError) as failed:
