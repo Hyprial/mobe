@@ -181,6 +181,10 @@ class HarnessLauncher:
             )
 
         channel = self._worker_channel_for(spec)
+        if spec.harness == "external":
+            process = connector(spec, channel, None, {})
+            self._notify_created(process, on_created)
+            return process
         launch = self._complete_launch_for(spec, channel)
         if launch is not None and launch.grants:
             raise _interactive_key_refusal(spec)

@@ -36,7 +36,7 @@ docs/design/cell-thread-conversation-model-2026-11-03.md（11-03 的原始设计
 | 固定副本 | mobe 按仓库锁文件（每个平台的 url、sha256、size）下载、校验后放在 `<home>/state/` 下按版本分目录的 hc 可执行文件（macOS 为整个签名 `.app`） | 不是用户自己安装的 hc；不随 wheel 发布，第一次交互使用时下载 | src/mobe/core/app/terminals/acquisition/、src/mobe/core/app/terminals/hc-lock.json |
 | 成员终端状态 | 交互成员通过 OSC 7501 自报的状态。`statusSinceMs` 记录本次状态开始的 Unix 毫秒；`blocked` 可带 `permission`、`question` 或 `auth` 原因 | 未上报时状态未知。turn 边界由 carrier 报告 | contract/daemon-lifecycle/run-state.md |
 | connector | daemon 内把一个 harness 接到 daemon 的进程管理+注入层：准备启动参数与环境、启动、接管与观察。交互成员的 connector 在私有 core 中创建成员终端，daemon 重启后接管仍在运行的终端 | ~~proxy~~（语义偏同协议转发，已弃用）；交互启动不再经 CLI 前台启动器（S9 删除） | docs/design/design.md §2 命名词表、src/mobe/core/app/terminals/connector/ |
-| external connector | 让没有可接管终端的外部 Agent 以普通成员身份收发消息的通用 connector。私有 hc 只运行随包固定的无模型通信程序，外部宿主继续运行和唤醒 Agent | 仅通信方向已获有条件批准，未实现。不同于移交运行权的 `mobe agent adopt`，不恢复外部自登记 | docs/design/external-harness-connector-2026-12-27.md |
+| external connector | 让没有可接管终端的外部 Agent 以普通成员身份收发消息的通用 connector。私有 hc 只运行随包固定的无模型通信程序，外部宿主继续运行和唤醒 Agent | 通信程序已在隔离环境验证，发布配置尚未开放宿主。不同于移交运行权的 `mobe agent adopt`，不恢复外部自登记 | docs/design/external-harness-connector-2026-12-27.md |
 | adapter | 外部平台（Lark 等）接入，映射平台身份到统一寻址/投递模型 | ~~gateway~~、~~room~~（已退役） | src/mobe/core/edge/adapters/platform/ |
 | user settings | 用户设置：当前账号的信息及登录、退出操作 | 不包含本地人员目录、平台身份映射管理或 Agent 凭据；设备和组织使用各自主导航入口 | gui/src/features/account/index.ts、gui/src/features/account/impl/settings/UserSettingsView.tsx |
 | local account logout | 退出本机登录：`auth.logout` 清除当前 mobe 实例的账号登录凭据和身份记录 | 登录后未初始化也可退出；不退出 OIDC issuer 授权网站的浏览器会话，保留设备与 Agent 凭据；serving daemon 返回 bootstrap。再次登录重新发起授权，网站会话有效时可能不再要求密码 | src/mobe/core/domain/cells/kinds/user/onboarding/logout.py |

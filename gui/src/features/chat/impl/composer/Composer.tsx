@@ -24,12 +24,12 @@ import { filterMentionCandidates, insertMention, mentionQuery, type MentionCandi
 
 export interface ComposerProps {
   readonly model: ChatComposerModel;
-  readonly onDraftChange: (draft: string) => void;
+  readonly onDraftChange: ChatActions['onDraftChange'];
   readonly onRecapDraftChange?: ChatActions['onRecapDraftChange'];
   readonly continueLabel?: string;
   readonly onSend?: (draft: string, options?: ComposerSendOptions) => void;
   readonly onMentionsNeeded?: () => void;
-  readonly onMention?: (memberId: string) => void;
+  readonly onMention?: (memberId: string, start: number) => void;
   readonly onCancelQuote?: () => void;
   readonly inputRef?: RefObject<HTMLTextAreaElement | null>;
   readonly formRef?: RefObject<HTMLFormElement | null>;
@@ -40,6 +40,7 @@ export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, con
   const composing = useRef(false);
   const localInput = useRef<HTMLTextAreaElement>(null);
   const input = inputRef ?? localInput;
+  const selection = useRef<readonly [number, number] | undefined>(undefined);
   const pendingCaret = useRef<number | null>(null);
   const listId = useId();
   const [caret, setCaret] = useState(model.draft.length);
@@ -55,6 +56,20 @@ export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, con
   const items = open && candidates ? filterMentionCandidates(candidates.items, query.query) : [];
   const activeIndex = items.length === 0 ? -1 : Math.min(active, items.length - 1);
   const optionId = (index: number) => `${listId}-option-${index}`;
+
+  useLayoutEffect(() => {
+    const node = input.current;
+    if (!node) return;
+    const capture = (event: Event) => {
+      const history = event instanceof InputEvent && (event.inputType === 'historyUndo' || event.inputType === 'historyRedo');
+      selection.current = history ? undefined : [node.selectionStart, node.selectionEnd];
+    };
+    node.addEventListener('beforeinput', capture);
+    return () => {
+      node.removeEventListener('beforeinput', capture);
+      selection.current = undefined;
+    };
+  }, [input, model.draft]);
 
   const needMembers = useRef(onMentionsNeeded);
   needMembers.current = onMentionsNeeded;
@@ -96,8 +111,9 @@ export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, con
     const next = insertMention(model.draft, query, candidate.name);
     pendingCaret.current = next.caret;
     setCaret(next.caret);
-    onDraftChange(next.draft);
-    onMention?.(candidate.id);
+    const end = query.end + Number(model.draft[query.end] === ' ');
+    onDraftChange(next.draft, next.caret, [query.start, end]);
+    onMention?.(candidate.id, query.start);
   }
 
   function track(node: HTMLTextAreaElement): void {
@@ -168,7 +184,9 @@ export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, con
           value={model.draft}
           onChange={(event) => {
             track(event.currentTarget);
-            onDraftChange(event.currentTarget.value);
+            const replaced = selection.current;
+            selection.current = undefined;
+            onDraftChange(event.currentTarget.value, event.currentTarget.selectionStart, replaced);
           }}
           onSelect={(event) => track(event.currentTarget)}
           onCompositionStart={() => { composing.current = true; }}
