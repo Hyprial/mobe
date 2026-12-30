@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections import Counter
 import json
 from pathlib import Path
+import re
 
 from . import paired
-from .catalog import Case, approved_scope
+from .catalog import DEFAULT_CHECKS, PATHS, Case, approved_scope
 
 LABELS = {
     "PASS": "通过",
@@ -17,6 +18,8 @@ LABELS = {
     "NOT_RUN": "未跑",
 }
 SCOPES = {"full": "原目标", "partial": "部分", "team": "另验"}
+REPO = "https://github.com/Hyprial/mobe"
+DEFAULT_KEYS = frozenset(DEFAULT_CHECKS)
 
 
 def evaluate(
@@ -111,6 +114,46 @@ def counts(rows: list[dict]) -> str:
     return " | ".join(map(str, columns))
 
 
+def adapter(path: str | None, info: dict) -> str:
+    """Link the registered entry point at the controller, never at the package SHA."""
+    if not path:
+        return "未登记"
+    if not PATHS.fullmatch(path) or "//" in path:
+        return "入口路径未核对"
+    kind = "浏览器" if path.endswith(".mjs") else "Python"
+    label = f"{kind} · {Path(path).name}"
+    control = info.get("controller", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", control):
+        return label
+    return f"[{label}]({REPO}/blob/{control}/{path})"
+
+
+def assertions(row: dict) -> str:
+    """Only display returned check names and statuses, never device evidence."""
+    checks = row.get("checks", {})
+    if not checks:
+        return row.get("reason") or "无断言回执"
+    groups = []
+    for status in ("FAIL", "BLOCKED", "PASS"):
+        keys = [f"`{key}`" for key, value in checks.items() if value == status]
+        if keys:
+            groups.append(f"{LABELS[status]} {'、'.join(keys)}")
+    if checks.keys() == DEFAULT_KEYS:
+        groups.append("未细分步骤")
+    return " · ".join(groups)
+
+
+def single_assertions(code: str, row: dict) -> str:
+    """A paired failure may have replaced the top-level reason in the verdict."""
+    if "single" not in row or row.get("checks"):
+        return assertions(row)
+    status = row["single"]
+    detail = f"单机{LABELS[status]} · 无断言回执"
+    if status in {"MISSING", "NOT_RUN"}:
+        return detail
+    return f"{detail} · 原始结果见同批 `results.json` 中的 `{code}`"
+
+
 def progress(data: dict) -> list[str]:
     entries = data["cases"]
     rows = [row for code, row in entries.items() if code != "team"]
@@ -128,6 +171,15 @@ def progress(data: dict) -> list[str]:
             f"{label} {totals[k]}" for k, label in LABELS.items() if k != "PASS"
         ),
     ]
+    if passed:
+        generic = sum(
+            row["status"] == "PASS" and row.get("checks", {}).keys() == DEFAULT_KEYS
+            for row in rows
+        )
+        lines.append(
+            f"通过的 {passed} 项中，{generic} 项单机回执仅列通用断言。"
+            "编号通过数不能折算为分端检查点通过数。"
+        )
     if "team" in entries:
         prepared = data["identity"].get("local_sessions", "NOT_RUN")
         lines.append(
@@ -154,8 +206,8 @@ def progress(data: dict) -> list[str]:
             )
         lines += [
             "",
-            "| 编号 | 单机 | A | B | 双机 | 原因 |",
-            "|---|---|---|---|---|---|",
+            "| 编号 | 单机 | A | B | 双机 | 原因 | 双机入口 | 双端断言 |",
+            "|---|---|---|---|---|---|---|---|",
         ]
         for code, row in pairs:
             pair = row["paired"]
@@ -163,16 +215,42 @@ def progress(data: dict) -> list[str]:
             roles = " | ".join(
                 LABELS[sides[r]["status"]] if r in sides else "—" for r in paired.ROLES
             )
+            detail = "<br>".join(
+                f"{r} {assertions(sides[r])}" for r in paired.ROLES if r in sides
+            )
             lines.append(
-                f"| {code} | {LABELS[row['single']]} | {roles} | {LABELS[pair['status']]} | {pair.get('reason', '')} |"
+                f"| {code} | {LABELS[row['single']]} | {roles} | {LABELS[pair['status']]} | {pair.get('reason', '')} "
+                f"| {adapter(pair.get('adapter'), data['identity'])} | {detail or '无双机断言回执'} |"
             )
         lines.append("")
     return lines
 
 
 def package_links(info: dict) -> list[str]:
-    lines = []
-    root = "https://github.com/Hyprial/mobe/actions/runs"
+    root = f"{REPO}/actions/runs"
+    parts = info.get("parts", {})
+    available = {
+        "DMG": any(
+            name.endswith(".dmg") for name in parts.get("clients", {}).get("files", {})
+        ),
+        "后台包集": any(
+            name.endswith(".whl") for name in parts.get("wheels", {}).get("files", {})
+        ),
+        "iOS": bool(parts.get("ios", {}).get("build")),
+    }
+    lines = [
+        f"- 测试提交 `{info.get('controller', '未选定')}` · 受测提交 `{info.get('sha', '未选定')}`",
+        "- 同批产物 · "
+        + " · ".join(
+            f"{name} {'有记录' if present else '缺记录'}"
+            for name, present in available.items()
+        ),
+        "- 产物记录仅供对包。DMG 原生窗口、CLI GUI 浏览器和 iPhone 真机分别取证。",
+    ]
+    if info.get("run") and info.get("attempt"):
+        lines.append(
+            f"- [本次自动验收]({root}/{info['run']}/attempts/{info['attempt']})"
+        )
     if info.get("gate") and info.get("gate_attempt"):
         lines.append(
             f"- [dev push gate]({root}/{info['gate']}/attempts/{info['gate_attempt']})"
@@ -180,11 +258,18 @@ def package_links(info: dict) -> list[str]:
     if "published" in info:
         doc = info["published"]
         lines.append(f"- [同批公开清单]({doc['manifest']}) · `{doc['sha256']}`")
-    if "installed" in info:
+    installed = info.get("installed", {})
+    if installed.get("file") and installed.get("sha256"):
         lines.append(
-            f"- CLI `{info['installed']['file']}` · `{info['installed']['sha256']}`"
+            f"- 实装 CLI `{installed['file']}` · SHA-256 `{installed['sha256']}`"
         )
-    for name, part in info.get("parts", {}).items():
+        if installed.get("source") and installed["source"] != info.get("sha"):
+            lines.append(
+                f"- **实装来源与受测提交不符** · 实装来源 `{installed['source']}`"
+            )
+    else:
+        lines.append("- CLI 未实装或缺实装记录")
+    for name, part in parts.items():
         run, attempt = part["run"].split("/")
         link = f"[{name} {run}/{attempt}]({root}/{run}/attempts/{attempt})"
         if name == "ios":
@@ -202,7 +287,7 @@ def package_links(info: dict) -> list[str]:
                     f"  - [{target}]({root}/{run}/artifacts/{item['artifact']})"
                 )
         for filename, digest in part.get("files", {}).items():
-            if filename.endswith((".dmg", ".apk", ".exe", ".deb", ".AppImage")):
+            if filename.endswith((".whl", ".dmg", ".apk", ".exe", ".deb", ".AppImage")):
                 lines.append(f"  - `{filename}` · `{digest}`")
     return lines
 
@@ -216,8 +301,6 @@ def markdown(data: dict) -> str:
         "",
     ]
     for key in (
-        "sha",
-        "controller",
         "suite",
         "catalog",
         "gate",
@@ -247,16 +330,26 @@ def markdown(data: dict) -> str:
         lines.append(f"| 三人协作 | {counts([entries['team']])} |")
     lines += [
         "",
-        "### 逐项结果",
+        "### 逐项结果与待复验步骤",
         "",
-        "| 编号 | 范围 | 操作 | 结论 | 失败或受阻的步骤 |",
-        "|---|---|---|---|---|",
+        "单机入口按登记文件标注。Python 可调用 CLI、后台或浏览器，具体端以脚本和断言为准。"
+        "通用断言只区分操作、结果和恢复。未单列的步骤、界面细节和其他端仍需按 "
+        f"[#3139 第四节]({REPO}/issues/3139) 与 [#3114 原型]({REPO}/issues/3114) 逐项复验。",
+        "",
+        "| 编号 | 范围 | 操作 | 自动结论 | 单机入口 | 单机断言回执 |",
+        "|---|---|---|---|---|---|",
     ]
     for code, row in entries.items():
-        bad = [f"{k} {v}" for k, v in row.get("checks", {}).items() if v != "PASS"]
         lines.append(
-            f"| {code} | {SCOPES[row['scope']]} | {row['name']} | {LABELS[row['status']]} | {row.get('reason') or ', '.join(bad)} |"
+            f"| {code} | {SCOPES[row['scope']]} | {row['name']} | {LABELS[row['status']]} "
+            f"| {adapter(row['test'], info)} | {single_assertions(code, row)} |"
         )
+    if "team" in entries:
+        lines += [
+            "",
+            "三人协作分开核对入组、问答、撤权恢复和手机接续。"
+            "桌面步骤通过后仍需核对 `section-2`、`section-7` 及同批 iPhone 操作。",
+        ]
     if data["deferred"]:
         lines += ["", "### 整项延期（不计入应验数）", ""]
         for issue in sorted(set(data["deferred"].values())):
@@ -277,16 +370,17 @@ def write(data: dict, folder: Path, summary: Path) -> None:
 
 def daily(data: dict, inventory: dict) -> str:
     info = data["identity"]
-    url = f"https://github.com/Hyprial/mobe/actions/runs/{info['run']}/attempts/{info['attempt']}"
     rows = [
         "## 产品日测 · 本人逐项回填",
         "",
         "日期（上海）____　产品主测 ____　独立复验 ____　设备和系统 ____",
-        f"提交 `{info.get('sha', '未选定')}` · [自动验收]({url}) · E2E {data['e2e']} · 交 RC 手测 {data['verdict']}",
+        f"E2E {data['e2e']} · 交 RC 手测 {data['verdict']}",
         f"批次 `{info.get('batch', '未取得')}` · CI 装机版本 {info.get('installed', {}).get('version', '未安装')}",
         "产品实装 CLI / DMG / 后台 ____　iOS 真机与 TestFlight 构建号 ____",
         *package_links(info),
         "核对同份 identity.json 中的 CLI、DMG 和手机摘要或构建号。缺包标未测。",
+        f"按 [#3139 第四节]({REPO}/issues/3139) 与 [#3114 原型]({REPO}/issues/3114) 分端复验。"
+        "对照 summary.md 的实测断言，未列明的端和步骤仍待核验。",
         "",
         *progress(data),
         "",
@@ -305,7 +399,8 @@ def daily(data: dict, inventory: dict) -> str:
         rows.append(f"- [ ] {label} {task['action']}")
     rows += [
         "",
-        "执行人本人评论，逐项给出编号、实测时间、设备与版本、实际结果、脱敏证据、缺陷及复验人。",
+        "执行人本人评论，按编号、端和操作记录实测时间、设备与版本、实际结果、脱敏证据、缺陷及复验人。",
+        "自动与手测不一致时保留首次失败，另附修复 PR、同批复验记录及仍未验证的步骤。",
         "手测计划 ____　通过 ____　失败 ____　受阻 ____　未测 ____　今日结论 ____",
         "换包重开。17:00 前研发定修复人、期限和复验时间，18:00 前产品主测本人确认实际结果，在 #3139 贴日测单链接。",
     ]

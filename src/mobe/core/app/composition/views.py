@@ -119,6 +119,9 @@ class AgentDirectoryFacade:
     def now_ms(self) -> int:
         return self._domains._registry.now_ms()
 
+    def directory_registration(self, agent_id: str):
+        return self._domains._registry.directory_registration(agent_id)
+
     def registered_agent_id(self, agent_id: str, **how) -> bool | None:
         return self._domains._registry.registered_agent_id(agent_id, **how)
 

@@ -784,6 +784,17 @@ describe('edit controller edge cases on fake ports', () => {
     expect(shell.toast).not.toHaveBeenCalledWith(expect.stringContaining('正在启动'));
   });
 
+  it.each([true, false])('reports the original directory readback after create (%s)', async listed => {
+    const verifyCreatedListing = vi.fn(async () => listed);
+    const ports: AgentEditPorts = { create: vi.fn(async () => ({ agentId: 'a.ops', actor: 'ops', uri: 'agent:me:dev:a.ops' })) };
+    const { result, drafts } = harness({ mode: { kind: 'create' }, ports, verifyCreatedListing });
+    act(() => result.current.actions.onName?.('Ops'));
+    await act(async () => { result.current.actions.onCreate?.(); });
+    expect(verifyCreatedListing).toHaveBeenCalledWith('a.ops', 'agent:me:dev:a.ops');
+    expect(ports.create).toHaveBeenCalledTimes(1);
+    expect(drafts.creation?.problems.some(text => text.includes('原组织名录'))).toBe(!listed);
+  });
+
   it('reports an avatar failure after create through the same edit-page path', async () => {
     const ports: AgentEditPorts = { create: vi.fn(async () => ({ agentId: 'a.ops', actor: 'ops' })) };
     const { result, shell, drafts } = harness({
