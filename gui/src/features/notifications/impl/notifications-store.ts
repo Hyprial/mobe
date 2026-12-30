@@ -139,11 +139,19 @@ function createStore(port: NotificationsPort): NotificationsStore {
     for (const listener of listeners) listener();
   };
 
+  let seenThroughSeq: number | null = null;
+
+  const applySeenBoundary = (items: readonly NoticeItem[]): readonly NoticeItem[] => (
+    seenThroughSeq === null
+      ? items
+      : items.map((item) => (item.seq <= seenThroughSeq! && item.unseen ? { ...item, unseen: false } : item))
+  );
+
   const refreshStatus = async () => {
     const generation = ++statusGeneration;
     const outcome = await port.status();
     if (generation !== statusGeneration) return;
-    set({ unseenCount: outcome.status === 'ok' ? outcome.value.unseenCount : 0 });
+    if (outcome.status === 'ok') set({ unseenCount: outcome.value.unseenCount });
   };
 
   const load = async () => {
@@ -160,22 +168,27 @@ function createStore(port: NotificationsPort): NotificationsStore {
       return false;
     }
     const { items, nextCursor } = outcome.value;
-    set({ status: items.length === 0 ? 'empty' : 'ready', items, nextCursor });
+    const visibleItems = applySeenBoundary(items);
+    set({ status: visibleItems.length === 0 ? 'empty' : 'ready', items: visibleItems, nextCursor });
     return true;
   };
 
   const loadMore = async (): Promise<NotificationsOutcome<unknown> | null> => {
     if (state.nextCursor === null || state.loadingMore) return null;
     const generation = listGeneration;
+    const cursor = state.nextCursor;
     set({ loadingMore: true });
-    const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, cursor: state.nextCursor });
-    if (generation !== listGeneration) return null;
+    const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, cursor });
+    if (generation !== listGeneration) {
+      set({ loadingMore: false });
+      return null;
+    }
     if (outcome.status !== 'ok') {
       set({ loadingMore: false });
       return outcome;
     }
     const known = new Set(state.items.map((item) => item.id));
-    const added = outcome.value.items.filter((item) => !known.has(item.id));
+    const added = applySeenBoundary(outcome.value.items).filter((item) => !known.has(item.id));
     set({ loadingMore: false, items: [...state.items, ...added], nextCursor: outcome.value.nextCursor });
     return outcome;
   };
@@ -203,6 +216,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     const throughSeq = Math.max(...state.items.map((item) => item.seq));
     if (!Number.isSafeInteger(throughSeq)) return;
     const ids = new Set(snapshot.map((item) => item.id));
+    listGeneration += 1;
     set({ markingAllSeen: true });
     const outcome = await port.seen({ throughSeq });
     if (outcome.status !== 'ok') {
@@ -211,10 +225,11 @@ function createStore(port: NotificationsPort): NotificationsStore {
       return;
     }
     statusGeneration += 1;
+    seenThroughSeq = Math.max(seenThroughSeq ?? 0, throughSeq);
     set({
       markingAllSeen: false,
       unseenCount: outcome.value.unseenCount,
-      items: state.items.map((item) => (ids.has(item.id) ? { ...item, unseen: false } : item)),
+      items: applySeenBoundary(state.items).map((item) => (ids.has(item.id) ? { ...item, unseen: false } : item)),
     });
   };
 

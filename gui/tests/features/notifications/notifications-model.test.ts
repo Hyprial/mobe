@@ -86,6 +86,69 @@ describe('notifications adapter and store', () => {
     expect(store.get().items.some((item) => item.unseen)).toBe(true);
   });
 
+  it('keeps the existing badge count when both seen and status fail', async () => {
+    const status = vi.fn()
+      .mockResolvedValueOnce({ status: 'ok' as const, value: { unseenCount: 3 } })
+      .mockResolvedValue({ status: 'error' as const, code: 'DAEMON_UNAVAILABLE' });
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok', value: { items: THREE, nextCursor: null } }),
+      seen: async () => ({ status: 'error', code: 'DAEMON_UNAVAILABLE' }),
+      status,
+    };
+    const store = notificationsStoreFor(port);
+    await store.refreshStatus();
+    await store.load();
+    await store.markAllSeen();
+    expect(store.get().unseenCount).toBe(3);
+    expect(store.get().items.some((item) => item.unseen)).toBe(true);
+  });
+
+  it('fences an in-flight older page after a successful all-read boundary', async () => {
+    let releaseMore: () => void = () => {};
+    const moreGate = new Promise<void>((resolve) => { releaseMore = resolve; });
+    const olderPage = { ...THREE[0], id: 'older-page', seq: THREE[0].seq - 1, unseen: true };
+    const port: NotificationsPort = {
+      list: async (params) => {
+        if (params.cursor !== undefined) {
+          await moreGate;
+          return { status: 'ok', value: { items: [olderPage], nextCursor: null } };
+        }
+        return { status: 'ok', value: { items: THREE, nextCursor: 'next' } };
+      },
+      seen: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+      status: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    const loadingMore = store.loadMore();
+    await store.markAllSeen();
+    releaseMore();
+    await loadingMore;
+    expect(store.get().items.every((item) => !item.unseen)).toBe(true);
+  });
+
+  it('keeps a notification arriving after the boundary unseen', async () => {
+    const later = { ...THREE[0], id: 'later', seq: Math.max(...THREE.map((item) => item.seq)) + 1, unseen: true };
+    let first = true;
+    const port: NotificationsPort = {
+      list: async () => {
+        if (first) {
+          first = false;
+          return { status: 'ok', value: { items: THREE, nextCursor: null } };
+        }
+        return { status: 'ok', value: { items: [...THREE, later], nextCursor: null } };
+      },
+      seen: async () => ({ status: 'ok', value: { unseenCount: 1 } }),
+      status: async () => ({ status: 'ok', value: { unseenCount: 1 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    await store.markAllSeen();
+    await store.load();
+    expect(store.get().items.find((item) => item.id === later.id)?.unseen).toBe(true);
+    expect(store.get().items.filter((item) => item.unseen)).toHaveLength(1);
+  });
+
   it('fences delayed target presentation by session and navigation instance', () => {
     const consumed: string[] = [];
     registerPendingNotification('account-a', 2, 'org-target', 'event-a', (id) => consumed.push(id));
