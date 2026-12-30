@@ -52,6 +52,7 @@ import {
   AgentEditView,
   AgentPanelView,
   DeleteAgentDialog,
+  agentDirectoryOf,
   confirmedRow,
   createAgentPorts,
   readTrialEntry,
@@ -327,6 +328,8 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
     agentId,
     liveRun,
     ports: ctx.ports?.agents.panel,
+    sessionIdentity: ctx.state.sessionIdentity,
+    onRuntimeChange: agentDirectoryOf(ctx.capabilities.agents)?.reload,
     shell,
     avatar: { look: avatar.look, image: avatar.image },
     ...(editShown ? {
