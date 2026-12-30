@@ -11,6 +11,7 @@ import type { UserProviderCatalogResult, UserProviderSetEnabledParams } from '..
 import { Button, Icon, Switch } from '../../../../../components/primitives';
 import type { ProviderKeysActions } from '../../use-provider-keys-controller';
 import type { ProviderKeysViewModel, ProviderRowModel } from '../../provider-keys-view-model';
+import { PiSetup } from './PiSetup';
 import { ProviderEditor } from './settings/ProviderEditor';
 import { CredentialRow } from './CredentialRow';
 import { canSwitchTarget, catalogAllows } from './provider-capabilities';
@@ -264,6 +265,10 @@ export function ProviderDirectoryRow({
               <dt>ID</dt><dd>{row.provider}</dd>
               {detail.protocols?.length ? <><dt>协议</dt><dd>{detail.protocols.map((id) => PROTOCOLS[id]).join(' · ')}</dd></> : null}
             </dl>
+            {actions.pi && !detail.subscription && model.dialog === null && !model.refreshing && (
+              <PiSetup key={row.provider} ports={actions.pi} provider={row.provider}
+                authorize={canImportKey && !writeBlocked && !switchBusy ? openAddKey : undefined} />
+            )}
             {panel}
           </ProviderEditor>
         ) : panel
