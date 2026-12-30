@@ -135,9 +135,16 @@ def started(tmp_path: Path, request, id_form):
     return app, transport, delivery, id_uri
 
 
-def test_lifecycle_route_registration_keys_on_the_id_uri(started) -> None:
+def test_lifecycle_route_registration_keys_on_the_id_uri(
+    started, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.support.members.model_binding import bind_launch, configure_cells
+    from tests.support.runtime.environment import UNIT_USER_ID
+
     app, transport, delivery, id_uri = started
-    spec = HarnessLaunchSpec("codex", "worker", True)
+    app.user_id = UNIT_USER_ID
+    assert configure_cells(app, monkeypatch) is not None
+    spec = bind_launch(app, HarnessLaunchSpec("codex", "worker", False))
 
     lifecycle = app._lifecycle_spec(spec)
     assert lifecycle.actor == lifecycle.route.route_id == id_uri

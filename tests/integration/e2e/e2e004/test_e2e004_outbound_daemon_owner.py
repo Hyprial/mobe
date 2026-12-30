@@ -12,6 +12,8 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
+from tests.daemon.terminals.fake_hc import core as fake_hc
+
 ROOT = Path(__file__).resolve().parents[4]
 RUNNER = ROOT / "contract" / "e2e" / "run-feishu-roundtrip.py"
 
@@ -66,6 +68,7 @@ def test_outbound_sender_is_a_daemon_started_member_in_the_attachment_cwd(
 
     monkeypatch.setattr(sys.modules["_daemon_runner"].IsolatedDaemon, "request", raw_ipc)
     monkeypatch.setattr(runner, "injected_app_credentials", lambda: ("app", "fixture"))
+    monkeypatch.setattr(fake_hc, "fake_core_pid", lambda home: 1 if home == root / "home" else None)
     uri = "agent:e2e:e2e004-outbound-file:a.fixture"
     root = tmp_path / "outbound-daemon"
     calls = []
@@ -75,8 +78,7 @@ def test_outbound_sender_is_a_daemon_started_member_in_the_attachment_cwd(
         if args[2:4] == ("agent", "create"):
             return {"ok": True, "agent": {"uri": uri}}
         if args[2:4] == ("agent", "start"):
-            (root / "worker-sessions" / "1").write_text(f"{uri} minted-ref\n")
-            return {"ok": True, "accepted": True, "running": True}
+            return {"ok": True, "accepted": True, "running": True, "sessionRef": "minted-ref"}
         if args[2:5] == ("agent", "cell", "show"):
             return {"cell": {"revision": 3, "members": [{"ref": "harness", "role": "harness"}], "params": {}}}
         return {"ok": True}
@@ -88,13 +90,11 @@ def test_outbound_sender_is_a_daemon_started_member_in_the_attachment_cwd(
         )
     commands = [args[2:] for args, _ in calls]
     [init_environment] = [env for args, env in calls if args[2:3] == ("init",)]
-    assert (Path(init_environment["PATH"].split(os.pathsep)[0]) / "codex").is_file()
+    assert (Path(init_environment["PATH"].split(os.pathsep)[0]) / "agy").is_file()
     [create] = [command for command in commands if command[:2] == ("agent", "create")]
     assert create[create.index("--name") + 1] == runner.OUTBOUND_SENDER
-    personality = Path(create[create.index("--config") + 1])
-    assert (personality / "native" / "codex" / "config.toml").is_file()
     [start] = [command for command in commands if command[:2] == ("agent", "start")]
-    assert start[2] == "codex" and "--headless" in start
+    assert start[2] == "agy" and "--headless" not in start
     assert start[start.index("--name") + 1] == runner.OUTBOUND_SENDER
     cwd = Path(start[start.index("--cwd") + 1])
     assert cwd == (tmp_path / "outbound-workspace").resolve()
@@ -113,7 +113,7 @@ def test_outbound_sender_is_a_daemon_started_member_in_the_attachment_cwd(
     assert config["gateways"][0]["defaultRoute"] == "e2e-outbound-file"
 
 
-@pytest.mark.skipif(os.name == "nt", reason="outbound fixture uses a POSIX fake Codex wrapper")
+@pytest.mark.skipif(os.name == "nt", reason="the fake hc needs POSIX scripts")
 @pytest.mark.parametrize("fail_during_setup", (False, True), ids=("bind-cell", "cleanup-after-failure"))
 def test_outbound_cell_setup_in_real_daemon_without_lark_credentials(
     monkeypatch: pytest.MonkeyPatch, fail_during_setup: bool

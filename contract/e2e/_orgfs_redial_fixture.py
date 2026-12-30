@@ -2,6 +2,11 @@
 
 The source file models a completed authority exchange, not OrgFS or the product
 membership store. This is not a Tailcat/DERP/control-protocol implementation.
+
+There is no real program in the terminals: this proves that the members are
+registered and online, 65 of them at once, and not that one receives a message.
+The daemon starts each member as in production, on the fake hc of
+_fake_terminal_agent.py.
 """
 from __future__ import annotations
 
@@ -12,14 +17,18 @@ import math
 import os
 from pathlib import Path
 import selectors
-import shlex
 import socket
 import sys
 import tempfile
 import threading
 import time
 
-FAKE_CODEX = Path(__file__).resolve().parents[2] / "tests/fixtures/harnesses/fake_codex_app_server.py"
+_SIBLINGS = str(Path(__file__).resolve().parent)
+if _SIBLINGS not in sys.path:
+    sys.path.insert(0, _SIBLINGS)
+
+from _fake_terminal_agent import start_arguments, started_session  # noqa: E402
+
 START_CONCURRENCY = 8
 
 
@@ -54,43 +63,16 @@ def seed_directory(authority, member, org: str) -> str:
         runtime.close()
 
 
-def install_member_harness(daemon):
-    """Put a fake ``codex`` on the daemon's PATH that ends turns and touches no flag."""
-
-    binary = daemon.root / "bin"
-    binary.mkdir(mode=0o700)
-    wrapper = binary / "codex"
-    wrapper.write_text(
-        "#!/bin/sh\nexec " + shlex.quote(sys.executable) + " " + shlex.quote(str(FAKE_CODEX)) + ' "$@"\n'
-    )
-    wrapper.chmod(0o700)
-    daemon.env.update(
-        PATH=str(binary) + os.pathsep + daemon.env.get("PATH", ""),
-        CODEX_HOME=str(daemon.root / "codex-home"),
-        FAKE_CODEX_MODE="complete",
-    )
-    personality = daemon.root / "personality"
-    config = personality / "native" / "codex" / "config.toml"
-    config.parent.mkdir(parents=True)
-    config.write_text('cli_auth_credentials_store = "ephemeral"\nmodel = "fixture"\n')
-    config.chmod(0o600)
-
-
 def start_members(daemon, root, names):
-    """Create each name and ``agent start`` it as a headless member, eight at a time; return name to URI."""
+    """Create each name and ``agent start`` it in a terminal, eight at a time; return name to URI."""
 
     def start(name):
         workspace = root / "workspaces" / name
         workspace.mkdir(parents=True, mode=0o700)
         created = daemon.command(
-            "agent", "create", "--name", name, "--config", str(daemon.root / "personality"),
-            "--cwd", str(workspace), "--json",
+            "agent", "create", "--name", name, "--cwd", str(workspace), "--json",
         )
-        started = daemon.command(
-            "agent", "start", "codex", "--name", name, "--cwd", str(workspace), "--headless", "--json",
-        )
-        if started.get("ok") is not True or started.get("running") is not True:
-            raise AssertionError(f"member {name} did not start: {started}")
+        started_session(daemon.command(*start_arguments(name, workspace)), Path(daemon.env["MOBE_HOME"]))
         return name, created["agent"]["uri"]
 
     with ThreadPoolExecutor(START_CONCURRENCY) as pool:

@@ -5,9 +5,8 @@ runs GC-00..GC-10 and GC-12; the `hosted` job of
 `.github/workflows/mock-model-harness-e2e.yml` runs the whole scenario with
 `--harness pi`, GC-11 included).
 Scenario package: `_group_conversation/` (`fixture.py`, `steps.py`,
-`harness.py`, `phases.py`); it reuses its own member fixture (`cli.py`,
-moved there from the retired `_send_links/`) and, for the opt-in stage, the mock-model loopback
-gate's agent setup (`run-real-harness-loopback.py`, `_fake_provider.py`).
+`harness.py`, `phases.py`, `cli.py`). All Agents come from the shared Agent setup
+(`_workflow_agents.py`, `_terminal_agents.py`).
 Feature: `mobe message group create|list|show|members add|remove`,
 `mobe message send --conversation g.<id> [--mention NAME] [--reply-to ID]`
 without `--to`, `mobe message reply [--mention NAME] [--no-mention]`,
@@ -22,26 +21,24 @@ except when that author is human, the replier itself, or no longer a member;
 
 - `uv sync --extra test` and the editable native engine; no credentials, no
   provider account, no Feishu App, no IM adapter.
-- `real_environment_required: false`: one disposable daemon under a short temp
+- `[REAL ENV]` Pi and an explicit Magpie executable (`MOBE_E2E_MAGPIE`) are
+  required; the daemon uses its own pinned hc. If one is missing, the runner
+  reports BLOCKED (exit 2) and starts nothing.
+- One disposable daemon under a short temp
   root, with its own `MOBE_HOME`, `HARNESS_STATE_DIR`, socket and loopback
   ports, `MOBE_NETWORK_ISOLATED=1`. The runner refuses a home equal to
   `$HOME/.mobe` and never touches the production daemon.
-- Agents A, B and C are daemon-started headless members: `agent start codex
-  --headless` launches the deterministic fake Codex app server
-  (`tests/fixtures/harnesses/fake_codex_app_server.py`, `member-commands` mode)
-  through a recording wrapper on the daemon's `PATH`. The daemon mints each
-  member's session. The fixture signals receipt of the exact inbox row in
-  that session and holds the turn open for up to 45 s. The runner waits up
-  to 12 s for this signal before each reply or acknowledgement and releases
-  it when the CLI returns. The fixture settles no row. An agent's turn is what its harness
-  would run from its shell: the public CLI under the pair the daemon minted
+- Agents A, B and C are real Pi Agents in terminals, started with `agent start
+  pi --json`; the answer names each session. Only their model is a script on
+  this machine, and it leaves these three alone: an Agent reads its row with its
+  own `harness_read` and settles nothing. The runner waits up to 60 s for that
+  read before each reply or acknowledgement. It then acts for the Agent with the
+  public CLI under the Agent's own pair
   (`MOBE_WORKER_ACTOR` / `MOBE_WORKER_SESSION_REF`). An agent send without that pair is refused
   `SENDER_NOT_AUTHENTICATED`, so the pair is the agent's identity, not a
   bypass. The owner writes as `user:<owner>` from the operator CLI.
-- Opt-in stage GC-11 (`--harness pi`) additionally needs `pi` on `PATH` and
-  starts real headless Pi workers against the local mock model
-  (`FakeProvider(reply_to_harness_requests=True)`); `pi` missing is BLOCKED
-  (exit 2), so the hosted job fails rather than passing without GC-11.
+- Opt-in stage GC-11 (`--harness pi`) starts two more Pi Agents, and the same
+  scripted model answers for them.
 - Budgets: owner/agent sends deliver inside the send call, so every row check
   is immediate after a positive barrier; the restart pass is awaited for at
   most 60 s (`conversation.group_catch_up_done` in the scenario's own daemon
@@ -56,9 +53,9 @@ except when that author is human, the replier itself, or no longer a member;
   (`kind:user`, `self`) and A, B (`kind:agent`); `message group list` lists the
   group. An `IPC_TIMEOUT` answer is a FAIL even when the group lands later; the
   runner then continues with the group it finds by title.
-- **GC-00b sessions**: `agent start codex --name <X> --cwd <X>-cwd --headless`
-  for each agent; the runner takes the pair the daemon minted for each member
-  from the wrapper's record (after GC-01, as before).
+- **GC-00b sessions**: `agent start pi --name <X> --cwd <X>-cwd --json`
+  for each agent; the runner takes the `sessionRef` from the answer (after
+  GC-01, as before).
 - **GC-02 owner send**: `message send --from user:<owner> --conversation <g>
   --summary m0 ...` (no mentions) answers one delivery to the group id,
   `queued:false`, lands in history, and wakes nobody (no durable row for A, B
@@ -95,13 +92,13 @@ except when that author is human, the replier itself, or no longer a member;
   `agent stop` while keeping both group memberships. The owner sends M4 with
   `--mention A --mention C`. Each recipient holds one unconsumed row with
   `fetched_at_ms` still null. Run `daemon stop` and `init`, then wait for the
-  restart pass to log `conversation.group_catch_up_done` again. B resumes
-  automatically. Start A and C explicitly and verify fresh daemon-minted
-  sessions for all three members.
+  restart pass to log `conversation.group_catch_up_done` again. B runs on in
+  the same program, which the daemon takes over. Start A and C explicitly and
+  verify that each returns to the session it had.
   The durable rows for M4 are the same single row per member (same ids), each
   listed once. A then takes its turn: history holds exactly one reply to M4. C
   acknowledges. Restart again with all three workers running. All three
-  resume automatically under fresh sessions. A and C have no pending group
+  run on in the same programs. A and C have no pending group
   rows. Across each restart the full set of durable row ids must stay the
   same, including all previously acknowledged entries.
 - **GC-09 1:1 stays separate**: the owner sends A a direct message (`--to A`);
@@ -116,7 +113,7 @@ except when that author is human, the replier itself, or no longer a member;
   reply to M4 in that order; the system entries are created, A added, B added,
   C added, B removed.
 - **GC-11 harness turn (opt-in, `--harness pi`)**: two agents P1, P2 configured
-  as the loopback gate configures its Pi agent, started `--headless`; a group of
+  as the loopback check configures its Pi Agent, started with `--json`; a group of
   the owner, P1 and P2; one owner message with `--mention P1 --mention P2`.
   Within 120 s history holds a reply to it from each of P1 and P2 (the mock
   model calls `harness_read` then `harness_reply`): exactly one entry per
@@ -146,10 +143,10 @@ except when that author is human, the replier itself, or no longer a member;
 | GC-05 | A reply to an agent's entry mentions and wakes that author by default; `--no-mention` omits the default mention and wakes nobody. | yes | agent-session CLI (`message reply`, `message reply --no-mention`) |
 | GC-06 | A member that is never mentioned gets no row. | yes | pending list and durable rows |
 | GC-07 | A removed member gets no row for later messages and can no longer read the group; `message reply --mention A` wakes A. | yes | operator CLI; agent-session CLI (`message reply --mention`) |
-| GC-08 | The first restart preserves the unfetched rows. A replies once and C acknowledges. After the second restart all three workers resume with fresh sessions and no duplicate rows. | yes (two graceful stops) | `agent stop` / `agent start`, `daemon stop` / `init`, restart logs, sessions and durable rows |
+| GC-08 | The first restart preserves the unfetched rows. A replies once and C acknowledges. After the second restart all three Agents run on in the same programs, with no duplicate rows. | yes (two graceful stops) | `agent stop` / `agent start`, `daemon stop` / `init`, restart logs, sessions and durable rows |
 | GC-09 | The group never appears in 1:1 conversation lists, and group rows never enter a 1:1 history. | yes | operator and agent-session CLI |
 | GC-10 | Group history lists every entry once, in order. | yes | operator CLI |
-| GC-11 | A woken real harness takes a model turn and its `harness_reply` lands in the group as the reply. | yes, with `--harness pi` (the mock-model-harness-e2e `hosted` job); the isolated gate does not pass the flag | real headless Pi + mock model |
+| GC-11 | A woken real harness takes a model turn and its `harness_reply` lands in the group as the reply. | yes, with `--harness pi` (the mock-model-harness-e2e `hosted` job); the isolated gate does not pass the flag | real Pi in a terminal + mock model |
 | GC-12 | Teardown leaves no process behind. | yes | `ps` after teardown |
 
 Not checked here, and why:

@@ -38,7 +38,7 @@ export function modelReceiptConfirmed(status: AgentModelStatus, request: AgentMo
   const { configuration } = binding;
   const sent = request.configuration;
   return configuration.schemaVersion === 2 && configuration.harness === sent.harness
-    && configuration.mode === sent.mode && configuration.model === sent.model;
+    && configuration.model === sent.model;
 }
 
 export async function configurePendingModel(

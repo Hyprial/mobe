@@ -9,11 +9,10 @@ from typing import get_args
 from uuid import uuid4
 
 from mobe.core.runtime.agent.desired_state.bindings.models import (
-    Configuration,
     Coordination,
     MODEL_BINDING_OPERATION_LIMIT,
 )
-from mobe.core.runtime.agent.interface import LogicalConfiguration, stored_configuration
+from mobe.core.runtime.agent.interface import LogicalConfiguration
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,9 +29,10 @@ class PrepareModelBinding:
     member_id: str
     operation_id: str
     expected_revision: int
-    candidate: Configuration | LogicalConfiguration
+    candidate: LogicalConfiguration
     operation_limit: int
     coordination: Coordination | None = None
+    expected_entity_token: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,10 +98,32 @@ ModelBindingCommand = (
 MODEL_BINDING_COMMANDS = get_args(ModelBindingCommand)
 
 
-def execute(store, command):
+def daemon_incarnation_live(app_ref):
+    def check(agent_id: str, token: str) -> bool:
+        app = app_ref()
+        registry = None if app is None else getattr(app, "_agent_registry", None)
+        current = (
+            None
+            if registry is None or not callable(getattr(registry, "get_by_agent_id", None))
+            else registry.get_by_agent_id(agent_id)
+        )
+        return current is not None and current.entity_token == token
+
+    return check
+
+
+def execute(store, command, *, incarnation_live=None):
     if isinstance(command, ReadModelBindingStatus):
         return store.status(command.agent_id, command.member_id)
     if isinstance(command, PrepareModelBinding):
+        fence = (
+            {}
+            if command.expected_entity_token is None
+            else {
+                "expected_entity_token": command.expected_entity_token,
+                "incarnation_live": incarnation_live,
+            }
+        )
         return store.prepare(
             command.agent_id,
             command.member_id,
@@ -111,6 +133,7 @@ def execute(store, command):
             operation_limit=command.operation_limit,
             coordination=(None if command.coordination is None
                           else command.coordination.to_json()),
+            **fence,
         )
     if isinstance(command, CheckpointModelBinding):
         return store.checkpoint(
@@ -167,6 +190,7 @@ class ModelBindingPort:
         *,
         operation_limit=MODEL_BINDING_OPERATION_LIMIT,
         coordination=None,
+        expected_entity_token=None,
     ):
         return self._call(
             PrepareModelBinding,
@@ -174,9 +198,10 @@ class ModelBindingPort:
             member_id,
             operation_id,
             expected_revision,
-            stored_configuration(candidate),
+            LogicalConfiguration.from_json(candidate),
             operation_limit,
             None if coordination is None else Coordination.from_json(coordination),
+            expected_entity_token,
         )
 
     def checkpoint(self, agent_id, member_id, operation_id, request_digest,

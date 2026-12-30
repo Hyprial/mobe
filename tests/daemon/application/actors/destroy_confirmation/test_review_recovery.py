@@ -1,4 +1,10 @@
-"""Review regressions through the startup, harness, and IPC paths."""
+"""Review regressions through the startup, harness, and IPC paths.
+
+The services that a deletion cannot verify fail inside the connect that hc uses
+(``kernel ... ipc/foreign``): "denied" is a server of another user, "timeout" a
+server whose queue stays full. Both faults are counted, so a connect that moves
+elsewhere makes the test fail instead of passing without a fault.
+"""
 
 from dataclasses import replace
 from pathlib import Path
@@ -23,9 +29,12 @@ from tests.identity.agents.registry.entity.support import (
 )
 from tests.identity.agents.registry.entity.test_recovery import _commit_test_destroy_plan
 from tests.support.agent_destroy import destroy_agent
+from tests.support.members.model_binding import bind_launch, configure_cells
+from tests.support.restore_round import empty_terminal_host
 
 from .test_protocol import app as app, call
 from .test_protocol import _isolated_environment as _isolated_environment
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 def _read_harness(app, key):
@@ -82,9 +91,10 @@ def test_startup_skips_binding_planned_agents_and_continues_deletion(tmp_path, m
     assert not app._seeded_member_routes
     assert all(agent.uri not in app._routes.registered() for agent in agents)
     assert all(app._agent_liveness.binding(agent.uri) is None for agent in agents)
-    app._open_gate_then_restore(
-        lambda restore, phase: restore() if phase is DaemonStartupPhase.RESTORE_HARNESSES else None
-    )
+    with empty_terminal_host():
+        app._open_gate_then_restore(
+            lambda restore, phase: restore() if phase is DaemonStartupPhase.RESTORE_HARNESSES else None
+        )
     assert app._restore_done.is_set()
     assert app.agents.find_destroy_plan(agents[-1].agent_id) is None
     assert app.agents.get("worker") is None
@@ -287,6 +297,7 @@ def test_returned_restart_is_released_by_the_next_command(real_rig, monkeypatch,
     from tests.daemon.cells.actor.actor_support import wait_until
 
     app, launcher = real_rig
+    assert configure_cells(app, monkeypatch) is not None
     client = app._harnesses
     harness = client.actor
     monkeypatch.setattr(harness, "_agent_identity", AgentIdentityProjectionView(app._agent_session_domains))
@@ -296,7 +307,9 @@ def test_returned_restart_is_released_by_the_next_command(real_rig, monkeypatch,
     app.handle("agent.create", {"name": "worker"})
     sentinel = Path(app.agents.resolve_workspace_path("worker")) / "retained"
     sentinel.touch()
-    spec = HarnessLaunchSpec("pi", "worker", True, member="helper", cwd=app.test_workspace)
+    spec = bind_launch(
+        app, HarnessLaunchSpec("pi", "worker", True, member="helper", cwd=app.test_workspace)
+    )
     key = "pi:helper"
     assert client.start(spec)
     app.desired_state.upsert_harness(spec)
@@ -371,6 +384,7 @@ def test_failed_deletion_stop_keeps_the_record_of_a_desired_launch(real_rig, mon
     from tests.daemon.cells.actor.actor_support import wait_until
 
     app, launcher = real_rig
+    assert configure_cells(app, monkeypatch) is not None
     client = app._harnesses
     harness = client.actor
     connector = MemberTerminalConnector(app, inbox=None, drain_member_turns=None)
@@ -382,7 +396,9 @@ def test_failed_deletion_stop_keeps_the_record_of_a_desired_launch(real_rig, mon
     app.handle("agent.create", {"name": "worker"})
     sentinel = Path(app.agents.resolve_workspace_path("worker")) / "retained"
     sentinel.touch()
-    spec = HarnessLaunchSpec("pi", "worker", True, member="helper", cwd=app.test_workspace)
+    spec = bind_launch(
+        app, HarnessLaunchSpec("pi", "worker", True, member="helper", cwd=app.test_workspace)
+    )
     key = "pi:helper"
 
     def managed_start(operation_id):
@@ -635,7 +651,7 @@ def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_
             servers.append(FakeHcServer(endpoint))
             _run_member_pair(endpoint, agent, spec)
             for terminal in servers[0]._terminals.values():
-                terminal.labels["mobe.launch_id"] = ""
+                terminal.labels.pop("mobe.spec_digest", None)
 
     app, launcher, agent, spec, sentinel, supervisor = _detached_launch(
         real_rig, monkeypatch, home, acquirer=acquire, launcher=start, startup_timeout=0.2,

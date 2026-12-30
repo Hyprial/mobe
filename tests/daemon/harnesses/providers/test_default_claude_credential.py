@@ -33,7 +33,7 @@ def test_default_ipc_cli_create_and_pac_ensure(provider_app, monkeypatch):
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["default"]["defaultCredential"]["ownerActor"] == "worker"
     app.handle("agent.create", {"name": "resident", "preferredHarness": "claude"})
-    app._ensure_agent("wf-synthetic", harness="claude", interactive=False)
+    app._ensure_agent("wf-synthetic", harness="claude")
     for actor in ("resident", "wf-synthetic"):
         result = runner.invoke(cli.app, ["agent", "secret", "ls", actor, "--json"])
         assert result.exit_code == 0, result.output
@@ -42,12 +42,12 @@ def test_default_ipc_cli_create_and_pac_ensure(provider_app, monkeypatch):
         assert grant["ownerActor"] == "worker"
     assert app.agents.require("wf-synthetic").capabilities["creationOrigin"] == "managed-launch"
     assert "creationOrigin" not in app.agents.require("resident").capabilities
-    app._ensure_agent("resident", harness="claude", interactive=True)
+    app._ensure_agent("resident", harness="claude")
     assert "creationOrigin" not in app.agents.require("resident").capabilities
     assert app.agents.require("wf-synthetic").config is None
     assert app.agents.require("resident").config is not None
     app.handle("agent.secret.revoke", {"actor": "wf-synthetic", "grantId": "default-claude"})
-    app._ensure_agent("wf-synthetic", harness="claude", interactive=False)
+    app._ensure_agent("wf-synthetic", harness="claude")
     assert app.handle("agent.secret.list", {"actor": "wf-synthetic"})["grants"] == []
 
 

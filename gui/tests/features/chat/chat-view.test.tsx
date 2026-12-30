@@ -1010,3 +1010,23 @@ describe('useChatController', () => {
     expect(screen.getByRole('button', { name: '发小结' })).toHaveAttribute('aria-pressed', 'false');
   });
 });
+
+describe('a group member that stands at its own question', () => {
+  it('names the member and gives its command, and leaves out Agents that are not in the group', async () => {
+    const { capabilities, calls } = world();
+    const agent = (agentId: string, actor: string, displayName: string) => ({
+      actor, agentId, uri: `agent:owner:node:${actor}`, displayName, owner: 'owner', host: 'node', provider: null, model: null,
+      harness: 'claude', preferredHarness: 'claude', capabilities: [], cwd: null, homeMtimeMs: null, createdAtMs: null,
+      hasLastSessionId: null, lastActiveAtMs: null, runState: { runtime: 'online', summaryState: 'abnormal', waiting: 'trust' },
+    });
+    const cellGet = async () => ({ ok: true, snapshot: null, cell: { cellId: 'c.1', revision: 1,
+      members: [{ ref: WORKER, role: 'harness' }], params: {} } });
+    open({ ...capabilities, agents: {
+      list: async () => [agent(WORKER_ID, 'worker', 'Worker'), agent('a.outside', 'outside', 'Outside')], cellGet,
+    } as never }, { conversationId: GROUP });
+    await waitFor(() => expect(screen.queryAllByRole('status').map(node => node.textContent)).toContain(
+      'Worker：等你在终端里确认是否信任这个文件夹。请在运行它的电脑上执行 mobe agent tui attach worker'));
+    expect(screen.queryByText(/Outside：/)).toBeNull();
+    expect(calls.getGroup).toEqual([GROUP]);
+  });
+});

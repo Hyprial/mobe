@@ -20,6 +20,7 @@ from tests.integration.transfer.lifecycle.daemon_support import (  # noqa: F401 
     _seed_worker,
     make_app,
 )
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 def test_destroy_clears_the_row_when_the_home_is_already_gone(make_app) -> None:  # noqa: F811
