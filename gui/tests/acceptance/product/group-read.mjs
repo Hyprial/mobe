@@ -3,7 +3,7 @@ import { openContacts, recentConversation } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import { bubble, group, submit, token } from './support/chat.mjs';
 import { fixture } from './support/fixture-3178.mjs';
-import { beforeOpen, readConfirmed, watchRead } from './support/conversation-checks.mjs';
+import { beforeOpen, finishRead, readConfirmed, watchRead } from './support/conversation-checks.mjs';
 import { run } from './support/runtime.mjs';
 
 await run({
@@ -26,9 +26,9 @@ await run({
         const since = beforeOpen(calls, info.group, incoming);
         await group(member, info);
         await bubble(page, incoming).waitFor();
-        await waitFor(async () => readConfirmed(calls, info.group, incoming, since,
-          await trace.evaluate(state => state.events)), 'read through visible message');
-        await count.waitFor({ state: 'hidden' });
+        const confirmed = async () => readConfirmed(calls, info.group, incoming, since,
+          await trace.evaluate(state => state.events));
+        await finishRead(confirmed, () => count.waitFor({ state: 'hidden' }));
       } finally {
         await trace.evaluate(state => state.close());
         await trace.dispose();

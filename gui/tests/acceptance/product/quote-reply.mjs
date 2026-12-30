@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { chatPage } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import { bubble, button, group, input, submit, token } from './support/chat.mjs';
 import { fixture } from './support/fixture-3178.mjs';
@@ -32,9 +33,9 @@ await run({
       assert.equal(answer.result.conversationId, info.group);
       const row = answer.result.entries.find(e => e.messageId === result.messageId);
       checkPosted(info, { text, mentions, quote: quoted }, post, row);
-      const item = owner.page.locator('li[data-message-id=' + JSON.stringify(result.messageId) + ']');
+      const item = chatPage(owner.page).locator('.chat-stream li[data-message-id=' + JSON.stringify(result.messageId) + ']');
       const { previews, rendered } = await item.evaluate(quoteRow);
-      checkQuotePreview(previews, quoted, name, rendered, text);
+      checkQuotePreview(previews, quoted, name, rendered, text, mentions.length ? ['@Code'] : []);
       return result.messageId;
     };
     const box = input(page);
