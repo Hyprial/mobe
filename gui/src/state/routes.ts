@@ -26,9 +26,12 @@ export type ObjectPanelSubject =
   | { readonly kind: 'group'; readonly conversationId: string; readonly addMembers?: true }
   | { readonly kind: 'person'; readonly userId: string };
 
+type CreationDirectory = { readonly id: string; readonly spaceId: string; readonly owner: string };
+
 export type AvatarPageSubject =
   | { readonly kind: 'user' }
-  | { readonly kind: 'agent'; readonly agentId: string | null }
+  | { readonly kind: 'agent'; readonly agentId: string }
+  | { readonly kind: 'agent'; readonly agentId: null; readonly directory?: CreationDirectory }
   | { readonly kind: 'group'; readonly conversationId: string | null };
 
 export type FeedFilter =
@@ -65,7 +68,7 @@ export type GuiRoute =
   | { readonly page: 'contacts' }
   | {
       readonly page: 'agent-create';
-      readonly directory?: { readonly id: string; readonly spaceId: string; readonly owner: string };
+      readonly directory?: CreationDirectory;
     }
   | { readonly page: 'agent-edit'; readonly agentId: string; readonly tab?: AgentEditTab; readonly focusTitle?: true; readonly chooseModel?: true }
   | { readonly page: 'avatar'; readonly subject: AvatarPageSubject }
