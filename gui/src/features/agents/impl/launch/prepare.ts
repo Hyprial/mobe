@@ -25,6 +25,8 @@ export interface LaunchIdentity {
   readonly agentId?: string | null;
   readonly uri?: string;
   readonly cwd?: string | null;
+  readonly harness?: string | null;
+  readonly lastHarness?: string | null;
   readonly preferredHarness?: string | null;
 }
 
@@ -119,7 +121,8 @@ export async function prepareLaunch(input: LaunchInput): Promise<Preparation> {
   }
   const data = draft.members.find((m) => m.ref === member)?.data;
   const kind = data?.kind;
-  let harness = typeof kind === 'string' && kind ? kind : self ? agent.preferredHarness : null;
+  let harness = typeof kind === 'string' && kind ? kind : self
+    ? agent.lastHarness ?? agent.harness ?? agent.preferredHarness : null;
   if (!readMember) return { reason: '未能读取成员的运行设置，请刷新后再启用。' };
   try {
     const status = await readMember({ name, member });

@@ -205,6 +205,7 @@ export interface AgentEditViewModel {
   readonly flow: { readonly connections: readonly ConnectionRow[]; readonly emptyHint: string };
   readonly run: {
     readonly cwd: string;
+    readonly cwdVisible: boolean;
     readonly cwdEditable: boolean;
     readonly startAfterCreate: boolean | null;
     readonly runState: string | null;
@@ -287,6 +288,7 @@ export interface AgentEditSource {
   readonly agentDirectory?: readonly AgentDirectoryRow[] | null;
   readonly routes: Readonly<Record<string, readonly string[]>>;
   readonly cwd: string;
+  readonly cwdVisible?: boolean;
   readonly baseCwd?: string;
   readonly cwdEditable?: boolean;
   readonly startAfterCreate: boolean;
@@ -590,6 +592,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
     },
     run: {
       cwd: source.cwd,
+      cwdVisible: source.cwdVisible ?? true,
       cwdEditable: source.cwdEditable ?? create,
       startAfterCreate: create && refs.length > 0 ? source.startAfterCreate : null,
       runState: create ? null : source.runState,

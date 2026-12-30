@@ -22,7 +22,7 @@ export function RunSection({ run, actions }: RunSectionProps) {
       <p className="agent-edit__lead">只在这台机器上生效的设置，不写进 cell。</p>
       <section className="agent-edit__group" aria-labelledby={`${id}-local`}>
         <h2 id={`${id}-local`} className="agent-edit__group-title">本机运行</h2>
-        {run.cwdEditable ? (
+        {run.cwdVisible && run.cwdEditable ? (
           <Field label="工作目录" htmlFor={`${id}-cwd`}>
             <input
               id={`${id}-cwd`}
@@ -36,12 +36,12 @@ export function RunSection({ run, actions }: RunSectionProps) {
           </Field>
         ) : null}
         <dl className="agent-edit__facts">
-          {run.cwdEditable ? null : (
+          {run.cwdVisible && !run.cwdEditable ? (
             <div>
               <dt>工作目录</dt>
               <dd className="agent-edit__mono">{run.cwd || '—'}</dd>
             </div>
-          )}
+          ) : null}
           <div>
             <dt>凭据</dt>
             <dd>
