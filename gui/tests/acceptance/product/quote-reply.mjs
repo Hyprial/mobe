@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { waitFor } from '../support/home.mjs';
 import { bubble, button, group, input, submit, token } from './support/chat.mjs';
 import { fixture } from './support/fixture-3178.mjs';
-import { checkPosted, checkQuotePreview } from './support/conversation-checks.mjs';
+import { checkPosted, checkQuotePreview, quoteRow } from './support/conversation-checks.mjs';
 import { ask, entries, turnsFor, verifyPlainText } from './support/replies.mjs';
 import { run } from './support/runtime.mjs';
 
@@ -33,12 +33,8 @@ await run({
       const row = answer.result.entries.find(e => e.messageId === result.messageId);
       checkPosted(info, { text, mentions, quote: quoted }, post, row);
       const item = owner.page.locator('li[data-message-id=' + JSON.stringify(result.messageId) + ']');
-      const previews = await item.locator('.chat-message__quote').evaluateAll(nodes => nodes.map(node => ({
-        id: node.dataset.quoteId,
-        name: node.querySelector('.chat-message__quote-author')?.textContent,
-        excerpt: node.querySelector('.chat-message__quote-text')?.textContent,
-      })));
-      checkQuotePreview(previews, quoted, name);
+      const { previews, rendered } = await item.evaluate(quoteRow);
+      checkQuotePreview(previews, quoted, name, rendered, text);
       return result.messageId;
     };
     const box = input(page);

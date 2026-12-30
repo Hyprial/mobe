@@ -13,10 +13,33 @@ export function checkPosted(info, expected, { params, result }, row) {
   assert.equal(row.from, 'user:' + info.uidB);
   if (row.author !== undefined) assert.equal(row.author, row.from);
   assert.equal(row.message, expected.text);
+  assert.deepEqual(row.mentions ?? [], expected.mentions);
   assert.deepEqual(row.replyTo, expected.quote);
 }
 
-export function checkQuotePreview(previews, quote, name) {
+export function quoteRow(item) {
+  const shown = node => Boolean(node?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+    node.getBoundingClientRect().width && node.getBoundingClientRect().height);
+  const body = item.querySelector('.chat-message__bubble');
+  const buttons = [...item.querySelectorAll('.chat-message__quote')];
+  const author = node => node.querySelector('.chat-message__quote-author');
+  const excerpt = node => node.querySelector('.chat-message__quote-text');
+  return {
+    rendered: {
+      body: shown(body) ? body.innerText : null,
+      button: buttons.every(shown),
+      author: buttons.every(node => shown(author(node))),
+      excerpt: buttons.every(node => shown(excerpt(node))),
+    },
+    previews: buttons.map(node => ({
+      id: node.dataset.quoteId, name: author(node)?.textContent, excerpt: excerpt(node)?.textContent,
+    })),
+  };
+}
+
+export function checkQuotePreview(previews, quote, name, rendered, text) {
+  assert.equal(rendered.body, text);
+  if (quote) assert.ok(rendered.button && rendered.author && rendered.excerpt);
   assert.deepEqual(previews, quote
     ? [{ id: quote.messageId, name, excerpt: quote.excerpt }]
     : []);
@@ -44,9 +67,47 @@ export function beforeOpen(calls, group, id) {
   return calls.length;
 }
 
-export function readConfirmed(calls, group, id, since) {
-  const [call] = marks(calls.slice(since), group, id);
+export function watchRead(button, { group, id }) {
+  const events = [];
+  const click = event => {
+    if (event.isTrusted && event.composedPath().includes(button)) events.push('click');
+  };
+  const original = window.fetch;
+  function observe(input, init) {
+    const url = new URL(input instanceof Request ? input.url : input, location.href);
+    if (url.origin === location.origin && url.pathname === '/daemon/request/conversations.read.mark' &&
+      init?.method === 'POST' && typeof init.body === 'string') {
+      const params = JSON.parse(init.body);
+      if (params.conversationId === group && params.throughMessageId === id) {
+        const bubble = document.querySelector('section[data-page="chat"] li[data-message-id="' +
+          CSS.escape(id) + '"] .chat-message__bubble');
+        const rect = bubble?.getBoundingClientRect();
+        if (bubble?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+          rect.width && rect.height && rect.bottom > 0 && rect.top < innerHeight &&
+          rect.right > 0 && rect.left < innerWidth) events.push('visible');
+        events.push('request');
+      }
+    }
+    return Reflect.apply(original, this, arguments);
+  }
+  window.addEventListener('click', click, true);
+  window.fetch = observe;
+  return {
+    events,
+    close() {
+      window.removeEventListener('click', click, true);
+      if (window.fetch === observe) window.fetch = original;
+    },
+  };
+}
+
+export function readConfirmed(calls, group, id, since, events) {
+  const matching = marks(calls.slice(since), group, id);
+  if (!matching.length) return false;
+  assert.equal(matching.length, 1);
+  const [call] = matching;
   if (!call?.answer) return false;
+  assert.deepEqual(events, ['click', 'visible', 'request']);
   assert.equal(call.answer.ok, true);
   assert.equal(call.answer.result.conversationId, group);
   assert.equal(call.answer.result.lastReadMessageId, id);

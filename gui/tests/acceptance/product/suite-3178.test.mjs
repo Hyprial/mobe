@@ -75,12 +75,35 @@ describe('conversation acceptance evidence', () => {
 
   it('matches the quote inside the sent row and requires its removal on cancel', () => {
     const preview = { id: 'q', name: 'Code', excerpt: quote.excerpt };
-    checkQuotePreview([preview], quote, 'Code');
-    checkQuotePreview([]);
+    const rendered = { body: expected.text, button: true, author: true, excerpt: true };
+    checkQuotePreview([preview], quote, 'Code', rendered, expected.text);
+    checkQuotePreview([], undefined, undefined, rendered, expected.text);
     for (const change of [{ id: 'old' }, { name: 'other' }, { excerpt: 'other' }]) {
-      expect(() => checkQuotePreview([{ ...preview, ...change }], quote, 'Code')).toThrow();
+      expect(() => checkQuotePreview([{ ...preview, ...change }], quote, 'Code', rendered, expected.text)).toThrow();
     }
-    expect(() => checkQuotePreview([preview])).toThrow();
+    expect(() => checkQuotePreview([preview], undefined, undefined, rendered, expected.text)).toThrow();
+  });
+
+  it.each(['body', 'button', 'author', 'excerpt'])('requires visible %s in the matching message row', part => {
+    const preview = { id: 'q', name: 'Code', excerpt: quote.excerpt };
+    const rendered = { body: expected.text, button: true, author: true, excerpt: true };
+    checkQuotePreview([preview], quote, 'Code', rendered, expected.text);
+    expect(() => checkQuotePreview([preview], quote, 'Code', { ...rendered, [part]: false }, expected.text)).toThrow();
+  });
+
+  it('rejects a missing manual mention in the receiving history', () => {
+    const manual = { ...expected, quote: undefined };
+    const post = { params: { ...params, replyTo: undefined }, result };
+    const received = { ...row, replyTo: undefined };
+    checkPosted(info, manual, post, received);
+    expect(() => checkPosted(info, manual, post, { ...received, mentions: undefined })).toThrow();
+  });
+
+  it('rejects a residual mention after cancellation', () => {
+    const plain = { text: 'hello', mentions: [] };
+    const post = { params: { message: plain.text, conversationId: info.group }, result };
+    const received = { ...row, message: plain.text, replyTo: undefined };
+    expect(() => checkPosted(info, plain, post, received)).toThrow();
   });
 
   const head = { conversationId: 'c.local', legacyConversationId: 'shared', peer: 'user:b' };
@@ -110,16 +133,36 @@ describe('conversation acceptance evidence', () => {
     expect(readConfirmed([call], info.group, 'm', 1)).toBe(false);
   });
 
+  const immediate = ['click', 'visible', 'request'];
+  it.each([
+    ['request before the click', ['request', 'click', 'visible']],
+    ['request before the message is shown', ['click', 'request', 'visible']],
+    ['hidden message', ['click', 'request']],
+  ])('rejects a late confirmation after a %s', (_, events) => {
+    const calls = [];
+    const since = beforeOpen(calls, info.group, 'm');
+    calls.push({ ...mark(), answer });
+    expect(() => readConfirmed(calls, info.group, 'm', since, events)).toThrow();
+  });
+
+  it('accepts a mark issued immediately on render and only its own response', () => {
+    const call = mark();
+    expect(readConfirmed([call], info.group, 'm', 0, immediate)).toBe(false);
+    call.answer = answer;
+    expect(readConfirmed([call], info.group, 'm', 0, immediate)).toBe(true);
+    expect(() => readConfirmed([mark(), call], info.group, 'm', 0, immediate)).toThrow();
+  });
+
   it('requires a new matching confirmation for the opened group', () => {
     const calls = [mark()];
     calls[0].params.conversationId = 'g.other';
     const since = beforeOpen(calls, info.group, 'm');
     calls.push(mark());
-    expect(readConfirmed(calls, info.group, 'm', since)).toBe(false);
+    expect(readConfirmed(calls, info.group, 'm', since, immediate)).toBe(false);
     calls[1].answer = answer;
-    expect(readConfirmed(calls, info.group, 'm', since)).toBe(true);
+    expect(readConfirmed(calls, info.group, 'm', since, immediate)).toBe(true);
     calls[1].answer = { ok: true, result: { ...answer.result, conversationId: 'g.other' } };
-    expect(() => readConfirmed(calls, info.group, 'm', since)).toThrow();
+    expect(() => readConfirmed(calls, info.group, 'm', since, immediate)).toThrow();
   });
 });
 
