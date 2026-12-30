@@ -223,12 +223,17 @@ def test_org_profiles_match_the_read_and_write_pictures() -> None:
 
 
 @pytest.mark.parametrize("params", [[], None, "list", {"org": "group-x"}, {"extra": 1}])
-def test_org_list_params_are_the_empty_object(params: Any) -> None:
+def test_org_list_rejects_unrelated_params(params: Any) -> None:
     assert not _accepts(ORG_LIST_SPEC.params_schema, params)
 
 
 def test_org_list_params_accept_the_empty_object() -> None:
     assert _accepts(ORG_LIST_SPEC.params_schema, {})
+
+
+@pytest.mark.parametrize("value", [True, False, "true", 0, None, {}])
+def test_org_list_opt_in_revision_flag_is_boolean(value: Any) -> None:
+    assert _accepts(ORG_LIST_SPEC.params_schema, {"includeSelectionRevision": value}) == isinstance(value, bool)
 
 
 @pytest.mark.parametrize(

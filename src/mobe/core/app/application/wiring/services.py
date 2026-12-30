@@ -55,13 +55,13 @@ class _WiringServicesMixin:
     def agent_org_listing(self, params: Mapping[str, Any], *, listed: bool | None) -> dict[str, Any]:
         from mobe.core.domain.cells.kinds.org.interface import agent_org_listing
 
-        result = agent_org_listing(self, params, listed=listed)
-        if result.get("changed"):
+        def refresh() -> None:
             try:
                 self._request_org_inventory_refresh()
             except Exception as error:  # noqa: BLE001
                 self._log("warn", "org", "org.inventory_refresh_unscheduled", errorType=type(error).__name__)
-        return result
+
+        return agent_org_listing(self, params, listed=listed, on_changed=refresh)
 
     def agent_cell_get(
         self, params: Any, *, trusted_message_origin: str | None = None

@@ -118,6 +118,16 @@ it.each([
   expect(add).toHaveBeenCalledTimes(1);
 });
 
+it.each([true, false])('rereads a replaced listing instead of offering a write retry, listed=%s', async listed => {
+  const { client, add, remove } = setup();
+  const change = listed ? add : remove;
+  change.mockRejectedValueOnce(new DomainError('SERVICE_UNAVAILABLE', 'Sync failed', {
+    retryable: true, outcomeUnknown: true,
+  }, diagnostics('dispatched', 500)));
+  await expect(createAgentOrgListingApi(client)!.setListed(name, org, listed)).resolves.toEqual({ kind: 'unknown' });
+  expect(change).toHaveBeenCalledTimes(1);
+});
+
 it.each([true, false, undefined])('uses retryable=%s from an HTTP 500 domain response', async (retryable) => {
   const { client, add } = setup();
   const api = createAgentOrgListingApi(client)!;
