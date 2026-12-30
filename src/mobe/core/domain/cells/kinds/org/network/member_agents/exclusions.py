@@ -21,7 +21,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 import json
 import os
@@ -592,14 +592,12 @@ class OrgAgentExclusionStore:
             return True
 
     def include(
-        self, agent_id: str, directory_space: str, *, authorize: Callable[[], None] | None = None,
+        self, agent_id: str, directory_space: str, *, authorize: Callable[[], AbstractContextManager[None]] | None = None,
     ) -> bool:
         valid_agent = _validate_agent_id(agent_id)
         space_id = _validate_space_id(directory_space)
         with self._locked_mutation():
             rows = self._load_locked()
-            if authorize is not None:
-                authorize()
             filtered = [
                 row
                 for row in rows
@@ -608,8 +606,9 @@ class OrgAgentExclusionStore:
                 )
             ]
             if len(filtered) == len(rows):
-                return False
-            self._save_locked(filtered)
+                with authorize() if authorize is not None else nullcontext():
+                    return False
+            self._save_locked(filtered, authorize=authorize)
             return True
 
     def adopt_for_agent(
@@ -778,6 +777,7 @@ class OrgAgentExclusionStore:
         rows: list[OrgAgentExclusion],
         *,
         on_published: Callable[[], None] | None = None,
+        authorize: Callable[[], AbstractContextManager[None]] | None = None,
     ) -> None:
         self._validate_store_paths(create_state_dir=True)
         payload = (
@@ -807,8 +807,9 @@ class OrgAgentExclusionStore:
             os.fsync(descriptor)
             os.close(descriptor)
             descriptor = -1
-            os.replace(temp_path, self._path)
-            temp_path = None
+            with authorize() if authorize is not None else nullcontext():
+                os.replace(temp_path, self._path)
+                temp_path = None
             if on_published is not None:
                 on_published()
             fsync_directory(self._path.parent)
