@@ -629,7 +629,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     try {
       const before = directoryRow(await write.list(), agentId);
       const original = directoryRow(s.agentDirectory, agentId);
-      if (!before || !original || before.uri !== original.uri || before.actor !== s.actor || !cwdEditableOf(before, current.sessionIdentity)
+      if (!before || !original || before.uri !== original.uri || before.actor !== s.actor
+          || (before.sessionRef ?? null) !== (s.sessionRef ?? null) || !cwdEditableOf(before, current.sessionIdentity)
           || (before.cwd ?? '').trim() !== s.baseCwd.trim()) {
         current.drafts?.clear(key);
         patch({ publish: IDLE, review: false });
@@ -666,6 +667,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       }
       const confirmed = directoryRow(await write.list(), agentId);
       if (!confirmed || confirmed.uri !== before.uri || confirmed.actor !== before.actor
+          || (confirmed.sessionRef ?? null) !== (before.sessionRef ?? null)
           || !cwdEditableOf(confirmed, current.sessionIdentity)
           || (confirmed.cwd ?? '').trim() !== s.baseCwd.trim()) {
         current.drafts?.clear(key);
