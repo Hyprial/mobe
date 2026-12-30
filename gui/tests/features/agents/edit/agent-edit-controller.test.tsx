@@ -1280,6 +1280,29 @@ it('keeps the draft and readback state when session restoration fails', async ()
   expect(result.current.model.run.cwd).toBe('/work/new');
 });
 
+it('reports an ordinary start failure with the daemon readback state', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  const start = vi.fn(async () => { throw new AgentRequestError('AGENT_ERROR', 'failed', 'dispatched'); });
+  const shell = fakeShell();
+  const { result } = harness({
+    sessionIdentity: 'alice', shell, modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row], start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  await act(async () => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(shell.notify).toHaveBeenCalled());
+  expect(result.current.model.publish.state).toBe('idle');
+  expect(result.current.model.review).toMatchObject({ kind: 'diff' });
+  expect(shell.notify.mock.calls.at(-1)?.[0].text).toContain('当前运行状态：已停止');
+});
+
 it('does not claim a preserved session when daemon readback reports a replacement session', async () => {
   let row: AgentDirectoryRow = {
     actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
