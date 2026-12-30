@@ -6,6 +6,7 @@
  */
 import { useMemo, useState } from 'react';
 import { vi } from 'vitest';
+import { MethodRefusedError } from '../../src/client';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { ChatView, ConnectedRecents, useChatController, type ConversationPorts } from '../../src/features/chat';
@@ -176,6 +177,59 @@ describe('direct heads the connection cannot address (#1487)', () => {
       expect(controller.getSnapshot().recoveryPending).toBe(false);
       expect(dispatch).toHaveBeenCalledTimes(1);
     }
+    controller.close();
+  });
+
+  it.each(['overlap', 'late refusal'] as const)('keeps a settled receipt through %s', async scenario => {
+    const operationKey = 'k'.repeat(43);
+    const dispatch = vi.fn<ChatSendApi['send']>().mockResolvedValue({
+      status: 'unknown', operationKey, reason: 'dispatch-unknown', notice: 'check',
+    });
+    const recover = vi.fn(send.recover);
+    const history = vi.fn(read.history!);
+    const targets = vi.fn(directory({ users: [listedBob] }));
+    const reportUnavailable = vi.fn();
+    const controller = new ConnectedChatController({
+      targets, query: async () => [], conversations: read.conversations, history, reportUnavailable,
+      send: { ...send, send: dispatch, recover }, identity: 'user:owner',
+    });
+    await controller.start();
+    controller.select(BOB);
+    await waitFor(() => expect(controller.getSnapshot().entries[BOB]?.historyStatus).toBe('ready'));
+    await controller.send(BOB, 'one reply');
+    targets.mockImplementation(directory({ users: 'refused' }));
+    await controller.refreshTargets();
+    recover.mockClear();
+    const accepted = {
+      status: 'accepted' as const, operationKey, conversationId: 'dc.bob', messageId: 'sent', notice: 'ok',
+    };
+    if (scenario === 'overlap') {
+      let accept!: () => void;
+      recover.mockImplementationOnce(() => new Promise(resolve => { accept = () => resolve(accepted); }));
+      const first = controller.recover();
+      const second = controller.recover();
+      accept();
+      await Promise.all([first, second]);
+      expect(recover).toHaveBeenCalledTimes(1);
+    } else {
+      let refuse!: () => void;
+      history.mockImplementationOnce(() => new Promise((_, reject) => {
+        refuse = () => reject(new MethodRefusedError('conversations.history', 'METHOD_NOT_FOUND'));
+      }));
+      controller.select(BOB);
+      await waitFor(() => expect(refuse).toBeDefined());
+      recover.mockResolvedValueOnce(accepted);
+      await controller.recover();
+      refuse();
+      await waitFor(() => expect(controller.getSnapshot().entries[BOB]?.historyStatus).toBe('ready'));
+      expect(reportUnavailable).toHaveBeenCalled();
+    }
+    const after = controller.getSnapshot();
+    expect(after.recoveryPending).toBe(false);
+    expect(after.entries[BOB].operation).toMatchObject({ requestId: operationKey, status: 'success' });
+    expect(after.entries[BOB].pendingMessage).toBeUndefined();
+    expect(after.entries[BOB].messages.filter(row => row.id === 'sent')).toHaveLength(1);
+    expect(dispatch).toHaveBeenCalledTimes(1);
     controller.close();
   });
 

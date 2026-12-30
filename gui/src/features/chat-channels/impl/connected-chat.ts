@@ -34,7 +34,7 @@ import {
 import type { HistoryPage } from './message-read-api';
 import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, HISTORY_RETRY_NOTICE, historyNeedsRetry, rememberOlderRead, TAIL_HISTORY_QUERY, type HistoryQuery } from './history-progress';
 import { HistoryQueue, historyErrorCode, temporaryHistoryError, type HistoryRefresh } from './history-queue';
-import { refreshHistory } from './history-read';
+import { refreshHistory, restoreHistory } from './history-read';
 import { appendReceipt, matchesPendingReceipt, pendingMessage } from './pending-message';
 import { TemporaryHumanTargets } from './directory/people';
 import { documentKey, readDirectoryPages } from './directory/pages';
@@ -94,6 +94,7 @@ export class ConnectedChatController {
   private opening?: { id: string; result: Promise<void> };
   private historyEpoch = 0;
   private recoveryEpoch = 0;
+  private recovering?: { epoch: number; key: string | null; result: Promise<void> };
   /** Target whose dispatch left the tab holding the operation key, if this tab sent it. */
   private pendingOwner: string | null = null;
   /** The page notice currently shown was produced by key recovery, so settling clears it. */
@@ -355,23 +356,26 @@ export class ConnectedChatController {
       && this.hasListedSession(targetId, conversationId);
   }
 
-  async recover(epoch = this.startEpoch): Promise<void> {
+  recover(epoch = this.startEpoch): Promise<void> {
+    if (!this.port.send || this.port.isCurrentSession?.() === false) return Promise.resolve();
+    const key = this.port.send.pendingOperationKey();
+    const active = this.recovering;
+    if (active?.epoch === epoch && (active.key === key || key === null)) return active.result;
+    const result = this.lookupReceipt(epoch).finally(() => {
+      if (this.recovering?.result === result) this.recovering = undefined;
+    });
+    this.recovering = { epoch, key, result };
+    return result;
+  }
+
+  private async lookupReceipt(epoch: number): Promise<void> {
     const send = this.port.send;
-    if (!send || this.port.isCurrentSession?.() === false) return;
+    if (!send) return;
     const generation = ++this.recoveryEpoch;
     const result = await send.recover().catch(() => undefined);
     if (!result || epoch !== this.startEpoch || generation !== this.recoveryEpoch
       || this.port.isCurrentSession?.() === false) return;
-    if (result.status === 'idle') {
-      this.pendingOwner = null;
-      this.update({
-        recoveryPending: false,
-        ...(this.recoveryOwnsNotice ? { notice: undefined } : {}),
-      });
-      this.recoveryOwnsNotice = false;
-      return;
-    }
-    if (result.status === 'accepted') {
+    if (result.status === 'idle' || result.status === 'accepted') {
       const owner = this.pendingOwner;
       this.pendingOwner = null;
       this.update({
@@ -379,6 +383,7 @@ export class ConnectedChatController {
         ...(this.recoveryOwnsNotice ? { notice: undefined } : {}),
       });
       this.recoveryOwnsNotice = false;
+      if (result.status === 'idle') return;
       const holders = [...this.conversations.entries()]
         .filter(([, conversationId]) => conversationId === result.conversationId).map(([targetId]) => targetId);
       const listed = this.snapshot.sessions
@@ -420,6 +425,7 @@ export class ConnectedChatController {
   abandon(): void {
     if (this.port.isCurrentSession?.() === false) return;
     this.recoveryEpoch += 1;
+    this.recovering = undefined;
     this.pendingOwner = null;
     this.recoveryOwnsNotice = false;
     this.port.send?.clear('cancelled');
@@ -732,13 +738,7 @@ export class ConnectedChatController {
         ? now.messages.filter(row => row.delivery === 'sent' && !ids.has(row.id)) : [];
       return [...local, ...added];
     };
-    const restored = (kept: ConnectedChatEntry): ConnectedChatEntry => {
-      const ids = new Set(kept.messages.map(row => row.id));
-      return {
-        ...kept, loadingMore: false,
-        messages: [...kept.messages, ...sentRows().filter(row => !ids.has(row.id))],
-      };
-    };
+    const restored = (kept: ConnectedChatEntry) => restoreHistory(kept, sentRows());
     const known = this.knownDocument(targetId, conversationId);
     const lookup: DocumentLookup = known ? { status: 'found', documentId: known } : await this.documentOf(targetId, conversationId);
     if (!this.isReading(targetId, epoch) || lookup.status === 'stale') return;
