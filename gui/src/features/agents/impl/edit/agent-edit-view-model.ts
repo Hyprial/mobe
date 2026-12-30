@@ -509,7 +509,7 @@ function diffExtra(source: AgentEditSource): DiffExtra {
     cwd: create || (source.cwdEditable ?? false)
       ? [create ? '' : source.baseCwd ?? '', source.cwd.trim()]
       : undefined,
-    session: !create && source.cwdEditable
+    session: !create && source.cwdEditable && source.cwd.trim() !== (source.baseCwd ?? '').trim()
       ? { label: '启动方式', value: source.sessionRef ? `恢复现有会话 · ${source.sessionRef}` : '普通启动（新会话）' }
       : undefined,
     models: Object.entries(source.modelEdits ?? {}).flatMap(([ref, selection]) => selection ? [{

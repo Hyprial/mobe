@@ -334,6 +334,12 @@ describe('agent edit view model', () => {
     expect(buildAgentEditViewModel(source({ displayName: 'Research 2' })).dirty).toBe(true);
   });
 
+  it('does not make an unchanged stopped directory dirty just by showing its launch mode', () => {
+    const model = buildAgentEditViewModel(source({ cwd: '/work/old', baseCwd: '/work/old', cwdEditable: true, sessionRef: 'session-1', review: true }));
+    expect(model.review).toEqual({ kind: 'no-change', revision: 4 });
+    expect(model.dirty).toBe(false);
+  });
+
   it('names the first create harness as the default harness', () => {
     const model = buildAgentEditViewModel(source({
       mode: { kind: 'create' },
