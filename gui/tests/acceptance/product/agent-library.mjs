@@ -18,10 +18,11 @@ async function seed(ipc) {
   assert.equal(cell.members.filter(row => row.role === 'harness' && row.ref === name).length, 1);
   await ipc('agent.cell.update', {
     name, expectedRevision: cell.revision, members: cell.members,
-    params: { ...cell.params, 'cell.members': { ...current, [name]: { ...harness, kind: harness?.kind ?? 'codex', model } } },
+    params: { ...cell.params, 'cell.members': { ...current, [name]: { ...harness, model } } },
   });
   const saved = (await ipc('agent.cell.get', { name })).cell;
   assert.equal(saved.params['cell.members'][name].model, model);
+  assert.equal(saved.params['cell.members'][name].kind, harness?.kind);
   assert.equal(saved.params['cell.members'][channel].adapter, channel);
   return fixture;
 }

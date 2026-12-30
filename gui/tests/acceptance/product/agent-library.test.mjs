@@ -9,12 +9,12 @@ vi.mock('./journey.mjs', () => ({
   button: (region, label) => region.control(label),
 }));
 vi.mock('./agent-setup.mjs', () => ({
-  agents: visit => visit(run.browser),
+  agents: (visit, options) => run.seedIpc ? options.seed(run.seedIpc) : visit(run.browser),
   panel: page => page.panel(),
   tab: (region, label) => region.control(label),
   edit: page => page,
 }));
-vi.mock('./channel-fixture.mjs', () => ({ binding: {}, channel: 'alpha', sentinel: 'synthetic-value' }));
+vi.mock('./channel-fixture.mjs', () => ({ binding: { seed: async () => ({ agent: { uri: 'original' } }) }, channel: 'alpha', sentinel: 'synthetic-value' }));
 vi.mock('../support/home.mjs', () => ({ delay: () => Promise.resolve() }));
 
 async function inspect(available, first, later) {
@@ -122,3 +122,35 @@ for (const [label, available, before, after, verdict] of [
 ]) test('F18.02 keeps the clicked view and checks through listener removal: ' + label, async () => {
   assert.equal(await inspect(available, before, after), verdict);
 });
+
+for (const kind of [undefined, 'pi']) {
+  test('F18.02 changes only the sample model and preserves the existing harness choice ' + (kind ?? 'unset'), async () => {
+    const original = kind ? { kind, model: 'before' } : {};
+    const members = [{ ref: 'original', role: 'harness' }, { ref: 'alpha', role: 'adapter' }];
+    let cell = {
+      revision: 2,
+      members,
+      params: { 'cell.members': { original, alpha: { adapter: 'alpha' } } },
+    };
+    const calls = [];
+    run.seedIpc = async (method, params) => {
+      calls.push(method);
+      assert.equal(params.name, 'original');
+      if (method === 'agent.cell.get') return { cell };
+      assert.equal(method, 'agent.cell.update');
+      assert.equal(params.expectedRevision, 2);
+      assert.deepEqual(params.members, members);
+      assert.deepEqual(params.params['cell.members'], {
+        original: { ...original, model: 'library-model-test' },
+        alpha: { adapter: 'alpha' },
+      });
+      cell = { ...cell, revision: 3, params: params.params };
+    };
+    try {
+      await run.exercise({});
+      assert.deepEqual(calls, ['agent.cell.get', 'agent.cell.update', 'agent.cell.get']);
+    } finally {
+      delete run.seedIpc;
+    }
+  });
+}
