@@ -1,17 +1,33 @@
 // @vitest-environment node
 import { expect, it } from 'vitest';
-import { sameOperation } from './delivery-proof.mjs';
+import { sameOperation, verifyAttempts } from './delivery-proof.mjs';
 
 const original = { message: 'draft', to: ['user:b'], conversationId: 'c', idempotencyKey: 'op' };
-const query = { text: 'draft', target: 'user:b', conversationId: 'c', idempotencyKey: 'op' };
+const query = { operationKey: 'op' };
 const accepted = { status: 'accepted', commandId: 'op', conversationId: 'c', messageId: 'm' };
+const expected = { target: 'user:b', text: 'draft', conversationId: 'c', messageId: 'm' };
 
-it('allows repeated lookups of the committed operation', () => {
-  sameOperation(original, [query, query], accepted);
+it('checks each key-only lookup against the actual send and its receipt', () => {
+  sameOperation(original, [query, query], accepted, expected);
 });
-it.each(Object.keys(query))('rejects a second lookup with a different %s', key => {
-  expect(() => sameOperation(original, [query, { ...query, [key]: 'other' }], accepted)).toThrow();
-});
+it.each([{}, { operationKey: 'other' }, { ...query, target: 'user:b' }, { idempotencyKey: 'op' }])(
+  'rejects a mismatched or legacy lookup', bad => {
+    expect(() => sameOperation(original, [query, bad, query], accepted, expected)).toThrow();
+  },
+);
 it.each(Object.keys(accepted))('requires a matching receipt with %s', key => {
-  expect(() => sameOperation(original, [query], { ...accepted, [key]: '' })).toThrow();
+  expect(() => sameOperation(original, [query], { ...accepted, [key]: 'other' }, expected)).toThrow();
+});
+it.each([{ message: 'changed' }, { to: ['user:a'] }, { conversationId: 'another' }, { idempotencyKey: '' }])(
+  'rejects a changed send before checking its lookup', bad => {
+    expect(() => sameOperation({ ...original, ...bad }, [query], accepted, expected)).toThrow();
+  },
+);
+it('requires the original draft and counts attempts from before the first click', () => {
+  const retry = { ...original, idempotencyKey: 'retry' };
+  verifyAttempts([original], 1, 'draft', expected);
+  verifyAttempts([original, retry], 2, 'draft', expected);
+  expect(() => verifyAttempts([original, retry], 1, 'draft', expected)).toThrow();
+  expect(() => verifyAttempts([original], 1, '', expected)).toThrow();
+  expect(() => verifyAttempts([original, original], 2, 'draft', expected)).toThrow();
 });

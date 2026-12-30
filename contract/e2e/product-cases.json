@@ -205,9 +205,9 @@
         {"section": "历史、回执与断线", "cases": [
           {"id": "F28.01", "name": "翻阅历史", "test": "gui/tests/acceptance/product/history-pages.mjs", "also": ["paging"]},
           {"id": "F28.02", "name": "核对多人问答", "test": "gui/tests/acceptance/product/questions.mjs", "also": ["member", "owner", "new-topic", "rejoin", "reverse-order", "membership-history"]},
-          {"id": "F28.03", "name": "检查提交后的回执", "test": "gui/tests/acceptance/product/send-recovery.mjs", "also": ["receipt"]},
+          {"id": "F28.03", "name": "检查提交后的回执", "test": "gui/tests/acceptance/product/send-recovery.mjs", "also": ["receipt", "device-and-read"]},
           {"id": "F28.05", "name": "核对单条消息详情", "test": null},
-          {"id": "F29.01", "name": "恢复中断的消息流", "test": "gui/tests/acceptance/product/stream-restore.mjs", "also": ["lookup"]}
+          {"id": "F29.01", "name": "恢复中断的消息流", "test": "gui/tests/acceptance/product/stream-restore.mjs", "also": ["lookup", "detail-recheck", "detail-revoke"]}
         ]}
     ]},
     {"issue": 3179, "name": "本机 Agent",
