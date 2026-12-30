@@ -11,7 +11,7 @@
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
 | <a id="d-057-scope"></a>0.5.7 全量自动验收按 119 项原目标和 64 项保留操作判定，另验同批三人普通协作 | 2026-12-28 | [#3139 第八节](https://github.com/Hyprial/mobe/issues/3139)、[逐项清单](https://github.com/Hyprial/mobe/issues/3139#issuecomment-8151393280) | 本轮适用 | #3189 保留 239 项清单，56 项延期单列 | 缺任一必验结果就不能交 RC，换提交或换包重验 |
-| <a id="d-project-release"></a>0.5.7 产品验收独立于合入检查，按 dev 提交和实装批次复验 | 2026-12-29 | #3189、[流程](../guides/project-release.md) | 本轮适用 | 上海时间 08:00 全量用托管机。内网 Mac 与 Linux 仅供手动诊断 #3176、#3181，须启用专用运行机并核对两个已过 dev push gate 的提交和同批原生包 | 连通检查不计入业务通过。授权、真机、手签和正式发布仍分别核对 |
+| <a id="d-project-release"></a>0.5.7 产品验收独立于合入检查，按 dev 提交和实装批次复验 | 2026-12-30 | #3189、[流程](../guides/project-release.md) | 本轮适用 | 上海时间 08:00 全量用托管机。单机脚本四路并行，按编号汇总。内网 Mac 与 Linux 仅供手动诊断 #3176、#3181，须启用专用运行机并核对两个已过 dev push gate 的提交和同批原生包 | 单机进度和连通检查不能代替最终报告。授权、真机、手签和正式发布仍分别核对 |
 | <a id="d-isolated-tests"></a>隔离测试共用 `make test-isolated`，站点负责核验保护资源、归档和独立确认离场 | 2026-12-27 | [运行契约](../../CONTRIBUTING.md#隔离运行单条命令或计划) | 随实现生效 | Linux、macOS 的离线测试 | 预置工具和测试依赖按执行环境核验 |
 | <a id="d-sub-issues"></a>设计与实现分开跟踪；全部子议题关闭才完成父议题，重开子议题时重开父议题 | 2026-12-19 | #1313、[子议题设计](../design/sub-issue-rollup-2026-12-19.md) | 生效中 | dev PR、议题自动化、看板汇总契约 | [交付声明与豁免](../../CONTRIBUTING.md#设计先行)；#1320 合入后创建的 PR 才强制新规则，旧 PR 违规只警告并保留原校验；同步端独立接入 |
 | <a id="d-intg"></a>分层改动走 `intg/<line>`：层在本地门通过后直接合入，在有一段可用的成果或别的线依赖时开节点 PR 进 dev | 2026-12-09 | [intg-workflow 来源](../../.agents/skills/intg-workflow/SKILL.md#provenance)（负责人） | 生效中 | AGENTS.md「提交与 PR」、intg-workflow | 公开 CI 只对 base 为 dev/main 的 PR 触发 |
