@@ -75,6 +75,9 @@ export interface AgentStartOptions {
   readonly cwd?: string | null;
   readonly approve?: boolean;
   readonly sessionRef?: string;
+  readonly expectedAgent?: { readonly uri: string; readonly actor: string; readonly createdAtMs: number };
+  readonly expectedCwd?: string | null;
+  readonly expectedStopped?: boolean;
 }
 
 /** One write attempt that did not end in a contract success result. */

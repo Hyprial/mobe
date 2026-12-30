@@ -207,6 +207,36 @@ class _AgentStartMixin:
             raise DaemonRequestError(ipc_errors.AGENT_NOT_FOUND, "Resume requires an existing Agent.")
         if still is not None and agent is None:
             return None
+        expected_agent = params.get("expectedAgent")
+        if expected_agent is not None:
+            if agent is None:
+                raise DaemonRequestError(ipc_errors.AGENT_NOT_FOUND, "Expected Agent no longer exists.")
+            if (
+                expected_agent.get("uri") != agent.uri
+                or expected_agent.get("actor") != agent.actor
+                or expected_agent.get("createdAtMs") != agent.created_at_ms
+            ):
+                raise DaemonRequestError(
+                    ipc_errors.AGENT_VERSION_CONFLICT,
+                    "Agent changed before fenced start",
+                )
+        if "expectedCwd" in params and agent is not None and params.get("expectedCwd") != agent.cwd:
+            raise DaemonRequestError(
+                ipc_errors.AGENT_VERSION_CONFLICT,
+                "Agent working directory changed before fenced start",
+            )
+        if params.get("expectedStopped") is True:
+            desired_before = self.desired_state.load()
+            member_name = requested_member or name
+            if any(
+                item.status == "running"
+                for item in desired_before.harnesses
+                if item.name == name and (item.member or name) == member_name
+            ):
+                raise DaemonRequestError(
+                    ipc_errors.AGENT_ALREADY_RUNNING,
+                    "Agent member is already running",
+                )
         if params.get("approve", True) is True:
             restored = self._bring_back(params, name, requested_harness, requested_member or name)
             if restored is not None:

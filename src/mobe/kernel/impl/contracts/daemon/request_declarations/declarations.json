@@ -38826,6 +38826,42 @@
       "minLength": 1,
       "type": "string"
      },
+     "expectedAgent": {
+      "additionalProperties": false,
+      "description": "Optional incarnation fence read from agent.list before this start.",
+      "properties": {
+       "actor": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "createdAtMs": {
+        "minimum": 0,
+        "type": "integer"
+       },
+       "uri": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "uri",
+       "actor",
+       "createdAtMs"
+      ],
+      "type": "object"
+     },
+     "expectedCwd": {
+      "description": "Optional prior working-directory fence; null means no prior directory.",
+      "minLength": 1,
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "expectedStopped": {
+      "description": "Require the selected member to still be stopped before mutation.",
+      "type": "boolean"
+     },
      "harness": {
       "description": "Harness to start on; omitted uses the registered preference.",
       "minLength": 1,
