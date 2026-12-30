@@ -60,6 +60,7 @@ describe('mention query', () => {
   it('keeps only the mentions whose @Name is still in the draft', () => {
     const selected = [{ id: 'a', label: 'Research' }, { id: 'b', label: 'Code' }];
     expect(mentionsStillInDraft('@Research 看看', selected)).toEqual(['a']);
+    expect(mentionsStillInDraft('@Research2 @Code ', selected)).toEqual(['b']);
   });
 });
 

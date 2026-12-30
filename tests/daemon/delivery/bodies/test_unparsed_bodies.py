@@ -136,7 +136,7 @@ def test_a_hook_marker_in_an_opaque_body_is_not_a_hook_request(monkeypatch) -> N
 @pytest.mark.parametrize("reader", ["reply", "body", "group", "terminal", "notice-key", "notice-text", "dispatch", "hook", "alarm"])
 def test_content_readers_keep_their_fallback(monkeypatch, reader, error):
     from mobe.core.app.application.messaging import maintenance
-    from mobe.core.app.application.messaging.inbox_surface import queries
+    from mobe.core.app.application.messaging.inbox_surface import queries, send_receipts
     from mobe.core.app.application.messaging.inbox_surface.groups import messages
     from mobe.core.app.composition import ports
     from mobe.core.app.runtime import forwards, settlement
@@ -151,7 +151,7 @@ def test_content_readers_keep_their_fallback(monkeypatch, reader, error):
     _, alarm = ports.lark_human_alarm_legs(AlarmPort())
     stop_parsing(monkeypatch, PARSED_PAYLOAD, error)
     calls = {
-        "reply": (lambda: queries._payload_reply_to(message.payload), None),
+        "reply": (lambda: send_receipts._payload_reply_to(message.payload), None),
         "body": (lambda: queries._MessageQueriesMixin._read_body_row(
             None, message, pending=True, fetched=False)["message"], TEXT),
         "group": (lambda: messages._row_group_message(message), None),

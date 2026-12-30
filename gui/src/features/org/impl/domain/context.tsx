@@ -66,6 +66,7 @@ export interface OrgDomainValue {
   guard(subject: string, ...methods: readonly OrgGuardKey[]): boolean;
   /** 同一个网关，被拒绝时的通知主语是被按下的按钮文字（一个方法服务多个按钮时使用）。 */
   labelled(subject: string): OrgGateway;
+  subscribeSnapshot(listener: () => void): () => void;
   readonly orgIntent: OrgViewIntent | null;
   readonly agentIntent: AgentViewIntent | null;
   requestOrgView(intent: OrgViewIntent): void;
@@ -89,6 +90,7 @@ const DEFAULT_VALUE: OrgDomainValue = {
   tabShown: () => true,
   guard: () => true,
   labelled: () => createUnwiredGateway(),
+  subscribeSnapshot: () => noop,
   orgIntent: null,
   agentIntent: null,
   requestOrgView: noop,
@@ -116,6 +118,16 @@ export function OrgDomainProvider({
 }) {
   const [snapshot, setSnapshot] = useState(source.initial);
   const snapshotRef = useRef(source.initial);
+  const listeners = useRef(new Set<() => void>());
+  const subscribeSnapshot = useCallback((listener: () => void) => {
+    listeners.current.add(listener);
+    return () => { listeners.current.delete(listener); };
+  }, []);
+  const publish = useCallback((next: OrgDomainSnapshot) => {
+    snapshotRef.current = next;
+    setSnapshot(next);
+    for (const listener of listeners.current) listener();
+  }, []);
   const orgTrigger = useRef<HTMLButtonElement>(null);
   const sourceGeneration = useRef({ source, generation: 0 });
   if (sourceGeneration.current.source !== source) {
@@ -127,16 +139,15 @@ export function OrgDomainProvider({
       get: () => snapshotRef.current,
       update: (next) => {
         if (generation !== sourceGeneration.current.generation) return;
-        snapshotRef.current = next(snapshotRef.current);
-        setSnapshot(snapshotRef.current);
+        publish(next(snapshotRef.current));
       },
     });
   },
-    [source],
+    [source, publish],
   );
   useEffect(() => {
-    if (externalSnapshot) { snapshotRef.current = externalSnapshot; setSnapshot(externalSnapshot); }
-  }, [externalSnapshot]);
+    if (externalSnapshot) publish(externalSnapshot);
+  }, [externalSnapshot, publish]);
   const autoloaded = useRef<OrgGateway | null>(null);
   useEffect(() => {
     if (!source.autoload || autoloaded.current === gateway) return;
@@ -208,6 +219,7 @@ export function OrgDomainProvider({
       tabShown,
       guard: () => true,
       labelled: () => gateway,
+      subscribeSnapshot,
       orgIntent,
       agentIntent,
       requestOrgView: setOrgIntent,
@@ -226,6 +238,7 @@ export function OrgDomainProvider({
       refusal,
       tabRefusal,
       tabShown,
+      subscribeSnapshot,
       orgIntent,
       agentIntent,
       clearOrgIntent,

@@ -1,12 +1,5 @@
 /**
  * Decision record (P1 layer G, 2026-12-09):
- * - Complements `tests/features/chat-entry/group-panels.test.tsx` with `useGroupPanel` + `GroupPanel` behaviors
- *   not covered there: lazy `conversations.get` only when opening the panel from `ChatView`, local-agent candidate
- *   filtering (`capabilities.agents` intersection), updating members from `addMember` without re-reading
- *   `conversations.get`, gating `＋ 添加成员` on `canCall('conversations.members.add')`, localized refusal copy on
- *   the add row, and retaining an unsettled `addMember` idempotency key across panel close and reopen.
- * - Member-removal UI is intentionally absent from `GroupPanel` per owner decision #4 (controller coverage stays
- *   in `group-admin-api.test.ts`).
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -269,7 +262,7 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     await user.click(open);
     expect(getGroup).toHaveBeenCalledTimes(2);
   });
-  it('loads members lazily on opening GroupPanel, omits remove controls, filters candidates to local agents, and updates without re-reading getGroup', async () => {
+  it('loads members lazily and rechecks the group once before adding a local agent', async () => {
     const user = userEvent.setup();
     const getGroupSpy = vi.fn(async () => makeDetail(true));
     const addSpy = vi.fn<GroupAdminApi['addMember']>(async ({ conversationId }) => ({
@@ -314,7 +307,8 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     }));
     expect(await screen.findByText('3 位成员')).toBeVisible();
     expect(within(screen.getByRole('list', { name: '群聊成员' })).getByText('reviewer')).toBeVisible();
-    expect(getGroupSpy).toHaveBeenCalledTimes(1);
+    expect(getGroupSpy).toHaveBeenCalledTimes(2);
+    expect(getGroupSpy.mock.invocationCallOrder[1]).toBeLessThan(addSpy.mock.invocationCallOrder[0]);
   });
 
   it('hides ＋ 添加成员 when conversations.members.add is not callable even if canManageMembers is true', async () => {
@@ -366,17 +360,17 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     expect(screen.queryByRole('checkbox', { name: 'reviewer' })).not.toBeInTheDocument();
   });
 
-  it('shows localized refusal copy on addMember and retains an unsettled key across closing and reopening GroupPanel', async () => {
+  it('shows localized refusal copy on addMember and keeps an unanswered add read-only across closing and reopening GroupPanel', async () => {
     const user = userEvent.setup();
     const getGroupSpy = vi.fn(async () => makeDetail(true));
     const addKeys: string[] = [];
-    let mode: 'refused' | 'unknown' | 'ok' = 'refused';
+    let mode: 'refused' | 'unknown' = 'refused';
 
     render(
       <ChatWithPanel
         capabilities={makeCapabilities({
           getGroup: getGroupSpy,
-          addMember: async ({ conversationId, idempotencyKey }) => {
+          addMember: async ({ idempotencyKey }) => {
             if (mode === 'refused') {
               throw new DomainError('AGENT_NOT_FOUND', 'missing', {}, {
                 method: 'conversations.members.add',
@@ -390,26 +384,16 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
               });
             }
             addKeys.push(idempotencyKey);
-            if (mode === 'unknown') {
-              throw new TransportError('timeout', 'REQUEST_TIMEOUT', 'timeout', {
-                method: 'conversations.members.add',
-                requestId: null,
-                status: null,
-                dispatch: 'unknown',
-                catalogDigest: null,
-                attempts: 1,
-                startedAt: 1,
-                durationMs: 1,
-              });
-            }
-            return {
-              conversationId,
-              entryId: 'e-add',
-              members: [
-                ...makeDetail().members,
-                { memberId: REVIEWER_ID, kind: 'agent', displayName: 'reviewer', manager: false, joinedAtMs: 3000, addedBy: OWNER },
-              ],
-            };
+            throw new TransportError('timeout', 'REQUEST_TIMEOUT', 'timeout', {
+              method: 'conversations.members.add',
+              requestId: null,
+              status: null,
+              dispatch: 'unknown',
+              catalogDigest: null,
+              attempts: 1,
+              startedAt: 1,
+              durationMs: 1,
+            });
           },
         })}
       />,
@@ -437,11 +421,10 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     await user.click(screen.getByRole('button', { name: '＋ 添加成员' }));
     expect(await screen.findByText('结果未知。')).toBeVisible();
 
-    mode = 'ok';
-    await user.click(screen.getByRole('button', { name: '重试' }));
-    await waitFor(() => expect(addKeys).toHaveLength(2));
-    expect(addKeys[1]).toBe(addKeys[0]);
-    expect(await screen.findByText('3 位成员')).toBeVisible();
-    expect(getGroupSpy).toHaveBeenCalledTimes(2);
+    const before = getGroupSpy.mock.calls.length;
+    await user.click(screen.getByRole('button', { name: '核实结果' }));
+    await waitFor(() => expect(getGroupSpy.mock.calls.length).toBeGreaterThan(before));
+    expect(addKeys).toHaveLength(1);
+    expect(await screen.findByText(/结果未知/)).toBeVisible();
   });
 });

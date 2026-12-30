@@ -114,20 +114,51 @@ class MemberProcess:
                           for row in state.harnesses)
         return not self._closed and current_row and launch_resource_token(state, self.spec) == self.token
 
-    def _current(self):
+    def _observed_binding(self):
         if self._launch_current() and self._observed() is TerminalEvidence.LIVE:
             return self.binding
         return None
 
+    def _can_dispatch(self):
+        from mobe.core.app.application.actors.communications import native_allowed
+
+        return self.spec.harness == "external" or native_allowed(self.connector.app, self.spec)
+
+    def _current(self):
+        return self._observed_binding() if self._can_dispatch() else None
+
+    def matches_current_launch(self, *, existing):
+        """Keep in-flight turns observable without granting a suspended launch new work."""
+        if self._current() == self.binding:
+            return True
+        return existing and not self._can_dispatch() and self._observed_binding() == self.binding
+
+    def _listen(self):
+        self.connector.notices.attach(self.binding.actor, self.observed, self.spec.harness, dispatch=self._notice)
+
+    def _notice(self, send):
+        """A notice owed by the previous launch cannot wake it after handover begins."""
+        from mobe.core.app.application.actors.communications import DispatchBusy, dispatch_window
+
+        try:
+            with dispatch_window(self.binding.actor, self.binding.member):
+                if self._current() == self.binding:
+                    send()
+        except DispatchBusy:
+            return
+
+    def _unlisten(self):
+        self.connector.notices.detach(self.binding.actor, self.observed)
+
     def bind_if_confirmed(self):
         with self._lock:
             if not self._listening and self._current() is not None:
-                self.connector.notices.attach(self.binding.actor, self.observed, self.spec.harness)
+                self._listen()
                 self._listening = True
 
     @property
     def dispatch_ready(self):
-        return not self._closed and self._listening
+        return not self._closed and self._listening and self._can_dispatch()
 
     def _without_state(self):
         """Why a running program has no state yet; None when it had one or cannot be observed."""
@@ -238,7 +269,7 @@ class MemberProcess:
         if self._closed:
             return
         self._closed = True
-        self.connector.notices.detach(self.binding.actor, self.observed)
+        self._unlisten()
         self.connector.forget(self)
         if cleanup and self.directory.exists():
             rmtree(self.directory)

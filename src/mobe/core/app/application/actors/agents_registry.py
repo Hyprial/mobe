@@ -315,6 +315,8 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         report = getattr(self._harnesses, "status", None)
         if not callable(report):
             return None
+        from .communications import worker_online
+
         statuses = report()
         if not isinstance(statuses, tuple | list):
             return None
@@ -327,7 +329,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             if status.get("adapter") is not None or is_adapter_provider(status.get("runtime")):
                 continue
             if name == actor:
-                return bool(status.get("running"))
+                return worker_online(self, status)
             if not actor.endswith(f":{name}") and not is_agent_id_segment(
                 actor.rpartition(":")[2]
             ):
@@ -336,12 +338,16 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
                 self._canonical_harness_uri(name, desired=desired) == actor
                 or name == actor
             ):
-                return bool(status.get("running"))
+                return worker_online(self, status)
         return None
 
     def _worker_session_ref(self, actor: str) -> str | None:
         """Project a managed worker session ref from the Harness authority."""
 
+        from .communications import session_allowed
+
+        if not session_allowed(self, actor):
+            return None
         snapshot = self._current_worker_snapshot()
         if snapshot is not None:
             return snapshot.session_ref_by_actor.get(actor)
@@ -373,7 +379,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         binding: it does not run, and a message to it must still arrive.
         """
 
-        from mobe.core.app.terminals.members import launch_resource_token, remember_member_binding
+        from mobe.core.app.terminals.members import interrupted_connector, launch_resource_token, remember_member_binding
         from mobe.core.domain.cells.interface import attached_earlier
 
         state = self.desired_state.load()
@@ -389,6 +395,12 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             owner_uri = self._agent_address(spec.name, spec.pinned_owner)
             if self.agents.find_destroy_plan(owner_uri) is not None or attached_earlier(self.agents.get(owner_uri)):
                 continue
+            if spec.harness == "external":
+                from .communications import allowed
+
+                if (interrupted_connector(self, launch_resource_token(state, spec))
+                        or not allowed(self, self.agents.get(owner_uri), spec)):
+                    continue
             running = spec.status == "running"
             agent = None
             if running or self.agents.get(owner_uri) is None:
@@ -474,6 +486,12 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         from mobe.core.domain.pac.actors.marker import retain_managed_creation
 
         agent = expected_agent if expected_agent is not None else self.agents.current(name)
+        if harness == "external":
+            from mobe.core.domain.cells.interface import attached_earlier, is_user_agent
+
+            if agent is None or is_user_agent(agent) or attached_earlier(agent):
+                raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Missing communication identity")
+            return agent
         same_harness = agent is not None and (
             agent.capabilities.get("harness", agent.preferred_harness) == harness
         )

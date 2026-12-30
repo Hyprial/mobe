@@ -21,6 +21,7 @@ RETRY = MethodSpec(
                            "acceptPossibleDuplicate": {"const": True, "description": "Native injection may happen twice."}}),
     result_schema=_object({"ok": {"const": True}, "authorized": {"const": True}}),
     errors=(MethodError(ipc_errors.LOCAL_OPERATOR_REQUIRED), MethodError(ipc_errors.INBOX_CONTENT_INVALID),
+            MethodError(ipc_errors.SERVICE_UNAVAILABLE),
             MethodError(ipc_errors.INVALID_ARGUMENT,
             _object({"reason": {"enum": ["not_found", "attempt_mismatch", "not_unknown", "not_pending"]}}))),
     mode="unary", mutates=True, retry="never", audience=("local-operator",), http_exposed=False,
