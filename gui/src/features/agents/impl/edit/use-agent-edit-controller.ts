@@ -616,9 +616,18 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         await load();
         return;
       }
+      const harness = before.preferredHarness ?? before.harness;
+      let options: AgentStartOptions = { cwd: selected };
+      if (harness === 'pi') {
+        if (!await approve(before.actor, selected)) {
+          patch({ publish: IDLE });
+          return;
+        }
+        options = { ...options, approve: true };
+      }
       let outcome: AgentStartOutcome;
       try {
-        outcome = await write.start(agentId, { cwd: selected });
+        outcome = await write.start(agentId, options);
       } catch (error) {
         const failure = toAgentRequestError(error);
         if (failure.dispatch === 'unknown') {
@@ -648,7 +657,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     } finally {
       publishing.current = false;
     }
-  }, [agentId, key, load, patch]);
+  }, [agentId, approve, key, load, patch]);
 
   const refresh = useCallback(async () => {
     const read = inputRef.current.ports;
