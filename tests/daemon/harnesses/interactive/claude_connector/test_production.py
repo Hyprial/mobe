@@ -97,6 +97,9 @@ class Supervisor:
     def core_absent(self):
         return False
 
+    def close_for_daemon_shutdown(self):
+        """This host has no background reader to join and keeps terminals across daemon restarts."""
+
     def stop_member_terminal(self, row, *, ended_only=False):
         current = next(r for r in self.rows if r.ref == row.ref and r.launch_id == row.launch_id)
         if ended_only:
@@ -157,6 +160,62 @@ def rig(tmp_path_factory, authority, monkeypatch):
     yield SimpleNamespace(boot=boot, spec=spec, desired=desired, host=supervisor, app=app, logged=logged)
     for connector in connectors:
         connector.close()
+
+
+@pytest.mark.parametrize('member', ['worker', 'editor'])
+def test_first_handover_fences_only_default_member_until_stop_even_after_reboot(rig, member, monkeypatch):
+    from mobe.core.app.application.actors.communications import Intent, Selections, Subject, worker_online
+    from mobe.core.app.terminals.members import restore_member
+    from mobe.core.runtime.harness.external import HostRoute
+    from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
+    from tests.daemon.lifecycle.lifecycle.ports.support import _request
+
+    connector, launcher = rig.boot()
+    app = connector.app
+    agent = SimpleNamespace(agent_id='durable-id', is_main=False, actor='worker', entity_token='born',
+                            uri='agent:owner:node:worker')
+    app.agents.get = app.agents.require = lambda _: agent
+    rig.desired.remove_harness('claude', 'worker', 'editor')
+    request = _request('fresh', 0, EnsureHarnessCommand('member-start', HarnessLaunchProjection(
+        'claude', 'worker', False, member=member, cwd=rig.spec.cwd, command=rig.spec.command)))
+    provenance, _ = rig.desired.apply_harness_lifecycle(request)
+    process = launcher.start(replace(rig.spec, member=member))
+    durable = replace(rig.spec, member=member, session_ref=process.session_ref)
+    assert rig.desired.confirm_harness_lifecycle(request.attempt_token, provenance.resource_token, durable)
+    assert process.running and process.dispatch_ready and process._current() == process.binding
+    rig.host.report(process.observed.launch_id, 'idle')
+    notices = connector.notices
+    monkeypatch.setattr(notices, '_unread', lambda _: True)
+    monkeypatch.setattr(notices, '_work', lambda _: None)
+    notices.arrived(agent.uri)
+    assert connector.automatic_restore_allowed(durable)
+    subject = Subject('issuer', 'uid', 'owner', 'node', agent.uri, 'born', 'worker')
+    route = HostRoute('installation', 'member', 'route', 'grant-1')
+    proposed = subject.assignment(route, 'version', bytes(32))
+    choice = Selections(app.state_dir).begin(Intent(subject, 'switch', None, 'original', proposed), retire=True)
+    assert choice.phase == 'stopping'
+    assert process.running and not rig.host.removed
+    notices._run(agent.uri)
+    assert len(rig.host.sent) == int(member == 'editor')
+    state = {'id': f'claude:{member}', 'running': True, 'name': 'worker'}
+    assert worker_online(app, state) == (member == 'editor')
+    assert not worker_online(app, {**state, 'id': 'claude:unlisted'})
+    assert not worker_online(app, {**state, 'id': 'pi:editor'})
+    assert not worker_online(app, {**state, 'id': 'claude:editor'}, specs_by_status_id={})
+    assert process.dispatch_ready == (member == 'editor')
+    assert process._current() == (process.binding if member == 'editor' else None)
+    assert connector.open_turns(agent.agent_id, member).launch_id == process.observed.launch_id
+    connector.close()
+    after, restarted = rig.boot()
+    assert after.automatic_restore_allowed(durable) == (member == 'editor')
+    if member == 'worker':
+        assert not restore_member(app, rig.desired.load(), durable)
+        monkeypatch.setattr('mobe.core.runtime.harness.runtime.launcher.shutil.which', lambda path: path)
+        with pytest.raises(PermissionError, match="reserved for handover"):
+            restarted.start(durable)
+    else:
+        assert restarted.start(durable).running
+    assert not rig.host.removed and len(rig.host.launches) == 1
 
 
 def save_claude_session(spec, home=None):

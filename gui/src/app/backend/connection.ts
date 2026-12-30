@@ -162,6 +162,20 @@ export function createBackendConnection(
       });
     }
     if (!declared.callable) {
+      if (declared.state === 'incompatible') {
+        return Object.freeze({
+          available: false,
+          code: 'METHOD_INCOMPATIBLE',
+          reason: `方法 ${method} 因版本不相容已停用。`,
+        });
+      }
+      if (declared.state === 'available' && declared.mutates && verifiedWrites !== null && !verifiedWrites.has(method)) {
+        return Object.freeze({
+          available: false,
+          code: 'WRITE_METHOD_UNVERIFIED',
+          reason: `当前已验证会话未准入写方法 ${method}（WRITE_METHOD_UNVERIFIED）。`,
+        });
+      }
       return Object.freeze({
         available: false,
         code: 'METHOD_NOT_CALLABLE',

@@ -992,6 +992,59 @@ describe('Mac remote composition', () => {
     expect(sessionStorage.getItem('mobe.chat.drafts.v1')).toBe(before);
   });
 
+  it.each([false, true])('refreshes a mismatched read and restores it on reconnect (macRemote=%s)', async macRemote => {
+    const connected = (generation: string) => ({
+      status: 'connected' as const, targetHost: host.targetHost, hosts: [host],
+      ...(macRemote ? { bindingScope: 'scope-a' } : {}),
+      descriptor: makeDescriptor(generation),
+    });
+    const initial = connected('1:1');
+    const shell = mount(initial, {}, { macRemote });
+    await screen.findByTestId('remote-session');
+    const first = shell.active().connection;
+    const message = '当前与目标电脑存在版本差异，已停用不相容操作（daemon.status）。';
+    shell.setState({
+      ...initial,
+      descriptor: {
+        ...initial.descriptor,
+        methods: MOBILE_METHODS.map(m => m.name === 'daemon.status' ? { ...m, callable: false, state: 'incompatible' } : m),
+      },
+      skewNotice: { kind: 'method-incompatible', disabledMethods: ['daemon.status'], message },
+    });
+    const mismatch = { code: 'VERSION_MISMATCH', dispatch: 'not-dispatched', message: 'revision mismatch' };
+    shell.spies.invoke.mockRejectedValueOnce(mismatch);
+    await act(async () => {
+      await expect(first.client.daemon.status({})).rejects.toMatchObject(mismatch);
+    });
+    expect(await screen.findByText(message)).toHaveAttribute('role', 'status');
+    const limited = shell.active().connection;
+    expect(limited).not.toBe(first);
+    await expect(first.client.daemon.status({})).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED' });
+    await expect(limited.client.daemon.status({})).rejects.toMatchObject({
+      code: 'METHOD_INCOMPATIBLE', dispatch: 'not-dispatched', diagnostics: { attempts: 0 },
+    });
+    expect(shell.spies.invoke).toHaveBeenCalledTimes(1);
+    expect(shell.spies.connectHost).not.toHaveBeenCalled();
+    shell.setState(offline);
+    shell.spies.invoke.mockRejectedValueOnce(offline.error);
+    await act(async () => {
+      await expect(limited.client.message.send({ to: ['agent://a1'], conversationId: 'c.1',
+        message: 'hello', summary: 'hello', idempotencyKey: 'unknown-once' })).rejects.toMatchObject({ dispatch: 'unknown' });
+    });
+    const reconnect = await screen.findByRole('button', { name: '重新连接' });
+    const next = connected('3:2');
+    shell.setState({ ...next, descriptor: { ...next.descriptor, catalogDigest: `sha256:${'b'.repeat(64)}` } });
+    fireEvent.click(reconnect);
+    await screen.findByTestId('remote-session');
+    expect(screen.queryByText(message)).toBeNull();
+    expect(shell.spies.connectHost).toHaveBeenCalledExactlyOnceWith(host.targetHost);
+    await expect(limited.client.daemon.status({})).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED' });
+    await shell.active().connection.client.daemon.status({});
+    expect(shell.spies.invoke.mock.calls.map(([, generation, method]) => [generation, method])).toEqual([
+      ['1:1', 'daemon.status'], ['1:1', 'message.send'], ['3:2', 'daemon.status'],
+    ]);
+  });
+
   it.each(['same', 'owner', 'binding'])('resumes only matching drafts and navigation after a short loss (%s)', async change => {
     const shell = mount(ready());
     await screen.findByTestId('remote-session');

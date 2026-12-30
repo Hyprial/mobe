@@ -117,17 +117,51 @@ export async function observeClick(page, control, started) {
   }
 }
 
+export function memberRoster(result, space) {
+  if (!space || result?.identityError || !Array.isArray(result?.members)) return null;
+  const names = [];
+  for (const row of result.members) {
+    if (row?.space_id !== space || typeof row.user !== 'string') return null;
+    const name = row.user.replace(/^user:/, '');
+    if (!name.trim() || name !== name.trim()) return null;
+    names.push(name);
+  }
+  return new Set(names).size === names.length ? names.sort() : null;
+}
+
 export function noticeRead(target, method, params, body) {
   if (!target.org || !target.space || body?.ok !== true) return null;
   const result = body.result;
-  if (method === 'orgfs.members' && target.peer && params?.spaceId === target.space && !result?.identityError) {
-    return Array.isArray(result?.members) && result.members.some(row =>
-      typeof row?.user === 'string' && row.user.replace(/^user:/, '') === target.peer) ? 'member' : null;
+  if (method === 'orgfs.members' && target.peer && params?.spaceId === target.space) {
+    const names = memberRoster(result, target.space);
+    if (!names?.includes(target.peer)) return null;
+    if (target.excluded?.some(name => names.includes(name))) return null;
+    if (target.roster !== undefined && (!Array.isArray(target.roster) || names.length !== target.roster.length ||
+        !names.every((name, index) => name === target.roster[index]))) return null;
+    return 'member';
   }
   if (method === 'org.list' && target.peer === null && Array.isArray(result?.orgs) &&
       result.orgs.every(row => typeof row?.org === 'string' && row.org && row.org !== target.org &&
         typeof row.spaceId === 'string' && row.spaceId && row.spaceId !== target.space)) return 'refused';
   return null;
+}
+
+export function noticeSurface(expected) {
+  const toast = '.toast-host[role="status"] .toast .toast-text';
+  return [...document.querySelectorAll(
+    '[data-page="org"] [data-org-section="members"], [role="alert"], [data-page="org"], ' + toast
+  )].filter(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+    .map(node => {
+      const text = node.innerText.trim();
+      const member = node.matches('[data-org-section="members"]') && Boolean(expected) &&
+        [...node.querySelectorAll('*')].some(child => [...child.childNodes].some(part =>
+          part.nodeType === Node.TEXT_NODE && part.textContent.trim().replace(/^user:/, '') === expected) &&
+          child.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+      const refused = !expected && (node.matches('[role="alert"], ' + toast)
+        ? text === '暂时无法打开成员名册，请检查网络和组织访问权限。'
+        : node.matches('[data-page="org"]') && text.split('\n').includes('这个组织不在你的组织列表里'));
+      return { node, text, member, refused };
+    });
 }
 
 export function freshNoticeResult([before, after, proof]) {

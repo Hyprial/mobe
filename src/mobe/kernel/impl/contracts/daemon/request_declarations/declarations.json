@@ -21867,6 +21867,525 @@
   },
   {
    "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": "The request shape was not recognized."
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "Requires a local operator over IPC."
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "No matching member or authorized route."
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "Verify the current state before continuing."
+    },
+    {
+     "code": "USER_AGENT_IMMUTABLE",
+     "dataSchema": null,
+     "description": "User Agents cannot be connected."
+    },
+    {
+     "code": "TERMINAL_SOCKET_PATH_TOO_LONG",
+     "dataSchema": null,
+     "description": "The terminal socket path exceeds the platform limit."
+    },
+    {
+     "code": "TERMINAL_HOST_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "The private terminal host is unavailable."
+    },
+    {
+     "code": "AGENT_EXISTS",
+     "dataSchema": null,
+     "description": "The Agent name is reserved for deletion."
+    }
+   ],
+   "httpBinding": null,
+   "httpExposed": false,
+   "mode": "unary",
+   "mutates": true,
+   "name": "agent.connector.prepare",
+   "owner": "daemon.agent.lifecycle",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "host": {
+      "additionalProperties": false,
+      "properties": {
+       "authorization": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+       },
+       "capabilities": {
+        "items": {
+         "maxLength": 256,
+         "minLength": 1,
+         "type": "string"
+        },
+        "maxItems": 32,
+        "type": "array"
+       },
+       "context": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+       },
+       "execution": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+       },
+       "host": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+       },
+       "protocol": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+       },
+       "subject": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "host",
+       "subject",
+       "context",
+       "authorization",
+       "execution",
+       "protocol",
+       "capabilities"
+      ],
+      "type": "object"
+     },
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "operation": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+     },
+     "version": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "operation",
+     "host"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "account": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+     },
+     "agent": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "approval": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "attempts": {
+      "additionalProperties": false,
+      "properties": {
+       "accepted": {
+        "minimum": 0,
+        "type": "integer"
+       },
+       "uncertain": {
+        "minimum": 0,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "accepted",
+       "uncertain"
+      ],
+      "type": "object"
+     },
+     "authorization": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+     },
+     "challenge": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "context": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+     },
+     "create": {
+      "type": "boolean"
+     },
+     "currentHarness": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "device": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+     },
+     "expiresIn": {
+      "const": 120,
+      "type": "integer"
+     },
+     "fingerprint": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "host": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+     },
+     "legacy": {
+      "type": "boolean"
+     },
+     "member": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "ok": {
+      "const": true,
+      "type": "boolean"
+     },
+     "operation": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+     },
+     "orgs": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "listed": {
+         "type": "boolean"
+        },
+        "org": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "spaceId": {
+         "minLength": 1,
+         "type": "string"
+        }
+       },
+       "required": [
+        "org",
+        "spaceId",
+        "listed"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "scope": {
+      "items": {
+       "maxLength": 256,
+       "minLength": 1,
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "stopsMember": {
+      "type": "boolean"
+     },
+     "subject": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+     },
+     "version": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "ok",
+     "host",
+     "subject",
+     "context",
+     "authorization",
+     "operation",
+     "version",
+     "account",
+     "device",
+     "agent",
+     "member",
+     "create",
+     "legacy",
+     "stopsMember",
+     "orgs",
+     "currentHarness",
+     "attempts",
+     "scope",
+     "expiresIn",
+     "approval",
+     "challenge",
+     "fingerprint"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": "The request shape was not recognized."
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "Requires a local operator over IPC."
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "No matching member or authorized route."
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "Verify the current state before continuing."
+    },
+    {
+     "code": "USER_AGENT_IMMUTABLE",
+     "dataSchema": null,
+     "description": "User Agents cannot be connected."
+    },
+    {
+     "code": "TERMINAL_SOCKET_PATH_TOO_LONG",
+     "dataSchema": null,
+     "description": "The terminal socket path exceeds the platform limit."
+    },
+    {
+     "code": "TERMINAL_HOST_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "The private terminal host is unavailable."
+    },
+    {
+     "code": "AGENT_EXISTS",
+     "dataSchema": null,
+     "description": "The Agent name is reserved for deletion."
+    }
+   ],
+   "httpBinding": null,
+   "httpExposed": false,
+   "mode": "unary",
+   "mutates": true,
+   "name": "agent.connector.release",
+   "owner": "daemon.agent.lifecycle",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "operation": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+     },
+     "version": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "operation",
+     "version"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "endpoint": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "ok": {
+      "const": true,
+      "type": "boolean"
+     },
+     "operation": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+     },
+     "state": {
+      "enum": [
+       "unbound",
+       "unknown",
+       "offline",
+       "online",
+       "stopping",
+       "stopped",
+       "needs-recovery",
+       "native",
+       "revoked",
+       "superseded"
+      ],
+      "type": "string"
+     },
+     "version": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "ok",
+     "state"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": "The request shape was not recognized."
+    },
+    {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "Requires a local operator over IPC."
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "No matching member or authorized route."
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "Verify the current state before continuing."
+    },
+    {
+     "code": "USER_AGENT_IMMUTABLE",
+     "dataSchema": null,
+     "description": "User Agents cannot be connected."
+    }
+   ],
+   "httpBinding": null,
+   "httpExposed": false,
+   "mode": "unary",
+   "mutates": false,
+   "name": "agent.connector.status",
+   "owner": "daemon.agent.lifecycle",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "operation": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "endpoint": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "ok": {
+      "const": true,
+      "type": "boolean"
+     },
+     "operation": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+     },
+     "state": {
+      "enum": [
+       "unbound",
+       "unknown",
+       "offline",
+       "online",
+       "stopping",
+       "stopped",
+       "needs-recovery",
+       "native",
+       "revoked",
+       "superseded"
+      ],
+      "type": "string"
+     },
+     "version": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "ok",
+     "state"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
+  },
+  {
+   "audience": [
     "local-operator",
     "bound-agent"
    ],
@@ -31258,6 +31777,10 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "outcomeUnknown": {
+        "const": true,
+        "type": "boolean"
+       },
        "retryable": {
         "const": true,
         "type": "boolean"
@@ -31268,7 +31791,7 @@
       ],
       "type": "object"
      },
-     "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+     "description": "Read the original listing if outcomeUnknown is true. Otherwise retry when settings are available."
     },
     {
      "code": "ORG_ACTOR_TIMEOUT",
@@ -31284,6 +31807,11 @@
      "code": "AGENT_ERROR",
      "dataSchema": null,
      "description": "The local Agent registry could not be read."
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "The organization selection, original organization, owner or local Agent changed."
     }
    ],
    "httpBinding": {
@@ -31301,6 +31829,29 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
+     "management": {
+      "additionalProperties": false,
+      "properties": {
+       "agentId": {
+        "pattern": "^a\\.[a-z2-7]{26}$",
+        "type": "string"
+       },
+       "orgId": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "selectionRevision": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "orgId",
+       "agentId",
+       "selectionRevision"
+      ],
+      "type": "object"
+     },
      "name": {
       "minLength": 1,
       "type": "string"
@@ -31545,6 +32096,10 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "outcomeUnknown": {
+        "const": true,
+        "type": "boolean"
+       },
        "retryable": {
         "const": true,
         "type": "boolean"
@@ -31555,7 +32110,7 @@
       ],
       "type": "object"
      },
-     "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+     "description": "Read the original listing if outcomeUnknown is true. Otherwise retry when settings are available."
     },
     {
      "code": "ORG_ACTOR_TIMEOUT",
@@ -38201,6 +38756,11 @@
      "description": "Saving the requested model failed because the Agent Cell's OrgFS source is unavailable; the start did not take effect."
     },
     {
+     "code": "LOCAL_OPERATOR_REQUIRED",
+     "dataSchema": null,
+     "description": "Communication setup requires local IPC."
+    },
+    {
      "code": "USER_AGENT_IMMUTABLE",
      "dataSchema": null,
      "description": "The named agent is the owner's user agent, which is never administered; no data payload."
@@ -38210,6 +38770,20 @@
     "identity": {
      "mode": "none",
      "param": null
+    },
+    "paramsConstraints": {
+     "properties": {
+      "harness": {
+       "not": {
+        "const": "external"
+       },
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "type": "object"
     },
     "readiness": null
    },
@@ -38230,6 +38804,97 @@
        "type": "string"
       },
       "type": "array"
+     },
+     "connector": {
+      "description": "Local IPC only. Confirm, resume, or replace a communication binding.",
+      "oneOf": [
+       {
+        "additionalProperties": false,
+        "properties": {
+         "approval": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+         },
+         "confirm": {
+          "const": true,
+          "type": "boolean"
+         },
+         "oldStopped": {
+          "type": "boolean"
+         },
+         "operation": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+         },
+         "signature": {
+          "maxLength": 88,
+          "minLength": 88,
+          "type": "string"
+         },
+         "version": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+         }
+        },
+        "required": [
+         "operation",
+         "version",
+         "approval",
+         "confirm",
+         "signature"
+        ],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "resume": {
+          "const": true,
+          "type": "boolean"
+         },
+         "version": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+         }
+        },
+        "required": [
+         "resume",
+         "version"
+        ],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "bindingRevision": {
+          "minimum": 1,
+          "type": "integer"
+         },
+         "operation": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+         },
+         "replace": {
+          "const": true,
+          "type": "boolean"
+         },
+         "version": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+         }
+        },
+        "required": [
+         "operation",
+         "version",
+         "replace",
+         "bindingRevision"
+        ],
+        "type": "object"
+       }
+      ],
+      "x-mobe-http-forbidden": true
      },
      "cwd": {
       "description": "Existing absolute working directory for this start. Omitted/null preserves the prior launch directory or registered workspace. A valid selection is saved before launch. A plain start keeps that selection when the launch fails; a start with sessionRef instead restores the Agent it had before this request, including its directory. The Agent home is not moved.",
@@ -56348,6 +57013,11 @@
      "description": ""
     },
     {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "INVALID_ARGUMENT",
      "dataSchema": {
       "additionalProperties": false,
@@ -67290,7 +67960,11 @@
    "owner": "daemon.org",
    "paramsSchema": {
     "additionalProperties": false,
-    "properties": {},
+    "properties": {
+     "includeSelectionRevision": {
+      "type": "boolean"
+     }
+    },
     "type": "object"
    },
    "resultSchema": {
@@ -67435,6 +68109,10 @@
        "type": "object"
       },
       "type": "array"
+     },
+     "selectionRevision": {
+      "minLength": 1,
+      "type": "string"
      }
     },
     "required": [
