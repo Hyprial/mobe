@@ -543,8 +543,7 @@ class _AgentStartMixin:
         from mobe.core.app.terminals.members import pi_session_holder, refuse_session_in_use
 
         fenced_resume = (
-            still is not None
-            or params.get("expectedAgent") is not None
+            params.get("expectedAgent") is not None
             or params.get("expectedCwd") is not None
             or params.get("expectedStopped") is True
         )
