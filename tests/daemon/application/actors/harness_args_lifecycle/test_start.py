@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 
@@ -17,11 +16,15 @@ from tests.identity.agents.registry.entity.support import (
     application,
 )
 from tests.daemon.harnesses.actors.authority.support import _Launcher
+from tests.support.members.model_binding import Provider, save_agent_model
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 @pytest.fixture
-def app(tmp_path: Path) -> Iterator[DaemonApplication]:
-    yield application(tmp_path)
+def app(tmp_path_factory: pytest.TempPathFactory) -> Iterator[DaemonApplication]:
+    app = application(tmp_path_factory.mktemp("hc"))
+    app.model_provider = Provider()
+    yield app
 
 
 def _desired_args(app: DaemonApplication, name: str) -> tuple[str, ...]:
@@ -51,6 +54,7 @@ def test_invalid_stored_args_fail_before_retry_then_clear_allows_start(
     app.agents.create(
         "foo", harness_args={"claude": invalid}, preferred_harness="claude"
     )
+    save_agent_model(app, "foo", "claude")
     captured: list[HarnessLaunchSpec] = []
     original_start = app._harnesses.start
     monkeypatch.setattr(
@@ -90,6 +94,7 @@ def test_one_shot_ignore_does_not_mutate_stored_args(
     app.agents.create(
         "foo", harness_args={"claude": invalid}, preferred_harness="claude"
     )
+    save_agent_model(app, "foo", "claude")
     started = app.handle(
         "agent.start",
         {"name": "foo", "ignoreStoredHarnessArgs": True},
@@ -107,8 +112,9 @@ def test_one_shot_ignore_does_not_mutate_stored_args(
 def test_explicit_options_override_stored_and_session_updates_preserve_map(
     app: DaemonApplication, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    stored = {"pi": ("--model", "stored")}
+    stored = {"pi": ("--skill", "stored-skill.md")}
     app.agents.create("foo", harness_args=stored, preferred_harness="pi")
+    save_agent_model(app, "foo", "pi")
     captured: list[HarnessLaunchSpec] = []
     original_start = app._harnesses.start
     monkeypatch.setattr(
@@ -119,8 +125,8 @@ def test_explicit_options_override_stored_and_session_updates_preserve_map(
     result = app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
         {
-            "provider": "pi", "name": "foo", "headless": True,
-            "args": ["--model", "explicit"], "cwd": str(app.state_dir),
+            "provider": "pi", "name": "foo", "headless": False,
+            "args": ["--skill", "explicit-skill.md"], "cwd": str(app.state_dir),
         },
     )
     assert result["ok"] is True
@@ -128,7 +134,7 @@ def test_explicit_options_override_stored_and_session_updates_preserve_map(
         "mobe agent args show|set|clear" in item
         for item in result["warnings"]
     )
-    assert captured[0].args == ("--model", "explicit")
+    assert captured[0].args == ("--skill", "explicit-skill.md", "--no-approve")
     app.agents.record_session("foo", harness="pi", session_id="session-1")
     assert app.agents.current("foo").harness_args == stored
 

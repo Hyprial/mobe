@@ -119,6 +119,7 @@ def test_declared_method_deadlines_match_the_contract():
         if "timeoutSeconds" in method
     }
     assert declared == {
+        "agent.model.configure": 60,
         "auth.logout": 45,
         "message.send": 90,
         "org.join": 60,

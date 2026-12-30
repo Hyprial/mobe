@@ -168,9 +168,9 @@ describe('contract mutation gateway (create wired; no update or delete)', () => 
 });
 
 describe('runtime action handler (start dispatch honesty, stop honesty)', () => {
-  it('dispatches the selected member, mode and explicit Pi directory approval in the same start', async () => {
+  it('dispatches the selected member and explicit Pi directory approval in the same start', async () => {
     const { api, calls } = fixtureApiWithWrites({ startResult: { ok: true, accepted: true, running: true } });
-    const options = { member: 'review', mode: 'headless', harness: 'pi', cwd: '/work/team', approve: true } as const;
+    const options = { member: 'review', harness: 'pi', cwd: '/work/team', approve: true } as const;
     await createRuntimeActionHandler(api)('start', EXAMPLE_AGENT_NAME, options);
     expect(calls).toEqual([{ method: 'agent.start', params: { name: EXAMPLE_AGENT_NAME, ...options } }]);
   });
@@ -207,12 +207,12 @@ describe('runtime action handler (start dispatch honesty, stop honesty)', () => 
           existing: {
             actor: 'agent:acme:node-1:worker',
             harness: 'claude',
-            runtime: 'headless',
+            runtime: 'interactive',
             sessionId: 'sess-1',
             boundAtMs: 1793604000000,
           },
           requestedHarness: 'claude',
-          requestedRuntime: 'headless',
+          requestedRuntime: 'interactive',
         },
       ),
     });
@@ -226,7 +226,7 @@ describe('runtime action handler (start dispatch honesty, stop honesty)', () => 
     expect(outcome.runningBinding).toMatchObject({
       actor: 'agent:acme:node-1:worker',
       harness: 'claude',
-      runtime: 'headless',
+      runtime: 'interactive',
       sessionId: 'sess-1',
     });
     expect(calls).toHaveLength(1);

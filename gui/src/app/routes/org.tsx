@@ -60,12 +60,13 @@ interface OrgPorts {
 function ContactsRoute({ ctx }: { readonly ctx: RouteContext<OrgPorts> }) {
   const chat = usePageAvailable('chat');
   const agentCreate = usePageAvailable('agent-create');
+  const agentEdit = usePageAvailable('agent-edit');
   const { account } = useAccountSettings(ctx.capabilities.account).snapshot;
   const owner = account.status === 'authenticated' ? account.owner?.replace(/^user:/, '') : undefined;
   return (
     <ContactsScreen
       shell={ctx.shell}
-      access={{ chat, agentCreate }}
+      access={{ chat, agentCreate, agentEdit }}
       agents={ctx.capabilities.agents}
       chatTargets={ctx.capabilities.chatTargets}
       users={ctx.ports?.users}

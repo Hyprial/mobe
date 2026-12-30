@@ -102,7 +102,7 @@ _SNAPSHOT_MEMBER = {
             "type": "object",
             "properties": {
                 "status": {"enum": ["idle", "working", "done", "blocked", "error", None]},
-                "statusKind": {"enum": ["permission", "question", "auth", None]},
+                "statusKind": {"enum": ["permission", "question", "auth", "trust", "starting", "silent", None]},
                 "statusSinceMs": {"type": ["integer", "null"], "minimum": 0},
                 "waitingForTurnEnd": {"type": "boolean"},
             },

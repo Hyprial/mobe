@@ -44,7 +44,6 @@
 
 import { secretProviderActions } from './secret-keys';
 import { callAgentMethod, withPresentHandlers, type AgentsClient } from './client';
-import { piVersionText } from './pi-version';
 import type {
   AgentCellGetResult,
   AgentCellUpdateParams,
@@ -93,6 +92,7 @@ export type {
   AgentStartOutcome,
   AgentStopOutcome,
 } from './agent-writes';
+import { waitingKindOf, type WaitingKind } from '../waiting/waiting-text';
 
 /** Run-state badge facts for one agent, already projected to UI vocabulary. */
 export interface AgentRunStateFacts {
@@ -102,6 +102,8 @@ export interface AgentRunStateFacts {
   /** The daemon holds no process for this Agent, so it has no further run facts. */
   readonly noProcess?: true;
   readonly starting?: true;
+  /** What the program in the terminal waits for, also while its state is not known yet. */
+  readonly waiting?: WaitingKind;
 }
 
 /** One directory row from `agent.list`, in this feature's view vocabulary. */
@@ -126,6 +128,11 @@ export interface AgentDirectoryRow {
   readonly deleting?: true;
   readonly runState: AgentRunStateFacts;
   readonly startupFailure?: { readonly operationId: string; readonly message: string };
+  readonly newSession?: true;
+  /** Members that wait until the user chose a model (#3026). */
+  readonly waitingForModel?: readonly { readonly member: string }[];
+  readonly sessionInUse?: readonly { readonly member: string; readonly usedBy: string }[];
+  readonly oldPrograms?: readonly { readonly member: string; readonly result: 'ended' | 'not-ended' | 'unknown' }[];
   /** agent.list 本线消费的 home / 活动事实；未提供时为 null（不推测）。 */
   readonly cwd: string | null;
   readonly homeMtimeMs: number | null;
@@ -352,7 +359,12 @@ const HEALTH_NOTES: Readonly<Record<string, string>> = {
   'resync-required': '运行信息待同步',
 };
 
-function runStateFactsOf(
+function runStateFactsOf(runState: unknown): AgentRunStateFacts {
+  const waiting = waitingKindOf(runState);
+  return { ...observedFactsOf(runState), ...(waiting ? { waiting } : {}) };
+}
+
+function observedFactsOf(
   runState: unknown,
 ): AgentRunStateFacts {
   if (!runState || typeof runState !== 'object') {
@@ -414,6 +426,11 @@ function asNullableString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
+function isOldProgram(item: unknown): item is { member: string; result: 'ended' | 'not-ended' | 'unknown' } {
+  const { member, result } = (item ?? {}) as { member?: unknown; result?: unknown };
+  return typeof member === 'string' && (result === 'ended' || result === 'not-ended' || result === 'unknown');
+}
+
 function requireArray(value: unknown): readonly unknown[] {
   if (!Array.isArray(value)) {
     throw new Error('Agent 列表格式不正确');
@@ -442,7 +459,7 @@ const HOST_PROBLEMS: Readonly<Record<string, string>> = {
 function startupFailureText(message: string): string {
   const [, problem, command] = NOT_RESTORED.exec(message) ?? [];
   if (command) {
-    return `重启后没有启动：${HOST_PROBLEMS[problem ?? ''] ?? '无法确认它的终端状态'}。发一条消息会再试一次，也可以在终端运行 ${command}`;
+    return `重启后没有启动：${HOST_PROBLEMS[problem ?? ''] ?? '无法确认它的终端状态'}。${message.includes('The next message to it tries again') ? '发一条消息会再试一次，也' : ''}可以在终端运行 ${command}`;
   }
   return message.includes('configured Pi model')
     ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
@@ -462,6 +479,8 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
     );
   }
   const uri = asString(row.uri, '');
+  const oldPrograms: unknown = row.oldPrograms;
+  const sessionInUse: unknown = row.sessionInUse;
   return {
     actor,
     agentId: asNullableString(row.agentId),
@@ -477,13 +496,16 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
     main: row.main === true,
     capabilities: [],
     ...(row.status === 'deleting' ? { deleting: true as const } : {}),
-    runState: runStateOfRow(row),
+    runState: { ...runStateOfRow(row), ...(row.restoreStatus === 'waiting-for-model' ? { waiting: 'model' as const } : {}) },
+    ...(Array.isArray(row.waitingForModel) ? { waitingForModel: row.waitingForModel as AgentDirectoryRow['waitingForModel'] } : {}),
+    ...(row.restoreStatus === 'new-session' ? { newSession: true as const } : {}),
+    ...(Array.isArray(sessionInUse) && sessionInUse.length ? { sessionInUse } : {}),
+    ...(Array.isArray(oldPrograms) && oldPrograms.length && oldPrograms.every(isOldProgram) ? { oldPrograms } : {}),
     ...(row.startupFailure && typeof row.startupFailure === 'object'
       && typeof (row.startupFailure as { operationId?: unknown }).operationId === 'string'
       ? { startupFailure: {
         operationId: (row.startupFailure as { operationId: string }).operationId,
-        message: piVersionText((row.startupFailure as { message?: unknown }).message)
-          ?? startupFailureText(String((row.startupFailure as { message?: unknown }).message ?? '')),
+        message: startupFailureText(String((row.startupFailure as { message?: unknown }).message ?? '')),
       } } : {}),
     cwd: asNullableString(row.cwd),
     homeMtimeMs: activityHintNumber(row.activityHints, 'agentHomeMtimeMs'),
@@ -756,7 +778,6 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
         const result = await callAgentMethod('agent.start', client?.agent?.start, {
           name,
           ...(options?.member ? { member: options.member } : {}),
-          ...(options?.mode ? { mode: options.mode } : {}),
           ...(options?.harness ? { harness: options.harness } : {}),
           ...(options?.provider ? { provider: options.provider } : {}),
           ...(options?.model ? { model: options.model } : {}),

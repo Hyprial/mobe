@@ -138,13 +138,14 @@ def _daemon(
     *,
     healthy: tuple[str, ...],
     stuck: tuple[str, ...] = (),
+    harness: str = "jev",
     adapters: Callable[[], None] = lambda: None,
     prepare: Callable[[DaemonApplication, ManagedHarnessRuntime], None] = lambda _app, _runtime: None,
 ) -> Iterator[_Daemon]:
     home = root / "home"
     home.mkdir(mode=0o700)
     state = home / "state"
-    _write_desired(state, [_provider("pi", name) for name in (*stuck, *healthy)])
+    _write_desired(state, [_provider(harness, name) for name in (*stuck, *healthy)])
     app = DaemonApplication(
         state_dir=state,
         socket_path=state / "daemon.sock",
@@ -195,7 +196,7 @@ def test_requests_are_answered_while_agent_starts_never_return(
         assert refused == [], f"refused while {count} Agents were starting: {refused}"
         if count == 1:
             _eventually(lambda: daemon.running("healthy"), "the healthy Agent's return")
-        assert daemon.harnesses.remove("pi", "healthy")
+        assert daemon.harnesses.remove("jev", "healthy")
         assert not daemon.running("healthy")
         assert not daemon.launcher.release.is_set()
 
@@ -249,7 +250,7 @@ def test_an_agent_whose_terminal_host_does_not_answer_holds_up_nothing_else(
     monkeypatch.setattr(members, "restore_member", terminal_host)
     monkeypatch.setattr(restore, "RESTORE_ROUND_SECONDS", 2.0, raising=False)
     with _daemon(
-        monkeypatch, root, healthy=("asking", "other", "zulu"),
+        monkeypatch, root, healthy=("asking", "other", "zulu"), harness="pi",
         adapters=adapters.set, prepare=interactive,
     ) as daemon:
         try:
@@ -280,7 +281,7 @@ def test_a_decision_that_cannot_be_delivered_holds_up_nothing_else(
         deliver = runtime.decide_restore
 
         def decide(settlement: str, key: str, *args: object, **kwargs: object) -> bool:
-            if key == "pi:alpha" and not accept.is_set():
+            if key == "jev:alpha" and not accept.is_set():
                 refused.set()
                 raise refusal
             return deliver(settlement, key, *args, **kwargs)

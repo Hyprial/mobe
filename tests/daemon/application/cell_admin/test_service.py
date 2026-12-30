@@ -290,6 +290,10 @@ def test_get_observes_only_the_blocked_members_pending_restart():
     assert not get_agent_cell(app, {"name": "worker"})["snapshot"]["members"][1]["terminal"]["waitingForTurnEnd"]
     rows["claude:editor", "current", 2] = replace(facts, terminal_status_kind="question")
     assert get_agent_cell(app, {"name": "worker"})["snapshot"]["members"][1]["terminal"]["statusKind"] == "auth"
+    for kind in ("trust", "starting", "silent"):
+        rows["claude:editor", "current", 3] = RunFacts(terminal_observed=True, terminal_status_kind=kind)
+        terminal = get_agent_cell(app, {"name": "worker"})["snapshot"]["members"][1]["terminal"]
+        assert (terminal["status"], terminal["statusKind"], terminal["statusSinceMs"]) == (None, kind, None)
     del rows["claude:editor", "current", 3]
     assert "terminal" not in get_agent_cell(app, {"name": "worker"})["snapshot"]["members"][1]
     revisions = iter((2, 3))

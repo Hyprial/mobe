@@ -6,6 +6,8 @@
 #   of mock-model-harness-e2e.yml passes); without it GC-11 is printed
 #   NOT_RUN and left out of the verdict.  A requested stage whose harness is missing is
 #   BLOCKED, never a pass.
+# - Every stage needs Pi and Magpie, because A, B and C are real Pi Agents too
+#   (#2464, 2026-12-25).  Without them GC-00 is BLOCKED and nothing starts.
 # - Teardown always runs (teardown_guard), then the runner lists every live
 #   process whose command line names its temp root; any survivor fails GC-12.
 """E2E-031: group conversations on a single isolated node."""
@@ -13,7 +15,6 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
 import os
 import subprocess
@@ -27,9 +28,13 @@ from _daemon_runner import (
     short_temp_root,
     teardown_guard,
 )
-from .cli import install_members, owner
+from _terminal_agents import end_private_hc, stop_agents
+from _workflow_agents import missing_prerequisites, working_model
+
+from .cli import owner
 
 from . import steps
+from .harness import REPLY, gc11_harness_turn
 from .fixture import BLOCKED, FAIL, NOT_RUN, PASS, Report, evidence
 
 SCENARIO = "E2E-031"
@@ -39,7 +44,7 @@ LEFTOVER_WAIT = 15.0
 
 BASE = (
     ("GC-01", "cli:message group create/show/list", ("GC-00",), steps.gc01_create),
-    ("GC-00b", "fixture: agent start codex --headless; daemon-minted sessions", ("GC-00",),
+    ("GC-00b", "cli:agent start pi; the sessions it prints", ("GC-00",),
      steps.sessions),
     ("GC-02", "cli:owner message send --conversation; durable inbox rows", ("GC-00b", "group"),
      steps.gc02_owner_send),
@@ -93,35 +98,22 @@ def check_visible(pids: list[int]) -> None:
 def run(harness: str | None) -> int:
     report = Report(SCENARIO)
     executable = mobe_executable()
-    stack = contextlib.ExitStack()
-    with stack:
-        provider = None
-        if harness is not None:
-            from _fake_provider import FakeProvider
-
-            from .harness import REPLY, missing_harness
-
-            missing = missing_harness()
-            if missing:
-                report.record("GC-11", BLOCKED, "pi headless worker + mock model", missing)
-                harness = None
-            else:
-                provider = stack.enter_context(FakeProvider(reply=REPLY,
-                                                            reply_to_harness_requests=True))
+    if missing := missing_prerequisites():
+        report.record("GC-00", BLOCKED, "pi in terminals + scripted model", "; ".join(missing))
+    else:
         with scenario_tempdir(SCENARIO.lower(), directory=short_temp_root()) as root:
             daemon = IsolatedDaemon(executable, root / "d", f"e2e-gc-{NONCE[:8]}")
-            if provider is not None:
-                from .harness import provider_environment
-
-                daemon.env.update(provider_environment(provider, daemon.env))
             if daemon.env.get("MOBE_HOME") == str(Path.home() / ".mobe"):
                 raise AssertionError("refusing to run against the production home")
-            personality = install_members(daemon)
-            with teardown_guard(daemon.stop, daemon.wait_stopped,
-                                record=lambda error: evidence("GC-CLEANUP", error=error)):
+            with working_model(daemon) as model, teardown_guard(
+                lambda: stop_agents(daemon), daemon.stop, daemon.wait_stopped,
+                lambda: end_private_hc(daemon),
+                record=lambda error: evidence("GC-CLEANUP", error=error),
+            ):
+                model.reply = REPLY
                 daemon.start()
                 world = steps.World(daemon=daemon, owner=owner(daemon), nonce=NONCE,
-                                    personality=personality)
+                                    model=model)
                 world.remember_pid()
                 report.run("GC-12a", "ps: the running daemon is visible to the leftover check", (),
                            lambda: check_visible(world.daemon_pids))
@@ -134,12 +126,10 @@ def run(harness: str | None) -> int:
                             report.record(step, NOT_RUN, driven, "no group to continue with")
                             continue
                     report.run(step, driven, needs, lambda body=body: body(world))
-                if harness is not None and provider is not None:
-                    from .harness import gc11_harness_turn
-
-                    report.run("GC-11", "pi headless workers + mock model (harness_read/harness_reply)",
+                if harness is not None:
+                    report.run("GC-11", "pi in terminals + mock model (harness_read/harness_reply)",
                                ("GC-00",), lambda: gc11_harness_turn(
-                                   daemon, provider, root, world.owner, NONCE))
+                                   daemon, model, root, world.owner, NONCE))
                 world.remember_pid()
             deadline = time.monotonic() + LEFTOVER_WAIT
             pids = list(world.daemon_pids) if "world" in locals() else []
@@ -163,7 +153,7 @@ def run(harness: str | None) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--harness", choices=("pi",), default=None,
-                        help="also run GC-11 with real headless Pi workers and the mock model")
+                        help="also run GC-11 with real Pi Agents in terminals and the mock model")
     args = parser.parse_args(argv)
     try:
         return run(args.harness)

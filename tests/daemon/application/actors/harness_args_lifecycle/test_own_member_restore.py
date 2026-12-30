@@ -23,6 +23,8 @@ from typing import Any
 import pytest
 
 from mobe.core.domain.cells.reconcile import CellReconcileState, ReconcileMemberPhase
+from tests.support.members.launch_digests import launch_digests as launch_digests
+from tests.support.members.model_binding import select_model
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import (
     _cell,
     _digest,
@@ -49,6 +51,7 @@ from tests.daemon.cells.actor.actor_support import wait_until
 from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
 )
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 def _settled(app: Any, cell_id: str, digest: str) -> bool:
@@ -93,7 +96,7 @@ def test_a_model_edited_while_down_restarts_the_own_harness_once_in_place(
     try:
         _restored(booted, relauncher)
         restored = relauncher.launches[0][2]
-        assert relauncher.launches[0][0].model != "opus"
+        assert relauncher.launches[0][0].model != "group/other"
         at_stop: list[list[str]] = []
         stop = restored.stop
 
@@ -103,22 +106,18 @@ def test_a_model_edited_while_down_restarts_the_own_harness_once_in_place(
 
         monkeypatch.setattr(restored, "stop", observed_stop)
         booted._cell_reconcile_barrier.close()
-        runtime, agent, cell = _cell(booted, "foo")
-        members = dict(cell.param("cell.members") or {})
-        members[agent.uri] = {**members.get(agent.uri, {}), "model": "opus"}
-        current = {key: cell.param(key) for key in cell.params}
-        edited = runtime.update(cell.cell_id, params={**current, "cell.members": members},
-                                expect_revision=cell.revision)
+        select_model(booted, {"name": "foo"}, "claude", "group/other")
+        runtime, _agent, edited = _cell(booted, "foo")
         booted._cell_reconcile_barrier.open()
 
         allow, deny = _template_rules()
         wait_until(lambda: _settled(booted, edited.cell_id, _digest(allow, deny))
                    and len(relauncher.launches) == 2, timeout=30.0)
-        assert relauncher.launches[1][0].model == "opus"
+        assert relauncher.launches[1][0].model == "group/other"
         assert restored.running is False
         assert at_stop == [["running"]]
         rows = _durable_rows(booted)
-        assert len(rows) == 1 and rows[0].status == "running" and rows[0].model == "opus"
+        assert len(rows) == 1 and rows[0].status == "running" and rows[0].model == "group/other"
         assert len(_rows(booted, "foo")) == 1
         booted._cell_reconcile_coordinator.on_index((runtime.lookup(edited.cell_id),))
         assert len(relauncher.launches) == 2

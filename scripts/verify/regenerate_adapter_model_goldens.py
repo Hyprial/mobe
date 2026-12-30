@@ -6,7 +6,6 @@ All database and ownership operations use disposable paths, not the user's home.
 """
 from pathlib import Path
 import json
-import sqlite3
 import sys
 import tempfile
 
@@ -17,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 
 from tests.daemon.desired_state.compat import BASE, base_runtime  # noqa: E402
 from tests.daemon.desired_state.test_adapter_model import legacy_document  # noqa: E402
-from tests.daemon.desired_state.test_adapter_rollback import seed_agent_pins  # noqa: E402
+from tests.daemon.desired_state.test_adapter_rollback import seed_agent_registry  # noqa: E402
 from mobe.core.edge.adapters.platform.rollback import downgrade_adapter_state  # noqa: E402
 from mobe.core.runtime.agent.desired_state import DesiredStateStore  # noqa: E402
 from mobe.kernel import StateDatabase  # noqa: E402
@@ -44,17 +43,15 @@ def main():
             result["schema3Error"] = str(error)
         else:
             raise AssertionError("base unexpectedly accepted schema 3")
-        pins = seed_agent_pins(root)
-        original_pins = pins.read_bytes()
-        with sqlite3.connect(pins) as db:
-            result["pinsRowsJson"] = json.dumps(db.execute("SELECT adapter,agent FROM pins ORDER BY adapter").fetchall(), separators=(",", ":"))
+        agents = seed_agent_registry(root)
+        before = agents.read_bytes()
         database = StateDatabase(root / "lifecycle-operations.sqlite3")
         shadow = api.DesiredStateSqliteShadow(database)
         shadow.write_document(result["schema2"])
         DesiredStateStore(root / "desired-state.json")
         downgrade_adapter_state(root)
         result["schema2Restored"] = api.DesiredState.from_json(shadow.read_document()).to_json()
-        assert pins.read_bytes() == original_pins
+        assert agents.read_bytes() == before
         target = ROOT / "tests/daemon/desired_state/adapter-model-goldens.json"
         target.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
         print(f"PASS actual base {BASE}; wrote {target.relative_to(ROOT)}")

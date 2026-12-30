@@ -1,6 +1,7 @@
 """Compare the exact source ID on two independent participants before changing any right."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
@@ -13,19 +14,28 @@ from _service_grant_scenario import ScenarioFailure
 from mobe.kernel import RequestPortError, canonical_user_uri, daemon_request_once
 
 
-def browser_check(scenario, group, message_id, *, comment=False):
+def browser_check(scenario, group, message_id, *, comment=False, access=None):
     args = [str(scenario.a.root), str(scenario.b.root), group, message_id]
     entry = "comment-scope.mjs" if comment else "draft-scope.mjs"
-    if comment:
+    if access:
+        entry = "reader-access.mjs"
+        args.extend([ORG, access])
+    elif comment:
         args.append(ORG)
     result = subprocess.run(
         ["node", f"gui/tests/acceptance/product/{entry}", *args],
         cwd=ROOT, env={key: value for key, value in os.environ.items() if key in {
             "PATH", "LANG", "TMPDIR", "HOME", "MOBE_BROWSER_EXECUTABLE", "MOBE_BIN", "MOBE_NETWORK_ISOLATED",
             "MOBE_SERVICE_AUTOINSTALL", "MOBE_DAEMON_AUTOSTART", "PYTHONDONTWRITEBYTECODE"}},
-        capture_output=True, text=True, timeout=190, stdin=subprocess.DEVNULL, check=True,
+        capture_output=True, text=True, timeout=270 if access else 190, stdin=subprocess.DEVNULL, check=True,
     )
     verdict = json.loads(result.stdout.strip().splitlines()[-1])
+    if access:
+        if verdict.get("mode") != access:
+            return {"stage": "waiting-for-shared-post"}
+        observations = {k: verdict[k] if type(verdict.get(k)) is bool else None
+                        for k in ("sent", "before", "removed", "hidden")}
+        return {"stage": "reader-access", "mode": access, **observations}
     if comment:
         if type(verdict.get("verified")) is not bool:
             return {"stage": "waiting-for-comment-scope"}
@@ -35,12 +45,19 @@ def browser_check(scenario, group, message_id, *, comment=False):
     return {"stage": "group-draft", "verified": verdict["verified"], "direct": verdict["direct"]}
 
 
-def exercise(scenario, leave=False, *, quotes=False, draft=False, comment=False):
+def reader_check(scenario, group, message_id, access, samples):
+    if samples[-1][1] is not True or samples[-1][2] is not True:
+        return {"stage": "waiting-for-shared-post", "samples": samples}
+    result = browser_check(scenario, group, message_id, access=access)
+    return {**result, "samples": samples}
+
+
+def exercise(scenario, leave=False, *, quotes=False, draft=False, comment=False, access=None):
     owner = canonical_user_uri(scenario.devices["a"].owner)
     viewer = canonical_user_uri(scenario.devices["b"].owner)
     assert owner != viewer
     writer, reader = scenario.a, scenario.b
-    if draft or comment:
+    if draft or comment or access:
         for device in (writer, reader):
             if device.request("org.use", {"org": ORG}).get("current") != ORG:
                 raise ScenarioFailure("test organization unavailable")
@@ -110,8 +127,12 @@ def exercise(scenario, leave=False, *, quotes=False, draft=False, comment=False)
         assert len(replica) == 1
         seen = visible(reader, recipient)
         samples.append([offset, replica[0].get("published"), seen])
-        if seen and (not quotes or (replica[0].get("published") is True and has_quotes(reader, recipient, chain))):
+        if seen and (not access or samples[-1][1] is True) and (
+            not quotes or (samples[-1][1] is True and has_quotes(reader, recipient, chain))
+        ):
             break
+    if access:
+        return reader_check(scenario, group, mid, access, samples)
     if comment:
         if not seen:
             return {"stage": "waiting-for-comment-scope", "samples": samples}
@@ -320,10 +341,15 @@ def check_access(scenario, sender, recipient, mid, body, samples, leave):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    modes = parser.add_mutually_exclusive_group()
+    for flag in ("draft", "quotes", "comment"):
+        modes.add_argument("--" + flag, action="store_true")
+    modes.add_argument("--access", choices=["comment", "reply", "link", "locate", "retry"])
+    options = parser.parse_args()
     try:
         with members() as lab:
-            result = exercise(lab, quotes=sys.argv[1:] == ["--quotes"], draft=sys.argv[1:] == ["--draft"],
-                              comment=sys.argv[1:] == ["--comment"])
+            result = exercise(lab, **vars(options))
             if result.get("restored") and result.get("denied"):
                 result["departure"] = exercise(lab, leave=True)
     except Exception as error:

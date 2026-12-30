@@ -1,0 +1,2 @@
+- 没有保存模型的受管 Claude、Codex 和 Pi Agent 显示「在等选模型」，在你选好之前不会启动。等待期间消息会保留。在通讯录里点「在等选模型」就能直接选。`mobe message status` 也会写明：消息已存到对方设备，对方 Agent 读了没有还不知道（#3026）。
+- 启动时指定的 Magpie 模型（`mobe agent start --model`，或工作流、例程的 `launch.model`）会先保存再启动；已保存另一个模型时拒绝并提示用 `mobe agent model configure` 修改。`--tier` 只选 harness，需要同时写 `--model`；没有 `launch` 的例程不再默认选择模型（#3026）。

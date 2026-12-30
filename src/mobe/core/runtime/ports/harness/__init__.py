@@ -14,8 +14,6 @@ from .session_files import (
     SessionFileNotFound,
     SessionFileOutsideCwd,
     claude_project_dir_name,
-    is_user_named_session,
-    mark_user_named_session,
 )
 from .streaming import (
     PROCESS_FORCE_JOIN_SECONDS,
@@ -41,6 +39,7 @@ from .streaming import (
     resolve_turn_timeout_seconds,
 )
 from .worker_channel import (
+    MOBE_MESSAGE_TOOLS,
     WorkerAuthorityPolicy,
     WorkerChannel,
     worker_mcp_server_config,
@@ -76,12 +75,11 @@ __all__ = [
     "TurnCompletedObserver",
     "TurnFailureSpecObserver",
     "TurnStartedObserver",
+    "MOBE_MESSAGE_TOOLS",
     "WorkerAuthorityPolicy",
     "WorkerChannel",
     "claude_project_dir_name",
     "concurrency",
-    "is_user_named_session",
-    "mark_user_named_session",
     "resolve_turn_timeout_seconds",
     "summarize_stderr",
     "worker_mcp_server_config",

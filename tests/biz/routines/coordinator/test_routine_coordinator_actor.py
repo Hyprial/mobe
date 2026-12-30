@@ -545,8 +545,13 @@ def test_legacy_remove_journal_is_migrated_and_same_request_replays(
         assert coordinator.close(3.0)
 
 
-def test_failed_remove_replays_owner_rejection_data_after_restart(tmp_path: Path) -> None:
+@pytest.mark.parametrize("legacy_receipt", [False, True], ids=["written", "legacy"])
+def test_failed_remove_replays_owner_rejection_data_after_restart(
+    tmp_path: Path, legacy_receipt: bool,
+) -> None:
     actor = "agent:test:node:duty"
+    pairs = (("routine", "first"), ("actor", actor))
+    receipt = {"code": "ROUTINE_LAST_BINDING", "data": [["routine", "first"], ["actor", actor]]}
 
     class LastBindingRoutines(Routines):
         def reserve_remove(self, *, name, reservation_id, enforce_last=False):
@@ -554,7 +559,7 @@ def test_failed_remove_replays_owner_rejection_data_after_restart(tmp_path: Path
             raise RoutineServiceError(
                 "ROUTINE_LAST_BINDING",
                 f"routine {name!r} is the last routine bound to {actor}",
-                (("routine", name), ("actor", actor)),
+                () if legacy_receipt else pairs,
             )
 
     routines = LastBindingRoutines()
@@ -578,19 +583,25 @@ def test_failed_remove_replays_owner_rejection_data_after_restart(tmp_path: Path
         with pytest.raises(RoutineCoordinatorError) as failure:
             first.wait(command.operation_id, 3.0)
         assert failure.value.code == "ROUTINE_LAST_BINDING"
-        assert dict(failure.value.data) == {"routine": "first", "actor": actor}
+        assert failure.value.data == (() if legacy_receipt else pairs)
         with sqlite3.connect(first.database) as db:
             row = db.execute(
                 "SELECT receipts_json FROM routine_coordinator_operations "
                 "WHERE operation_id=?", (command.operation_id,)
             ).fetchone()
         assert row is not None
-        assert json.loads(row[0])["rejectionData"] == {
-            "code": "ROUTINE_LAST_BINDING",
-            "data": [["routine", "first"], ["actor", actor]],
-        }
+        receipts = json.loads(row[0])
+        assert receipts.get("rejectionData") == (None if legacy_receipt else receipt)
     finally:
         assert first.close(3.0)
+
+    if legacy_receipt:
+        receipts["rejectionData"] = receipt
+        with sqlite3.connect(first.database) as db:
+            db.execute(
+                "UPDATE routine_coordinator_operations SET receipts_json=? WHERE operation_id=?",
+                (json.dumps(receipts), command.operation_id),
+            )
 
     restarted = coordinator()
     try:
@@ -601,8 +612,9 @@ def test_failed_remove_replays_owner_rejection_data_after_restart(tmp_path: Path
         ) is PortAdmission.ACCEPTED
         with pytest.raises(RoutineCoordinatorError) as replayed:
             restarted.wait("last-binding-replay", 3.0)
-        assert replayed.value.code == "ROUTINE_LAST_BINDING"
-        assert dict(replayed.value.data) == {"routine": "first", "actor": actor}
+        assert (replayed.value.code, str(replayed.value), replayed.value.data) == (
+            "ROUTINE_LAST_BINDING", f"routine 'first' is the last routine bound to {actor}", pairs,
+        )
     finally:
         assert restarted.close(3.0)
 
