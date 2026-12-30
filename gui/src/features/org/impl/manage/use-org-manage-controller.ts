@@ -51,7 +51,15 @@ const CLOSED_RENAME: OrgRenameState = {
   outcome: null,
 };
 
+export interface AgentAccess {
+  readonly owner: string;
+  readonly createAgent: boolean;
+}
+
 export interface OrgManageController {
+  readonly agentAccess?: AgentAccess;
+  readonly currentOrgId: string | null;
+  readonly onCreateAgent?: () => void;
   readonly model: OrgManageModel;
   readonly rename: OrgRenameState;
   readonly avatars: ReadonlyMap<AvatarKey, ResolvedAvatar>;
@@ -82,6 +90,7 @@ export function useOrgManage(
   shell: OrgEntryShell,
   route: OrgManageRoute,
   avatarPorts: AvatarPorts | undefined,
+  agentAccess?: AgentAccess,
 ): OrgManageController {
   const domain = useOrgDomain();
   const { viewedId, detailError, retry } = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'basics');
@@ -101,6 +110,7 @@ export function useOrgManage(
     detailError,
     sheet,
     offers: {
+      agents: Boolean(agentAccess && domain.managedAgents),
       invite: domain.refusal('createInvite') === null,
       rename: domain.gateway.renameOrg !== undefined && domain.refusal('renameOrg') === null,
       remove: domain.refusal('previewRemoveMember') === null && domain.refusal('removeMember') === null,
@@ -152,6 +162,11 @@ export function useOrgManage(
 
   return {
     model,
+    agentAccess,
+    currentOrgId: shell.currentOrgId,
+    onCreateAgent: agentAccess?.createAgent && org?.spaceId ? () => shell.navigate({
+      page: 'agent-create', directory: { id: org.id, spaceId: org.spaceId!, owner: agentAccess.owner },
+    }) : undefined,
     rename,
     avatars,
     dialog,

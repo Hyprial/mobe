@@ -37,12 +37,19 @@
 在 [分组单](https://github.com/Hyprial/mobe/milestone/1) 认领编号，按 [#3114](https://github.com/Hyprial/mobe/issues/3114) 的旅程和 [#3139](https://github.com/Hyprial/mobe/issues/3139) 确认的范围写操作、结果和失败恢复断言。把 [product-cases.json](../../contract/e2e/product-cases.json) 中对应的 `test` 从 `null` 改为脚本相对路径，测试与映射一起提 PR。原有测试可写适配器复用。只放文件不会被执行。接入测试无需改范围、校验值或 YAML。
 
 - CLI 和跨端放 `contract/e2e/product/*.py`，浏览器放 `gui/tests/acceptance/product/*.mjs`。文件名用小写字母、数字、连字符或下划线。参见 [F32.01](../../gui/tests/acceptance/product/appearance.mjs)。测试用安装环境的 `MOBE_BIN` 和同批 `MOBE_PRODUCT_PACKAGES`，每次使用独立的临时用户目录。
-- 同一脚本每轮执行一次，超时 15 分钟。读取环境变量 `MOBE_PRODUCT_REQUEST` 的 JSON。`cases` 按编号列出必须断言的 `action`、`outcome`、`recovery` 和 `also` 中的附加步骤。只处理收到的编号。团队协作按第 2、7 节另填 `collaboration.test`。
+- 单机阶段在同一台 Mac 上最多四路并行。每个脚本使用独立的 `HOME`、`TMPDIR`、请求和结果文件。需要监听端口时请动态分配。所有脚本共用同一份已核验的安装包，请勿改写包、工具或仓库。三人协作有脚本时优先启动。空出一路就派下一个脚本，单个超时仍为 15 分钟。
+- 同一路径每轮只执行一次。读取环境变量 `MOBE_PRODUCT_REQUEST` 的 JSON。`cases` 按编号列出必须断言的 `action`、`outcome`、`recovery` 和 `also` 中的附加步骤。只处理收到的编号。团队协作按第 2、7 节另填 `collaboration.test`。
 - 在 `MOBE_PRODUCT_RESULTS` 指定的文件写一个 JSON 对象，原样带回 `token`、`sha` 和 `batch`。另写 `results`，每个编号对应各步骤的 `PASS`、`FAIL` 或 `BLOCKED`。完成取证后退出 0。仅退出 0、漏报、重复、跳过、缺设备、超时都不能算通过。不输出凭据、真实对话或设备隐私。
 - 默认使用 GitHub 托管 Mac，带真实后台和 Chrome。下文的内网双机诊断另支持 Linux。需要真机、外部服务或受控账号的步骤在接入前保留缺口。安装器摘要通过不等于装机或跨端操作通过。
-- 全量和单组 3180、3181 在安装阶段用本次测试代码构建回环中继。全量和 3180 还按[设备工具契约](../../contract/identity/device-tools.md)固定的版本、长度和 SHA-256 校验 Magpie。测试工具只放在本轮临时目录 `test-tools`，安装日志记录摘要。准备失败时查看对应警告和受阻步骤。三个隔离账号可在同一台 Mac 上完成入组，换机、双机同步和 iPhone 撤权仍需独立设备实测。
+- 全量和单组 3176、3177、3180、3181 在安装阶段用本次测试代码构建回环中继，Go 缓存仅在本轮复用。全量和 3175 用已装 wheel 自带的锁定版本和安装逻辑准备 hc，并安装测试用 Pi。全量和 3175、3180 按[设备工具契约](../../contract/identity/device-tools.md)核对 Magpie 的长度和 SHA-256。测试工具位于本轮临时目录 `test-tools` 和 `tools/bin`。准备失败时查看警告和受阻步骤。三个隔离账号可在同一台 Mac 上完成入组，换机、双机同步和 iPhone 撤权仍需独立设备实测。
 
 ## 结果记录在哪
+
+在 `acceptance` 的 `Run registered product tests with four parallel workers` 步骤看进度。`Starting` 表示派发，`Finished 23/52` 表示 52 个脚本已结束 23 个，包括失败和受阻。每分钟列出仍在跑的路径、编号和已用秒数。一个脚本可以负责多个编号。单机脚本登记数只说明有入口，最终覆盖还要核对必需的双机入口。
+
+单机阶段每完成一个脚本就更新结果和耗时。进入双机前上传 `product-single-运行号-尝试号`，保留七天，含清单、包身份、单机结果与 `timings.json`。作业摘要列出最慢的十个脚本。中断时这份记录可能只含部分结果，仅供定位，不能用来签收。
+
+仅诊断附件上传失败时，工作流告警并继续核验正式交接。单机运行、交接准备或正式交接附件上传失败时，双机作业不会启动。临时目录创建或回收失败时，停止派发新脚本，收齐已派发的结果并保留已证实的失败。受影响脚本不能记为通过，剩余脚本记为未跑，整批受阻。
 
 下载本次 `project-release-运行号-尝试号`。在 `summary.md` 和 `daily.md` 查看已接脚本数和同批通过数，另核脚本是否覆盖约定行为。`verdict.json` 的 `cases` 记录应验编号及范围，全量另含 `team`。`deferred` 单列延期编号和所属模块。缺脚本为 `MISSING`，有脚本但没有本次结果为 `NOT_RUN`，执行受阻为 `BLOCKED`。只有全部必需断言通过才记 `PASS`。
 
@@ -57,6 +64,22 @@
 到计划发布日仍有阻塞时，在 #3139 按编号列明平台、预期与实际、报告或缺陷链接、处理人、修复期限、复验人和下次决策时间。依模块单和日测单逐条核实，原因待查的先指定排查人。
 
 范围变更时，按产品确认逐项复核模块、编号和归属。清单加载和全量报告都会核对 [APPROVED_SCOPE](../../scripts/ci/project_release/catalog.py)。校验值取所有 `模块议题号|编号|full、partial 或 deferred` 行和 `3114|team|team` 行，按字典序排序后用换行符连接，末尾不加换行，对 UTF-8 字节计算 SHA-256。只有产品批准范围变更时才更新校验值和对应回归测试。
+
+### 如何核实一个通过的编号
+
+1. 打开 `summary.md`，按运行号、尝试号、测试提交和受测提交定位当次脚本与产品。点击编号所在行的入口，查看当时运行的代码。核对实装 CLI 摘要、同批 DMG、后台包集和 TestFlight 构建号。只有制品记录的端仍需实测。
+2. 逐项表的自动结论含双机结果。单机栏只看本机断言。单机脚本超时或跳过时，按编号查同批附件的 `results.json`。双机表另列 A、B 两端回执和双机原因。三人协作单列，核对桌面入组、问答、撤权和手机接续。
+3. `action`、`outcome`、`recovery` 仅表示脚本报告的操作、结果和恢复。Python 入口可以调用多个端，浏览器入口也不能代替 DMG 原生窗口。模块需要区分步骤时，在现有 `also` 逐项登记，例如 `browser.first-open`。脚本须对每个名字返回独立的实测结果，前置条件不足填 `BLOCKED`，避免用重试覆盖首次失败。
+4. 在[产品日测看板](https://github.com/orgs/Hyprial/projects/2/views/2)按 [#3139 第四节](https://github.com/Hyprial/mobe/issues/3139) 和 [#3114 原型](https://github.com/Hyprial/mobe/issues/3114) 分端记录，保留未验证的步骤。界面、交互或结果有出入时，在原模块的缺陷单附上两端的版本、首次失败、修复 PR 和同批复验记录。
+
+[12 月 30 日反查](https://github.com/Hyprial/mobe/issues/3189#issuecomment-8219159771)中的四个例子说明了如何拆分证据。
+
+| 编号 | 需分别复验的操作 |
+|---|---|
+| [F01.03](https://github.com/Hyprial/mobe/issues/3432) | 浏览器重开、从应用图标重开、退出后重开、登录失效后重开。分别核对原目录与账号。 |
+| [F02.02](https://github.com/Hyprial/mobe/issues/3428) | 安装版与浏览器版分别核对欢迎页标题、字重、唯一入口、登录与重试。 |
+| [F18.01](https://github.com/Hyprial/mobe/issues/3376) | 保存后重开，再编辑已有目录并取消，核实原值保留、目录未共享。 |
+| [F24.01](https://github.com/Hyprial/mobe/issues/3462) | 发布后先从卡片、列表和详情首次读取同一帖，再单独验证重复确认和失去权限。 |
 
 ## 公共测试环境
 

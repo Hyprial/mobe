@@ -1,10 +1,14 @@
 """Local Agent visibility in joined organizations."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
 
+from mobe.core.domain.cells.interface import is_user_agent
 from mobe.core.domain.cells.kinds.org.membership.context import for_app
+from mobe.core.domain.cells.kinds.org.membership.context.settings import SelectionSnapshot
+from mobe.core.domain.cells.kinds.org.network.create.sub_org import read_org_meta_fields
 from mobe.core.domain.cells.kinds.org.network.ipc import _org_actors
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.runtime.ports import StorageError
@@ -12,7 +16,7 @@ from mobe.identity import AgentError
 from mobe.kernel import DaemonRequestError, ipc_errors, parse_agent_uri
 
 from . import _chat_directory_for_listing as chat_directory_for_app
-from .exclusions import OrgAgentExclusionStore
+from .exclusions import OrgAgentExclusionStore, OrgAgentExclusionSyncError
 
 
 def _directory_unavailable() -> DaemonRequestError:
@@ -82,12 +86,56 @@ def _row(org: dict[str, Any], listed: bool) -> dict[str, Any]:
     return {"org": _org_label(org), "spaceId": org["spaceId"], "listed": listed}
 
 
-def agent_org_listing(app: Any, params: Mapping[str, Any], *, listed: bool | None) -> dict[str, Any]:
+def _management_denied() -> OrgNetworkError:
+    return OrgNetworkError(ipc_errors.CALLER_NOT_AUTHORIZED, "The confirmed directory or local Agent changed.")
+
+
+def _management_check(
+    app: Any, agent: Any, row: Mapping[str, Any], store: OrgAgentExclusionStore,
+    identity: tuple[str, str, str], current: SelectionSnapshot,
+) -> Callable[[], AbstractContextManager[None]]:
+    uri, agent_id, actor = agent.uri, agent.agent_id, agent.actor
+    space_id = row["spaceId"]
+    directory = app.agents
+
+    @contextmanager
+    def validate() -> Iterator[None]:
+        try:
+            fs = app._require_orgfs_runtime().facade
+            active = read_org_meta_fields(fs, space_id).get("state") == "active"
+            if not active or directory.find_destroy_plan(agent_id) is not None or store.carried(actor):
+                raise _management_denied()
+            with current.unchanged() as valid, directory.directory_registration(agent_id) as local:
+                if (
+                    not valid or local is None or local.uri != uri or local.agent_id != agent_id
+                    or local.actor != actor or is_user_agent(local)
+                    or (local.owner, local.machine) != identity[:2]
+                    or not identity[2] or app.agents is not directory
+                    or (app.owner, app.node_id, app.user_id) != identity
+                ):
+                    raise _management_denied()
+                yield
+        except (AgentError, StorageError, DaemonRequestError) as error:
+            raise OrgNetworkError(ipc_errors.SERVICE_UNAVAILABLE, "Cannot verify local registration.") from error
+
+    return validate
+
+
+def agent_org_listing(
+    app: Any, params: Mapping[str, Any], *, listed: bool | None, on_changed: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     """Return or persist listing preferences using the local organization actors."""
     name = params["name"].strip()
     selector = params.get("org", "").strip()
     if not name or (listed is not None and not selector):
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Agent and organization selectors must not be blank.")
+    condition = params.get("management")
+    if condition is not None:
+        identity = (app.owner, app.node_id, app.user_id)
+        try:
+            current = SelectionSnapshot(app.mobe_home)
+        except DaemonRequestError as error:
+            raise _directory_unavailable() from error
     try:
         agent = _local_agent(app, name)
     except AgentError as error:
@@ -102,17 +150,40 @@ def agent_org_listing(app: Any, params: Mapping[str, Any], *, listed: bool | Non
         rows.sort(key=lambda row: (_org_label(row), row["spaceId"]))
         if listed is None:
             return {"agentId": agent.agent_id, "orgs": _read(app, rows, store, agent.agent_id)}
-        org = _select(rows, selector)
-        with _org_actors(app).use_org(org["org"]) as actor:
-            change = actor.include_agent if listed else actor.exclude_agent
-            result = change(agent.agent_id, expected_space_id=org["spaceId"], actor=agent.actor)
+        if condition is not None:
+            org = active.get(condition["orgId"])
+            if (
+                listed is not True or org is None or org.get("role") != "owner"
+                or params["org"] != org["spaceId"] or params["name"] != agent.uri
+                or condition["agentId"] != agent.agent_id or condition["selectionRevision"] != current.revision
+            ):
+                raise _management_denied()
+            check = _management_check(app, agent, org, store, identity, current)
+            with _org_actors(app).use_org(org["org"]) as actor:
+                result = actor.include_agent(
+                    agent.agent_id, expected_space_id=org["spaceId"], actor=agent.actor, management_check=check,
+                )
+        else:
+            org = _select(rows, selector)
+            with _org_actors(app).use_org(org["org"]) as actor:
+                change = actor.include_agent if listed else actor.exclude_agent
+                result = change(agent.agent_id, expected_space_id=org["spaceId"], actor=agent.actor)
+        if result["changed"] and on_changed is not None:
+            on_changed()
         return {"agentId": agent.agent_id, **_row(org, listed), "changed": result["changed"]}
     except OrgNetworkError as error:
-        if error.code == ipc_errors.ORG_SPACE_NOT_JOINED:
+        if error.code in (ipc_errors.ORG_SPACE_NOT_JOINED, ipc_errors.CALLER_NOT_AUTHORIZED):
             raise DaemonRequestError(error.code, str(error)) from error
         if error.code == ipc_errors.ORG_ACTOR_TIMEOUT:
             raise DaemonRequestError(error.code, str(error)) from error
         raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, str(error), {"retryable": True}) from error
+    except OrgAgentExclusionSyncError as error:
+        if on_changed is not None:
+            on_changed()
+        raise DaemonRequestError(
+            ipc_errors.SERVICE_UNAVAILABLE, "Could not confirm the listing change. Check the original directory.",
+            {"retryable": True, "outcomeUnknown": True},
+        ) from error
     except (OSError, ValueError) as error:
         raise DaemonRequestError(
             ipc_errors.SERVICE_UNAVAILABLE,

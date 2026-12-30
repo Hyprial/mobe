@@ -1,9 +1,10 @@
-"""Prepare E2E-033 test tools at install time, before the isolated cases run.
+"""Prepare shared product test tools at install time, before the isolated cases run.
 
 The relay belongs to the test controller. The CLI and sidecar come only from
 the selected product wheel. Magpie pins match contract/identity/device-tools.md.
 """
 
+from functools import partial
 import os
 from pathlib import Path
 import platform
@@ -20,10 +21,18 @@ MAGPIE = {
 ASSETS = {"arm64": 917189382, "amd64": 917189384}
 
 
-def _relay(output: Path) -> str:
+def go_cache(work: Path) -> dict[str, str]:
+    return {
+        "GOMODCACHE": str(work / "go" / "modules"),
+        "GOCACHE": str(work / "go" / "build"),
+    }
+
+
+def _relay(output: Path, work: Path) -> str:
     subprocess.run(
         ["go", "build", "-mod=readonly", "-trimpath", "-o", str(output), "./cmd/mobe-tailcat-labrelay"],
         cwd=ROOT / "sidecar/mobe-tailcat",
+        env={**os.environ, **go_cache(work)},
         stdin=subprocess.DEVNULL,
         check=True,
         timeout=300,
@@ -71,14 +80,44 @@ def _magpie(output: Path) -> str:
     return sha
 
 
+def _hc(output: Path) -> str:
+    """Use the verified wheel's lock, archive checks and extractor in an empty home."""
+    probe = """from pathlib import Path
+import shutil, subprocess, sys
+from mobe.core.app.terminals import ensure_pinned_hc_installed, load_bundled_hc_lock
+lock = load_bundled_hc_lock()
+installed = ensure_pinned_hc_installed(home=Path.cwd(), lock=lock)
+hc = Path.cwd() / "hc"
+shutil.copyfile(installed, hc)
+hc.chmod(0o700)
+if subprocess.check_output([str(hc), "--version"], text=True, timeout=10).strip() != f"hc {lock.version}":
+    sys.exit("unexpected hc version")
+"""
+    subprocess.run(
+        [str(ROOT / ".venv/bin/python"), "-I", "-B", "-c", probe],
+        cwd=output.parent,
+        env={"HOME": str(output.parent), "PATH": os.environ["PATH"]},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=135,
+        check=True,
+    )
+    return digest(output)
+
+
 def prepare(work: Path, suite: str) -> None:
-    if suite not in {"all", "3180", "3181"}:
+    requests = []
+    if suite in {"all", "3175"}:
+        requests.append(("hc", _hc))
+    if suite in {"all", "3176", "3177", "3180", "3181"}:
+        requests.append(("mobe-tailcat-labrelay", partial(_relay, work=work)))
+    if suite in {"all", "3175", "3180"}:
+        requests.append(("magpie", _magpie))
+    if not requests:
         return
     tools = work / "test-tools"
     tools.mkdir(mode=0o700)
-    for name, build in (("mobe-tailcat-labrelay", _relay), ("magpie", _magpie)):
-        if name == "magpie" and suite == "3181":
-            break
+    for name, build in requests:
         with tempfile.TemporaryDirectory(dir=tools) as tmp:
             candidate = Path(tmp) / name
             try:
@@ -87,5 +126,7 @@ def prepare(work: Path, suite: str) -> None:
                 os.replace(candidate, tools / name)
             except (OSError, subprocess.SubprocessError, ValueError) as exc:
                 print(f"::warning::Unavailable test tool {name} ({type(exc).__name__}). Check dependent cases for BLOCKED.")
-                break
+                if name == "mobe-tailcat-labrelay" and suite == "3180":
+                    break
+                continue
             print(f"Prepared test tool {name} sha256={fingerprint}")
