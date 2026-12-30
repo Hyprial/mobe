@@ -95,3 +95,28 @@ it('does not offer a read marker for direct conversations on the group-only surf
   const group = renderHook(() => useReadMarker(ports, root, 'message', vi.fn()));
   expect(group.result.current).toBeTypeOf('function');
 });
+
+it('marks only the visible group and keeps read progress independent across accounts', async () => {
+  const { useReadMarker } = await import('../../../src/features/chat/impl/controller/use-read-marker');
+  const { result } = await setup();
+  const sibling = result.current.items![1].conversationId;
+  const account = () => ({
+    groupReadStateOnly: true,
+    markRead: vi.fn(async (conversationId: string, throughMessageId: string) => ({
+      conversationId, lastReadMessageId: throughMessageId, unreadCount: 0,
+    })),
+  });
+  const first = account();
+  const second = account();
+  const view = renderHook(({ ports, id }) => useReadMarker(ports, id, 'latest', vi.fn()), {
+    initialProps: { ports: first, id: sibling },
+  });
+  view.rerender({ ports: first, id: root });
+  expect(first.markRead).not.toHaveBeenCalled();
+  await act(async () => { view.result.current!(); });
+  view.rerender({ ports: second, id: root });
+  expect(second.markRead).not.toHaveBeenCalled();
+  await act(async () => { view.result.current!(); });
+  expect(first.markRead.mock.calls).toEqual([[root, 'latest']]);
+  expect(second.markRead.mock.calls).toEqual([[root, 'latest']]);
+});
