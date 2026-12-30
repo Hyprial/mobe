@@ -101,6 +101,14 @@ class ConversationDocuments:
             fs, spaces = self._open()
             return self._list_cell(fs, spaces, cell_id, with_bodies=True)
 
+    def watch_cells(self) -> dict[str, tuple[RecordEntry, ...] | None]:
+        """Refresh the subscription baseline, reporting unreadable documents individually."""
+        with self._lock:
+            fs, spaces = self._open()
+            unreadable: set[str] = set()
+            self._sweep(fs, spaces, unreadable=unreadable)
+            return {**self._cached_cells(), **dict.fromkeys(unreadable | self._pending_cells)}
+
     def known_cells(self) -> dict[str, tuple[RecordEntry, ...]]:
         """Every known conversation's entries without bodies; raises ``RecordUnavailable``."""
 
@@ -119,15 +127,18 @@ class ConversationDocuments:
                 for cell_id in sorted(changed | self._pending_cells):
                     self._list_cell(fs, spaces, cell_id)
             self._markers = markers
-            return {
-                cell_id: tuple(
-                    entry
-                    for key in sorted(keys)
-                    for entry in self._light.get(key, ("", ()))[1]
-                    if entry.cell_id == cell_id
-                )
-                for cell_id, keys in self._cells.items()
-            }
+            return self._cached_cells()
+
+    def _cached_cells(self) -> dict[str, tuple[RecordEntry, ...]]:
+        return {
+            cell_id: tuple(
+                entry
+                for key in sorted(keys)
+                for entry in self._light.get(key, ("", ()))[1]
+                if entry.cell_id == cell_id
+            )
+            for cell_id, keys in self._cells.items()
+        }
 
     def _open(self) -> tuple[Any, tuple[str, ...]]:
         try:
@@ -176,12 +187,17 @@ class ConversationDocuments:
                     raise RecordUnavailable(str(error.code)) from error
         return self._refresh(fs, cell_id, found, with_bodies=with_bodies)
 
-    def _sweep(self, fs: Any, spaces: Sequence[str]) -> None:
+    def _sweep(self, fs: Any, spaces: Sequence[str], *, unreadable: set[str] | None = None) -> None:
         found = self._files_under(fs, spaces, self._base)
         for cell_id in set(self._cells) - found.keys():
             self._refresh(fs, cell_id, {})
         for cell_id, files in found.items():
-            self._refresh(fs, cell_id, files)
+            try:
+                self._refresh(fs, cell_id, files)
+            except RecordUnavailable:
+                if unreadable is None:
+                    raise
+                unreadable.add(cell_id)
 
     def _refresh(
         self, fs: Any, cell_id: str, files: dict[FileKey, str], *, with_bodies: bool = False

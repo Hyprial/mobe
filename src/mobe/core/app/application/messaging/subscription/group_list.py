@@ -1,6 +1,7 @@
 """The conversation list revision behind the ``groups`` frame (design group-list-notice-2026-12-23 §§4, 10).
 
-Direct rows contain only visible document ids. The initial read uses the record index.
+Direct rows contain only visible document ids. Each baseline scans file versions,
+including remote changes since the last subscription.
 A local commit or replication notice checks only that document, never the delivery queue.
 
 It is the agent directory's revision owner over other rows: one per group this account can
@@ -71,15 +72,16 @@ def _row(log: Any, group_id: str, member_id: str) -> Mapping[str, object] | None
 def _direct_rows(app: Any, member_id: str, cells: frozenset[str] | None) -> dict[str, Mapping[str, object] | None]:
     from mobe.core.app.composition.agent_directory import UNREADABLE
 
-    from ..inbox_surface.history import _thread_key, conversation_authority
-    from ..inbox_surface.history.records import record_heads_for, record_messages_for
+    from ..inbox_surface.history import conversation_authority
+    from ..inbox_surface.history.records import record_directory_for, record_messages_for
 
     keys, authority = app._consumer_read_keys(member_id), conversation_authority(app)
     if cells is None:
-        heads, available = record_heads_for(app, keys=keys, authority=authority, thread_key=_thread_key(app))
-        if not available:
-            raise RuntimeError("conversation list unavailable")
-        return {head.conversation_id: {"conversationId": head.conversation_id} for head in heads}
+        directory = record_directory_for(app, keys=keys, authority=authority)
+        return {
+            cell: UNREADABLE if visible is None else {"conversationId": cell}
+            for cell, visible in directory.items() if visible is not False
+        }
 
     rows: dict[str, Mapping[str, object] | None] = {}
     for cell in cells:

@@ -100,6 +100,17 @@ def record_heads_for(
     return record_heads(visible, keys=keys, thread_key=thread_key), True
 
 
+def record_directory_for(app: Any, *, keys: Collection[str], authority: str) -> dict[str, bool | None]:
+    """Current visibility by document for a new subscription, or None for a pending read."""
+    from mobe.core.domain.messaging.conversations import visible_messages
+
+    cells = _documents(app, authority).watch_cells()
+    return {
+        cell: None if entries is None else bool(visible_messages(entries, keys))
+        for cell, entries in cells.items()
+    }
+
+
 def read_record_cell(app: Any, cell_id: str, *, authority: str) -> Any:
     """Read the cell and overlays together without falling back on an incomplete record."""
 
@@ -142,4 +153,4 @@ def record_messages_for(
     return messages, available, pending
 
 
-__all__ = ["read_record_cell", "record_cell_for", "record_heads_for", "record_messages_for"]
+__all__ = ["read_record_cell", "record_cell_for", "record_directory_for", "record_heads_for", "record_messages_for"]
