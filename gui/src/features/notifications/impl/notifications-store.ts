@@ -361,7 +361,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
       : Math.max(outcome.value.unseenCount, localFloor);
     set({
       markingAllSeen: false,
-      status: items.length === 0 && state.unseenOnly ? 'empty' : state.status,
+      status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status,
       items,
       unseenCount,
     });

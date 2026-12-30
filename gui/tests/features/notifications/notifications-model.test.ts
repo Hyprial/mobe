@@ -173,6 +173,20 @@ describe('notifications adapter and store', () => {
     expect(store.get().nextCursor).toBe('next');
   });
 
+  it('keeps the unread filter loadable after mark all seen when a cursor remains', async () => {
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok', value: { items: [THREE[0]], nextCursor: 'next' } }),
+      seen: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+      status: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load(true);
+    await store.markAllSeen();
+    expect(store.get().status).toBe('ready');
+    expect(store.get().items).toEqual([]);
+    expect(store.get().nextCursor).toBe('next');
+  });
+
   it('enters the unread empty state when loading the final filtered page', async () => {
     let page = 0;
     const port: NotificationsPort = {
