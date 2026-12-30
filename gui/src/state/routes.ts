@@ -26,9 +26,12 @@ export type ObjectPanelSubject =
   | { readonly kind: 'group'; readonly conversationId: string; readonly addMembers?: true }
   | { readonly kind: 'person'; readonly userId: string };
 
+type CreationDirectory = { readonly id: string; readonly spaceId: string; readonly owner: string };
+
 export type AvatarPageSubject =
   | { readonly kind: 'user' }
-  | { readonly kind: 'agent'; readonly agentId: string | null }
+  | { readonly kind: 'agent'; readonly agentId: string }
+  | { readonly kind: 'agent'; readonly agentId: null; readonly directory?: CreationDirectory }
   | { readonly kind: 'group'; readonly conversationId: string | null };
 
 export type FeedFilter =
@@ -40,7 +43,7 @@ export type FeedFilter =
 
 export type AgentEditTab = 'basics' | 'members' | 'flow' | 'run';
 export type OrgTab = 'overview' | 'members' | 'sub-orgs' | 'machines' | 'topology' | 'files' | 'invites';
-export type OrgManageTab = 'basics' | 'roster' | 'sub-orgs';
+export type OrgManageTab = 'basics' | 'roster' | 'agents' | 'sub-orgs';
 export type DeviceSection = 'overview' | 'services' | 'provider-keys' | 'platforms' | 'diagnostics' | 'updates';
 export type SettingsSection = 'profile' | 'display-name' | 'appearance' | 'language' | 'account' | 'updates';
 
@@ -63,7 +66,10 @@ export type GuiRoute =
   | { readonly page: 'chat-new' }
   | { readonly page: 'group-new' }
   | { readonly page: 'contacts' }
-  | { readonly page: 'agent-create' }
+  | {
+      readonly page: 'agent-create';
+      readonly directory?: CreationDirectory;
+    }
   | { readonly page: 'agent-edit'; readonly agentId: string; readonly tab?: AgentEditTab; readonly focusTitle?: true; readonly chooseModel?: true }
   | { readonly page: 'avatar'; readonly subject: AvatarPageSubject }
   | { readonly page: 'feed'; readonly filter?: FeedFilter; readonly block?: FeedBlockRef; readonly shareLink?: string }
