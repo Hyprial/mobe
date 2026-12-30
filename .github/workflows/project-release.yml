@@ -208,7 +208,9 @@ jobs:
             go build -mod=readonly -trimpath -o "$dest" ./cmd/mobe-tailcat-labrelay
           fi
       - name: Install the test harness in the disposable package area
-        if: hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != '' || inputs.suite == 'all' || github.event_name == 'schedule' || inputs.suite == '3175'
+        if: >-
+          hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != '' ||
+          inputs.suite == 'all' || github.event_name == 'schedule' || inputs.suite == '3175' || inputs.suite == '3180'
         run: npm install -g --prefix "$RUNNER_TEMP/product-release/tools" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0
       - name: Run registered product tests with four parallel workers
         id: product

@@ -4,6 +4,7 @@ import hashlib
 import os
 import subprocess
 
+import pytest
 import yaml
 
 from scripts.ci.project_release import catalog, fixtures
@@ -56,14 +57,19 @@ def test_checkpoint_precedes_devices():
     assert "secrets." not in workflow.read_text()
 
 
-def test_unverified_hc_never_enters_the_test_tools(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("suite", ["3175", "3180"])
+def test_unverified_hc_never_enters_the_test_tools(tmp_path, monkeypatch, capsys, suite):
     def failed_hc(args, **kwargs):
         (kwargs["cwd"] / "hc").write_bytes(b"unverified")
         raise subprocess.CalledProcessError(1, args, stderr=b"private")
 
     monkeypatch.setattr(fixtures.subprocess, "run", failed_hc)
     monkeypatch.setattr(fixtures, "_magpie", lambda path: path.write_bytes(b"ok"))
-    fixtures.prepare(tmp_path, "3175")
-    assert [p.name for p in (tmp_path / "test-tools").iterdir()] == ["magpie"]
+    monkeypatch.setattr(fixtures, "_relay", lambda path, work: path.write_bytes(b"relay"))
+    fixtures.prepare(tmp_path, suite)
+    expected = {"magpie"}
+    if suite == "3180":
+        expected.add("mobe-tailcat-labrelay")
+    assert {p.name for p in (tmp_path / "test-tools").iterdir()} == expected
     log = capsys.readouterr().out
     assert "Unavailable test tool hc" in log and "private" not in log

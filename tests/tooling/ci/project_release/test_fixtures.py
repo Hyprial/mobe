@@ -87,7 +87,7 @@ def test_install_keeps_fixture_tools_out_of_the_batch(tmp_path, monkeypatch, sui
         assert not commands and not tools.exists()
         return
     expected = []
-    if suite in {"all", "3175"}:
+    if suite in {"all", "3175", "3180"}:
         expected.append("hc")
     if suite != "3175":
         expected.append("go")
@@ -102,8 +102,14 @@ def test_install_keeps_fixture_tools_out_of_the_batch(tmp_path, monkeypatch, sui
         assert binary.stat().st_mode & 0o777 == 0o700
 
 
+def _prepared_hc(path):
+    path.write_bytes(b"verified fixture")
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 @pytest.mark.parametrize("cause", ["bad-digest", "short", "offline", "missing-go"])
 def test_an_unavailable_tool_cannot_be_used_or_discard_other_results(tmp_path, monkeypatch, cause):
+    monkeypatch.setattr(fixtures, "_hc", _prepared_hc)
     monkeypatch.setattr(fixtures.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(fixtures.platform, "machine", lambda: "arm64")
     monkeypatch.setitem(fixtures.MAGPIE, "arm64", (4, hashlib.sha256(b"good").hexdigest()))
@@ -125,7 +131,7 @@ def test_an_unavailable_tool_cannot_be_used_or_discard_other_results(tmp_path, m
     fixtures.prepare(tmp_path, "3180")
     tools = tmp_path / "test-tools"
     assert {p.name for p in tools.iterdir()} == (
-        set() if cause == "missing-go" else {"mobe-tailcat-labrelay"}
+        {"hc"} if cause == "missing-go" else {"hc", "mobe-tailcat-labrelay"}
     )
 
 
@@ -168,6 +174,7 @@ def test_gateway_continues_an_interrupted_release_asset_without_credentials(tmp_
 
 @pytest.mark.parametrize("cause", ["stalled", "bad-resume", "over-limit", "certificate", "slow"])
 def test_gateway_does_not_install_invalid_retries(tmp_path, monkeypatch, cause):
+    monkeypatch.setattr(fixtures, "_hc", _prepared_hc)
     monkeypatch.setattr(fixtures.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(fixtures.platform, "machine", lambda: "arm64")
     monkeypatch.setitem(fixtures.MAGPIE, "arm64", (4, hashlib.sha256(b"good").hexdigest()))
@@ -199,5 +206,5 @@ def test_gateway_does_not_install_invalid_retries(tmp_path, monkeypatch, cause):
 
     monkeypatch.setattr(fixtures.subprocess, "run", download)
     fixtures.prepare(tmp_path, "3180")
-    assert [item.name for item in (tmp_path / "test-tools").iterdir()] == ["mobe-tailcat-labrelay"]
+    assert {item.name for item in (tmp_path / "test-tools").iterdir()} == {"hc", "mobe-tailcat-labrelay"}
     assert len(calls) == {"stalled": 3, "bad-resume": 2, "over-limit": 1, "certificate": 1, "slow": 5}[cause]

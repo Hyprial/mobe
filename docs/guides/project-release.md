@@ -41,7 +41,7 @@
 - 同一路径每轮只执行一次。读取环境变量 `MOBE_PRODUCT_REQUEST` 的 JSON。`cases` 按编号列出必须断言的 `action`、`outcome`、`recovery` 和 `also` 中的附加步骤。只处理收到的编号。团队协作按第 2、7 节另填 `collaboration.test`。
 - 在 `MOBE_PRODUCT_RESULTS` 指定的文件写一个 JSON 对象，原样带回 `token`、`sha` 和 `batch`。另写 `results`，每个编号对应各步骤的 `PASS`、`FAIL` 或 `BLOCKED`。完成取证后退出 0。仅退出 0、漏报、重复、跳过、缺设备、超时都不能算通过。不输出凭据、真实对话或设备隐私。
 - 默认使用 GitHub 托管 Mac，带真实后台和 Chrome。下文的内网双机诊断另支持 Linux。需要真机、外部服务或受控账号的步骤在接入前保留缺口。安装器摘要通过不等于装机或跨端操作通过。
-- 全量和单组 3176、3177、3180、3181 在安装阶段用本次测试代码构建回环中继，Go 缓存仅在本轮复用。全量和 3175 用已装 wheel 自带的锁定版本和安装逻辑准备 hc，并安装测试用 Pi。全量和 3175、3180 按[设备工具契约](../../contract/identity/device-tools.md)核对 Magpie 的长度和 SHA-256。测试工具位于本轮临时目录 `test-tools` 和 `tools/bin`。准备失败时查看警告和受阻步骤。三个隔离账号可在同一台 Mac 上完成入组，换机、双机同步和 iPhone 撤权仍需独立设备实测。
+- 全量和单组 3176、3177、3180、3181 在安装阶段用本次测试代码构建回环中继，Go 缓存仅在本轮复用。全量和 3175、3180 用已装 wheel 自带的锁定版本和安装逻辑准备 hc，并安装测试用 Pi。全量和 3175、3180 按[设备工具契约](../../contract/identity/device-tools.md)核对 Magpie 的长度和 SHA-256。测试工具位于本轮临时目录 `test-tools` 和 `tools/bin`。准备失败时查看警告和受阻步骤。三个隔离账号可在同一台 Mac 上完成入组，换机、双机同步和 iPhone 撤权仍需独立设备实测。
 
 ## 结果记录在哪
 
