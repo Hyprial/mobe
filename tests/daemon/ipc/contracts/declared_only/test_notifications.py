@@ -78,6 +78,23 @@ def test_completed_membership_is_deduplicated_paged_and_seen_across_restart(auth
     assert [item["unseen"] for item in reader.request("list")["items"]] == [True, False, False]
 
 
+def test_unseen_only_filters_before_pagination(authority):
+    from mobe.core.app.application.messaging.notifications import member_joined
+
+    reader = Reader(authority)
+    for index in range(3):
+        member_joined(authority, org_name=None, org=f"group-{index}", member=f"user:{index}",
+                      added_at=f"2026-12-17T0{index}:00:00Z")
+    all_items = reader.request("list")['items']
+    reader.request("seen", eventId=all_items[0]["id"])
+    unread = reader.request("list", limit=1, unseenOnly=True)
+    assert [item["id"] for item in unread["items"]] == [all_items[1]["id"]]
+    assert unread["nextCursor"] is not None
+    rest = reader.request("list", cursor=unread["nextCursor"], unseenOnly=True)
+    assert [item["id"] for item in rest["items"]] == [all_items[2]["id"]]
+    assert rest["nextCursor"] is None
+
+
 def test_event_id_seen_is_single_row_and_idempotent(authority):
     from mobe.core.app.application.messaging.notifications import member_joined
 

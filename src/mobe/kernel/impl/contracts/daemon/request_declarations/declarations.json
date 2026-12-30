@@ -62598,6 +62598,9 @@
       "maximum": 100,
       "minimum": 1,
       "type": "integer"
+     },
+     "unseenOnly": {
+      "type": "boolean"
      }
     },
     "required": [],

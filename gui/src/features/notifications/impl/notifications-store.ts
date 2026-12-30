@@ -31,12 +31,13 @@ export interface NotificationsState {
   readonly unseenCount: number;
   readonly refusal: { readonly code: string; readonly source: string } | null;
   readonly markingAllSeen: boolean;
+  readonly unseenOnly: boolean;
 }
 
 export interface NotificationsStore {
   readonly get: () => NotificationsState;
   readonly subscribe: (listener: () => void) => () => void;
-  readonly load: () => Promise<boolean>;
+  readonly load: (unseenOnly?: boolean) => Promise<boolean>;
   readonly loadMore: () => Promise<NotificationsOutcome<unknown> | null>;
   readonly markSeen: (eventId: string) => Promise<void>;
   readonly markAllSeen: () => Promise<void>;
@@ -52,6 +53,7 @@ const INITIAL: NotificationsState = {
   unseenCount: 0,
   refusal: null,
   markingAllSeen: false,
+  unseenOnly: false,
 };
 
 const stores = new WeakMap<NotificationsPort, NotificationsStore>();
@@ -171,12 +173,12 @@ function createStore(port: NotificationsPort): NotificationsStore {
     }
   };
 
-  const load = async () => {
+  const load = async (unseenOnly = state.unseenOnly) => {
     const generation = ++listGeneration;
     const mutationAtStart = seenMutationGeneration;
     statusGeneration += 1;
-    set({ status: 'loading', refusal: null });
-    const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE });
+    set({ status: 'loading', refusal: null, unseenOnly });
+    const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, ...(unseenOnly ? { unseenOnly: true } : {}) });
     if (generation !== listGeneration) return false;
     if (outcome.status === 'method-refused') {
       set({ status: 'unavailable', items: [], nextCursor: null, refusal: { code: outcome.code, source: outcome.source } });
@@ -209,7 +211,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     const cursor = state.nextCursor;
     statusGeneration += 1;
     set({ loadingMore: true });
-    const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, cursor });
+    const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, cursor, ...(state.unseenOnly ? { unseenOnly: true } : {}) });
     if (generation !== listGeneration) {
       set({ loadingMore: false });
       return null;

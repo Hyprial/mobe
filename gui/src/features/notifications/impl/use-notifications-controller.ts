@@ -81,7 +81,9 @@ export function useNotificationsController(input: NotificationsControllerInput):
     hasMore: state.nextCursor !== null,
     loadingMore: state.loadingMore,
     hasUnseen: state.items.some((item) => item.unseen),
+    unseenCount: state.unseenCount,
     markingAllSeen: state.markingAllSeen,
+    unseenOnly: state.unseenOnly,
   };
 
   if (!port) return { model, actions: {} };
@@ -118,6 +120,7 @@ export function useNotificationsController(input: NotificationsControllerInput):
       });
     },
     onMarkAllSeen: () => { void store.markAllSeen(); },
+    onToggleUnseen: () => { void store.load(!state.unseenOnly); },
     onRetry: () => { void store.load(); },
   };
   return { model, actions };

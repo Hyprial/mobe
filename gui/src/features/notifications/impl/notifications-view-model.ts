@@ -25,7 +25,9 @@ export interface NotificationsViewModel {
   readonly hasMore: boolean;
   readonly loadingMore: boolean;
   readonly hasUnseen: boolean;
+  readonly unseenCount: number;
   readonly markingAllSeen: boolean;
+  readonly unseenOnly: boolean;
 }
 
 export interface NotificationsActions {
@@ -33,6 +35,7 @@ export interface NotificationsActions {
   readonly onShowAll?: () => void;
   readonly onLoadMore?: () => void;
   readonly onMarkAllSeen?: () => void;
+  readonly onToggleUnseen?: () => void;
   readonly onRetry?: () => void;
 }
 

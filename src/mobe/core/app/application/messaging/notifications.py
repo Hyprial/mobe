@@ -81,6 +81,7 @@ def member_joined(app: Any, *, org_name: str | None, org: str, member: str, adde
 def _page(db: sqlite3.Connection, params: Mapping[str, Any]) -> dict[str, Any]:
     limit = params.get("limit", 20)
     cursor = params.get("cursor")
+    unseen_only = params.get("unseenOnly", False)
     before = None
     if cursor is not None:
         match = re.fullmatch(r"notifications-after-([1-9][0-9]{0,18})", cursor)
@@ -92,8 +93,8 @@ def _page(db: sqlite3.Connection, params: Mapping[str, Any]) -> dict[str, Any]:
         before = int(match[1])
     rows = db.execute(
         "SELECT seq, event, org, at_ms, seen, body FROM joins LEFT JOIN join_text USING (event) "
-        "WHERE (? IS NULL OR seq < ?) ORDER BY seq DESC LIMIT ?",
-        (before, before, limit + 1),
+        "WHERE (? IS NULL OR seq < ?) AND (? = 1 OR seen = 0) ORDER BY seq DESC LIMIT ?",
+        (before, before, int(not unseen_only), limit + 1),
     ).fetchall()
     return {
         "items": [

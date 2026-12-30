@@ -48,6 +48,7 @@ OWNER = "daemon.notifications"
 KINDS = ["platform-reauth", "device-offline", "org-member-joined"]
 SEQ = {"type": "integer", "minimum": 1}
 EVENT_ID = {"type": "string", "minLength": 1}
+UNSEEN_ONLY = {"type": "boolean"}
 
 TARGET = {
     "oneOf": [
@@ -91,7 +92,7 @@ def _handler(method: str):
 
 LIST_SPEC = _spec(
     "notifications.list",
-    obj("cursor", "limit", cursor=CURSOR, limit=LIMIT),
+    obj("cursor", "limit", "unseenOnly", cursor=CURSOR, limit=LIMIT, unseenOnly=UNSEEN_ONLY),
     page("items", NOTIFICATION),
 )
 SEEN_SPEC = _spec(

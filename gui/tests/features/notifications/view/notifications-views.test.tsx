@@ -23,7 +23,9 @@ function makeModel(overrides: Partial<NotificationsViewModel> = {}): Notificatio
     hasMore: false,
     loadingMore: false,
     hasUnseen: true,
+    unseenCount: 1,
     markingAllSeen: false,
+    unseenOnly: false,
     ...overrides,
   };
 }
