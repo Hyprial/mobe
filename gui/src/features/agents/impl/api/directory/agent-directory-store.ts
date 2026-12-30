@@ -80,6 +80,7 @@ export class AgentDirectoryStore {
 
   /** Reads again even if one is under way, because the caller just changed something. */
   reload = () => {
+    if (!this.consumers.size) return;
     this.set({
       status: 'loading', rows: this.snapshot.rows, hasCompletedRead: this.snapshot.hasCompletedRead,
       retrying: this.failed || undefined,
