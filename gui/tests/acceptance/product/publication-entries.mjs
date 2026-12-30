@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
+import { recentConversation } from '../support/browser.mjs';
+import { delay, waitFor } from '../support/home.mjs';
+import { button, feedPage, postCard } from './journey.mjs';
+import { item, method, select } from './publication.mjs';
+import { feedButton } from './unread-state.mjs';
+import { observeClick } from './reader-evidence.mjs';
+
+export function confirmsPublication(original, params, body) {
+  const published = data => data?.conversationId === original.conversationId &&
+    data.blockId === original.blockId && data.published === true;
+  const receipt = body?.result;
+  return body?.ok === true && published(params) && published(receipt) &&
+    receipt.publishedBy?.kind === 'user' && receipt.publishedBy.id === original.user &&
+    Number.isSafeInteger(receipt.publishedAtMs);
+}
+
+function samePost(post, original) {
+  return post?.conversationId === original.conversationId && post.blockId === original.blockId &&
+    post.author?.kind === 'user' && post.author.id === original.user &&
+    post.publishedBy?.kind === 'user' && post.publishedBy.id === original.user &&
+    post.message === original.message && isDeepStrictEqual(post.tags, original.tags);
+}
+
+export function confirmsEntry(original, route, reads, notices) {
+  if (!original?.user || !original.blockId || !original.conversationId || notices.missing) return false;
+  let listed = false;
+  let opened = false;
+  let state;
+  for (const read of reads) {
+    if (read?.status !== 200 || read.body?.ok !== true) return false;
+    const { method, params, body: { result } } = read;
+    const direct = method === 'feed.blocks.get' || params?.blockId !== undefined;
+    if (direct && (params?.conversationId !== original.conversationId || params.blockId !== original.blockId)) return false;
+    if (method === 'feed.blocks.get') {
+      if (!samePost(result?.item, original)) return false;
+      opened = true;
+      continue;
+    }
+    if (!['feed.blocks.list', 'feed.blocks.recover'].includes(method) || !Array.isArray(result?.items)) return false;
+    if (method === 'feed.blocks.recover') {
+      state = result.state;
+      if (state === 'syncing') continue;
+      if (!['complete', 'partial', 'unpaired'].includes(state)) return false;
+    }
+    const matches = result.items.filter(row => row?.conversationId === original.conversationId && row.blockId === original.blockId);
+    if (matches.length > 1 || (matches.length && !samePost(matches[0], original))) return false;
+    if (direct) {
+      if (matches.length !== 1) return false;
+      opened = true;
+    } else {
+      listed = matches.length === 1;
+    }
+  }
+  if (state === 'syncing' || notices.local !== (state === 'unpaired') || notices.partial !== (state === 'partial')) return false;
+  return listed || (route !== 'list' && opened);
+}
+
+export async function backToPost(page, ref) {
+  await select(page, ref.conversationId);
+  await feedPage(page).waitFor({ state: 'hidden' });
+  await item(page, ref.blockId).waitFor();
+  assert.equal(await recentConversation(page, ref.conversationId).getAttribute('aria-current'), 'true');
+}
+
+export async function viewPublication(session, original, route) {
+  const { page, count } = session;
+  if (route !== 'immediate') await backToPost(page, original);
+  const toast = page.locator('.toast-host .toast').filter({ has: page.getByText('已发布到动态', { exact: true }) });
+  const control = route === 'immediate' ? button(toast, '立即查看')
+    : route === 'list' ? feedButton(page) : button(item(page, original.blockId), '查看动态');
+  const reads = [];
+  const warning = await page.evaluateHandle(() => {
+    const result = { seen: false };
+    const sample = () => {
+      const visible = Array.from(document.querySelectorAll('.toast-host .toast')).some(el =>
+        el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+        el.innerText.includes('原动态已不存在或你无权查看'));
+      if (visible) result.seen = true;
+    };
+    const observer = new MutationObserver(sample);
+    observer.observe(document.body, { attributes: true, childList: true, characterData: true, subtree: true });
+    return { result, observer };
+  });
+  const origin = new URL(page.url()).origin;
+  let started = false;
+  const record = request => {
+    if (!started || request.method() !== 'POST' || request.frame() !== page.mainFrame()) return;
+    const url = new URL(request.url());
+    const method = url.pathname.split('/').at(-1);
+    if (url.origin !== origin || !['feed.blocks.get', 'feed.blocks.list', 'feed.blocks.recover'].includes(method)) return;
+    const index = reads.push(null) - 1;
+    request.response().then(async response => {
+      if (response) reads[index] = { method, params: request.postDataJSON(), status: response.status(), body: await response.json() };
+    }).catch(() => {});
+  };
+  page.on('request', record);
+  try {
+    await observeClick(page, control, () => { started = true; });
+    const card = postCard(page, original);
+    const target = feedPage(page).locator('.feed-card--target');
+    if (route !== 'list') await card.and(target).first().waitFor();
+    await card.first().waitFor();
+    assert.equal(await target.count(), route === 'list' ? 0 : 1);
+    await waitFor(() => reads.length > 0 && reads.every(Boolean), 'publication read completed', 5000);
+    await delay(1100);
+    await waitFor(() => reads.every(Boolean), 'late publication reads completed', 3000);
+    assert.equal(await card.count(), 1);
+    assert.ok(await card.isVisible());
+    assert.equal(await card.getAttribute('data-conversation-id'), original.conversationId);
+    assert.equal(await card.getAttribute('data-block-id'), original.blockId);
+    const source = card.locator('.feed-card__source-btn, .feed-card__source-text');
+    assert.equal(await source.count(), 1);
+    assert.ok(await source.isVisible());
+    assert.equal(await source.innerText(), original.title);
+    const author = card.locator('.feed-card__publisher');
+    assert.equal(await author.count(), 1);
+    assert.ok(await author.isVisible());
+    assert.equal(await author.innerText(), original.publisher);
+    const summary = card.locator('.feed-card__summary');
+    assert.equal(await summary.count(), 1);
+    assert.ok(await summary.isVisible());
+    assert.equal(await summary.evaluate(el => el.firstChild.textContent), original.message);
+    assert.deepEqual(await summary.locator('.feed-card__tag:visible').allTextContents(), original.tags.map(tag => '#' + tag));
+    const visible = text => feedPage(page).getByText(text, { exact: true }).filter({ visible: true }).count();
+    const notices = {
+      missing: await warning.evaluate(({ result }) => result.seen) ||
+        await page.getByText('原动态已不存在或你无权查看。', { exact: true }).filter({ visible: true }).count() > 0,
+      local: await visible('当前仅显示本机动态。') > 0,
+      partial: await visible('部分动态尚未同步') > 0,
+    };
+    assert.ok(confirmsEntry(original, route, reads, notices));
+    assert.equal(count(method), 1);
+    console.log('F24.01 verified entry', route, 'reads', reads.length, 'local', notices.local, 'partial', notices.partial);
+  } finally {
+    page.off('request', record);
+    const unsuccessful = reads.filter(read => read?.status !== 200 || read.body?.ok !== true);
+    if (unsuccessful.length) console.log('F24.01 unsuccessful reads', route, unsuccessful.length);
+    await warning.evaluate(({ observer }) => observer.disconnect());
+    await warning.dispose();
+  }
+}

@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { test } from 'vitest';
+import { confirmsEntry, confirmsPublication } from './publication-entries.mjs';
+import { publishFromCard } from './publication.mjs';
+
+const ref = { conversationId: 'group', blockId: 'original' };
+const user = { kind: 'user', id: 'user:author' };
+const post = { ...ref, author: user, publishedBy: user, message: 'report', tags: ['progress'] };
+const original = { ...ref, user: user.id, message: post.message, tags: post.tags };
+const page = (items, state = 'unpaired') => ({
+  method: 'feed.blocks.recover', params: {}, status: 200, body: { ok: true, result: { state, items } },
+});
+const detail = { method: 'feed.blocks.get', params: ref, status: 200, body: { ok: true, result: { item: post } } };
+const gone = { ...detail, body: { ok: false, error: { code: 'BLOCK_NOT_FOUND' } } };
+const local = { local: true, partial: false, missing: false };
+
+test('the first click leaves all verification reads to the actual three GUI entries', async () => {
+  let submitted = 0;
+  const page = {
+    locator: () => page,
+    getByRole: (_, { name }) => ({
+      click: async () => { assert.equal(name, '发布到动态'); submitted += 1; },
+      isVisible: async () => false,
+      waitFor: async () => assert.equal(name, '查看动态'),
+    }),
+  };
+  const reject = () => assert.fail('a runner read before opening the post can prime it');
+  const session = { page, group: ref.conversationId, ipc: reject, history: reject };
+  assert.deepEqual(await publishFromCard(session, { messageId: ref.blockId }), ref);
+  assert.equal(submitted, 1);
+});
+
+test('the publication response binds the actual card, publisher and original timestamp', () => {
+  const params = { ...ref, published: true };
+  const result = { ...params, publishedBy: user, publishedAtMs: 42 };
+  const accepted = (request, receipt) => confirmsPublication(original, request, receipt);
+  const body = { ok: true, result };
+  assert.ok(accepted(params, body));
+  for (const field of [{ blockId: 'other' }, { conversationId: 'other' }, { published: false }]) {
+    assert.ok(!accepted({ ...params, ...field }, body));
+    assert.ok(!accepted(params, { ...body, result: { ...result, ...field } }));
+  }
+  for (const field of [{ publishedBy: null }, { publishedBy: { ...user, id: 'other' } },
+    { publishedBy: { ...user, kind: 'agent' } }, { publishedAtMs: null }]) {
+    assert.ok(!accepted(params, { ...body, result: { ...result, ...field } }));
+  }
+  assert.ok(!accepted(params, { ...body, ok: false }));
+});
+
+for (const route of ['immediate', 'list', 'chat']) {
+  test(route + ' requires the same post in a successful read and a clear local-only hint', () => {
+    assert.ok(confirmsEntry(original, route, [page([post])], local));
+    assert.ok(!confirmsEntry(original, route, [page([post])], { ...local, local: false }));
+    assert.ok(!confirmsEntry(original, route, [page([post])], { ...local, missing: true }));
+    assert.ok(!confirmsEntry(original, route, [page([])], local));
+  });
+  test(route + ' retains a missing or denied read even if the post subsequently appears', () => {
+    assert.ok(!confirmsEntry(original, route, [gone, gone, page([post])], local));
+    assert.ok(!confirmsEntry(original, route, [page([post]), gone], local));
+    assert.ok(!confirmsEntry(original, route, [{ ...detail, status: 403 }, page([post])], local));
+    assert.ok(!confirmsEntry(original, route, [{ ...gone, body: { ok: false, code: 'CONVERSATION_NOT_MEMBER' } }, detail], local));
+  });
+}
+
+test('a pinned detail cannot fill in for the ordinary list', () => {
+  assert.ok(confirmsEntry(original, 'immediate', [page([]), detail], local));
+  assert.ok(confirmsEntry(original, 'chat', [page([]), detail], local));
+  assert.ok(!confirmsEntry(original, 'list', [page([]), detail], local));
+  assert.ok(!confirmsEntry(original, 'chat', [{ ...detail, params: { ...ref, blockId: 'other' } }], local));
+});
+
+test('only a terminal page can confirm the result of recovery', () => {
+  const syncing = page([post], 'syncing');
+  const partial = page([post], 'partial');
+  assert.ok(!confirmsEntry(original, 'list', [syncing], local));
+  assert.ok(!confirmsEntry(original, 'list', [syncing, partial], local));
+  assert.ok(confirmsEntry(original, 'list', [syncing, partial], { ...local, local: false, partial: true }));
+  assert.ok(confirmsEntry(original, 'list', [syncing, page([post], 'complete')], { ...local, local: false }));
+  assert.ok(!confirmsEntry(original, 'list', [page([post]), page([])], local));
+});
+
+test('a later list read cannot cancel the local-only or partial recovery hint', () => {
+  const list = { ...page([post]), method: 'feed.blocks.list' };
+  for (const state of ['unpaired', 'partial', 'syncing']) {
+    assert.ok(!confirmsEntry(original, 'list', [page([post], state), list], { ...local, local: false }));
+  }
+  assert.ok(!confirmsEntry(original, 'list', [page([post])], { ...local, partial: true }));
+  assert.ok(!confirmsEntry(original, 'list', [page([post], 'complete')], local));
+});
+
+for (const [description, items] of Object.entries({
+  'another group': [{ ...post, conversationId: 'other' }],
+  'a different post with identical text': [{ ...post, blockId: 'other' }],
+  'duplicate entries': [post, post],
+  'wrong author': [{ ...post, author: { ...user, id: 'user:other' } }],
+  'an Agent instead of the publisher': [{ ...post, publishedBy: { ...user, kind: 'agent' } }],
+  'missing publisher': [{ ...post, publishedBy: undefined }],
+  'changed text': [{ ...post, message: 'changed' }],
+  'changed tags': [{ ...post, tags: ['test'] }],
+})) {
+  test('rejects ' + description, () => {
+    assert.equal(confirmsEntry(original, 'list', [page(items)], local), false);
+  });
+}
+
+test('empty, malformed and unsettled responses cannot confirm an entry', () => {
+  for (const reads of [[], [null], [page([post]), null], [page(null)], [page([post], 'other')], [{}]]) {
+    assert.equal(confirmsEntry(original, 'list', reads, local), false);
+  }
+});

@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import { delay } from '../support/home.mjs';
 import { button, from, product } from './journey.mjs';
-import { item, listed, method, openPublished, publish, sendRecap, text, verifySingle, writer } from './publication.mjs';
+import { samePublisher } from './daily-checks.mjs';
+import { backToPost, confirmsPublication, viewPublication } from './publication-entries.mjs';
+import { item, listed, method, openPublished, publishFromCard, sendRecap, text, verifySingle, writer } from './publication.mjs';
 
 async function revokeBeforePublish(session) {
   const { page, group, ipc } = session;
@@ -70,10 +72,44 @@ await product('F24.01', async ({ check }) => {
       assert.equal(session.count(method), 0);
       assert.equal((await listed(session, { conversationId: group, blockId: row.messageId })).length, 0);
     });
+    const ref = { conversationId: group, blockId: row.messageId };
+    const view = await ipc('conversations.get', { from, conversationId: group });
+    const me = view.members.filter(member => member.memberId === from);
+    let firstPublishedAt;
+    const published = await check('outcome', async () => {
+      assert.equal(view.self, from);
+      assert.equal(me.length, 1);
+      assert.ok(me[0].displayName?.trim());
+      assert.equal(view.title, '项目协作群');
+      const origin = new URL(page.url()).origin;
+      const [response, opened] = await Promise.all([
+        page.waitForResponse(r => r.request().method() === 'POST' && r.frame() === page.mainFrame() &&
+          new URL(r.url()).origin === origin && new URL(r.url()).pathname.endsWith('/' + method)),
+        publishFromCard(session, row),
+      ]);
+      assert.deepEqual(opened, ref);
+      assert.equal(response.status(), 200);
+      const body = await response.json();
+      assert.ok(confirmsPublication({ ...ref, user: from }, response.request().postDataJSON(), body));
+      firstPublishedAt = body.result.publishedAtMs;
+      assert.equal(session.count(method), 1);
+      console.log('F24.01 original publication confirmed');
+    });
+    if (!published) return;
+    const original = { ...ref, user: from, title: view.title, publisher: me[0].displayName, message: text, tags: row.tags };
+    for (const route of ['immediate', 'list', 'chat']) {
+      await check('outcome', () => viewPublication(session, original, route));
+    }
     await check('outcome', async () => {
-      const ref = await publish(session, row);
+      const stored = (await session.history()).filter(entry => entry.messageId === ref.blockId);
+      assert.equal(stored.length, 1);
+      const first = await verifySingle(session, ref);
+      assert.ok(samePublisher(stored[0], first, from));
+      assert.equal(session.count(method), 1);
+      await backToPost(page, ref);
       const { publishedAtMs, publishedBy } = await ipc(method, { ...ref, from, published: true });
       const repeat = await ipc(method, { ...ref, from, published: true });
+      assert.equal(publishedAtMs, firstPublishedAt);
       assert.equal(repeat.publishedAtMs, publishedAtMs);
       assert.equal(publishedBy.kind, 'user');
       const post = await verifySingle(session, ref);
