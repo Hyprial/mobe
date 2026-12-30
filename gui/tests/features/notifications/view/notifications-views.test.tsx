@@ -22,6 +22,8 @@ function makeModel(overrides: Partial<NotificationsViewModel> = {}): Notificatio
     ],
     hasMore: false,
     loadingMore: false,
+    hasUnseen: true,
+    markingAllSeen: false,
     ...overrides,
   };
 }
@@ -124,5 +126,17 @@ describe('NotificationsPageView', () => {
     expect(screen.queryByText('通知方式')).toBeNull();
     expect(screen.queryByText('桌面通知')).toBeNull();
     expect(screen.queryByText('每日邮件摘要')).toBeNull();
+  });
+
+  it('shows and disables the all-read action from shared list state', async () => {
+    const user = userEvent.setup();
+    const onMarkAllSeen = vi.fn();
+    const { rerender } = render(<NotificationsPageView model={makeModel()} actions={{ onMarkAllSeen }} />);
+    await user.click(screen.getByRole('button', { name: NOTIFICATIONS_COPY.markAll }));
+    expect(onMarkAllSeen).toHaveBeenCalledTimes(1);
+    rerender(<NotificationsPageView model={makeModel({ markingAllSeen: true })} actions={{ onMarkAllSeen }} />);
+    expect(screen.getByRole('button', { name: NOTIFICATIONS_COPY.markAll })).toBeDisabled();
+    rerender(<NotificationsPageView model={makeModel({ hasUnseen: false })} actions={{ onMarkAllSeen }} />);
+    expect(screen.queryByRole('button', { name: NOTIFICATIONS_COPY.markAll })).toBeNull();
   });
 });

@@ -61,6 +61,31 @@ describe('notifications adapter and store', () => {
     expect(store.get().items.slice(1).some((item) => item.unseen)).toBe(true);
   });
 
+  it('marks the loaded snapshot through its highest sequence and leaves later items unseen', async () => {
+    const { connection, calls } = await connectFeedMock({ scenario: 'success', cases: { 'notifications.list': 'three-kinds', 'notifications.seen': 'see-some' } });
+    const port = createNotificationsPortFromClient(connection.client, { access: connection.methodAccess });
+    const store = notificationsStoreFor(port);
+    await store.load();
+    await store.markAllSeen();
+    expect(calls.find((call) => call.method === 'notifications.seen')?.params).toEqual({ throughSeq: Math.max(...THREE.map((item) => item.seq)) });
+    expect(store.get().items.every((item) => !item.unseen)).toBe(true);
+  });
+
+  it('does not resend or clear when marking the loaded snapshot fails', async () => {
+    const seen = vi.fn(async () => ({ status: 'error' as const, code: 'DAEMON_UNAVAILABLE' }));
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok', value: { items: THREE, nextCursor: null } }),
+      seen,
+      status: async () => ({ status: 'ok', value: { unseenCount: THREE.filter((item) => item.unseen).length } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    await store.markAllSeen();
+    await store.markAllSeen();
+    expect(seen).toHaveBeenCalledTimes(2);
+    expect(store.get().items.some((item) => item.unseen)).toBe(true);
+  });
+
   it('fences delayed target presentation by session and navigation instance', () => {
     const consumed: string[] = [];
     registerPendingNotification('account-a', 2, 'org-target', 'event-a', (id) => consumed.push(id));

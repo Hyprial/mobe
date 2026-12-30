@@ -57,6 +57,15 @@ describe('the notifications controller', () => {
     expect(view.current().actions.onShowAll).toBeUndefined();
   });
 
+  it('offers a single all-read action on the page', async () => {
+    const view = await renderController('page');
+    await waitFor(() => expect(view.current().model.status).toBe('ready'));
+    expect(view.current().model.hasUnseen).toBe(true);
+    act(() => view.current().actions.onMarkAllSeen?.());
+    await waitFor(() => expect(view.calls.filter((call) => call.method === 'notifications.seen')).toHaveLength(1));
+    expect(view.calls.find((call) => call.method === 'notifications.seen')?.params).toEqual({ throughSeq: 3 });
+  });
+
   it('opens a row’s target and closes the popover', async () => {
     const view = await renderController('popover');
     await waitFor(() => expect(view.current().model.status).toBe('ready'));

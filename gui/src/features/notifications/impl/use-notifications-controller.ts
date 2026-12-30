@@ -80,6 +80,8 @@ export function useNotificationsController(input: NotificationsControllerInput):
     items: state.items.map((item) => toNotificationItem(item, nowMs)),
     hasMore: state.nextCursor !== null,
     loadingMore: state.loadingMore,
+    hasUnseen: state.items.some((item) => item.unseen),
+    markingAllSeen: state.markingAllSeen,
   };
 
   if (!port) return { model, actions: {} };
@@ -115,6 +117,7 @@ export function useNotificationsController(input: NotificationsControllerInput):
         else if (outcome.status === 'error') toast(NOTIFICATIONS_COPY.failed);
       });
     },
+    onMarkAllSeen: () => { void store.markAllSeen(); },
     onRetry: () => { void store.load(); },
   };
   return { model, actions };
