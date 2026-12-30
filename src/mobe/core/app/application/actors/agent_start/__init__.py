@@ -208,6 +208,8 @@ class _AgentStartMixin:
         if still is not None and agent is None:
             return None
         def validate_directory_fences(current_agent, desired_before) -> None:
+            if current_agent is None and any(key in params for key in ("expectedAgent", "expectedCwd", "expectedStopped")):
+                raise DaemonRequestError(ipc_errors.AGENT_NOT_FOUND, "Expected Agent no longer exists.")
             expected_agent = params.get("expectedAgent")
             if expected_agent is not None:
                 if current_agent is None:
