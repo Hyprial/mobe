@@ -5,7 +5,7 @@ import { recentConversation } from '../support/browser.mjs';
 import { delay } from '../support/home.mjs';
 import { badge, snapshot, status } from './notices.mjs';
 import { admission, history, pairedProduct, personal, requireLab, sameSpace, spaceProof, until } from './paired-session.mjs';
-import { badges } from './unread-state.mjs';
+import { orderedUnread, pairedCounts, sidebarCounts } from './unread-state.mjs';
 
 async function positionVersion(member, spaceId) {
   const { nodes } = await member.ipc('orgfs.ls', { spaceId, path: '' });
@@ -71,19 +71,18 @@ async function delivery({ member, groups, creator }, issued) {
 
 async function read({ member, groups }) {
   const { items } = await member.call('conversations.unread.list', { conversationIds: groups });
-  return groups.map(id => items.find(row => row.conversationId === id));
+  return orderedUnread(groups, items);
 }
 
-async function totals(lab, expected) {
+async function totals(lab, expected, before, active) {
   const { session: { page }, groups } = lab;
-  const data = groups.map(conversationId => ({ conversationId }));
-  const actual = await until(() => badges({ page, fixture: { data } }),
-    counts => counts.every((count, index) => count === expected[index]), 11500);
-  const backend = (await read(lab)).map(row => row?.unreadCount ?? 0);
-  console.log('chat totals', lab.pair.role, 'backend', ...backend, 'visible', ...actual);
+  const matches = view => pairedCounts(view, expected, before, active);
+  const view = await until(() => sidebarCounts(page, groups), matches, 11500);
+  const backend = (await read(lab)).map(row => row.unreadCount);
+  console.log('chat totals', lab.pair.role, 'backend', ...backend, 'visible', view?.counts, 'total', view?.total);
   assert.deepEqual(backend, expected);
-  assert.deepEqual(actual, backend);
-  assert.equal(actual.reduce((sum, n) => sum + n, 0), expected[1] + 1);
+  assert.ok(matches(view));
+  return view.total;
 }
 
 async function checkContext(lab, space, before, bellCount) {
@@ -115,8 +114,9 @@ await pairedProduct('F27.02', async lab => {
   const { page } = session;
   const writes = () => session.count('conversations.read.mark');
   const originalWrites = writes();
+  let initialTotal;
   await step('action', async () => {
-    await totals(lab, [1, 1]);
+    initialTotal = await totals(lab, [1, 1]);
     await checkContext(lab, space, before, bellCount);
     assert.equal(writes(), originalWrites);
   });
@@ -131,7 +131,7 @@ await pairedProduct('F27.02', async lab => {
       assert.equal(response.status(), 200);
       assert.equal(writes(), originalWrites + 1);
       assert.equal((await read(lab))[1]?.lastReadMessageId, ids[1]);
-      await totals(lab, [1, 0]);
+      await totals(lab, [1, 0], initialTotal, groups[1]);
       await checkContext(lab, space, before, bellCount);
     });
   } else {
@@ -140,7 +140,7 @@ await pairedProduct('F27.02', async lab => {
       const synced = await until(() => read(lab), items => items[1]?.lastReadMessageId === ids[1], 90000);
       assert.equal(synced[1]?.lastReadMessageId, ids[1]);
       assert.equal(writes(), originalWrites);
-      await totals(lab, [1, 0]);
+      await totals(lab, [1, 0], initialTotal);
       await checkContext(lab, space, before, bellCount);
     });
   }
@@ -156,7 +156,7 @@ await pairedProduct('F27.02', async lab => {
     assert.equal(synced[1]?.lastReadMessageId, ids[1]);
     const revision = await positionVersion(member, space);
     assert.ok(revision && revision !== originalVersion);
-    await totals(lab, [1, 0]);
+    await totals(lab, [1, 0], initialTotal);
     const current = await read(lab);
     assert.equal(current[1]?.lastReadMessageId, ids[1]);
     assert.notEqual(current[0]?.lastReadMessageId, ids[0]);

@@ -1,9 +1,10 @@
 /** F27.02. Exercise a local Agent reply while another conversation stays open. */
 import assert from 'node:assert/strict';
 import { recentConversation } from '../support/browser.mjs';
-import { OWNER, pairedUserId, waitFor } from '../support/home.mjs';
+import { OWNER, delay, pairedUserId, waitFor } from '../support/home.mjs';
 import { clearedConversation, visibleText } from './daily-checks.mjs';
 import { from } from './journey.mjs';
+import { assertSidebar, sidebarCounts } from './unread-state.mjs';
 import { badge, noticeDesk, snapshot } from './notices.mjs';
 import { conversation, field, item, select } from './publication.mjs';
 
@@ -28,6 +29,11 @@ async function existingChat(ipc) {
   return { direct, sender, owner, legacy: first.conversationId, other, anchor: anchor.messageId };
 }
 
+async function foreground(page) {
+  await page.bringToFront();
+  return page.evaluate(() => document.visibilityState === 'visible' && document.hasFocus());
+}
+
 export async function agentUnread({ check, block }) {
   await noticeDesk(2, async ({ page, ipc, fixture: { data } }) => {
     const { direct, sender, owner, legacy, other, anchor } = data;
@@ -37,8 +43,14 @@ export async function agentUnread({ check, block }) {
     await select(page, other);
     await item(page, anchor).waitFor();
     await recent.waitFor();
+    if (!await foreground(page)) {
+      for (const name of ['action', 'outcome', 'recovery']) block(name, 'Active conversation window unavailable');
+      return;
+    }
     const draft = '未发出的讨论意见';
     await field(page).fill(draft);
+    const observed = () => sidebarCounts(page, [direct, other]);
+    await check('action', async () => assertSidebar(await observed(), [0, 0], other));
     const message = '已确认明天的日程';
     let incoming;
     const delivered = await check('action', async () => {
@@ -46,6 +58,7 @@ export async function agentUnread({ check, block }) {
       const sent = await ipc('message.send', {
         from: sender, to: [owner], conversationId: legacy, message, summary: message, idempotencyKey: 'unread-agent-reply',
       });
+      assert.ok(sent.messageId);
       const rows = (await conversation(ipc, direct)).filter(r => r.messageId === sent.messageId);
       assert.equal(rows.length, 1);
       assert.equal(rows[0].from, sender);
@@ -73,6 +86,7 @@ export async function agentUnread({ check, block }) {
       assert.deepEqual(await snapshot(ipc), notifications);
       await badge(page, 2);
     });
+    await check('outcome', async () => assertSidebar(await observed(), [1, 0], other));
     await check('recovery', async () => {
       await recent.click();
       await item(page, incoming).getByText(message, { exact: true }).first().waitFor();
@@ -80,6 +94,33 @@ export async function agentUnread({ check, block }) {
       assert.deepEqual(await snapshot(ipc), notifications);
       await badge(page, 2);
       assert.ok(await clearedConversation(recent, direct));
+      assertSidebar(await observed(), [0, 0], direct);
+    });
+    await check('recovery', async () => {
+      assert.ok(await item(page, incoming).isVisible());
+      if (!await foreground(page)) {
+        block('recovery', 'Foreground verification unavailable');
+        return;
+      }
+      assert.ok(await clearedConversation(recent, direct));
+      const next = '正在查看时收到第二条答复';
+      const sent = await ipc('message.send', {
+        from: sender, to: [owner], conversationId: legacy, message: next, summary: next,
+        idempotencyKey: 'unread-agent-active',
+      });
+      assert.ok(sent.messageId && sent.messageId !== incoming);
+      const matches = (await conversation(ipc, direct)).filter(row => row.messageId === sent.messageId);
+      assert.equal(matches.length, 1);
+      const [row] = matches;
+      assert.deepEqual([row.from, row.to, row.conversationId, row.message], [sender, owner, legacy, next]);
+      await item(page, sent.messageId).getByText(next, { exact: true }).first().waitFor();
+      assert.equal(await item(page, sent.messageId).count(), 1);
+      assertSidebar(await observed(), [0, 0], direct);
+      await delay(1400);
+      assert.equal(await item(page, sent.messageId).count(), 1);
+      assertSidebar(await observed(), [0, 0], direct);
+      assert.deepEqual(await snapshot(ipc), notifications);
+      await badge(page, 2);
     });
     if (!shown) block('recovery', 'Cannot verify clearing a badge that did not appear');
   }, existingChat);
