@@ -59,10 +59,18 @@ describe('F10.08 read observation', () => {
     ['above', rect(50, 70, 100, 30)],
     ['below', rect(50, 200, 100, 30)],
     ['left', rect(10, 110, 30, 30)],
-    ['outside the viewport', rect(50, -100, 100, 30)],
   ])('rejects a fully clipped message %s', (_, box) => {
     expect(observe(({ bubble }) => { bubble.getBoundingClientRect = () => box; })).toEqual(['request']);
   });
+
+  it.each([[-30, ['request']], [-29, ['visible', 'request']]])(
+    'checks the viewport separately from the scroller at y=%i', (top, expected) => {
+      expect(observe(({ stream, bubble }) => {
+        stream.getBoundingClientRect = () => rect(40, -50, 300, 100);
+        bubble.getBoundingClientRect = () => rect(50, top, 100, 30);
+      })).toEqual(expected);
+    },
+  );
 
   it('rejects the same message id in another selected group', () => {
     expect(observe(({ button }) => { button.parentElement.dataset.conversationId = 'g.b'; })).toEqual(['request']);
@@ -85,6 +93,24 @@ describe('F10.08 read observation', () => {
 });
 
 describe('F12.03 inline mentions', () => {
+  it.each([
+    ['scroller', rect(40, 100, 300, 100), rect(50, 70, 50, 30), rect(50, 71, 50, 30)],
+    ['viewport', rect(40, -50, 300, 100), rect(50, -30, 50, 30), rect(50, -29, 50, 30)],
+    ['horizontal', rect(40, 100, 300, 100), rect(340, 130, 50, 30), rect(339, 130, 50, 30)],
+  ])('rejects a mention clipped by the %s and accepts it once visible', (_, area, hidden, shown) => {
+    const { row, stream, bubble, mention } = chat();
+    stream.getBoundingClientRect = () => area;
+    bubble.getBoundingClientRect = () => rect(40, area.top, 360, 100);
+    const verify = () => {
+      const { previews, rendered } = checks.quoteRow(row);
+      checks.checkQuotePreview(previews, undefined, undefined, rendered, '@Code hello', ['@Code']);
+    };
+    mention.getBoundingClientRect = () => hidden;
+    expect(verify).toThrow();
+    mention.getBoundingClientRect = () => shown;
+    verify();
+  });
+
   it.each(['visible', 'transparent', 'plain text'])('checks the mention itself when %s', mode => {
     const { row, mention } = chat();
     if (mode === 'transparent') mention.style.opacity = '0';

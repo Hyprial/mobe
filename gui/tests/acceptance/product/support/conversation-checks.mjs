@@ -21,6 +21,16 @@ export function checkPosted(info, expected, { params, result }, row) {
 export function quoteRow(item) {
   const shown = node => Boolean(node?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
     node.getBoundingClientRect().width && node.getBoundingClientRect().height);
+  const stream = item.closest('.chat-stream');
+  const visibleMention = node => {
+    if (!stream || !shown(node)) return false;
+    const rect = node.getBoundingClientRect();
+    const box = stream.getBoundingClientRect();
+    const left = box.left + stream.clientLeft;
+    const top = box.top + stream.clientTop;
+    return Math.max(rect.left, left, 0) < Math.min(rect.right, left + stream.clientWidth, innerWidth) &&
+      Math.max(rect.top, top, 0) < Math.min(rect.bottom, top + stream.clientHeight, innerHeight);
+  };
   const body = item.querySelector('.chat-message__bubble');
   const buttons = [...item.querySelectorAll('.chat-message__quote')];
   const author = node => node.querySelector('.chat-message__quote-author');
@@ -29,7 +39,7 @@ export function quoteRow(item) {
     rendered: {
       body: shown(body) ? body.innerText : null,
       mentions: [...item.querySelectorAll('.chat-message__bubble > .chat-message__mention')]
-        .map(node => shown(node) ? node.textContent : null),
+        .map(node => visibleMention(node) ? node.textContent : null),
       button: buttons.every(shown),
       author: buttons.every(node => shown(author(node))),
       excerpt: buttons.every(node => shown(excerpt(node))),

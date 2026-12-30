@@ -34,6 +34,7 @@ await run({
       const row = answer.result.entries.find(e => e.messageId === result.messageId);
       checkPosted(info, { text, mentions, quote: quoted }, post, row);
       const item = chatPage(owner.page).locator('.chat-stream li[data-message-id=' + JSON.stringify(result.messageId) + ']');
+      await item.scrollIntoViewIfNeeded();
       const { previews, rendered } = await item.evaluate(quoteRow);
       checkQuotePreview(previews, quoted, name, rendered, text, mentions.length ? ['@Code'] : []);
       return result.messageId;
