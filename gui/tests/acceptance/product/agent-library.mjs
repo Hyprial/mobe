@@ -4,7 +4,7 @@ import { delay } from '../support/home.mjs';
 import { button, product } from './journey.mjs';
 import { agents, edit, panel, tab } from './agent-setup.mjs';
 import { binding, channel, sentinel } from './channel-fixture.mjs';
-import { accessNames, panelAccess, libraryMode, libraryRequest, libraryResult, libraryView, observeSecret } from './library-evidence.mjs';
+import { accessNames, accessReceipt, originalAccess, panelAccess, libraryMode, libraryRequest, libraryResult, libraryView, observeSecret } from './library-evidence.mjs';
 
 const model = 'library-model-test';
 const method = 'agent.library.list';
@@ -24,7 +24,9 @@ async function seed(ipc) {
   assert.equal(saved.params['cell.members'][name].model, model);
   assert.equal(saved.params['cell.members'][name].kind, harness?.kind);
   assert.equal(saved.params['cell.members'][channel].adapter, channel);
-  return fixture;
+  const reference = { cellId: saved.cellId, revision: saved.revision };
+  assert.ok(originalAccess({ ...fixture, reference }, { platform: channel, model }, saved));
+  return { ...fixture, reference };
 }
 
 async function capture(request, catalog) {
@@ -56,14 +58,33 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
   const reads = [];
   const expected = { model, platform: channel };
   const origin = new URL(page.url()).origin;
+  const details = [], editing = [];
+  let active = details;
+  const confirmed = async scope => {
+    for (let attempt = 0; attempt < 20 && !scope.includes(false) && (!scope.length || scope.includes(null)); attempt++) {
+      await delay(50);
+    }
+    return scope.includes(true) && !scope.includes(null);
+  };
   const listen = request => {
-    if (request.method() !== 'POST' || request.frame() !== page.mainFrame() ||
-      request.url() !== origin + '/daemon/request/' + method) return;
+    if (request.method() !== 'POST' || request.frame() !== page.mainFrame()) return;
+    const cell = request.url() === origin + '/daemon/request/agent.cell.get';
+    if (!cell && request.url() !== origin + '/daemon/request/' + method) return;
     let params;
     try {
       params = request.postDataJSON();
     } catch {
       params = null;
+    }
+    if (cell) {
+      if (![fixture.agent.agentId, fixture.agent.uri].includes(params?.name)) return;
+      const scope = active;
+      const slot = scope.push(null) - 1;
+      capture(request, catalog).then(
+        read => { scope[slot] = accessReceipt(fixture, expected, read); },
+        () => { scope[slot] = false; },
+      );
+      return;
     }
     if (!libraryRequest(fixture.agent, params)) {
       reads.push({ params, status: null });
@@ -84,7 +105,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
   page.on('request', listen);
   try {
     const info = await panel(page);
-    let together = false;
+    let together = false, panelConfirmed = false;
     await check('action', async () => {
       await info.getByText('平台接入', { exact: true }).waitFor();
       const fields = await info.locator('.agent-panel__facts:visible').evaluate(facts => {
@@ -99,6 +120,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       await safe();
       assert.notEqual(evidence, 'FAIL');
       together = evidence === 'PASS';
+      panelConfirmed = await confirmed(details);
     });
     const refusal = page.locator('.toast-host .toast-text:visible').filter({ hasText: /^资料库暂不可用。$/ });
     await check('recovery', async () => {
@@ -120,6 +142,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
     });
     await check('outcome', async () => {
       await tab(info, '设置').click();
+      active = editing;
       await button(info, '编辑资料').click();
       const region = edit(page);
       await tab(region, '运行').click();
@@ -133,8 +156,17 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       const route = await adapters.locator('.ui-list-row__subtitle:visible').allInnerTexts();
       assert.ok(accessNames(expected, { title, route, summary }));
       await safe();
+      const editorConfirmed = await confirmed(editing);
+      const final = await ipc('agent.cell.get', { name: fixture.agent.uri });
+      assert.ok(final?.ok === true && originalAccess(fixture, expected, final.cell));
+      await safe();
+      const receipts = [...details, ...editing];
+      assert.ok(!receipts.includes(false));
+      if (!panelConfirmed || !editorConfirmed || receipts.includes(null)) {
+        block('outcome', 'Missing original binding evidence from the panel or editor');
+        return;
+      }
       console.log('F18.02 proof platform=matched model=matched credential=masked together=' + together);
-      if (!together) block('outcome', 'Platform and model observed separately, no joint credentials view');
     });
   } finally {
     page.off('request', listen);
