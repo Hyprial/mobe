@@ -905,6 +905,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       draft: draftFromCell(s.base),
       overlaps: [],
       modelEdits: {},
+      cwd: s.baseCwd,
       displayName: s.baseDisplayName ?? '',
       review: false,
       editor: null,
