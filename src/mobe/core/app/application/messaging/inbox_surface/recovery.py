@@ -31,10 +31,22 @@ class _MemberDeliveryRecoveryMixin:
         ipc_errors.require_local_operator(origin, "Delivery retry requires local operator IPC.")
 
     def retry_delivery_to_member(self, params):
+        from mobe.core.app.application.actors.communications import (
+            DispatchBusy, attempt_window, dispatch_window, session_allowed,
+        )
+
         actor = params["recipient"]
         if not _local_actor(self, actor):
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Use the local actor URI from the inbox result.")
-        decision = self._inbox.retry_member_delivery(actor, params["member"], params["deliveryId"], params["expectedAttempt"])
+        member = params["member"]
+        delivery_id, expected = params["deliveryId"], params["expectedAttempt"]
+        try:
+            with attempt_window(actor, member, delivery_id, expected), dispatch_window(actor, member):
+                if not session_allowed(self, member, recipient=actor):
+                    raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "Check the member handover first.")
+                decision = self._inbox.retry_member_delivery(actor, member, delivery_id, expected)
+        except DispatchBusy:
+            raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "Check the current attempt first.") from None
         if not decision["authorized"]:
             reason = decision["reason"]
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, _REFUSALS[reason], {"reason": reason})

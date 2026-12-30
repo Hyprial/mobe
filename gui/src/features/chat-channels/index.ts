@@ -101,6 +101,7 @@ export {
 export {
   EMPTY_GROUP_SEND_SNAPSHOT,
   GroupSendController,
+  hasMentionToken,
   type GroupReplyTarget,
   type GroupSendOperation,
   type GroupSendPort,
