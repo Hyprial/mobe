@@ -26,7 +26,7 @@ export function identify({ actors, targets, users }, name, actor, owner) {
 
 export function verifiedReply(response, mid) {
   const { reply } = response;
-  assert.ok(!response.failed && reply?.ack === true && reply.original === mid);
+  assert.ok(!response.failed && reply?.ack === true && reply.original === mid, 'Conversation worker reply failed');
   assert.ok(typeof reply.id === 'string' && reply.id.trim() && reply.id !== mid);
   return reply;
 }
@@ -70,7 +70,7 @@ function controller(root, name) {
   const close = async () => {
     child.stdin.end();
     try {
-      const [code] = await within(finished, 30000);
+      const [code] = await within(finished, 60000);
       if (code !== 0) throw new Error('Conversation worker setup or cleanup unsuccessful');
     } finally {
       await stopChild(child);
@@ -102,12 +102,29 @@ async function runBrowser(root, ipc, daemon, control, actor, name, visit) {
   }
 }
 
+async function withCleanup(run, cleanup) {
+  let failed = false;
+  try {
+    return await run();
+  } catch (error) {
+    failed = true;
+    throw error;
+  } finally {
+    try {
+      await cleanup();
+    } catch (error) {
+      if (!failed) throw error;
+      console.error('Additional conversation cleanup failure', error.name);
+    }
+  }
+}
+
 export async function visitWorker(name, block, visit) {
   return withRoot('journey-', async root => {
     await prepareRoot(root);
     await prepareDaemonHome(root);
     const control = controller(root, name);
-    try {
+    return withCleanup(async () => {
       const setup = await control.receive();
       if (setup.unavailable) {
         for (const step of ['action', 'outcome', 'recovery']) block(step, 'Isolated Pi, hc or model gateway unavailable');
@@ -115,17 +132,14 @@ export async function visitWorker(name, block, visit) {
       }
       assert.ok(setup.ready && setup.env?.MAGPIE_ADDR);
       const env = { ...setup.env, MOBE_USER_ID: undefined, MOBE_SERVICE_AUTOINSTALL: '0' };
-      return await daemonVisit(root, { prepareHome: false, env }, async (ipc, daemon) => {
-        const { actor } = await control.send({ action: 'start' });
-        assert.ok(actor);
-        try {
-          return await runBrowser(root, ipc, daemon, control, actor, name, visit);
-        } finally {
-          assert.equal((await control.send({ action: 'stop' })).stopped, true);
-        }
-      });
-    } finally {
-      await control.close();
-    }
+      return daemonVisit(root, { prepareHome: false, env }, (ipc, daemon) => withCleanup(async () => {
+        const started = await control.send({ action: 'start' });
+        assert.ok(!started.failed && started.actor, 'Conversation worker start failed');
+        return runBrowser(root, ipc, daemon, control, started.actor, name, visit);
+      }, async () => {
+        const stop = await control.send({ action: 'stop' });
+        assert.equal(stop.stopped, true, 'Conversation worker stop failed');
+      }));
+    }, control.close);
   });
 }

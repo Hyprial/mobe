@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
-import { identify, verifiedReply, observedUsage } from './chat-worker.mjs';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { test, vi } from 'vitest';
+import { identify, verifiedReply, observedUsage, visitWorker } from './chat-worker.mjs';
 
 function sample() {
   return {
@@ -58,4 +60,76 @@ test('only a count from the local scripted provider can document this controlled
   }
   assert.throws(() => observedUsage({ ...usage, model: 'external' }), assert.AssertionError);
   assert.throws(() => observedUsage(null), assert.AssertionError);
+});
+
+const scenario = vi.hoisted(() => ({}));
+vi.mock('../support/home.mjs', () => ({
+  cleanEnvironment: () => ({}), prepareRoot: () => {}, prepareDaemonHome: () => {},
+  OWNER: 'user', pairedUserId: () => 'owner', REPO_ROOT: 'fixture', PYTHON: 'test',
+  withRoot: (_, operation) => operation('temporary'),
+}));
+vi.mock('../support/cli.mjs', () => ({
+  launch: () => scenario.child, stopChild: () => {},
+}));
+vi.mock('./journey.mjs', () => ({
+  daemonVisit: async (_, options, run) => {
+    const rows = sample();
+    rows.users[0].targetUri = 'user:u.owner';
+    const ipc = async (method, params) => method === 'agent.list' ? { agents: rows.actors } :
+      { targets: params.kind === 'agent' ? rows.targets : rows.users };
+    try {
+      return await run(ipc, {});
+    } finally {
+      scenario.events.push('daemon exited');
+    }
+  },
+  inBrowser: ({ visit }) => visit({}),
+}));
+vi.mock('../support/browser.mjs', () => ({
+  launchBrowser: () => ({ close: async () => {} }),
+}));
+
+async function attempt(start, faultyCleanup, visit = () => assert.fail('unexpected browser visit')) {
+  const child = Object.assign(new EventEmitter(), { stdout: new PassThrough() });
+  scenario.child = child;
+  const events = scenario.events = [];
+  const emit = reply => child.stdout.write(JSON.stringify(reply) + '\n');
+  emit({ ready: true, env: { MAGPIE_ADDR: 'isolated' } });
+  child.stdin = {
+    write(line, done) {
+      const { action } = JSON.parse(line);
+      events.push(action);
+      if (action === 'start') emit(start);
+      if (action === 'reply') emit({ failed: true, action });
+      if (action === 'stop') emit({ stopped: !faultyCleanup });
+      done();
+    },
+    end() {
+      events.push('close');
+      child.stdout.end();
+      child.emit('close', faultyCleanup ? 1 : 0);
+    },
+  };
+  await visitWorker('helper', () => assert.fail('unexpected missing tools'), visit);
+}
+
+for (const failed of [false, true]) {
+  test('invalid model binding stops the worker before the daemon, including cleanup failure ' + failed, async () => {
+    const error = await attempt({ action: 'start', failed: true }, failed).catch(cause => cause);
+    assert.deepEqual(scenario.events, ['start', 'stop', 'daemon exited', 'close']);
+    assert.ok(error instanceof assert.AssertionError);
+    assert.match(error.message, /worker start/);
+  });
+
+  test('reply errors cannot be overwritten by a later stop or close error ' + failed, async () => {
+    const start = { actor: 'agent:owner:device:a.test' };
+    const run = () => attempt(start, failed, worker => worker.reply({ mid: 'q' }));
+    await assert.rejects(run, assert.AssertionError);
+    assert.deepEqual(scenario.events, ['start', 'reply', 'stop', 'daemon exited', 'close']);
+  });
+}
+
+test('a cleanup failure must fail an otherwise successful run', async () => {
+  await assert.rejects(() => attempt({ actor: 'agent:owner:device:a.test' }, true, () => true), assert.AssertionError);
+  assert.deepEqual(scenario.events, ['start', 'stop', 'daemon exited', 'close']);
 });

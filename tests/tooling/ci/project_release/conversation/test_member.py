@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import importlib
+import io
+import json
+import subprocess
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -114,3 +118,101 @@ def test_unavailable_tool_does_not_open_a_provider(member, monkeypatch, tmp_path
     with pytest.raises(member.Unavailable):
         with member.model_tools(SimpleNamespace(root=tmp_path, env={})):
             pytest.fail("started without staged hc")
+
+
+@pytest.fixture
+def controlled_session(member, monkeypatch, tmp_path):
+    events = []
+    env = dict.fromkeys([
+        "PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
+        "MAGPIE_ADDR", "MAGPIE_NO_HANDOVER", "MAGPIE_NO_STATS", "MAGPIE_NO_ACCOUNTS",
+    ], "test")
+    model = SimpleNamespace(left_alone=set())
+    binding = {"harness": "pi", "model": member.ScriptedModel.name}
+
+    def command(*args, **kwargs):
+        assert args == ("agent", "stop", "only-mine", "--json")
+        events.append("stop")
+
+    daemon = SimpleNamespace(
+        root=tmp_path, env=env, command=command, executable=tmp_path / "bin" / "mobe",
+        request=lambda *args: {"binding": {"configuration": binding}},
+        wait_stopped=lambda **kw: events.append("daemon exited"),
+    )
+    for resolver in ("_resolve_staged_pi", "_resolve_node_runtime", "_resolve_isolated_hc", "_resolve_isolated_magpie"):
+        monkeypatch.setattr(member, resolver, lambda *args: tmp_path / "tool")
+    monkeypatch.setattr(member, "_prepare_toolchain_bin", lambda *args: tmp_path)
+    monkeypatch.setattr(member, "_controlled_toolchain_path", lambda *args: "test")
+    monkeypatch.setattr(member, "_stage_pinned_isolated_hc", lambda *args: None)
+    monkeypatch.setattr(member, "_scoped_env_var", lambda *args: nullcontext())
+    monkeypatch.setattr(member, "WorkingModel", lambda: nullcontext(model))
+
+    def scripted(*args):
+        return nullcontext()
+
+    scripted.name = binding["model"]
+    monkeypatch.setattr(member, "ScriptedModel", scripted)
+    monkeypatch.setattr(member, "create_worker", lambda *args: "actor")
+    monkeypatch.setattr(member, "start_worker", lambda *args: events.append("started") or "session")
+    monkeypatch.setattr(member, "end_private_hc", lambda daemon: events.append("hc released"))
+    monkeypatch.setattr(member, "emit", lambda **fields: events.append(fields))
+
+    def run(*actions):
+        lines = io.StringIO("".join(json.dumps({"action": action}) + "\n" for action in actions))
+        monkeypatch.setattr(member.sys, "stdin", lines)
+        with member.model_tools(daemon) as active:
+            member.serve(daemon, "only-mine", active)
+
+    return run, events, binding, daemon
+
+
+@pytest.mark.parametrize("field", ["harness", "model"])
+def test_mismatched_binding_leaves_control_alive_for_targeted_stop(controlled_session, field):
+    run, events, binding, _ = controlled_session
+    binding[field] = "wrong"
+    run("start", "stop")
+    assert events[0]["ready"]
+    assert events[1:] == [
+        "started", {"failed": True, "action": "start"}, "stop", {"stopped": True}, "daemon exited", "hc released",
+    ]
+
+
+def test_cli_timeout_keeps_cleanup_channel_available(controlled_session, member, monkeypatch):
+    run, events, _, _ = controlled_session
+
+    def timeout(*args):
+        raise subprocess.TimeoutExpired("message reply", 40)
+
+    monkeypatch.setattr(member, "reply", timeout)
+    run("start", "reply", "stop")
+    assert events[1:] == [
+        "started", {"actor": "actor"}, {"failed": True, "action": "reply"},
+        "stop", {"stopped": True}, "daemon exited", "hc released",
+    ]
+
+
+def test_no_hc_cleanup_before_daemon_exit(controlled_session, monkeypatch):
+    run, events, _, daemon = controlled_session
+
+    def pending(**kwargs):
+        raise TimeoutError("daemon still running")
+
+    monkeypatch.setattr(daemon, "wait_stopped", pending)
+    with pytest.raises(TimeoutError, match="daemon still running"):
+        run("start", "stop")
+    assert "stop" in events
+    assert "hc released" not in events
+
+
+def test_malformed_command_preserves_the_original_error_if_cleanup_also_fails(controlled_session, member, monkeypatch):
+    _, events, _, daemon = controlled_session
+
+    def fail(_):
+        raise RuntimeError("hc cleanup failed")
+
+    monkeypatch.setattr(member, "end_private_hc", fail)
+    monkeypatch.setattr(member.sys, "stdin", io.StringIO("invalid\n"))
+    with pytest.raises(json.JSONDecodeError):
+        with member.model_tools(daemon) as model:
+            member.serve(daemon, "only-mine", model)
+    assert events[-1] == "daemon exited"

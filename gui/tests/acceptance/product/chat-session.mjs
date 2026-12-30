@@ -107,7 +107,7 @@ export async function dialogue(code, pairs) {
         const history = await entries();
         for (const receipt of [last, first]) assert.ok(sameExchange({ thread, inbox, target }, history, receipt));
         assert.equal(count('message.send'), initial + 2);
-        console.log('reverse delivery', { questions: 2, replies: 2, original, reopened });
+        console.log('reverse delivery', 'questions=2 replies=2', 'original=' + original.join(','), 'reopened=' + reopened.join(','));
         assert.deepEqual(original, [true, true]);
         assert.deepEqual(reopened, [true, true]);
         block('outcome', 'Only the recipient can confirm actual use of an answer');

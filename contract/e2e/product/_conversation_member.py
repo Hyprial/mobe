@@ -12,11 +12,11 @@ from types import SimpleNamespace
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from _daemon_runner import IsolatedDaemon
+from _daemon_runner import IsolatedDaemon, teardown_guard
 from _group_conversation.cli import run_cli
 from _local_members import Unavailable
 from _model_gateway_fixture import ModelPrerequisite
-from _service_grant_scenario import ScenarioFailure, wait
+from _service_grant_scenario import wait
 from _terminal_agents import ScriptedModel, end_private_hc
 from _workflow_agents import WorkingModel, create_worker, start_worker
 from team import (
@@ -53,14 +53,16 @@ def model_tools(daemon):
     tools = _prepare_toolchain_bin(daemon.root, pi, node)
     daemon.env["PATH"] = _controlled_toolchain_path(daemon.executable.parent, tools)
     _stage_pinned_isolated_hc(daemon.root, daemon.env, hc)
+
+    def release_hc():
+        daemon.wait_stopped(timeout=20)
+        end_private_hc(daemon)
+
     with WorkingModel() as model:
         with _scoped_env_var("MOBE_E2E_MAGPIE", str(magpie)):
             gateway = ScriptedModel(daemon, model)
-        with gateway:
-            try:
-                yield model
-            finally:
-                end_private_hc(daemon)
+        with gateway, teardown_guard(release_hc):
+            yield model
 
 
 def reply(daemon, model, actor, session, task):
@@ -109,24 +111,27 @@ def serve(daemon, name, model):
     for line in sys.stdin:
         task = json.loads(line)
         action = task["action"]
-        if action == "start" and actor is None:
-            actor = create_worker(daemon, name)
-            model.left_alone.add(actor)
-            session = start_worker(daemon, name, daemon.root / "workspace")
-            binding = daemon.request("agent.model.status", {"name": name})["binding"]["configuration"]
-            assert binding["harness"] == "pi" and binding["model"] == ScriptedModel.name
-            emit(actor=actor)
-        elif action == "stop" and session:
-            daemon.command("agent", "stop", name, "--json")
-            session = None
-            emit(stopped=True)
-        elif action == "reply" and session:
-            try:
+        try:
+            if action == "start" and actor is None:
+                actor = create_worker(daemon, name)
+                model.left_alone.add(actor)
+                started = start_worker(daemon, name, daemon.root / "workspace")
+                binding = daemon.request("agent.model.status", {"name": name})["binding"]["configuration"]
+                assert binding["harness"] == "pi" and binding["model"] == ScriptedModel.name
+                session = started
+                emit(actor=actor)
+            elif action == "stop":
+                if actor is not None:
+                    daemon.command("agent", "stop", name, "--json")
+                actor = session = None
+                emit(stopped=True)
+            elif action == "reply" and session:
                 emit(reply=reply(daemon, model, actor, session, task), usage=usage(model))
-            except (AssertionError, ScenarioFailure):
-                emit(failed=True)
-        else:
-            raise ValueError("unexpected worker request")
+            else:
+                raise ValueError("unexpected worker request")
+        except Exception as exc:
+            print("conversation worker", action, type(exc).__name__, file=sys.stderr)
+            emit(failed=True, action=action)
 
 
 def main():
