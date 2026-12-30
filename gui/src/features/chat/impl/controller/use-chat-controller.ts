@@ -195,7 +195,7 @@ export function useChatController(input: ChatControllerInput): ChatController {
   const routeTarget = input.route.conversationId ? undefined : input.route.targetUri;
   const waiting = useWaitingMembers(chat.model, { capabilities: input.capabilities, controller, routeTarget, report: reportUnavailable });
   return useMainAgentChat({ ...chat, waiting }, {
-    capabilities: input.capabilities, controller, navigate: input.navigate, routeTarget,
+    capabilities: input.capabilities, controller, navigate: input.navigate, routeTarget, openPanel: input.openPanel,
   });
 }
 

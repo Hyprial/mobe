@@ -67,10 +67,12 @@ def start_profile(peer, name):
     return str(work), target
 
 
-def local_daemon(binary, root, stack, model, tools, mode):
-    ready = prepare_ready_home(root / "home", state_dir=root / "state", owner=E2E_TEST_OWNER,
-                               user_id=paired_user_id(E2E_TEST_OWNER), issuer=E2E_TEST_ISSUER)
-    peer = IsolatedDaemon(binary, root, ready.node_id, committed_test_identity=True)
+def local_daemon(binary, root, stack, model, tools, mode, owner=E2E_TEST_OWNER):
+    ready = prepare_ready_home(root / "home", state_dir=root / "state", owner=owner,
+                               user_id=paired_user_id(owner), issuer=E2E_TEST_ISSUER)
+    peer = IsolatedDaemon(binary, root, ready.node_id, committed_test_identity=owner == E2E_TEST_OWNER)
+    if owner != E2E_TEST_OWNER:
+        peer.env.update(MOBE_OWNER=owner, MOBE_USER_ID=paired_user_id(owner))
     peer.env.update(build_browser_child_env(root / "os"))
     peer.env.update(MOBE_OPENAI_BASE_URL=model.openai_base_url, MOBE_DAEMON_AUTOSTART="0")
     if mode == "platform":
@@ -126,11 +128,16 @@ def setup(mode, root, stack):
             marker.write_bytes(content)
         if mode == "lifecycle":
             start_worker(peer, "Review")
-        if mode in {"main", "create"}:
+        if mode in {"main", "create", "main-toggle"}:
             assistant = next(row for row in agents(peer) if row.get("main"))
             info["main"] = assistant["actor"]
             info["defaultWorkspace"] = assistant["cwd"]
             info["workspace"] = start_worker(peer, info["main"], create=False)
+        if mode == "main-toggle":
+            other = local_daemon(binary, root / "other", stack, model, tools, mode, owner="e2e-other")
+            peers.append(other)
+            assistant = next(row for row in agents(other) if row.get("main"))
+            start_worker(other, assistant["actor"], create=False)
         if mode in {"draft", "create"}:
             info["url"] = model.openai_base_url
             info["folder"] = str(root / "materials")
@@ -176,6 +183,8 @@ def setup(mode, root, stack):
             return agents(peers[1])
         if mode == "scope" and op == "org":
             return daemon_request(peer, "agent.org.list", {"name": info["agent"]})["orgs"]
+        if mode == "main-toggle" and op == "other-main":
+            return next(row for row in agents(peers[1]) if row.get("main"))
         if op == "state":
             return agents(peer)
         if op == "cell":
