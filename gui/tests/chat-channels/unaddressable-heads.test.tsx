@@ -108,6 +108,77 @@ describe('direct heads the connection cannot address (#1487)', () => {
     }));
   });
 
+  it('rechecks the next contact after the previous directory read failed', async () => {
+    const other = 'user:u.ou_' + 'c'.repeat(32);
+    const targets = vi.fn(directory());
+    const messageRead = { ...read, conversations: async () => {
+      const page = await read.conversations();
+      return { ...page, entries: [...page.entries,
+        { documentId: 'c.other', conversationId: 'dc.other', peer: other, lastMessageAtMs: 4 },
+      ] };
+    } };
+    render(<ChatShell caps={{ ...capabilities(false), messageRead, chatTargets: targets }} />);
+    await screen.findByRole('button', { name: /cccc/ });
+    targets.mockRejectedValueOnce(new Error('directory unavailable'));
+    await open(/cccc/);
+    await screen.findByText('history of c.other');
+    await waitFor(() => expect(targets.mock.calls.filter(([kind]) => kind === 'agent')).toHaveLength(2));
+    targets.mockImplementation(directory({ users: [{ ...listedBob, displayName: 'Bob' }] }));
+    await open(/bbbb/);
+    expect(await screen.findByRole('heading', { name: 'Bob' })).toBeVisible();
+    expect(screen.getByRole('textbox', { name: '发消息' })).toBeVisible();
+    expect(targets.mock.calls.filter(([kind]) => kind === 'agent')).toHaveLength(3);
+  });
+
+  it.each(['accepted', 'unknown'] as const)('settles a delayed %s after a target refresh loses Bob', async status => {
+    let finish!: (result: Awaited<ReturnType<ChatSendApi['send']>>) => void;
+    const dispatch = vi.fn<ChatSendApi['send']>(() => new Promise(resolve => { finish = resolve; }));
+    const targets = vi.fn(directory({ users: [listedBob] }));
+    const recover = vi.fn(send.recover);
+    const controller = new ConnectedChatController({
+      targets, query: async () => [], conversations: read.conversations, history: read.history,
+      send: { ...send, send: dispatch, recover }, identity: 'user:owner',
+    });
+    await controller.start();
+    controller.select(BOB);
+    await waitFor(() => expect(controller.getSnapshot().entries[BOB]?.historyStatus).toBe('ready'));
+    controller.setDraft(BOB, 'reply');
+    const sending = controller.send(BOB, 'reply');
+    controller.select(GONE);
+    targets.mockImplementation(directory({ users: 'refused' }));
+    await controller.refreshTargets();
+    expect(controller.getSnapshot().targets.some(row => row.id === BOB)).toBe(false);
+    const operationKey = 'k'.repeat(43);
+    finish(status === 'accepted'
+      ? { status, operationKey, conversationId: 'dc.bob', messageId: 'sent', notice: 'ok' }
+      : { status, operationKey, reason: 'dispatch-unknown', notice: 'check' });
+    await sending;
+    const snapshot = controller.getSnapshot();
+    expect(snapshot.activeTargetId).toBe(GONE);
+    expect(snapshot.entries[BOB].operation).toMatchObject({
+      requestId: operationKey, status: status === 'accepted' ? 'success' : 'unknown',
+    });
+    expect(snapshot.recoveryPending).toBe(status === 'unknown');
+    if (status === 'accepted') expect(snapshot.entries[BOB].messages.filter(m => m.id === 'sent')).toHaveLength(1);
+    else expect(snapshot.entries[BOB].pendingMessage?.delivery).toBe('unknown');
+    await controller.send(BOB, 'must not resend');
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    targets.mockImplementation(directory({ users: [listedBob] }));
+    await controller.refreshTargets();
+    controller.select(BOB);
+    expect(controller.getSnapshot().activeTargetId).toBe(BOB);
+    if (status === 'unknown') {
+      recover.mockResolvedValueOnce({
+        status: 'accepted', operationKey, conversationId: 'dc.bob', messageId: 'sent', notice: 'ok',
+      });
+      await controller.recover();
+      expect(controller.getSnapshot().entries[BOB].operation?.status).toBe('success');
+      expect(controller.getSnapshot().recoveryPending).toBe(false);
+      expect(dispatch).toHaveBeenCalledTimes(1);
+    }
+    controller.close();
+  });
+
   it('keeps an unverified peer read-only after a single directory recheck', async () => {
     const targets = vi.fn(directory({ users: [{ ...listedBob, deliverable: false }] }));
     render(<ChatShell caps={{ ...capabilities(false), chatTargets: targets }} />);

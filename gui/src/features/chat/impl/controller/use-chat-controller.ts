@@ -268,7 +268,7 @@ function useChatProjection({
       attempted.current = null;
       return;
     }
-    if (!controller || state.status !== 'ready' || attempted.current === checkTarget || state.targetRefresh) return;
+    if (!controller || state.status !== 'ready' || attempted.current === checkTarget || state.targetRefresh?.status === 'loading') return;
     attempted.current = checkTarget;
     if (!state.targets.some(row => row.id === checkTarget)) void controller.refreshTargets();
   }, [controller, checkTarget, state.status, state.targetRefresh, state.targets]);
@@ -724,11 +724,7 @@ function useChatProjection({
       ? () => { void groupAdmin.ensureMembersLoaded(groupSelected); }
       : undefined,
     onMention: groupComposing && groupSelected
-      ? (memberId) => {
-        if (!(groupSend?.getSnapshot().mentions[groupSelected] ?? []).includes(memberId)) {
-          groupSend?.toggleMention(groupSelected, memberId);
-        }
-      }
+      ? memberId => groupSend?.selectMention(groupSelected, memberId)
       : undefined,
     onDismissUnknown: groupSelected && groupOperation?.status === 'unknown'
       ? () => groupSend?.dismissUnknown(groupSelected)

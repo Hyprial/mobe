@@ -608,7 +608,6 @@ export class ConnectedChatController {
     });
     settleDraft?.(outcome.status);
     if (this.port.isCurrentSession?.() === false) return;
-    if (this.port.targets && !this.knownTarget(targetId)) return;
     const dispatch = this.snapshot.entries[targetId];
     if (outcome.status === 'unknown') {
       this.pendingOwner = targetId;

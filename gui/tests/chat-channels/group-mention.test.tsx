@@ -315,7 +315,32 @@ describe('GroupSendController mentions budget and pre-selection', () => {
 });
 
 describe('ChatView composer @ mentions', () => {
-  it.each(['cancel', 'replace'] as const)('drops only the automatic mention on quote %s', async action => {
+  it.each(['cancel', 'replace'] as const)('keeps a second, manually chosen worker on quote %s', async action => {
+    const post = vi.fn<GroupPostApi['post']>(async ({ conversationId }) => ({
+      status: 'accepted', operationKey: 'k'.repeat(43), conversationId,
+      messageId: 'm-sent', duplicate: false, notice: '消息已提交。',
+    }));
+    render(<MentionShell capabilities={makeCapabilities({ post })} />);
+    fireEvent.click(await screen.findByRole('button', { name: '回复：ready to tag' }));
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    expect(input).toHaveValue('@worker ');
+    fireEvent.change(input, { target: { value: '@worker review @' } });
+    fireEvent.click(await screen.findByRole('option', { name: '提及 worker，Agent' }));
+    expect(input).toHaveValue('@worker review @worker ');
+    fireEvent.click(screen.getByRole('button', {
+      name: action === 'cancel' ? '取消引用' : '回复：please check release',
+    }));
+    expect(input).toHaveValue('review @worker ');
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith({
+      conversationId: GROUP_ID, message: 'review @worker ', mentions: [WORKER_ID],
+      ...(action === 'replace' ? { replyTo: 'm-owner-1' } : {}),
+    }));
+  });
+
+  it.each([
+    ['cancel', ''], ['replace', ''], ['cancel', 'first '], ['replace', 'first '],
+  ])('drops only the automatic mention on quote %s with prefix "%s"', async (action, prefix) => {
     const post = vi.fn<GroupPostApi['post']>(async ({ conversationId }) => ({
       status: 'accepted', operationKey: 'k'.repeat(43), conversationId,
       messageId: 'm-sent', duplicate: false, notice: '消息已提交。',
@@ -327,14 +352,15 @@ describe('ChatView composer @ mentions', () => {
     fireEvent.click(await screen.findByRole('option', { name: '提及 reviewer，Agent' }));
     fireEvent.click(quote);
     expect(input).toHaveValue('@worker @reviewer ');
-    fireEvent.change(input, { target: { value: '@worker @reviewer please review' } });
+    if (prefix) fireEvent.change(input, { target: { value: prefix + '@worker @reviewer ' } });
+    fireEvent.change(input, { target: { value: prefix + '@worker @reviewer please review' } });
     fireEvent.click(screen.getByRole('button', {
       name: action === 'cancel' ? '取消引用' : '回复：please check release',
     }));
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(post).toHaveBeenCalledWith({
-      conversationId: GROUP_ID, message: '@reviewer please review', mentions: [REVIEWER_ID],
+      conversationId: GROUP_ID, message: prefix + '@reviewer please review', mentions: [REVIEWER_ID],
       ...(action === 'replace' ? { replyTo: 'm-owner-1' } : {}),
     });
   });
