@@ -64,6 +64,7 @@ _IPC_STATS_METHODS = frozenset(
         "agent.secret.list",
         "agent.secret.revoke",
         "agent.unblock",
+        "autoupdate.check",
         "autoupdate.configure",
         "autoupdate.status",
         "autoupdate.trigger",
@@ -633,6 +634,9 @@ class _IpcDispatchMixin:
             ),
             "scheduler": self._autoupdate.status(),
         }
+
+    def autoupdate_check(self) -> Any:
+        return self._autoupdate.settings.check()
 
     def autoupdate_configure(self, params: Mapping[str, Any]) -> Any:
         return self._autoupdate.settings.configure(params)

@@ -12,7 +12,7 @@
  */
 import { ClientError, EnvelopeError, accessRefusal, type MethodAccess } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
-import type { AutoupdateConfigureParams, AutoupdateConfigureResult, AutoupdateStatusResult, DaemonRestartResult, DaemonStatusResult, LogPageResult } from '../../../../client/generated/types';
+import type { AutoupdateCheckResult, AutoupdateConfigureParams, AutoupdateConfigureResult, AutoupdateStatusResult, DaemonRestartResult, DaemonStatusResult, LogPageResult } from '../../../../client/generated/types';
 import {
   checkDaemonStatus,
   checkDeviceList,
@@ -36,6 +36,7 @@ export interface DeviceApis {
   readonly status?: (signal?: AbortSignal) => Promise<DaemonStatusResult>;
   readonly agents?: (signal?: AbortSignal) => Promise<readonly DeviceAgent[]>;
   readonly autoupdate?: (signal?: AbortSignal) => Promise<AutoupdateStatusResult>;
+  readonly checkUpdate?: (signal?: AbortSignal) => Promise<AutoupdateCheckResult>;
   readonly configureUpdate?: (change: UpdateChange) => Promise<AutoupdateConfigureResult>;
   readonly steps?: (signal?: AbortSignal) => Promise<UpgradeStepsView>;
   readonly history?: (signal?: AbortSignal) => Promise<readonly HistoryEntry[]>;
@@ -103,6 +104,9 @@ export function createDeviceApis({ client, methodAccess }: DeviceApisInput): Dev
     } : {}),
     ...(admits('autoupdate.status') ? {
       autoupdate: (signal?: AbortSignal) => client.autoupdate.status({}, { signal }),
+    } : {}),
+    ...(admits('autoupdate.check') ? {
+      checkUpdate: (signal?: AbortSignal) => client.autoupdate.check({}, { signal }),
     } : {}),
     ...(admits('autoupdate.configure') ? {
       configureUpdate: (change: UpdateChange) => client.autoupdate.configure(change),

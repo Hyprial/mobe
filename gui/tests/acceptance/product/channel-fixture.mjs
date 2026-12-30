@@ -1,4 +1,4 @@
-/** Use isolated credentials, with the loopback SDK fixture only for the lifecycle case. */
+/** Use isolated credentials and the loopback SDK fixtures for platform checks. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -9,6 +9,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { prepareDaemonHome, prepareRoot } from '../support/home.mjs';
 import { pair } from './agent-setup.mjs';
+import { canExercise } from './platform-proof.mjs';
 
 export const channel = 'team-isolated';
 export const sentinel = 'isolated-' + randomUUID();
@@ -39,10 +40,10 @@ const configuration = (id, secret, env) => ({
 
 export const binding = configuration('cli_synthetic_role', sentinel, {});
 
-export async function loopback(visit) {
+export async function loopback(visit, { onboarding = false } = {}) {
   assert.equal(process.env.MOBE_NETWORK_ISOLATED, '1');
   const file = join(REPO_ROOT, 'contract/e2e/product/_platform_events.py');
-  const child = spawn(PYTHON, [file], { stdio: ['pipe', 'pipe', 'inherit'], cwd: REPO_ROOT });
+  const child = spawn(PYTHON, onboarding ? [file, '--onboarding'] : [file], { stdio: ['pipe', 'pipe', 'inherit'], cwd: REPO_ROOT });
   const finished = once(child, 'exit');
   const reader = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const read = async () => {
@@ -51,17 +52,22 @@ export async function loopback(visit) {
     return JSON.parse(line.value);
   };
   try {
-    const { id, sample, base } = await read();
-    assert.equal(new URL(base).hostname, '127.0.0.1');
+    const { id, sample, base, accounts } = await read();
+    assert.ok(canExercise(base));
+    if (onboarding) assert.ok(canExercise(accounts));
     const isolated = configuration(id, sample, {
-      MOBE_LARK_BASE_URL: base, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost',
+      MOBE_LARK_ACCOUNTS_DOMAIN: accounts, MOBE_LARK_BASE_URL: base, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost',
       HTTPS_PROXY: undefined, HTTP_PROXY: undefined, ALL_PROXY: undefined,
       https_proxy: undefined, http_proxy: undefined, all_proxy: undefined,
     });
+    if (onboarding) {
+      isolated.prepare = async root => { await prepareRoot(root); await prepareDaemonHome(root); };
+      isolated.seed = pair;
+    }
     await visit(isolated, async action => {
       child.stdin.write(action + '\n');
       return read();
-    });
+    }, { id, sample });
   } finally {
     child.stdin.end();
     const [status] = await finished;

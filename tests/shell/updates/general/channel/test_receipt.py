@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
 import mobe.core.app.updates as updates
 from mobe.cli.commands.common import pending_restart
+from mobe.kernel import ProcessFileLock
 from tests.support.upgrade_channel import stub_tool_activation
 
 ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "install.sh").is_file())
@@ -51,6 +54,7 @@ def _write(tmp_path: Path, record: Any) -> Path:
 def test_receipt_lives_where_the_installers_write_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert updates.receipt_path(_env(tmp_path)) == tmp_path / "config" / "mobe" / "install.json"
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     assert updates.receipt_path({}) == tmp_path / "home" / ".config" / "mobe" / "install.json"
 
 
@@ -166,6 +170,61 @@ def test_changing_the_track_rewrites_only_the_track(tmp_path: Path) -> None:
     assert written["extra"] == {"kept": True}
 
 
+def test_every_track_save_advances_the_generation_without_changing_the_schema(tmp_path):
+    env = _env(tmp_path)
+    record = {"schema": 1, "install": _install(), "extra": {"kept": True}}
+    path = _write(tmp_path, record)
+    generation = path.with_name(".track-generation")
+    seen = set()
+    for track in ("nightly", "nightly", "stable", "nightly"):
+        updated = updates.write_receipt_track(track, env)
+        assert updated.record == {**record, "install": {**record["install"], "track": track}}
+        value = generation.read_bytes()
+        assert value and value not in seen
+        seen.add(value)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_receipt_snapshot_expires_after_a_round_trip_track_change(tmp_path, legacy):
+    env = _env(tmp_path)
+    path = _write(tmp_path, {"schema": 1, "install": _install()})
+    if not legacy:
+        updates.write_receipt_track("nightly", env)
+    snapshot = updates.read_install_receipt(env)
+    before = path.read_bytes()
+    assert snapshot is not None and snapshot == updates.read_install_receipt(env)
+    for track in ("stable", "nightly"):
+        if legacy:
+            replacement = path.with_name("old-writer")
+            replacement.write_bytes(before.replace(b"nightly", track.encode()))
+            os.replace(replacement, path)
+            assert not path.with_name(".track-generation").exists()
+        else:
+            updates.write_receipt_track(track, env)
+    assert path.read_bytes() == before
+    assert snapshot != updates.read_install_receipt(env)
+
+
+def test_invalid_generation_cannot_validate_a_snapshot_but_allows_a_fresh_save(tmp_path):
+    env = _env(tmp_path)
+    path = _write(tmp_path, {"schema": 1, "install": _install()})
+    path.with_name(".track-generation").write_bytes(b"corrupt")
+    snapshot = updates.read_install_receipt(env)
+    assert snapshot is not None and snapshot != updates.read_install_receipt(env)
+    saved = updates.write_receipt_track("stable", env)
+    assert saved == updates.read_install_receipt(env)
+
+
+def test_generation_failure_prevents_an_untracked_track_change(tmp_path):
+    env = _env(tmp_path)
+    path = _write(tmp_path, {"schema": 1, "install": _install()})
+    before = path.read_bytes()
+    path.with_name(".track-generation").mkdir()
+    with pytest.raises(OSError):
+        updates.write_receipt_track("stable", env)
+    assert path.read_bytes() == before
+
+
 def test_changing_the_track_needs_a_receipt_and_a_known_track(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no installer receipt"):
         updates.write_receipt_track("stable", _env(tmp_path))
@@ -175,9 +234,40 @@ def test_changing_the_track_needs_a_receipt_and_a_known_track(tmp_path: Path) ->
     assert updates.read_install_receipt(_env(tmp_path)).track == "nightly"  # type: ignore[union-attr]
 
 
-def test_successful_upgrade_rewrites_the_guarded_tool_root(
+@pytest.mark.parametrize("pending", ["file", "directory", "before-lock"])
+def test_pending_recovery_prevents_track_commit(tmp_path, monkeypatch, pending):
+    env = _env(tmp_path)
+    path = _write(tmp_path, {"schema": 1, "install": _install(), "extra": {"kept": True}})
+    expected = path.read_bytes()
+    marker = path.with_name(".recovery-pending")
+    if pending == "directory":
+        marker.mkdir()
+    elif pending == "file":
+        marker.write_text("damaged", encoding="utf-8")
+    else:
+        acquire = ProcessFileLock.acquire
+
+        def begin(lock, *args, **kwargs):
+            if lock.path == path.with_name(".upgrade.lock"):
+                marker.touch()
+            acquire(lock, *args, **kwargs)
+
+        monkeypatch.setattr(ProcessFileLock, "acquire", begin)
+    with pytest.raises(OSError, match="(?i)recover"):
+        updates.write_receipt_track("stable", env)
+    assert path.read_bytes() == expected
+    if pending == "before-lock":
+        monkeypatch.setattr(ProcessFileLock, "acquire", acquire)
+    if marker.is_dir():
+        marker.rmdir()
+    else:
+        marker.unlink()
+    assert updates.write_receipt_track("stable", env).track == "stable"
+
+
+def _prepare_upgrade(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> tuple[Path, SimpleNamespace]:
     stub_tool_activation(monkeypatch)
     tool_dir = tmp_path / "uv" / "tools"
     wheel = SimpleNamespace(
@@ -207,7 +297,13 @@ def test_successful_upgrade_rewrites_the_guarded_tool_root(
         lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="", stderr=""),
     )
     monkeypatch.setattr(updates, "read_installation", lambda: SimpleNamespace(version=wheel.version))
+    return tool_dir, wheel
 
+
+def test_successful_upgrade_rewrites_the_guarded_tool_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool_dir, wheel = _prepare_upgrade(tmp_path, monkeypatch)
     completed, installed = pending_restart._install_channel_wheel(
         uv="uv", wheel=wheel, resolved={"track": wheel.track}, tool_dir=str(tool_dir)
     )
@@ -219,3 +315,104 @@ def test_successful_upgrade_rewrites_the_guarded_tool_root(
     assert install["wheel_asset_name"] == wheel.name
     assert install["wheel_sha256"] == "ef" * 32
     assert install["installed_version"] == wheel.version
+
+
+@pytest.fixture
+def recovery_upgrade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    tool_dir, wheel = _prepare_upgrade(tmp_path, monkeypatch)
+    path = _write(tmp_path, {"schema": 1, "install": _install(wheel.track, tool_dir=str(tool_dir))})
+    activate = Mock(wraps=updates.staging.activate)
+    monkeypatch.setattr(updates.staging, "activate", activate)
+
+    def publish():
+        return pending_restart._install_channel_wheel(
+            uv="uv", wheel=wheel, resolved={"track": wheel.track},
+            tool_dir=str(tool_dir), receipt=updates.read_install_receipt(),
+        )
+
+    return path, activate, publish
+
+
+def _hold_recovery_lock(path: Path, ready: Any, finish: Any) -> None:
+    with ProcessFileLock(path) as lock:
+        lock.acquire(timeout=0)
+        ready.set()
+        finish.wait(60)
+
+
+def _assert_publication_stopped(path: Path, activate: Mock, publish: Any) -> None:
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match="(?i)recover|恢复"):
+        publish()
+    activate.assert_not_called()
+    assert path.read_bytes() == before
+
+
+def test_publisher_observes_recovery_started_while_waiting_for_installation_lock(
+    recovery_upgrade, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path, activate, publish = recovery_upgrade
+    acquire = ProcessFileLock.acquire
+
+    def start_recovery(lock: ProcessFileLock, *args: Any, **kwargs: Any) -> None:
+        if lock.path == path.with_name(".upgrade.lock"):
+            path.with_name(".recovery-pending").write_bytes(b"incomplete")
+        acquire(lock, *args, **kwargs)
+
+    monkeypatch.setattr(ProcessFileLock, "acquire", start_recovery)
+    _assert_publication_stopped(path, activate, publish)
+
+
+def test_one_remaining_recovery_command_prevents_publication(recovery_upgrade) -> None:
+    path, activate, publish = recovery_upgrade
+    users = path.with_name(".recovery-users")
+    users.mkdir(mode=0o700)
+    context = multiprocessing.get_context("spawn")
+    ready, finish = context.Event(), context.Event()
+    other = context.Process(
+        target=_hold_recovery_lock, args=(users / ("b" * 32 + ".lock"), ready, finish),
+    )
+    other.start()
+    try:
+        with ProcessFileLock(users / ("a" * 32 + ".lock")) as first:
+            first.acquire(timeout=0)
+            assert ready.wait(30)
+        _assert_publication_stopped(path, activate, publish)
+    finally:
+        finish.set()
+        other.join(10)
+        if other.is_alive():
+            other.kill()
+            other.join(10)
+        other.close()
+
+
+def test_own_recovery_lock_permits_track_edits_but_not_publication(recovery_upgrade) -> None:
+    path, activate, publish = recovery_upgrade
+    users = path.with_name(".recovery-users")
+    users.mkdir(mode=0o700)
+    with ProcessFileLock(users / ("a" * 32 + ".lock")) as lock:
+        lock.acquire(timeout=0)
+        assert updates.write_receipt_track("nightly").track == "nightly"
+        assert updates.write_receipt_track("stable").track == "stable"
+        _assert_publication_stopped(path, activate, publish)
+
+
+def test_unverifiable_recovery_lock_prevents_publication(recovery_upgrade) -> None:
+    path, activate, publish = recovery_upgrade
+    users = path.with_name(".recovery-users")
+    users.mkdir(mode=0o700)
+    (users / ("a" * 32 + ".lock")).mkdir(mode=0o700)
+    _assert_publication_stopped(path, activate, publish)
+
+
+def test_released_recovery_locks_and_delegate_allow_publication(recovery_upgrade) -> None:
+    path, activate, publish = recovery_upgrade
+    users = path.with_name(".recovery-users")
+    users.mkdir(mode=0o700)
+    with ProcessFileLock(users / ("a" * 32 + ".lock")) as lock:
+        lock.acquire(timeout=0)
+    path.with_name(".recovery-delegate").touch(mode=0o600)
+    _, installed = publish()
+    activate.assert_called_once()
+    assert updates.read_install_receipt().installed_version == installed.version
