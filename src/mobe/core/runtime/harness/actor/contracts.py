@@ -756,6 +756,7 @@ def _launch_projection(spec: HarnessLaunchSpec) -> HarnessLaunchProjection:
         model=spec.model,
         member=spec.member,
         model_binding=spec.model_binding,
+        connector_version=spec.connector_version,
     )
 
 
@@ -778,4 +779,5 @@ def _launch_spec(spec: HarnessLaunchProjection) -> HarnessLaunchSpec:
         model=spec.model,
         member=spec.member,
         model_binding=spec.model_binding,
+        connector_version=spec.connector_version,
     )

@@ -42,6 +42,8 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
     AckMemberTurnCommand,
     CompleteMemberTurnsCommand,
     ConfirmMemberDelivery,
+    ExpireMemberRetries,
+    HostAttempt,
     MemberDeliveryResult,
     ReserveMemberDelivery,
     RetryMemberDelivery,
@@ -96,7 +98,7 @@ from mobe.core.domain.messaging.inbox.authority.read import (
     _REPLY_COMPLETION_HANDOFF_GRACE_SECONDS,
 )
 from mobe.core.domain.messaging.inbox.authority.status import DeliveryStatusProjection
-from mobe.core.domain.messaging.inbox.authority.turns import TurnRoute, turn_routes
+from mobe.core.domain.messaging.inbox.authority.turns import MemberDeliveryReads
 from mobe.core.domain.messaging.inbox.authority.emitter import ActorAlarmEmitter
 from mobe.core.domain.messaging.inbox.authority.errors import InboxSubmissionOutcomeUnknown
 from mobe.core.domain.messaging.inbox.envelope.columns import stored_message
@@ -111,7 +113,7 @@ from mobe.core.domain.messaging.delivery import (
 
 """Full inbox mutation authority facade and read-only projection seam."""
 DELIVERY_CUSTODY_CALL_TIMEOUT_SECONDS = 2.0
-class DeliveryCustodyFacade:
+class DeliveryCustodyFacade(MemberDeliveryReads):
     """Compatibility/system-edge API; every mutation is an actor command."""
 
     def __init__(
@@ -152,19 +154,20 @@ class DeliveryCustodyFacade:
     def reserve_member_delivery(
         self, actor: str, member: str, launch_id: str, delivery_id: str, message_ids: tuple[str, ...], *,
         batch_cursor: str | None = None, recipient_keys: tuple[str, ...] | None = None, expected_attempt: int = 0,
+        host: HostAttempt | None = None,
     ) -> dict[str, object]:
         """Only the winning caller receives permission. Read keys come from the bound daemon port."""
         event = self._call(ReserveMemberDelivery(
             self._correlation("member-reserve"), actor, member, launch_id, delivery_id, tuple(message_ids),
-            (actor,) if recipient_keys is None else tuple(recipient_keys), batch_cursor, expected_attempt,
+            (actor,) if recipient_keys is None else tuple(recipient_keys), batch_cursor, expected_attempt, host,
         ), MemberDeliveryResult)
         assert isinstance(event, MemberDeliveryResult)
         return event.result
 
     def confirm_member_delivery(self, actor: str, member: str, launch_id: str, delivery_id: str,
-                                attempt: int, turn_id: str) -> bool:
+                                attempt: int, turn_id: str, *, host: HostAttempt | None = None) -> bool:
         return self._bool(ConfirmMemberDelivery(
-            self._correlation("member-confirm"), actor, member, launch_id, delivery_id, attempt, turn_id,
+            self._correlation("member-confirm"), actor, member, launch_id, delivery_id, attempt, turn_id, host,
         ))
 
     def retry_member_delivery(self, actor: str, member: str, delivery_id: str, expected_attempt: int) -> dict[str, object]:
@@ -174,17 +177,8 @@ class DeliveryCustodyFacade:
         assert isinstance(event, MemberDeliveryResult)
         return event.result
 
-    def member_deliveries(self, actor: str, member: str | None = None, *, after: int = 0, limit: int = 100):
-        return self._reads.member_deliveries(actor, member, after=after, limit=limit)
-
-    def turn_routes(
-        self, actor: str, delivery_id: str, *, turn_id: str | None, member: str | None,
-    ) -> tuple[TurnRoute, ...]:
-        return turn_routes(self._reads, actor, delivery_id, turn_id=turn_id, member=member)
-
-    def member_delivery(self, actor: str, member: str, delivery_id: str) -> dict[str, object] | None:
-        rows = self._reads.member_deliveries(actor, member, delivery_id=delivery_id, limit=1)
-        return rows[0] if rows else None
+    def expire_member_retries(self, actor: str, member: str) -> bool:
+        return self._bool(ExpireMemberRetries(self._correlation("expire-member-retries"), actor, member))
 
     def complete_member_turns(
         self, actor: str, member: str, launch_id: str, report_ids, *, status: str,
@@ -962,14 +956,17 @@ class DeliveryCustodyFacade:
 
         return self._coordinator.has_pending_work(recipient)
 
+    def has_pending_native_work(self, recipient: str) -> bool:
+        return self.has_pending_work(recipient) and self._reads.has_pending_work(recipient, native_only=True)
+
     def pending_recipient_counts(self) -> tuple[tuple[str, int], ...]:
         return self._reads.pending_recipient_counts()
 
     def pending_recipient_stats(self) -> tuple[tuple[str, int, int], ...]:
         return self._reads.pending_recipient_stats()
 
-    def unfetched_recipient_stats(self) -> tuple[tuple[str, int, int], ...]:
-        return self._reads.unfetched_recipient_stats()
+    def unfetched_recipient_stats(self, *, native_only: bool = False) -> tuple[tuple[str, int, int], ...]:
+        return self._reads.unfetched_recipient_stats(native_only=native_only)
 
     def has_fetched(self, message_id: str) -> bool:
         return self._reads.has_fetched(message_id)
