@@ -126,6 +126,7 @@ if __name__ == "__main__":
             "root": str(lab.a.root),
             "org": ORG,
             "peers": [lab.devices[role].owner.removeprefix("user:") for role in ("b", "c")],
+            "peerRoots": [str(lab.daemons[role].root) for role in ("b", "c")],
         }
         print(json.dumps(fixture), file=output, flush=True)
         sys.stdin.buffer.read(1)
