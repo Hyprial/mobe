@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict';
 import { delay } from '../support/home.mjs';
 import { flashCount, observedFlashes } from './reader-evidence.mjs';
+import { withReaderChat } from './reader-actions.mjs';
 import { watchHighlight } from './watch-highlight.mjs';
 import { verifyReader } from './shared-post.mjs';
 import { openDraft, startDraft } from './draft-dialog.mjs';
 import { button, postCard, product } from './journey.mjs';
-import { item, text, verifySingle, writer } from './publication.mjs';
-import { openList, room, thread } from './post-room.mjs';
+import { item, select, text, verifySingle, writer } from './publication.mjs';
+import { answer, authorText, followUp, openList, quoted, room, thread } from './post-room.mjs';
 
 async function locate(page, action, id, ...others) {
   const row = item(page, id);
@@ -123,6 +124,14 @@ await product('F26.01', async ({ check, block }) => {
   await room(async session => {
     const { page, cards: [card], posts: [ref, other] } = session;
     const { parent, child } = await thread(session);
+    await check('outcome', async () => {
+      await withReaderChat(page, async chat => {
+        await select(chat, ref.conversationId);
+        await quoted(chat, parent, ref.blockId, followUp, authorText);
+        await quoted(chat, child, parent, answer, followUp);
+        assert.ok(await card.isVisible());
+      });
+    });
     let pulses;
     await check('action', async () => {
       pulses = await locate(page, button(card, /^在对话中查看/), ref.blockId, other.blockId);

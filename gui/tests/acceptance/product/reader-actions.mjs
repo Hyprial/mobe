@@ -11,6 +11,24 @@ import { refusedAs } from './paired-membership.mjs';
 import { openList, quoted, replies } from './post-room.mjs';
 import { item, select } from './publication.mjs';
 
+export async function withReaderChat(page, visit) {
+  const [chat] = await Promise.all([
+    page.waitForEvent('popup', { timeout: 8500 }),
+    page.evaluate(() => { window.open(location.pathname, '_blank'); }),
+  ]);
+  try {
+    chat.setDefaultTimeout(8500);
+    await chat.locator(CONNECTED_READY).waitFor();
+    assert.equal(new URL(chat.url()).origin, new URL(page.url()).origin);
+    assert.ok(chat !== page && chat.context() === page.context());
+    await page.bringToFront();
+    return await visit(chat);
+  } finally {
+    await chat.close();
+    await page.bringToFront();
+  }
+}
+
 async function share(page, post) {
   const origin = new URL(page.url()).origin;
   const card = postCard(page, post);

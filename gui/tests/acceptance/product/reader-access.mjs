@@ -7,7 +7,7 @@ import { feedPage, inBrowser, postCard } from './journey.mjs';
 import { admissionStatus, expectedRoster, verifyDenial, verifyReceipt, verifyRoster } from './paired-membership.mjs';
 import { admission, history, until } from './paired-session.mjs';
 import { openList } from './post-room.mjs';
-import { beforeRemoval, follow, removedChat } from './reader-actions.mjs';
+import { beforeRemoval, follow, removedChat, withReaderChat } from './reader-actions.mjs';
 import { sameSource } from './reader-evidence.mjs';
 import { operator, source } from './reader-identity.mjs';
 
@@ -129,7 +129,7 @@ async function run() {
       inBrowser({ ...reader, browser, visit: ({ page }) => {
         const runWith = chat => exercise(writer, reader, post, original, authorPage, page, chat);
         if (!['locate', 'reply'].includes(mode)) return runWith();
-        return inBrowser({ ...reader, browser, visit: ({ page: chat }) => runWith(chat) });
+        return withReaderChat(page, runWith);
       } }) });
   } finally {
     await browser.close();
