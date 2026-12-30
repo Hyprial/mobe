@@ -8,7 +8,8 @@ from typing import Any
 import pytest
 
 from mobe.core.app.application.messaging.direct_users.peer import Route
-from mobe.core.app.application.messaging.inbox_surface.groups.remote import seats
+from mobe.core.app.application.messaging.inbox_surface.groups import requests
+from mobe.core.app.application.messaging.inbox_surface.groups.remote import exchange, seats
 from mobe.core.domain.messaging.interface import block_path, read_blocks, update_blocks
 from mobe.kernel import ipc_errors
 from tests.daemon.conversations.document.document_support import caller, cell_of, record_daemon
@@ -74,6 +75,7 @@ def test_first_publication_in_admitted_group(golden_daemon, monkeypatch, entry):
     assert (item["org"], item["conversationId"], item["blockId"]) == (route.org, group, original["messageId"])
     assert item["message"] == "First post" and item["tags"] == ["first"]
     assert item["unread"]
+    assert handle(booted, "feed.blocks.status", org=route.org)["hasUnreadPosts"]
 
 
 def _publish(booted, cid, text):
@@ -81,6 +83,29 @@ def _publish(booted, cid, text):
     target = dict(conversationId=cid, blockId=mid)
     assert handle(booted, "feed.blocks.publish", **target, published=True)["published"]
     return target
+
+
+def test_admission_reference_stays_in_local_group_records(golden_daemon, monkeypatch):
+    booted = group_daemon(golden_daemon, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
+    group = make_group(booted)
+    route = _admit(booted, group, monkeypatch)
+    target = _publish(booted, group, "post")
+    mid = target["blockId"]
+    read = requests.group_log(booted.app).read_status(group)
+    record = json.loads(read_blocks(booted.fs, _space_of(booted), group)[mid])
+    assert record["recapAdmission"] == read.first_admission.entry_id
+    projection = [json.loads(line) for line in exchange._project(read, route)]
+    projected, = (row for row in projection if row["entryId"] == mid)
+    assert "recapAdmission" not in projected
+    history = handle(booted, "conversations.history", conversationId=group)
+    assert all("recapAdmission" not in item for item in history["entries"])
+    del record["recapAdmission"]
+    update_blocks(booted.fs, _space_of(booted), group, lambda rows: rows.update({mid: json.dumps(record)}))
+    assert refused(booted, "feed.blocks.get", org=route.org, **target).code == ipc_errors.BLOCK_NOT_FOUND
+    assert not handle(booted, "feed.blocks.status", org=route.org)["hasUnreadPosts"]
+    history = handle(booted, "conversations.history", conversationId=group)
+    assert any(row["messageId"] == mid and row["message"] == "post" for row in history["entries"])
 
 
 @pytest.mark.parametrize("child", [False, True])
@@ -136,6 +161,40 @@ def test_recheck_pinned_origin_on_each_view(golden_daemon, monkeypatch, change):
     assert handle(booted, "feed.blocks.recover", BOUND_TARGET, org=route.org)["items"] == []
     assert handle(booted, "feed.blocks.list", org=route.org)["items"] == []
     assert refused(booted, "feed.blocks.get", org=route.org, **target).code == ipc_errors.BLOCK_NOT_FOUND
+
+
+def test_org_listing_skips_unrelated_group_history(golden_daemon, monkeypatch):
+    booted = group_daemon(golden_daemon, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
+    private = make_group(booted, key="personal")
+    _publish(booted, private, "personal-only")
+    group = make_group(booted)
+    route = _admit(booted, group, monkeypatch)
+    current = _publish(booted, group, "current")
+    read = booted.app.read_conversation_history
+    scanned = []
+
+    def observe(method, params, **kwargs):
+        scanned.append(params["conversationId"])
+        return read(method, params, **kwargs)
+
+    monkeypatch.setattr(booted.app, "read_conversation_history", observe)
+    page = handle(booted, "feed.blocks.list", org=route.org)
+    assert [item["blockId"] for item in page["items"]] == [current["blockId"]]
+    assert group in scanned and private not in scanned
+
+
+def test_missing_roster_does_not_cache_a_false_empty_page(golden_daemon, monkeypatch):
+    booted = group_daemon(golden_daemon, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
+    group = make_group(booted)
+    route = _admit(booted, group, monkeypatch)
+    target = _publish(booted, group, "first")
+    with monkeypatch.context() as unavailable:
+        unavailable.setattr(seats, "local_rosters", lambda app: [])
+        assert handle(booted, "feed.blocks.list", org=route.org)["items"] == []
+    rows = handle(booted, "feed.blocks.list", org=route.org)["items"]
+    assert [item["blockId"] for item in rows] == [target["blockId"]]
 
 
 def test_real_local_orgfs_feed_blocks_end_to_end_via_app_handle(

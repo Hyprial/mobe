@@ -216,6 +216,7 @@ class GroupEntry:
     tags: tuple[str, ...] = ()
     mention_joins: tuple[str, ...] = ()
     sender_join: str | None = None
+    recap_admission: str | None = None
 
     @property
     def key(self) -> str:
@@ -247,6 +248,8 @@ class GroupEntry:
         document.update({name: value for name, value in optional.items() if value is not None})
         if self.kind == "recap":
             document["tags"] = list(self.tags)
+            if self.recap_admission is not None:
+                document["recapAdmission"] = self.recap_admission
         if self.system is not None:
             document["system"] = self.system.to_json()
         else:
@@ -305,6 +308,7 @@ class GroupEntry:
             if message_class != CLASS_INTERACTION:
                 raise _Invalid("kind")
             fields.update(kind=kind, tags=tags_for(kind, document.get("tags")))
+            fields["recap_admission"] = _optional_text(document, "recapAdmission")
         if "replyTo" in document:
             fields["reply_to"] = ReplyTo.from_json(document["replyTo"])
         if "mentions" in document:
