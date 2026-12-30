@@ -549,13 +549,12 @@ def _flow(row, expected=None):
 
 
 class MagpieAccounts:
-    def __init__(
-        self,
-        management: MagpieManagement,
-        *,
-        policy: "MagpieMutationPolicy",
-        log=None,
-    ):
+    def impact(self, read_members, **target):
+        from .impact.preview import preview
+
+        return preview(self, read_members, **target)
+
+    def __init__(self, management: MagpieManagement, *, policy: "MagpieMutationPolicy", log=None):
         if policy is None:
             raise TypeError("policy is required")
         self._management = management

@@ -73,6 +73,14 @@ The previous declarations are recorded in `docs/design/provider-key-contract-fre
 Existing grants and saved keys still participate in worker launch. Record and envelope
 formats are in `contract/identity/provider-keys.md`.
 
+### Read the impact of a model account change
+
+`user.provider.impact` is a local-operator read over IPC or HTTP. It only uses the running gateway and an existing verified admin authorization. It never creates or repairs that authorization. Supply a provider and one explicit target. Disable accepts provider scope or key scope with keyId. Logout accepts key scope with keyId or account scope with accountId. The request does not accept connectOnly or a secret.
+
+The result echoes the target and distinguishes change, refusal, lastEnabled and completeness. Only disabling the entire provider can put a currently selectable binding in affected. Key or account changes can only put it in possible. The preview includes the current owner's saved local Agent members. A missing choice or unresolved route makes the result incomplete. An empty incomplete result cannot establish that the change is harmless. Another home and other programs using this gateway are outside this inventory.
+
+impactVersion identifies the snapshot for comparison. This read does not authorize a mutation. The current write methods do not accept it. No automatic logout or switch follows a read. A missing authorization or unavailable gateway fails with SERVICE_UNAVAILABLE. An unreadable grant ledger fails with PROVIDER_STORE_UNAVAILABLE.
+
 ## Authority gate (freeze §8.7)
 
 The freeze names the switch `provider_keys.authority`; that is its logical name. It is

@@ -116874,6 +116874,615 @@
         "x-mobe-retry": "safe"
       }
     },
+    "/daemon/request/user.provider.impact": {
+      "post": {
+        "operationId": "user.provider.impact",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "accepted": {
+                  "description": "Local operator request.",
+                  "summary": "accepted",
+                  "value": {
+                    "action": "disable",
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                },
+                "denied": {
+                  "description": "Only an admitted local operator may access accounts.",
+                  "summary": "denied",
+                  "value": {
+                    "action": "disable",
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                },
+                "ledger-unavailable": {
+                  "description": "Local grant ownership cannot be determined.",
+                  "summary": "ledger-unavailable",
+                  "value": {
+                    "action": "disable",
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                },
+                "unavailable": {
+                  "description": "Account service unavailable.",
+                  "summary": "unavailable",
+                  "value": {
+                    "action": "disable",
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "action": "disable",
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "action": "disable",
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "action": "disable",
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "action": "disable",
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                ],
+                "properties": {
+                  "accountId": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "action": {
+                    "enum": [
+                      "disable",
+                      "logout"
+                    ]
+                  },
+                  "keyId": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "provider": {
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+                    "type": "string"
+                  },
+                  "scope": {
+                    "enum": [
+                      "provider",
+                      "key",
+                      "account"
+                    ]
+                  }
+                },
+                "required": [
+                  "action",
+                  "provider",
+                  "scope"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "action": "disable",
+                      "affected": [
+                        {
+                          "agentId": "example-agent",
+                          "main": false,
+                          "member": "Code",
+                          "model": "example/demo"
+                        }
+                      ],
+                      "change": "write",
+                      "complete": true,
+                      "impactVersion": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                      "lastEnabled": "unknown",
+                      "possible": [],
+                      "provider": "example",
+                      "scope": "provider"
+                    }
+                  ],
+                  "properties": {
+                    "accountId": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "action": {
+                      "enum": [
+                        "disable",
+                        "logout"
+                      ]
+                    },
+                    "affected": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "agentId": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "main": {
+                            "type": "boolean"
+                          },
+                          "member": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "agentId",
+                          "member",
+                          "model",
+                          "main"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "change": {
+                      "enum": [
+                        "none",
+                        "write"
+                      ]
+                    },
+                    "complete": {
+                      "type": "boolean"
+                    },
+                    "impactVersion": {
+                      "pattern": "^[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    "keyId": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "lastEnabled": {
+                      "enum": [
+                        "yes",
+                        "no",
+                        "unknown"
+                      ]
+                    },
+                    "possible": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "agentId": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "main": {
+                            "type": "boolean"
+                          },
+                          "member": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "reason": {
+                            "enum": [
+                              "credential-changed",
+                              "routing",
+                              "shared-login",
+                              "already-unavailable",
+                              "unknown"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "agentId",
+                          "member",
+                          "model",
+                          "main",
+                          "reason"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "provider": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+                      "type": "string"
+                    },
+                    "refusal": {
+                      "enum": [
+                        "managed-account",
+                        "change-unsupported"
+                      ]
+                    },
+                    "scope": {
+                      "enum": [
+                        "provider",
+                        "key",
+                        "account"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "action",
+                    "provider",
+                    "scope",
+                    "change",
+                    "lastEnabled",
+                    "impactVersion",
+                    "affected",
+                    "possible",
+                    "complete"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "user.provider.impact result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MODEL_AUTH_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MODEL_CONFIGURATION_CONFLICT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MODEL_UPSTREAM_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "enum": [
+                                "authorization-rejected",
+                                "directory-file-error",
+                                "directory-invalid",
+                                "gateway-address",
+                                "gateway-discovery",
+                                "gateway-identity",
+                                "gateway-offline",
+                                "gateway-response",
+                                "gateway-timeout",
+                                "management-unavailable",
+                                "private-state-invalid",
+                                "private-state-unavailable",
+                                "service-manager-unavailable",
+                                "service-missing",
+                                "service-unavailable",
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_NOT_FOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PROVIDER_STORE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "const": "grant-ledger-unreadable",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.provider-accounts: user.provider.impact",
+        "tags": [
+          "daemon.provider-accounts"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "A successful operation has a receipt."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "Local operator request.",
+            "kind": "success",
+            "name": "accepted",
+            "params": {
+              "action": "disable",
+              "provider": "example",
+              "scope": "provider"
+            },
+            "result": {
+              "action": "disable",
+              "affected": [
+                {
+                  "agentId": "example-agent",
+                  "main": false,
+                  "member": "Code",
+                  "model": "example/demo"
+                }
+              ],
+              "change": "write",
+              "complete": true,
+              "impactVersion": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+              "lastEnabled": "unknown",
+              "possible": [],
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Unexpected parameter.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "Unexpected parameter."
+            },
+            "kind": "invalid-params",
+            "name": "invalid",
+            "params": {
+              "extra": true
+            }
+          },
+          {
+            "description": "Account service unavailable.",
+            "error": {
+              "code": "SERVICE_UNAVAILABLE",
+              "data": {
+                "reason": "gateway-timeout"
+              },
+              "message": "Model account service unavailable."
+            },
+            "kind": "domain-error",
+            "name": "unavailable",
+            "params": {
+              "action": "disable",
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Only an admitted local operator may access accounts.",
+            "error": {
+              "code": "LOCAL_OPERATOR_REQUIRED",
+              "message": "Operator required."
+            },
+            "kind": "domain-error",
+            "name": "denied",
+            "params": {
+              "action": "disable",
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Local grant ownership cannot be determined.",
+            "error": {
+              "code": "PROVIDER_STORE_UNAVAILABLE",
+              "data": {
+                "reason": "grant-ledger-unreadable"
+              },
+              "message": "The local grant ledger could not be read."
+            },
+            "kind": "domain-error",
+            "name": "ledger-unavailable",
+            "params": {
+              "action": "disable",
+              "provider": "example",
+              "scope": "provider"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
     "/daemon/request/user.provider.list": {
       "post": {
         "operationId": "user.provider.list",
@@ -224181,6 +224790,394 @@
           "result": {
             "capabilities": [],
             "choices": []
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "MODEL_AUTH_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "MODEL_CONFIGURATION_CONFLICT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "MODEL_UPSTREAM_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "authorization-rejected",
+                  "directory-file-error",
+                  "directory-invalid",
+                  "gateway-address",
+                  "gateway-discovery",
+                  "gateway-identity",
+                  "gateway-offline",
+                  "gateway-response",
+                  "gateway-timeout",
+                  "management-unavailable",
+                  "private-state-invalid",
+                  "private-state-unavailable",
+                  "service-manager-unavailable",
+                  "service-missing",
+                  "service-unavailable",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The model account service is unavailable; data.reason names the failed step."
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PROVIDER_STORE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "grant-ledger-unreadable",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The local grant ledger could not be read."
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "mode": "unary",
+      "mutates": false,
+      "name": "user.provider.impact",
+      "owner": "daemon.provider-accounts",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "disable",
+              "logout"
+            ]
+          },
+          "keyId": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "provider": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "provider",
+              "key",
+              "account"
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "provider",
+          "scope"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "disable",
+              "logout"
+            ]
+          },
+          "affected": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "agentId": {
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "main": {
+                  "type": "boolean"
+                },
+                "member": {
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "model": {
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "agentId",
+                "member",
+                "model",
+                "main"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "change": {
+            "enum": [
+              "none",
+              "write"
+            ]
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "impactVersion": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "keyId": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "lastEnabled": {
+            "enum": [
+              "yes",
+              "no",
+              "unknown"
+            ]
+          },
+          "possible": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "agentId": {
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "main": {
+                  "type": "boolean"
+                },
+                "member": {
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "model": {
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "reason": {
+                  "enum": [
+                    "credential-changed",
+                    "routing",
+                    "shared-login",
+                    "already-unavailable",
+                    "unknown"
+                  ]
+                }
+              },
+              "required": [
+                "agentId",
+                "member",
+                "model",
+                "main",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "provider": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "type": "string"
+          },
+          "refusal": {
+            "enum": [
+              "managed-account",
+              "change-unsupported"
+            ]
+          },
+          "scope": {
+            "enum": [
+              "provider",
+              "key",
+              "account"
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "provider",
+          "scope",
+          "change",
+          "lastEnabled",
+          "impactVersion",
+          "affected",
+          "possible",
+          "complete"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-example-gaps": {
+        "empty": "A successful operation has a receipt."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "Local operator request.",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "action": "disable",
+            "provider": "example",
+            "scope": "provider"
+          },
+          "result": {
+            "action": "disable",
+            "affected": [
+              {
+                "agentId": "example-agent",
+                "main": false,
+                "member": "Code",
+                "model": "example/demo"
+              }
+            ],
+            "change": "write",
+            "complete": true,
+            "impactVersion": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "lastEnabled": "unknown",
+            "possible": [],
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Unexpected parameter.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Account service unavailable.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "data": {
+              "reason": "gateway-timeout"
+            },
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "action": "disable",
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Only an admitted local operator may access accounts.",
+          "error": {
+            "code": "LOCAL_OPERATOR_REQUIRED",
+            "message": "Operator required."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "action": "disable",
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Local grant ownership cannot be determined.",
+          "error": {
+            "code": "PROVIDER_STORE_UNAVAILABLE",
+            "data": {
+              "reason": "grant-ledger-unreadable"
+            },
+            "message": "The local grant ledger could not be read."
+          },
+          "kind": "domain-error",
+          "name": "ledger-unavailable",
+          "params": {
+            "action": "disable",
+            "provider": "example",
+            "scope": "provider"
           }
         }
       ]

@@ -279,7 +279,27 @@ INSTALL = obj({
     "total": {"type": "integer", "minimum": 0},
     "reason": {"enum": ["", "integrity", "destination", "download", "slow", "disk", "space", "server"]},
 })
+IMPACT_FIELDS = {
+    "action": {"enum": ["disable", "logout"]},
+    "provider": NAME, "scope": {"enum": ["provider", "key", "account"]},
+    "keyId": TEXT, "accountId": TEXT,
+}
+IMPACT_MEMBER = {"agentId": TEXT, "member": TEXT, "model": TEXT, "main": FLAG}
+IMPACT_RESULT = obj({
+    **IMPACT_FIELDS,
+    "change": {"enum": ["none", "write"]},
+    "refusal": {"enum": ["managed-account", "change-unsupported"]},
+    "lastEnabled": {"enum": ["yes", "no", "unknown"]},
+    "impactVersion": REVISION,
+    "affected": items(obj(IMPACT_MEMBER)),
+    "possible": items(obj({
+        **IMPACT_MEMBER,
+        "reason": {"enum": ["credential-changed", "routing", "shared-login", "already-unavailable", "unknown"]},
+    })),
+    "complete": FLAG,
+}, ["action", "provider", "scope", "change", "lastEnabled", "impactVersion", "affected", "possible", "complete"])
 METHODS = {
+    "user.provider.impact": (obj(IMPACT_FIELDS, ["action", "provider", "scope"]), IMPACT_RESULT),
     "user.provider.tools.inspect": (obj({"tool": TOOL}), INSPECTION),
     "user.provider.tools.install": (obj({"tool": {"const": "magpie"}, "approve": {"const": True}}), INSTALL),
     "user.provider.tools.operation": (OP, INSTALL),
@@ -340,7 +360,7 @@ _ERRORS = {
         "The model service refused the request.",
     ),
 }
-_LEDGER_ACTIONS = frozenset({"catalog", "login", "logout", "setEnabled", "update"})
+_LEDGER_ACTIONS = frozenset({"impact", "catalog", "login", "logout", "setEnabled", "update"})
 _LEDGER_UNAVAILABLE = MethodError(
     ipc_errors.PROVIDER_STORE_UNAVAILABLE,
     data_schema=obj({"reason": {"type": "string", "const": "grant-ledger-unreadable"}}),
@@ -374,7 +394,10 @@ _CALLBACK_ERRORS = {
         "Magpie does not say whose sign-in this is. Start the sign-in again, or sign in from a terminal.",
     ),
 }
-_ACTION_ERRORS = {"setEnabled": _CHANGE_ERRORS, "update": _UPDATE_ERRORS, "login.callback": _CALLBACK_ERRORS}
+_ACTION_ERRORS = {
+    "setEnabled": _CHANGE_ERRORS, "update": _UPDATE_ERRORS, "login.callback": _CALLBACK_ERRORS,
+    "impact": {"invalid_target": (ipc_errors.INVALID_ARGUMENT, "Invalid account impact target.")},
+}
 _UNAVAILABLE = (
     ipc_errors.SERVICE_UNAVAILABLE,
     "The model account service is unavailable.",
@@ -449,6 +472,8 @@ def handle(action, app, params, *, trusted_message_origin=None):
     read_options = {"connect_only": True} if params.get("connectOnly") else {}
     data = None
     try:
+        if action == "impact":
+            return accounts.impact(app.model_impact_members, **params)
         if action == "models":
             result = accounts.model_choices(params["harness"], **read_options)
             if result.get("partial"):
@@ -491,6 +516,8 @@ def handle(action, app, params, *, trusted_message_origin=None):
         reason = data["reason"] if data else error.reason.replace("_", "-")
         status = error.gateway_status if type(error.gateway_status) is int else None
         _record(accounts, "provider.request.failed", action=action, code=code, reason=reason, gatewayStatus=status)
+    except DaemonRequestError:
+        raise
     except Exception as error:
         code, message = ipc_errors.DAEMON_ERROR, "Model account operation failed."
         _record(accounts, "provider.request.failed", action=action, code=code, reason="unknown",
@@ -500,7 +527,7 @@ def handle(action, app, params, *, trusted_message_origin=None):
 
 def binding(name, schemas):
     action = name.removeprefix("user.provider.")
-    read = action in ("list", "catalog", "models", "login.status", "tools.inspect", "tools.operation")
+    read = action in ("impact", "list", "catalog", "models", "login.status", "tools.inspect", "tools.operation")
     mapped = (*_ERRORS.values(), *_ACTION_ERRORS.get(action, {}).values())
     errors = {code for code, _ in (*mapped, _UNAVAILABLE)} | {
         ipc_errors.LOCAL_OPERATOR_REQUIRED, ipc_errors.DAEMON_ERROR

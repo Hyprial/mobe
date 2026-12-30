@@ -52,6 +52,7 @@ _ACCOUNT_TERMS = {
     ),
     f"{_CATALOG}/migration.py": (
         "'user.provider.catalog',",
+        "'user.provider.impact',",
         *(f"'user.provider.tools.{action}'," for action in ("inspect", "install", "operation", "cancel")),
         "'user.provider.models',",
         "'user.provider.setEnabled',",
