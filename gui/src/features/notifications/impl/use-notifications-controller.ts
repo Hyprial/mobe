@@ -1,7 +1,8 @@
 /**
  * Decision record (GUI rework P5, 2026-12-09; P5-plan §1.1, §1.2, §2):
  * - The popover and the page read the same per-port store. Opening the popover loads the first page. A row is marked
- *   seen only after its target presentation validates the one-shot navigation binding; the page only loads.
+ *   seen only after its target presentation validates the one-shot navigation binding, after the popover may close;
+ *   the page only loads.
  * - A row opens its target's route and closes the popover; 「全部」 opens the page and closes the popover. A row whose
  *   target the GUI does not know has no action.
  * - A refused list is reported once through the unavailable notice; the view then shows the unavailable state.
