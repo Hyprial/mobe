@@ -5,7 +5,7 @@
  */
 import { render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { DomainError, type RequestDiagnostics } from '../../../../src/client';
 import type { AutoupdateStatusResult } from '../../../../src/client/generated/types';
 import { connectContractMock, contractExamples } from '../../../../src/dev/contract-mock/index.ts';
@@ -39,10 +39,105 @@ function status(overrides: Partial<AutoupdateStatusResult> = {}): AutoupdateStat
 
 const STEP: UpgradeStep = { id: 'mcp-entry-v1', key: 'mcp-entry', state: 'done', attempts: 1, updatedAt: null, hasDetail: false };
 
-function Updates({ apis }: { readonly apis: DeviceApis }) {
+function Updates({ apis, application = false }: { readonly apis: DeviceApis; readonly application?: boolean }) {
   const { model, actions } = useUpdatesController(apis);
-  return <UpdatesView model={model} actions={actions} />;
+  return <UpdatesView model={model} actions={actions} application={application} />;
 }
+
+describe('explicit update check', () => {
+  const current = { currentVersion: '2.0', availableVersion: '2.0', track: 'nightly', availableDecision: 'current' };
+  const base = {
+    status: vi.fn().mockResolvedValue({ version: '2.0', running: true, phase: 'serving' }),
+    autoupdate: vi.fn().mockResolvedValue(status()),
+  };
+
+  it('keeps checks independent of writes and clears old results on failure and recovery', async () => {
+    const checkUpdate = vi.fn().mockResolvedValueOnce(current).mockRejectedValueOnce(new Error('private'))
+      .mockResolvedValueOnce({ ...current, availableVersion: '1.9', availableDecision: 'downgrade' });
+    render(<Updates application apis={{ ...base, checkUpdate }} />);
+    const button = await screen.findByRole('button', { name: '检查更新' });
+    expect(checkUpdate).not.toHaveBeenCalled();
+    expect(screen.queryByRole('switch')).toBeNull();
+    await userEvent.click(button);
+    expect(await screen.findByText('已是最新版本')).toBeInTheDocument();
+    await userEvent.click(button);
+    expect(await screen.findByText('检查更新失败')).toBeInTheDocument();
+    expect(screen.queryByText('已是最新版本')).toBeNull();
+    expect(screen.queryByText(/private/)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: '重新检查' }));
+    expect(await screen.findByText(/当前版本高于所选轨道/)).toBeInTheDocument();
+    expect(screen.queryByText('检查更新失败')).toBeNull();
+    expect(checkUpdate).toHaveBeenCalledTimes(3);
+  });
+
+  it('offers the published update on the matching device in Contract Mock', async () => {
+    const bootstrap = await connectContractMock({ scenario: 'success', cases: { 'autoupdate.check': 'upgrade' } });
+    const apis = createDeviceApis({ client: bootstrap.connection.client, methodAccess: bootstrap.connection.methodAccess });
+    render(<Updates application apis={apis} />);
+    await userEvent.click(await screen.findByRole('button', { name: '检查更新' }));
+    expect(await screen.findByText(/有可用更新.*稍后再查/)).toBeInTheDocument();
+  });
+
+  it('waits for the running version to be confirmed before offering a check', async () => {
+    let confirm!: () => void;
+    const checkUpdate = vi.fn().mockResolvedValue(current);
+    const running = vi.fn(() => new Promise<{ version: string; running: true; phase: 'serving' }>(resolve => {
+      confirm = () => resolve({ version: '2.0', running: true, phase: 'serving' });
+    }));
+    render(<Updates application apis={{ ...base, status: running, checkUpdate }} />);
+    await screen.findByText('04:05');
+    expect(screen.queryByRole('button', { name: '检查更新' })).toBeNull();
+    confirm();
+    await userEvent.click(await screen.findByRole('button', { name: '检查更新' }));
+    expect(await screen.findByText('已是最新版本')).toBeInTheDocument();
+  });
+
+  it('does not report success when a different version is running', async () => {
+    const checkUpdate = vi.fn().mockResolvedValue({ ...current, currentVersion: '2.1', availableVersion: '2.1' });
+    render(<Updates application apis={{ ...base, checkUpdate }} />);
+    await userEvent.click(await screen.findByRole('button', { name: '检查更新' }));
+    expect(await screen.findByText(/重新打开/)).toBeInTheDocument();
+    expect(screen.queryByText('已是最新版本')).toBeNull();
+  });
+
+  it('cancels the pending read on refresh and rejects a stale response', async () => {
+    let finish!: (value: typeof current) => void;
+    const checkUpdate = vi.fn().mockReturnValue(new Promise<typeof current>(resolve => { finish = resolve; }));
+    render(<Updates application apis={{ ...base, checkUpdate }} />);
+    const button = await screen.findByRole('button', { name: '检查更新' });
+    await userEvent.click(button);
+    expect(button).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: '刷新自动更新' }));
+    expect(checkUpdate.mock.calls[0]![0].aborted).toBe(true);
+    finish(current);
+    expect(await screen.findByRole('button', { name: '检查更新' })).toBeEnabled();
+    expect(screen.queryByText('已是最新版本')).toBeNull();
+  });
+
+  it('hides checks in device diagnostics and developer installs', async () => {
+    const checkUpdate = vi.fn();
+    const view = render(<Updates apis={{ ...base, checkUpdate }} />);
+    await screen.findByText('04:05');
+    expect(screen.queryByRole('button', { name: '检查更新' })).toBeNull();
+    const autoupdate = async () => status({ installKind: 'developer-index', track: null, supportedTracks: [] });
+    view.rerender(<Updates application apis={{ ...base, checkUpdate, autoupdate }} />);
+    await screen.findByText(/开发者安装/);
+    expect(screen.queryByRole('button', { name: '检查更新' })).toBeNull();
+    expect(checkUpdate).not.toHaveBeenCalled();
+  });
+
+  it('cancels the pending check when leaving settings and never resumes it on return', async () => {
+    const checkUpdate = vi.fn().mockReturnValue(new Promise(() => {}));
+    const apis = { ...base, checkUpdate };
+    const view = render(<Updates application apis={apis} />);
+    await userEvent.click(await screen.findByRole('button', { name: '检查更新' }));
+    view.unmount();
+    expect(checkUpdate.mock.calls[0]![0].aborted).toBe(true);
+    render(<Updates application apis={apis} />);
+    expect(await screen.findByRole('button', { name: '检查更新' })).toBeEnabled();
+    expect(checkUpdate).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('updates section', () => {
   it('reads all three Contract Mock blocks', async () => {
@@ -120,11 +215,14 @@ describe('updates section', () => {
 });
 
 describe('update preferences', () => {
-  it('uses supported tracks and reloads each single-setting write before displaying it', async () => {
+  beforeAll(() => {
     window.Element.prototype.hasPointerCapture ??= () => false;
     window.Element.prototype.releasePointerCapture ??= () => {};
     window.Element.prototype.setPointerCapture ??= () => {};
     window.HTMLElement.prototype.scrollIntoView ??= () => {};
+  });
+
+  it('uses supported tracks and reloads each single-setting write before displaying it', async () => {
     const original = status({ supportedTracks: ['nightly', 'stable'] });
     const disabled = { ...original, autoUpgradeEnabled: false };
     const switched = { ...disabled, track: 'stable' };
@@ -142,6 +240,52 @@ describe('update preferences', () => {
     expect(autoupdate).toHaveBeenCalledTimes(3);
     expect(configureUpdate.mock.calls).toEqual([[{ enabled: false }], [{ track: 'stable' }]]);
     expect(screen.getByText(/不会自动降级/)).toBeInTheDocument();
+  });
+
+  it('keeps the confirmed track during recovery until the user explicitly selects it again', async () => {
+    const user = userEvent.setup();
+    const original = status({ track: 'nightly' });
+    const switched = status({ track: 'stable' });
+    let current = original;
+    const autoupdate = vi.fn(async () => current);
+    const configureUpdate = vi.fn()
+      .mockRejectedValueOnce(new DomainError('SERVICE_UNAVAILABLE', 'private/.recovery-pending', null,
+        diagnostics('autoupdate.configure', 'dispatched')))
+      .mockImplementationOnce(async () => { current = switched; return current; });
+    const apis = { autoupdate, configureUpdate };
+    const view = render(<Updates application apis={apis} />);
+    const select = await screen.findByRole('combobox', { name: '更新轨道' });
+    const chooseStable = async () => {
+      await user.click(select);
+      await user.click(await screen.findByRole('option', { name: 'stable' }));
+    };
+    await chooseStable();
+    const hint = /请先从本机原入口打开 mobe 完成恢复，再重新选择轨道/;
+    expect(await screen.findByText(hint)).toBeInTheDocument();
+    expect(screen.queryByText(/private|recovery-pending|已保存|保存结果未知/)).toBeNull();
+    expect(select).toHaveTextContent('nightly');
+    expect(screen.getByRole('switch')).toBeChecked();
+    expect(configureUpdate).toHaveBeenCalledTimes(1);
+    await chooseStable();
+    await waitFor(() => expect(select).toHaveTextContent('stable'));
+    expect(screen.queryByText(hint)).toBeNull();
+    expect(configureUpdate.mock.calls).toEqual([[{ track: 'stable' }], [{ track: 'stable' }]]);
+    expect(autoupdate).toHaveBeenCalledTimes(2);
+    view.unmount();
+    render(<Updates application apis={apis} />);
+    expect(await screen.findByRole('combobox')).toHaveTextContent('stable');
+    expect(configureUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not give track recovery instructions when the automatic upgrade switch fails', async () => {
+    const configureUpdate = vi.fn().mockRejectedValue(new DomainError('SERVICE_UNAVAILABLE', 'private', null,
+      diagnostics('autoupdate.configure', 'dispatched')));
+    render(<Updates application apis={{ autoupdate: async () => status(), configureUpdate }} />);
+    await userEvent.click(await screen.findByRole('switch'));
+    expect(await screen.findByText('更新设置保存失败')).toBeInTheDocument();
+    expect(screen.queryByText(/完成恢复|重新选择轨道|private/)).toBeNull();
+    expect(screen.getByRole('switch')).toBeChecked();
+    expect(configureUpdate.mock.calls).toEqual([[{ enabled: false }]]);
   });
 
   it('keeps developer installs and read-only catalogs read-only', async () => {

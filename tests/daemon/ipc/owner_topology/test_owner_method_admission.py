@@ -49,6 +49,7 @@ IPC_ONLY = (
     ("daemon.proxy.set", {"expectedRevision": 0, "mode": "auto", "noProxy": []}),
     ("daemon.proxy.test", {"expectedRevision": 0}),
     ("autoupdate.configure", {"enabled": True}),
+    ("autoupdate.check", {}),
     ("config.get", {}),
 )
 CALLS = (*INTERNAL_TOO, *IPC_ONLY)

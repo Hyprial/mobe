@@ -1,7 +1,5 @@
 /**
  * Decision record (GUI rework P4 layer B, 2026-12-09; P4-plan §1.8):
- * - Both reads keep the old sections' rules: one request at a time per block, the newer request aborts the
- *   older, and only the latest answer lands. Paging keeps the cursor stack; going back pops it.
  * - The per-block runner is memoised: the read callbacks and the mount effect depend on it, so a fresh object per
  *   render would re-read on every render without end.
  * - A block whose port is gone after the ports change is cleared, not left showing the old answer
@@ -10,6 +8,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClientError } from '../../../../client';
 import type { DeviceApis } from '../api/device-apis';
+import type { DaemonState } from '../device-page/device-page-view-model';
+import { daemonFailure } from '../device-page/use-device-page-controller';
 import {
   toDiagnosticsViewModel,
   type DiagnosticsActions,
@@ -42,10 +42,27 @@ function unknownDispatch(error: unknown): boolean {
 export function useDiagnosticsController(
   apis: DeviceApis,
 ): { readonly model: DiagnosticsViewModel; readonly actions: DiagnosticsActions } {
+  const [service, setService] = useState<DaemonState | null>(apis.status ? { kind: 'loading' } : null);
   const [snapshot, setSnapshot] = useState<SnapshotState | null>(apis.diagnostic ? { kind: 'loading' } : null);
   const [logs, setLogs] = useState<LogsState | null>(apis.logs ? { kind: 'loading' } : null);
+  const serviceRun = useLatest();
   const snapshotRun = useLatest();
   const logsRun = useLatest();
+
+  const readService = useCallback(async () => {
+    if (!apis.status) {
+      setService(null);
+      return;
+    }
+    const run = serviceRun.begin();
+    setService({ kind: 'loading' });
+    try {
+      const status = await apis.status(run.signal);
+      if (run.live()) setService({ kind: 'ready', status });
+    } catch (error) {
+      if (run.live()) setService(daemonFailure(error));
+    }
+  }, [apis, serviceRun]);
 
   const readSnapshot = useCallback(async () => {
     if (!apis.diagnostic) {
@@ -80,18 +97,21 @@ export function useDiagnosticsController(
   }, [apis, logsRun]);
 
   useEffect(() => {
+    void readService();
     void readSnapshot();
     void readLogs();
     return () => {
+      serviceRun.stop();
       snapshotRun.stop();
       logsRun.stop();
     };
-  }, [readSnapshot, readLogs, snapshotRun, logsRun]);
+  }, [readService, readSnapshot, readLogs, serviceRun, snapshotRun, logsRun]);
 
   const ready = logs?.kind === 'ready' ? logs : null;
   return {
-    model: toDiagnosticsViewModel(snapshot, logs),
+    model: toDiagnosticsViewModel(snapshot, logs, service),
     actions: {
+      onRefreshService: () => void readService(),
       onRefreshSnapshot: () => void readSnapshot(),
       onRefreshLogs: () => void readLogs(),
       onPreviousPage: () => {

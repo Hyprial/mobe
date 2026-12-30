@@ -121,10 +121,19 @@ def test_native_installer_selects_wheel_and_records_version(sandbox, system, arc
     web, env = sandbox
     env.update(TEST_OS=system, TEST_ARCH=arch)
     env.update(MOBE_TRACK=track, TEST_INSTALLED_VERSION=version)
+    _, incompatible = wheel(web, "win_amd64", track=track, version=version, abi="cp312-abi3")
+    sums(web, incompatible, track)
+    refused = run(env)
+    assert refused.returncode != 0 and "found 0" in refused.stderr
+    assert not Path(env["RECORD"]).exists()
+    assert not (Path(env["HOME"]) / ".config/mobe/install.json").exists()
+
     name, line = wheel(web, tag, track=track, version=version, abi="cp312-abi3")
     sums(web, line, track)
     result = run(env)
     assert result.returncode == 0, result.stderr
+    assert f"Installed mobe {version}" in result.stdout.splitlines()
+    assert f"Platform: {system}/{arch}" in result.stdout.splitlines()
     receipt = json.loads((Path(env["HOME"]) / ".config/mobe/install.json").read_text())
     assert receipt["install"]["selected_version"] == version
     assert receipt["install"]["wheel_asset_name"] == name
@@ -173,11 +182,11 @@ def test_verified_install_and_rerun(sandbox, system, arch, tag, track):
         assert "0.0.1+gabcdef0" in result.stdout
         assert result.stdout.rstrip("\n").endswith(NEXT_STEP_HINT)
     args = Path(env["RECORD"]).read_text().splitlines()
-    once = ["cache", "dir", "cache", "dir", "tool", "install", "--force", name,
-            "tool", "install", "--force", "--offline", name, "tool", "dir"]
-    assert [Path(arg).name for arg in args] == once * 2
+    once = ["tool", "dir", "cache", "dir", "cache", "dir", "tool", "install", "--force", name,
+            "tool", "install", "--force", "--offline", name]
+    assert [Path(arg).name for arg in args] == once + ["tool", "dir"] + once
     directory = Path(env["TMPDIR"])
-    temporary_wheel = PurePosixPath(args[7]).relative_to(shell_root(directory))
+    temporary_wheel = PurePosixPath(args[9]).relative_to(shell_root(directory))
     assert not (directory / temporary_wheel).exists(), "temporary wheel must be removed"
     receipt = json.loads((Path(env["HOME"]) / ".config/mobe/install.json").read_text())
     assert receipt["schema"] == 1
@@ -195,17 +204,23 @@ def test_verified_install_records_absolute_uv_tool_root(sandbox):
     result = run(env)
     assert result.returncode == 0, result.stderr
     install = json.loads((Path(env["HOME"]) / ".config/mobe/install.json").read_text())["install"]
-    assert install["tool_dir"] == str(Path(env["UV_TOOL_DIR"]).resolve())
-    assert Path(install["tool_dir"], "mobe/bin/python").is_file()
+    tool = Path(env["UV_TOOL_DIR"]).resolve()
+    assert install["tool_dir"] == str(shell_root(tool))
+    assert (tool / "mobe/bin/python").is_file()
     assert install["selected_version"] == install["installed_version"] == "0.0.1+gabcdef0"
     assert install["wheel_asset_name"] == name
     assert install["wheel_sha256"] == line.split()[0]
     assert install["digest_verification"] == "pass"
 
 
-@pytest.mark.parametrize("tool_dir", ["relative/tools", "/first/tools\n/second/tools"])
-def test_installer_rejects_malformed_uv_tool_dir(sandbox, tool_dir):
+@pytest.mark.parametrize("tool_dir", ["relative/tools", "/first/tools\n/second/tools", "/first/../tools"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_installer_rejects_malformed_uv_tool_dir(sandbox, tool_dir, existing):
     web, env = sandbox
+    path = Path(env["HOME"]) / ".config/mobe/install.json"
+    if existing:
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"original")
     _, line = wheel(web)
     sums(web, line)
     env["TEST_TOOL_DIR"] = tool_dir
@@ -213,7 +228,10 @@ def test_installer_rejects_malformed_uv_tool_dir(sandbox, tool_dir):
     assert result.returncode != 0
     assert "uv tool dir" in result.stderr
     assert "absolute" in result.stderr
-    assert not (Path(env["HOME"]) / ".config/mobe/install.json").exists()
+    if existing:
+        assert path.read_bytes() == b"original"
+    else:
+        assert not path.exists()
 
 
 def test_installer_requires_the_tool_environment_interpreter(sandbox):
@@ -442,6 +460,8 @@ def test_powershell_verified_install_and_receipt(sandbox, tmp_path, track, versi
                              "Bypass", "-File", str(ROOT / "install.ps1")],
                             capture_output=True, text=True, env=env, timeout=45)
     assert result.returncode == 0, result.stderr
+    assert f"Installed mobe {version}" in result.stdout.splitlines()
+    assert "Platform: Windows/AMD64" in result.stdout.splitlines()
     receipt = json.loads((tmp_path / "config/mobe/install.json").read_text())["install"]
     assert receipt["track"] == track
     assert receipt["installed_version"] == version
