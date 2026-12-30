@@ -12,24 +12,21 @@ async function selectOrg(name: string) {
   await waitFor(() => expect(menu).not.toBeInTheDocument());
 }
 
-it.each(['switch', 'navigate'])('reads the roster again on returning to contacts via %s', async path => {
-  let member = 'sun';
-  let visitor = 'lin';
-  const reads: unknown[] = [];
+function roster(spaceId: unknown, user: string) {
+  return { members: [
+    selfMember(spaceId),
+    { space_id: spaceId, user: `user:${user}`, mode: 'ro', added_by: 'user:me', added_at: '2' },
+  ] };
+}
+
+async function openContacts(read: (spaceId: unknown) => unknown) {
   const orgs = ['group-acme', 'group-lab'];
   const port = backend({
     'org.list': () => orgList(orgs.map(org => ({ org, role: 'owner', current: org === 'group-acme' }))),
     'orgfs.spaces': () => ({
       spaces: orgs.map(org => ({ space_id: `space-${org}`, name: org, owner: 'user:me', created_at: '1' })),
     }),
-    'orgfs.members': (_, { spaceId }) => {
-      reads.push(spaceId);
-      const user = spaceId === 'space-group-lab' ? visitor : member;
-      return { members: [
-        selfMember(spaceId),
-        { space_id: spaceId, user: `user:${user}`, mode: 'ro', added_by: 'user:me', added_at: '2' },
-      ] };
-    },
+    'orgfs.members': (_, { spaceId }) => read(spaceId),
   });
   await renderOrgShell(port, { capabilities: {
     agents: { list: async () => [] } as AgentsApi,
@@ -41,6 +38,16 @@ it.each(['switch', 'navigate'])('reads the roster again on returning to contacts
   expect(harnessRoute()?.page).toBe('contacts');
   expect(document.querySelector('[data-page="contacts"]')).not.toBeNull();
   await screen.findByText('sun');
+}
+
+it.each(['switch', 'navigate'])('reads the roster again on returning to contacts via %s', async path => {
+  let member = 'sun';
+  let visitor = 'lin';
+  const reads: unknown[] = [];
+  await openContacts(spaceId => {
+    reads.push(spaceId);
+    return roster(spaceId, spaceId === 'space-group-lab' ? visitor : member);
+  });
   if (path === 'switch') {
     await selectOrg('lab');
     await screen.findByText('lin');
@@ -67,4 +74,41 @@ it.each(['switch', 'navigate'])('reads the roster again on returning to contacts
     expect(await screen.findByText('wang')).toBeVisible();
     expect(screen.queryByText('lin')).toBeNull();
   }
+});
+
+it('keeps the newer contacts when an old roster arrives after switching away and back', async () => {
+  let release!: () => void;
+  const delay = new Promise<void>(resolve => { release = resolve; });
+  const delivered: string[] = [];
+  let pending = false;
+  let visitor = 'lin';
+  await openContacts(async spaceId => {
+    if (spaceId !== 'space-group-lab') return roster(spaceId, 'sun');
+    const member = visitor;
+    if (harnessViewedOrg() === 'group-lab') {
+      if (member === 'lin') {
+        pending = true;
+        await delay;
+      }
+      delivered.push(member);
+    }
+    return roster(spaceId, member);
+  });
+
+  await selectOrg('lab');
+  await waitFor(() => expect(pending).toBe(true));
+  await selectOrg('acme');
+  expect(await screen.findByText('sun')).toBeVisible();
+  visitor = 'wang';
+  await selectOrg('lab');
+  expect(await screen.findByText('wang')).toBeVisible();
+  expect(delivered).toEqual(['wang']);
+
+  await act(async () => { release(); });
+  expect(delivered).toEqual(['wang', 'lin']);
+  expect(harnessViewedOrg()).toBe('group-lab');
+  expect(harnessRoute()?.page).toBe('contacts');
+  expect(screen.getByText('wang')).toBeVisible();
+  expect(screen.queryByText('lin')).toBeNull();
+  expect(screen.queryByText('sun')).toBeNull();
 });
