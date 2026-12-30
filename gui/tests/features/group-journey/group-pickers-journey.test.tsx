@@ -12,7 +12,7 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GuiCapabilities } from '../../../src/app/capabilities';
 import { DomainError, TransportError } from '../../../src/client';
-import type { GroupAdminApi, GroupDetail } from '../../../src/features/chat-channels';
+import { GroupAdminController, type GroupAdminApi, type GroupDetail } from '../../../src/features/chat-channels';
 import { OrgDomainProvider, createUnwiredGateway, type OrgDomainSource } from '../../../src/features/org';
 import { GROUP_ID, GroupNewHarness, GroupPanelHarness, STATIC_PEOPLE, choosePerson, searchMember, submitGroup } from './group-harness';
 import { newOrgDetail } from '../../support/org-fixture-data';
@@ -24,13 +24,9 @@ import {
 
 const DIAGNOSTICS = {
   method: 'conversations.create',
-  requestId: 'req-journey-1',
-  status: 400,
-  dispatch: 'dispatched' as const,
+  requestId: 'req-journey-1', status: 400, dispatch: 'dispatched' as const,
   catalogDigest: 'd1',
-  attempts: 1,
-  startedAt: 1,
-  durationMs: 4,
+  attempts: 1, startedAt: 1, durationMs: 4,
 };
 
 afterEach(() => {
@@ -829,31 +825,39 @@ describe('G01 organization owner creates a shared group', () => {
     expect(work.addMember).not.toHaveBeenCalled();
   });
 
-  it.each(['root', 'addition'])('stops a new group queue after batched authority loss during %s', async stage => {
+  it.each([
+    ['root', 'batched authority loss'], ['addition', 'batched authority loss'], ['background', 'temporary membership'],
+    ['root', 'temporary membership'], ['read', 'temporary membership'], ['addition', 'temporary membership'],
+  ])('stops a new group queue during %s after %s', async (stage, change) => {
     const work = ownerWorkspace();
-    const transfer = () => {
+    const observe = <T extends Pick<GroupDetail, 'members'>>(detail: T) => {
+      if (change === 'temporary membership') return { ...detail, members: [...detail.members, makeMember(ZHOU, 'user', '小周')] };
       work.authorize(false);
       work.authorize(true);
+      return detail;
     };
-    if (stage === 'root') {
-      const create = work.createGroup.getMockImplementation()!;
-      work.createGroup.mockImplementationOnce(async params => {
-        transfer();
-        return create(params);
-      });
-    } else {
-      const add = work.addMember.getMockImplementation()!;
-      work.addMember.mockImplementationOnce(async params => {
-        transfer();
-        return add(params);
-      });
-    }
+    const create = work.createGroup.getMockImplementation()!;
+    const read = work.getGroup.getMockImplementation()!;
+    const add = work.addMember.getMockImplementation()!;
+    if (stage === 'root') work.createGroup.mockImplementationOnce(async params => observe(await create(params)));
+    if (stage === 'read') work.getGroup.mockImplementationOnce(async id => observe(await read(id)));
+    if (stage === 'addition') work.addMember.mockImplementationOnce(async params => observe(await add(params)));
     renderWithNotifications(work.form());
     await choosePerson(/小林/);
     await choosePerson(/小周/);
-    await act(async () => { submitGroup(); });
+    const load = vi.spyOn(GroupAdminController.prototype, 'loadMembers');
+    if (stage === 'background') work.addMember.mockImplementationOnce(async params => {
+      const controller = load.mock.contexts[0];
+      if (!(controller instanceof GroupAdminController)) throw new Error('Expected the new group controller');
+      work.getGroup.mockImplementationOnce(async id => observe(await read(id)));
+      await controller.loadMembers(GROUP_ID, { background: true });
+      await controller.loadMembers(GROUP_ID, { background: true });
+      return add(params);
+    });
+    try { await act(async () => { submitGroup(); }); } finally { load.mockRestore(); }
+    if (stage === 'background') expect.soft(work.getGroup).toHaveBeenCalledTimes(3);
     expect(work.createGroup).toHaveBeenCalledTimes(1);
-    expect(work.addMember.mock.calls.map(([params]) => params.member)).toEqual(stage === 'root' ? [] : [LIN_REF]);
+    expect(work.addMember.mock.calls.map(([params]) => params.member)).toEqual(['addition', 'background'].includes(stage) ? [LIN_REF] : []);
     expect(work.navigate).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: '打开原群' })).toBeEnabled();
   });

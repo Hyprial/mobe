@@ -162,7 +162,7 @@ export function useCreation(input: CreationInput) {
           records.remember(scope, { id, message: unfinished(people) });
           return;
         }
-        const warning = await addToCreatedGroup(controller, plan, root.conversationId, owner, current, refresh);
+        const warning = await addToCreatedGroup(controller, plan, root, owner, current, refresh);
         if (!run.live()) return;
         if (warning || !current()) {
           records.remember(scope, { id, message: warning ?? unfinished([]) });
