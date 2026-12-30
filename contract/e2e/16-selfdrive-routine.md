@@ -2,14 +2,17 @@
 
 ## Preconditions
 
+`[REAL ENV]` Pi and an explicit Magpie executable (`MOBE_E2E_MAGPIE`) are
+required; the daemon uses its own pinned hc. If one is missing, the runner
+reports BLOCKED, which is not a pass. The coordinator is a real Pi in
+a terminal, and only its model is a script on this machine.
 Use `run-selfdrive-routine.py` with Taskwarrior installed. The runner owns an
 isolated TASKDATA, TASKRC, home, daemon and coordinator.
 The coordinator is explicitly created, and its official `a.<id>` URI is read
-from the creation receipt. It is then started with `agent start codex
---headless` on the deterministic fake codex in plain `complete` mode: turns end
-and no flag is touched. The runner acts with the worker session the daemon
-minted, and after the planned daemon restart it uses the session minted for the
-resumed worker. The retired registration and heartbeat entries are not used.
+from the creation receipt. It is then started with `agent start pi --json`. It
+reads its messages, and the model leaves every step alone. The runner acts with
+the `sessionRef` that the start printed. After the planned daemon restart, the
+runner checks that the session is the same and that the program runs.
 
 ## Steps
 
@@ -22,10 +25,8 @@ resumes the routine, then cleans up.
 
 Before registering a routine, the runner checks that the new agent has a
 provisioned home and a Cell with the same harness URI. It sends a message from
-the owner and reads its body through the minted session while the routine
-list is still empty. A live member takes its rows as turns, so the rows it was
-handed are its pending rows plus the turns in its worker log, each read back
-with `message.read_body` under that session.
+the owner, and the Agent reads it while the routine list is still empty. What
+the Agent was handed is what its own `harness_read` returned.
 
 The last routine of a separate borrowed agent is removed while the source-mode
 routine is registered. The remaining routine dispatches and settles its task.
@@ -37,8 +38,8 @@ restart; the paused routine records one outcome for the only graph;
 routine registration and outcome ledger survive daemon restart; exact daemon
 cleanup precedes PASS. Each PAC run is checked by its durable
 `routine:<routine>:<task UUID>:<slot ms>` operation key, so the same admitted
-slot cannot appear twice while a later slot may create another run. No model or
-production task database is used.
+slot cannot appear twice while a later slot may create another run. No real model
+or production task database is used.
 
 The fixture uses a `dispatch` tag and asserts the exported tag set before
 starting the daemon. This avoids Taskwarrior versions that parse `+route:self`

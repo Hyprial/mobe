@@ -13,6 +13,9 @@
  *   the setup visit until a current observation shows the same Agent idle or in a turn. After a reload,
  *   a matching released program and observed stop distinguish a previous deactivation from an early bind.
  *   A failed launch, retained binding or uncertain observation cannot establish a completed first start.
+ * - #2907: a program that stands at its own question, or is about to, is known to run, so the state is not reported as
+ *   unreadable. An Agent that ran before keeps its conversation open, because messages wait for the answer; a first
+ *   start stays a setup visit.
  * - Recents hide the main Agent's direct rows by address or agent id; its unread count moves to the pinned slot.
  */
 import type { AgentDirectoryRow, AgentsApi } from '../../../agents';
@@ -52,11 +55,13 @@ export function needsHarness(row: AgentDirectoryRow, cell: MainAgentCell | null)
   return !cell.members.some(member => member.role === 'harness' && kindOf(member.ref));
 }
 
-function setupOf(row: AgentDirectoryRow, configured: boolean, continuing: boolean, stopped: MainAgent['stopped']): MainAgent['setup'] {
+function setupOf(row: AgentDirectoryRow, configured: boolean, previous: MainAgent | undefined, stopped: MainAgent['stopped']): MainAgent['setup'] {
   const run = row.runState;
+  const continuing = previous !== undefined && previous.setup !== null;
   if (run.runtime === 'online' && run.summaryState === 'normal') return null;
   if (configured && (run.starting || stopped === 'failed')) return 'start';
   if (!continuing && row.lastHarness === undefined) return null;
+  if (run.waiting) return !continuing && (previous || row.lastHarness) ? null : 'start';
   if (!configured) return 'check';
   if (!continuing && stopped === 'stopped' && !row.harness && row.lastHarness && row.lastHarness === row.preferredHarness) return null;
   return row.lastHarness === null || stopped ? 'start' : 'check';
@@ -70,13 +75,13 @@ export function mainAgentOf(rows: readonly AgentDirectoryRow[], cell: MainAgentC
   const failed = configured && row.startupFailure && row.runState.runtime !== 'online' && !row.runState.starting;
   const offline = configured && row.runState.runtime === 'offline' && row.runState.summaryState === 'abnormal';
   const stopped = failed ? 'failed' : offline ? 'stopped' : null;
-  const continuing = previous?.agentId === row.agentId && previous.uri === row.uri && previous.setup !== null;
+  const same = previous?.agentId === row.agentId && previous.uri === row.uri ? previous : undefined;
   return {
     agentId: row.agentId,
     uri: row.uri,
     actor: row.actor,
     name: row.displayName || row.actor,
-    setup: missing ? 'choose' : setupOf(row, configured, continuing, stopped),
+    setup: missing ? 'choose' : setupOf(row, configured, same, stopped),
     stopped,
   };
 }

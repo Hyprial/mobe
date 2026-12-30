@@ -72,6 +72,14 @@ def test_all_132_records_keep_exact_nonpath_bytes_types_and_metadata() -> None:
     site, not a reclassification. The count grows by one against a manifest whose policy
     is shrinking-only, so the entry records why no actor_runtime capability covers it:
     78 + 1 = 79, digest re-pinned for exactly that added record.
+    Headless removal (#2827, 2026-12-29) retires six headless harness supervision records
+    (``agent_sdk/__init__.py:startup_timeout_seconds``,
+    ``launcher.py:codex_startup_timeout_seconds``,
+    ``pi/rpc_client.py:settle_grace_seconds``,
+    ``pi/rpc_client.py:startup_timeout_seconds``,
+    ``pi/rpc_process.py:PI_RPC_STARTUP_TIMEOUT_SECONDS_DEFAULT``,
+    ``codex/client.py:thread_start_timeout_seconds``): 80 - 6 = 74, all 74 surviving
+    records keep exact order and non-path bytes, digest re-pinned.
     """
 
     expected = {
@@ -92,7 +100,7 @@ def test_all_132_records_keep_exact_nonpath_bytes_types_and_metadata() -> None:
         # scrub (allenwoods -> alicesmith); count unchanged at 75.
         # Ten reviewed adapter owner sites were added to the manifest by this
         # CI repair; the count and non-path digest pin their exact metadata.
-        'supervision_exemptions.json': (80, '5133c94e2a6dd678a1afa834fd09814e56a915136925627d606afc5610ce7aaa'),
+        'supervision_exemptions.json': (74, '887b8ad46d1ac737e3572b7c7f53b8100f39b4de1d7ee024986b56b5164414b1'),
         'actor_boundary_exemptions.json': (3, '4c426d223750ef7ee1469e896222d5544a782e98169130c0baa6c85df017ab24'),
         # WP8 (send links): +3 wire-contract evaluator cases WG-032/033/037 that seed an
         # isolated InboxService like WG-001..029; the only growth, flagged in #1457.

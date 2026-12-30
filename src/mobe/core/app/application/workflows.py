@@ -64,6 +64,15 @@ class _WorkflowSurfaceMixin:
         self._log("info", "daemon", "dispatch.matrix.resolved", agentName=name, ok=True, **payload)
         return {"ok": True, **payload}
 
+    def _start_workflow_agent(self, spec, operation_id: str) -> Any:
+        from mobe.core.runtime.ports import LifecycleOperation
+        from .model_binding.admission import WORKFLOW_NEEDS_MODEL, prepare_start
+
+        bound = prepare_start(self, spec, missing=WORKFLOW_NEEDS_MODEL)
+        return self._run_lifecycle_operation(
+            LifecycleOperation.create(operation_id, self._lifecycle_spec(bound))
+        )
+
     def workflow_remote_current(self, params) -> Any:
         from mobe.error.pac import PacError
         if self._remote_workflow is None:
@@ -494,7 +503,7 @@ class _WorkflowSurfaceMixin:
                 except (TypeError, ValueError) as error:
                     raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
                 recipient = f"workflow-worker:{node.worker}"
-                capabilities = {"interactive": False}
+                capabilities = {"interactive": True}
             dispatch_gate(target=recipient, capabilities=capabilities, role=node.role,
                           first_output_eta=node.first_output_eta,
                           human_gates_declared=node.human_gates is not None,

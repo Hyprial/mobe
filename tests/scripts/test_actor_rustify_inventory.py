@@ -101,6 +101,12 @@
 #   (inbox/tracking/fetch_receipts.py) instead of the fetch-receipt-io actor,
 #   which waited in its own turn: actor_spec 55->54, total one less. The lane
 #   comes from a factory, so it adds no site.
+# - Removing headless runs (#2827, 2026-12-28) deletes
+#   core/runtime/harness/carrier/interactive_carrier_runtime.py, which held one
+#   actor_spec (InteractiveCarrierRuntime.__init__:588) and two
+#   expected_actor_error sites (line 12 and _CarrierShard.__call__:270):
+#   actor_spec 54->53, expected_actor_error 6->4, site total 73->70. No other
+#   kind changes and no site is added.
 """Pins the actor-rustify P1 inventory counts and determinism contract."""
 
 from __future__ import annotations
@@ -124,16 +130,16 @@ SPEC.loader.exec_module(MODULE)
 
 EXPECTED_COUNTS = {
     "actor_runtime": 0,
-    "actor_spec": 54,
+    "actor_spec": 53,
     "effect_lane": 0,
     "effect_lane_generic": 0,
     "effect_lane_variant": 1,
     "generation_scheduler": 1,
     "undelivered_sink": 10,
     "event_sink_runtime": 0,
-    "expected_actor_error": 6,
+    "expected_actor_error": 4,
 }
-EXPECTED_SITE_TOTAL = 72
+EXPECTED_SITE_TOTAL = 69
 
 ADDED_UNDELIVERED_SINK_PATHS = (
     "src/mobe/core/domain/cells/kinds/org/cell_actor/actor.py",

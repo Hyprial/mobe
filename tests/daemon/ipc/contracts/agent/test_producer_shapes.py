@@ -23,9 +23,11 @@ from mobe.core.edge.api.request_catalog.agent import AGENT_LIST_SPEC
 from mobe.core.domain.cells.user_agent import USER_AGENT_NAME
 from tests.support.user_cell.retained import install_retained_user_agent
 from mobe.core.app.lifecycle_manager import LifecycleOperation, LifecycleState, _LifecycleStore
-from mobe.kernel import ipc_errors
+from mobe.kernel import HarnessLaunchSpec, ipc_errors
+from tests.daemon.cells.runtime.cell_runtime_support import uid_for
 from tests.daemon.ipc.contracts.agent.test_read_specs import app as app
 from tests.daemon.lifecycle.process.manager.support import _spec
+from tests.support.members.model_binding import MODEL, configure_cells, save_agent_model
 
 _RETIRED_UNPRODUCED_KEYS = frozenset({"recoveryStatus", "recoveryError", "recoveryCleanup"})
 _REMOVED_HOSTING_KEYS = frozenset({"hosted", "hostedBy"})
@@ -60,10 +62,23 @@ def test_closed_agent_results_omit_hosting_fields():
 def test_closed_agent_row_equals_producer_keys(app, monkeypatch):
     agent = app.agents.create("shape-worker", preferred_harness="codex")
     row = AGENT_LIST_SPEC.result_schema["properties"]["agents"]["items"]
+    waiting_row = app.agent_request("agent.list", {})["agents"][0]
+    assert "startupFailure" not in waiting_row
+    assert waiting_row["restoreStatus"] == "waiting-for-model"
+    assert waiting_row["waitingForModel"] == [{"member": agent.uri}]
+    Draft202012Validator(row).validate(waiting_row)
+    app.user_id = uid_for(f"user:{app.owner}")
+    assert configure_cells(app, monkeypatch) is not None
+    app._agent_cell_registrar.settle("shape-worker")
+    saved = save_agent_model(app, "shape-worker", "codex")
+    binding = {key: saved[key] for key in ("bindingRef", "bindingRevision")}
     assert "startupFailure" not in app.agent_request("agent.list", {})["agents"][0]
     store = _LifecycleStore(app.state_db)
     target = replace(_spec(agent.actor), actor=agent.uri)
-    target = replace(target, harness=replace(target.harness, cwd=agent.cwd))
+    target = replace(
+        target,
+        harness=replace(target.harness, cwd=agent.cwd, model=MODEL, model_binding=binding),
+    )
     failed = replace(LifecycleOperation.create("shape-start-failed", target),
                      observed_entity_token=agent.entity_token)
     store.reserve(failed)
@@ -71,18 +86,32 @@ def test_closed_agent_row_equals_producer_keys(app, monkeypatch):
                     "Harness did not become ready", ipc_errors.HARNESS_START_FAILED)
     with monkeypatch.context() as patch:
         patch.setattr(app, "_lifecycle_manager", store)
+        patch.setattr(app, "_old_codex", {(agent.agent_id, agent.uri): "ended"}, raising=False)
         observed = app.agent_request("agent.list", {})["agents"][0]
         assert observed["startupFailure"]["operationId"] == failed.operation_id
         assert set(observed["startupFailure"]) == set(row["properties"]["startupFailure"]["properties"])
+        assert observed["oldPrograms"] == [{"member": agent.uri, "result": "ended"}]
         Draft202012Validator(row).validate(observed)
         store.reserve(LifecycleOperation.create("shape-start-retry", target))
         assert "startupFailure" not in app.agent_request("agent.list", {})["agents"][0]
+    with monkeypatch.context() as patch:
+        from mobe.core.app.terminals import members as terminal_members
+
+        app.desired_state.upsert_harness(
+            HarnessLaunchSpec("pi", agent.actor, False, session_ref="held-session", status="stopped")
+        )
+        patch.setattr(app, "_refused_for_session", {(agent.agent_id, agent.actor)}, raising=False)
+        patch.setattr(terminal_members, "pi_session_holder", lambda *_args: "holder-member")
+        session_row = app.agent_request("agent.list", {})["agents"][0]
+        assert session_row["sessionInUse"] == [{"member": agent.actor, "usedBy": "holder-member"}]
+        Draft202012Validator(row).validate(session_row)
+        app.desired_state.remove_harness("pi", agent.actor)
     produced = set(agent.to_json()) - {"entityToken"}
     produced |= set(app._agent_liveness.snapshot(agent.actor))
     produced |= _literal_dict_keys(app.agent_status_json)
     produced |= _literal_dict_keys(app._restore_agent_projection)
     produced |= set(app._cell_run_state_field(agent.uri))
-    produced |= set(observed)
+    produced |= set(waiting_row) | set(observed) | set(session_row)
     install_retained_user_agent(app)
     retained = app.agent_request("agent.get", {"name": USER_AGENT_NAME})["agent"]
     assert retained["userAgent"] is True and retained["userActor"]

@@ -81,19 +81,23 @@ def test_destroy_completes_after_five_definite_routine_failures(tmp_path, monkey
 def test_pause_failure_releases_routine_removal(tmp_path, monkeypatch, fenced):
     from mobe.core.domain.pac.interface import render_template
     from mobe.error.routine import RoutinePortError
-    from tests.support.identity.cell_runtime import registry_cell_runtime
+    from tests.support.members.model_binding import configure_cells
     from tests.support.pac import TIER_LAUNCHES
 
     app = application(tmp_path)
     enable_routine_coordinator(app, tmp_path)
-    registry_cell_runtime(app)
+    assert configure_cells(app, monkeypatch) is not None
     app.handle("agent.create", {"name": "foo"})
     agent = app.agents.require("foo")
+    app._agent_cell_registrar.settle(agent.actor)
     app.handle("agent.create", {"name": "other"})
     add_bound_routine(app, "second", "other")
     port = app._routine_coordinator
     service = app._routine_service.service
-    text = render_template("selfdrive", owner=agent.uri, escalate_to="user:op", tier_launches=TIER_LAUNCHES)
+    text = (
+        render_template("selfdrive", owner=agent.uri, escalate_to="user:op", tier_launches=TIER_LAUNCHES).rstrip()
+        + "\nlaunch:\n  harness: claude\n  model: group/work\n"
+    )
     service.add(yaml_text=text, owner="user:op")
     row = service.status(name="selfdrive")
     assert row["enabled"] and row["produces"] == agent.uri
@@ -370,15 +374,15 @@ def test_capmx_codex_interactive_sends_and_injects_natively():
     # MCP under on-request approvals, so proactive send and tool injection
     # are native rather than unsupported.
     caps = runtime_capabilities(
-        "codex", interactive=True, model="gpt-5.6-sol", declare=_declare
+        "codex", model="gpt-5.6-sol", declare=_declare
     )
     assert caps["proactive_send"] is True
     assert caps["tool_injection"] is True
 
 
 def test_capmx_unknown_session_harness_preserves_unknown_support():
-    caps = runtime_capabilities("protocol-negative", interactive=True, declare=_declare)
-    assert caps["interactive"] is True
+    caps = runtime_capabilities("protocol-negative", declare=_declare)
+    assert caps["interactive"] is False
     assert caps["harness"] == "protocol-negative"
     assert caps["tier"] is None
     assert caps["proactive_send"] is None
@@ -391,18 +395,18 @@ def test_capmx_application_supplies_native_capability_declarer(tmp_path, monkeyp
     native_declare = capability_provider.declare
     calls = []
 
-    def record_declare(harness, *, headless):
-        calls.append((harness, headless))
-        return native_declare(harness, headless=headless)
+    def record_declare(harness):
+        calls.append(harness)
+        return native_declare(harness)
 
     monkeypatch.setattr(capability_provider, "declare", record_declare)
     app = application(tmp_path)
     agent = app._ensure_agent(
-        URI, harness="pi", interactive=False,
+        URI, harness="pi",
         args=("--provider", "kimi-coding", "--model", "k3"),
     )
 
-    assert calls == [("pi", True)]
+    assert calls == ["pi"]
     assert agent is not None
     assert agent.capabilities["provider"] == "kimi-coding"
     assert agent.capabilities["model"] == "k3"
@@ -416,14 +420,14 @@ def test_capmx_application_declaration_failure_does_not_create_identity(tmp_path
 
     error = RuntimeError("synthetic capability declaration failure")
 
-    def fail_declare(harness, *, headless):
+    def fail_declare(harness):
         raise error
 
     monkeypatch.setattr(capability_provider, "declare", fail_declare)
     app = application(tmp_path)
 
     with pytest.raises(RuntimeError, match="synthetic capability declaration failure") as failure:
-        app._ensure_agent(URI, harness="pi", interactive=False)
+        app._ensure_agent(URI, harness="pi")
 
     assert failure.value is error
     assert app.agents.get("foo") is None

@@ -125,7 +125,7 @@ def _start(cwd: Path, rule: str):
     return CliRunner().invoke(
         _cli_root_app,
         [
-            "agent", "start", "claude", "--name", "rule-probe", "--headless", "--json",
+            "agent", "start", "claude", "--name", "rule-probe", "--json",
             "--cwd", str(cwd), "--", "--allowedTools", rule,
         ],
     )

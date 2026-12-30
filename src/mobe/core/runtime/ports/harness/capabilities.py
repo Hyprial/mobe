@@ -31,16 +31,12 @@ class HarnessConcurrency:
             raise ValueError("sequential harnesses must have concurrency=1")
 
 
-_CONCURRENCY: dict[tuple[str, bool], HarnessConcurrency] = {
-    ("jev", True): HarnessConcurrency("pool", 10),
-    ("jev", False): HarnessConcurrency("pool", 10),
+_CONCURRENCY: dict[str, HarnessConcurrency] = {
+    "jev": HarnessConcurrency("pool", 10),
 }
 
 
-def concurrency(harness: str, *, headless: bool) -> HarnessConcurrency:
+def concurrency(harness: str) -> HarnessConcurrency:
     """Return the fixed admission declaration for one harness kind."""
 
-    try:
-        return _CONCURRENCY[(harness, headless)]
-    except KeyError:
-        raise KeyError((harness, headless)) from None
+    return _CONCURRENCY[harness]

@@ -11,6 +11,7 @@ from threading import Event, Thread
 
 import pytest
 
+from mobe.core.app.composition.cells.reconcile import CellReconcileStartBarrier
 from mobe.core.app.composition.views import AgentIdentityProjectionView
 from mobe.core.app.lifecycle_manager import LifecycleOperation
 from mobe.core.runtime.ports import HarnessDelivery, HarnessResult
@@ -30,6 +31,7 @@ from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
 )
 from tests.support.agent_destroy import destroy_agent
+from tests.support.members.model_binding import save_agent_model
 
 KEY = "pi:worker"
 
@@ -46,7 +48,8 @@ class _Replacement:
         monkeypatch.setattr(launcher, "start", self.start)
         monkeypatch.setattr(self.harness, "_restart_backoff_seconds", 0.0)
         monkeypatch.setattr(self.harness, "_agent_identity", AgentIdentityProjectionView(app._agent_session_domains))
-        app.handle("agent.create", {"name": "worker"})
+        app._cell_reconcile_barrier = CellReconcileStartBarrier(opened=False)
+        save_agent_model(app, "worker", "pi")
         self.sentinel = Path(app.agents.resolve_workspace_path("worker")) / "retained"
         self.sentinel.touch()
         self.spec = HarnessLaunchSpec("pi", "worker", True, cwd=app.test_workspace)
@@ -280,7 +283,7 @@ def test_an_immediate_second_stop_goes_on_as_before(rig):
 def test_a_launch_that_fails_after_the_stop_is_retried_as_before(rig):
     rig.begin()
     rig.launch_error = RuntimeError("injected launch failure")
-    rig.refuse(rig.new, "injected launch failure")
+    rig.refuse(rig.new, "private terminal host is unavailable")
     assert rig.record.process is None and rig.row["state"] == "retrying"
     rig.launch_error = None
     rig.restarted_once(rig.new)

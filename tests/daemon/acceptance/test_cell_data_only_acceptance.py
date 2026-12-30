@@ -48,7 +48,9 @@ def test_body_retention_follows_agent_cell_documents(
     golden_daemon, monkeypatch
 ) -> None:
     daemon, recorder = boot_like_services(
-        golden_daemon(bypass=False, links=False), monkeypatch, crowd=True
+        golden_daemon(bypass=False, links=False, seed_model_bindings=False),
+        monkeypatch,
+        crowd=True,
     )
     app = daemon.app
     docs = OrgCellDocs(app)

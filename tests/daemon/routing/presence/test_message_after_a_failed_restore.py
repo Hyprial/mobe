@@ -14,6 +14,7 @@ see them in a pass).
 
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import replace
 from threading import Timer
@@ -22,10 +23,10 @@ from uuid import uuid4
 import pytest
 
 from mobe.core.app.application import restore
-from mobe.core.app.terminals import HcAcquisitionError
+from mobe.core.app.terminals import HcAcquisitionError, members
 from mobe.core.app.terminals.members import launch_resource_token
 
-from .restart_world import SETTLE_SECONDS, World, stand_in_for_the_codex_pair
+from .restart_world import SETTLE_SECONDS, World
 
 SHORT_ROUND_SECONDS = 12.0
 LONG_ROUND_SECONDS = 600.0
@@ -39,9 +40,8 @@ def make_world(tmp_path_factory, monkeypatch):
     built: list[World] = []
 
     def make(harness: str, member: str = "editor") -> World:
-        world = World(tmp_path_factory.mktemp("hc"), member, harness)
+        world = World(tmp_path_factory.mktemp("hc"), member, harness, save_models=True)
         built.append(world)
-        stand_in_for_the_codex_pair(monkeypatch, world)
         return world
 
     yield make
@@ -88,13 +88,29 @@ def test_the_list_says_why_it_does_not_run_and_how_to_start_it(not_restored, har
     assert seen["hostStarts"] == 1, seen
 
 
+def test_the_list_promises_no_try_to_a_member_that_gets_no_messages(make_world) -> None:
+    """A message to a member that is not the entry of its cell is refused, so only the command helps."""
+    world = make_world("claude")
+    world.entry_member = "writer"
+    world.host_can_start = False
+    world.restart_daemon()
+    seen = world.measure("the round is over, another member is the entry")
+    message = seen["agentList"][0]["startupFailure"]["message"]
+    assert "message" not in message, seen
+    assert "`mobe agent start claude --name writer --member editor`" in message, seen
+    logged = [fields["detail"] for event, fields in world.events if event == "member.terminal.not_restored"]
+    assert logged == [message], seen
+
+
 def test_an_agent_stopped_afterwards_gives_no_reason_and_is_not_started_by_a_message(not_restored) -> None:
+    """The stop took the address of ``editor`` away; mail for the Agent still arrives, and ``editor`` would read it."""
     world = not_restored("claude")
     _host_later(world, "answers-again")
     assert world.app.handle("agent.stop", {"name": "writer"})["ok"]
-    answer = world.send("hello", may_be_refused=True)
+    answer = world.send("hello", to=world.agent.uri)
     time.sleep(SETTLE_SECONDS)
     seen = world.measure("message after a stop by the user", answer=answer)
+    assert answer["ok"], seen
     assert seen["starts"] == 0 and not seen["running"] and seen["stored"] != "running", seen
     assert "startupFailure" not in seen["agentList"][0], seen
 
@@ -165,6 +181,118 @@ def test_a_new_message_starts_it(not_restored, state, harness) -> None:
     assert answer["ok"], seen
     assert seen["running"] and seen["starts"] == 1, seen
     assert world.session in world.starts()[0], seen
+
+
+@pytest.mark.parametrize("arrives", ["after-the-round", "during-the-round"])
+def test_mail_for_the_agent_starts_its_named_entry_member(make_world, arrives) -> None:
+    """The mail goes to the Agent's own address; the entry of its cell reads it, and here that is ``editor``."""
+    world = make_world("claude")
+    assert world.agent.uri != world.address
+    world.host_can_start = False
+    world.begin_restart()
+    assert world.wait(lambda: world.host_starts == 1), world.measure("the wait has not begun")
+    if arrives == "during-the-round":
+        world.send("hello", to=world.agent.uri)
+        world.host_can_start = True
+        world.end_restart()
+    else:
+        world.end_restart()
+        seen = world.measure("the round is over")
+        assert seen["starts"] == 0 and seen["stored"] == "running", seen
+        world.host_can_start = True
+        world.send("hello", to=world.agent.uri)
+    world.wait(world.running)
+    seen = world.measure(f"mail for the Agent, {arrives}")
+    assert seen["running"] and seen["starts"] == 1, seen
+
+
+def _given_up_before_the_entry_is_known(make_world) -> World:
+    """A message for the Agent waits, the round is over, and nobody knows which member reads it."""
+    world = make_world("claude")
+    world.entry_is_known = False
+    world.host_can_start = False
+    world.begin_restart()
+    assert world.wait(lambda: world.host_starts == 1), world.measure("the wait has not begun")
+    world.send("hello", to=world.agent.uri)
+    world.end_restart()
+    time.sleep(SETTLE_SECONDS)
+    seen = world.measure("the round is over, the entry is not known")
+    assert seen["starts"] == 0 and seen["stored"] == "running" and seen["hostStarts"] == 1, seen
+    return world
+
+
+def _looking_for_the_entry() -> int:
+    return sum(thread.name == "mobe-restore-entry" for thread in threading.enumerate())
+
+
+def _the_entry_becomes_known(world: World) -> None:
+    world.host_can_start = True
+    world.entry_is_known = True
+
+
+def test_mail_that_waits_for_the_entry_to_be_known_starts_it(make_world) -> None:
+    """The restore gave up while nobody knew which member reads the mail; no other message comes afterwards."""
+    world = _given_up_before_the_entry_is_known(make_world)
+    _the_entry_becomes_known(world)
+    world.wait(world.running)
+    seen = world.measure("the entry is known")
+    assert seen["running"] and seen["starts"] == 1, seen
+
+
+def test_the_wait_for_the_entry_ends_and_the_next_message_starts_it(make_world, monkeypatch) -> None:
+    monkeypatch.setattr(members, "_ENTRY_WAIT_SECONDS", 1.0, raising=False)
+    world = _given_up_before_the_entry_is_known(make_world)
+    ended = world.wait(lambda: _looking_for_the_entry() == 0)
+    assert ended, world.measure("still looking for the entry")
+    _the_entry_becomes_known(world)
+    time.sleep(SETTLE_SECONDS)
+    seen = world.measure("the entry is known after the wait")
+    assert seen["starts"] == 0 and not seen["running"], seen
+    world.send("again", to=world.agent.uri)
+    world.wait(world.running)
+    seen = world.measure("the next message")
+    assert seen["running"] and seen["starts"] == 1, seen
+
+
+def test_only_one_wait_for_the_entry_runs_for_a_member(make_world) -> None:
+    world = _given_up_before_the_entry_is_known(make_world)
+    assert _looking_for_the_entry() == 1, world.measure("the wait has not begun")
+    for _ in range(3):
+        members.retry_for_waiting_message(world.app, world.row)
+    looking = _looking_for_the_entry()
+    assert looking == 1, world.measure("asked again", looking=looking)
+    _the_entry_becomes_known(world)
+    world.wait(world.running)
+    seen = world.measure("the entry is known")
+    assert seen["running"] and seen["starts"] == 1, seen
+
+
+@pytest.mark.parametrize("end", ["time-is-up", "an-error"])
+def test_a_wait_for_the_entry_that_ended_can_begin_again(make_world, monkeypatch, end) -> None:
+    """However the wait ended, it leaves nothing behind that keeps a later one from starting the Agent."""
+    if end == "time-is-up":
+        monkeypatch.setattr(members, "_ENTRY_WAIT_SECONDS", 1.0, raising=False)
+    world = _given_up_before_the_entry_is_known(make_world)
+    find = world.app._harness_entry_member
+
+    def fails_for_the_wait(agent):
+        if threading.current_thread().name == "mobe-restore-entry":
+            raise RuntimeError("the entry cannot be read")
+        return find(agent)
+
+    if end == "an-error":
+        world.app._harness_entry_member = fails_for_the_wait
+    ended = world.wait(lambda: _looking_for_the_entry() == 0)
+    assert ended, world.measure("still looking for the entry")
+    world.app._harness_entry_member = find
+    monkeypatch.setattr(members, "_ENTRY_WAIT_SECONDS", 60.0, raising=False)
+    members.retry_for_waiting_message(world.app, world.row)
+    looking = _looking_for_the_entry()
+    assert looking == 1, world.measure("asked again", looking=looking)
+    _the_entry_becomes_known(world)
+    world.wait(world.running)
+    seen = world.measure("the entry is known")
+    assert seen["running"] and seen["starts"] == 1, seen
 
 
 @pytest.mark.parametrize("harness", ["claude", "pi", "codex"])

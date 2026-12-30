@@ -28,6 +28,7 @@ from mobe.core.app.composition.cells.reconcile import (
 )
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.reconcile.startup.test_startup_adopt import _World
+from tests.support.members.launch_digests import launch_digests as launch_digests
 
 
 def _seeded(world: _World) -> Any:
@@ -60,7 +61,7 @@ def test_the_template_seed_never_releases_a_held_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(cell_agents, "SEED_HARNESS", "seeding-disabled")
-    world = _World(tmp_path, barrier=CellReconcileStartBarrier(opened=False), status="failed")
+    world = _World(tmp_path, barrier=CellReconcileStartBarrier(opened=False), status="failed", saved_model=False)
     try:
         world.barrier.open()
         wait_until(

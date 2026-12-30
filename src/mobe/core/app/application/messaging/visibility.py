@@ -5,6 +5,12 @@ Decision notes (I4b, owner items Q0-a and Q0-d, 2026-11-23): the
 channel entry point left and ``_enforce_channel`` is deleted; the send-to
 ledger no longer skips route targets because there are none.
 
+Entry member in a terminal (#2467): mail for the Agent is kept at the Agent's
+address, and a named member has an address of its own.  The named member that is
+the entry now reads both.  Nothing is remembered from the launch: every read,
+ack and reply asks for the published entry again, so a former entry stops at once
+and its unanswered messages stay pending for the new one.
+
 Decision note (#2992): nothing is written in another's name.  The local
 operator may name an Agent with ``onBehalfOf`` only on the three methods that
 look at that Agent's record; the method registry refuses it on every other one.  ``message.read_body`` and
@@ -20,7 +26,7 @@ from dataclasses import dataclass
 import re
 import time
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import (
     lark_reply_adapter,
 )
@@ -528,7 +534,33 @@ class _VisibilityMixin:
             uid = self._bound_inbox_uid()
             if uid is not None and canonical_user_uri(uid) != address:
                 return (address, canonical_user_uri(uid))
+        cell = self._terminal_member_cell(address)
+        if cell is not None and cell[1] == cell[2] != cell[0].uri:
+            return (address, cell[0].uri)
         return (address,)
+
+    def _address_member(self, address: str) -> tuple[Any, str] | None:
+        """The registered Agent an address belongs to, and the member it names."""
+
+        parsed = parse_agent_uri(address)
+        if parsed is None:
+            return None
+        member = member_actor_parts(parsed[2])
+        agent = self.agents.get(member[0] if member else address)
+        if agent is None or (agent.owner, agent.machine) != parsed[:2]:
+            return None
+        if member is None:
+            return (agent, agent.uri) if agent.uri == address else None
+        return (agent, member[1]) if agent.actor == member[0] else None
+
+    def _terminal_member_cell(self, address: str) -> tuple[Any, str, str] | None:
+        """Agent, member and current entry of a member that runs in a terminal."""
+
+        found = self._address_member(address)
+        entry = self._harness_entry_member(found[0]) if found is not None else None
+        if entry is None or address not in self._interactive_member_actors():
+            return None
+        return (*found, entry)
 
     def _harness_inbox_address(self, name: str) -> str:
         """Keep the supervised Agent inbox stable when its set of running members changes."""
@@ -541,6 +573,15 @@ class _VisibilityMixin:
         if agent is not None and (agent.owner, agent.machine, agent.actor) == (*parsed[:2], name):
             return agent.uri
         return canonical
+
+    def _entry_member_agent(self, address: str) -> str | None:
+        """The Agent a named member writes for: only the current entry member of its cell has one."""
+
+        cell = self._terminal_member_cell(address)
+        if cell is not None:
+            return str(cell[0].uri) if cell[1] == cell[2] else None
+        scope = self._entry_reply_scope(address)
+        return scope[0] if scope is not None else None
 
     def _harness_entry_member(self, agent) -> str | None:
         from mobe.core.app.composition.cell_delivery.headless import admitted_entry_member
