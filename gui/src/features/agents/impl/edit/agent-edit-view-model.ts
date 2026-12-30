@@ -287,6 +287,8 @@ export interface AgentEditSource {
   readonly agentDirectory?: readonly AgentDirectoryRow[] | null;
   readonly routes: Readonly<Record<string, readonly string[]>>;
   readonly cwd: string;
+  readonly baseCwd?: string;
+  readonly cwdEditable?: boolean;
   readonly startAfterCreate: boolean;
   readonly runState: string | null;
   readonly editor: EditorTarget | null;
@@ -500,7 +502,9 @@ function diffExtra(source: AgentEditSource): DiffExtra {
     name: [source.baseDisplayName ?? '', source.displayName],
     look: baseLook !== null && source.look !== null ? [baseLook, source.look] : undefined,
     image: source.imageChange,
-    cwd: create ? ['', source.cwd.trim()] : undefined,
+    cwd: create || (source.cwdEditable ?? false)
+      ? [create ? '' : source.baseCwd ?? '', source.cwd.trim()]
+      : undefined,
     models: Object.entries(source.modelEdits ?? {}).flatMap(([ref, selection]) => selection ? [{
       label: ref === selfRef ? '默认 harness 的模型' : `成员 ${ref} 的模型`,
       value: `${harnessKindLabel(selection.harness)} · ${selection.model.trim() || '未填写'}`,
@@ -586,7 +590,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
     },
     run: {
       cwd: source.cwd,
-      cwdEditable: create,
+      cwdEditable: source.cwdEditable ?? create,
       startAfterCreate: create && refs.length > 0 ? source.startAfterCreate : null,
       runState: create ? null : source.runState,
     },

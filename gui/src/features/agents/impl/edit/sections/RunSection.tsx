@@ -1,7 +1,7 @@
 /**
  * Decision record (GUI rework P2, 2026-12-09; P2-plan §1.4, owner decisions #10, #12):
  * - 运行 holds what only this machine uses and is never written into the cell.
- * - The working directory is typed when creating and read-only afterwards.
+ * - The working directory is typed when creating, or while an owned stopped local Agent is being prepared to start.
  * - The credential row names the shared gateway account; it links to the device page only when that page is
  *   reachable, and its label is 「网关账号」 so it never collides with the shell's 「设备」 control.
  * - 「创建后立即启动」 appears only while creating a draft that has a harness member.

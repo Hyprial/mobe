@@ -1127,3 +1127,75 @@ describe('agents route module ports and availability', () => {
     expect(createAgentPorts({ client: bootstrap.connection.client, methodAccess: refusing })).toBe(ports);
   });
 });
+
+it('lets the owner edit a stopped local Agent directory and only saves it when starting', async () => {
+  const cell = cellAt(1);
+  let row = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const, noProcess: true as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  const start = vi.fn(async (_name: string, options?: { readonly cwd?: string | null }) => {
+    row = { ...row, cwd: options?.cwd ?? row.cwd };
+    return { accepted: true, running: false, warnings: [] };
+  });
+  const cellUpdate = vi.fn();
+  const { result } = harness({
+    sessionIdentity: 'alice',
+    ports: { cellGet: async () => got(cell), cellUpdate, list: async () => [row], start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  expect(result.current.model.run.cwd).toBe('/work/old');
+  expect(result.current.model.run.cwdEditable).toBe(true);
+  expect(result.current.actions.onCwd).toBeDefined();
+
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  expect(result.current.model.review).toMatchObject({ kind: 'diff' });
+  expect(result.current.model.review?.kind === 'diff'
+    && result.current.model.review.groups.flatMap((group) => group.lines)).toContainEqual({ label: '工作目录', value: '/work/old → /work/new' });
+  expect(result.current.actions.onPublishAndStart).toBeDefined();
+  expect(result.current.actions.onPublish).toBeUndefined();
+
+  await act(async () => { result.current.actions.onPublishAndStart?.(); });
+  expect(start).toHaveBeenCalledWith('a.lead', { cwd: '/work/new' });
+  expect(cellUpdate).not.toHaveBeenCalled();
+});
+
+it('keeps a stopped Agent directory read-only for another account', async () => {
+  const row = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: null, model: null, harness: null, preferredHarness: null,
+    capabilities: [], runState: { runtime: 'offline' as const, noProcess: true as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  const { result } = harness({
+    sessionIdentity: 'bob',
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row] },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  expect(result.current.model.run.cwdEditable).toBe(false);
+  expect(result.current.actions.onCwd).toBeUndefined();
+});
+
+it('refuses an invalid directory without dispatching agent.start', async () => {
+  const row = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: null, model: null, harness: null, preferredHarness: null,
+    capabilities: [], runState: { runtime: 'offline' as const, noProcess: true as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  const start = vi.fn(async () => ({ accepted: true, running: false, warnings: [] }));
+  const shell = fakeShell();
+  const { result } = harness({
+    sessionIdentity: 'alice', shell,
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row], start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('relative/path'));
+  act(() => result.current.actions.onReview?.());
+  await act(async () => { result.current.actions.onPublishAndStart?.(); });
+  expect(start).not.toHaveBeenCalled();
+  expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: '工作目录必须是非空的绝对路径。' });
+});
