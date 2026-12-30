@@ -207,39 +207,41 @@ class _AgentStartMixin:
             raise DaemonRequestError(ipc_errors.AGENT_NOT_FOUND, "Resume requires an existing Agent.")
         if still is not None and agent is None:
             return None
-        expected_agent = params.get("expectedAgent")
-        if expected_agent is not None:
-            if agent is None:
-                raise DaemonRequestError(ipc_errors.AGENT_NOT_FOUND, "Expected Agent no longer exists.")
-            if (
-                expected_agent.get("uri") != agent.uri
-                or expected_agent.get("actor") != agent.actor
-                or expected_agent.get("createdAtMs") != agent.created_at_ms
-            ):
+        def validate_directory_fences(current_agent, desired_before) -> None:
+            expected_agent = params.get("expectedAgent")
+            if expected_agent is not None:
+                if current_agent is None:
+                    raise DaemonRequestError(ipc_errors.AGENT_NOT_FOUND, "Expected Agent no longer exists.")
+                if (
+                    expected_agent.get("uri") != current_agent.uri
+                    or expected_agent.get("actor") != current_agent.actor
+                    or expected_agent.get("createdAtMs") != current_agent.created_at_ms
+                ):
+                    raise DaemonRequestError(
+                        ipc_errors.AGENT_VERSION_CONFLICT,
+                        "Agent changed before fenced start",
+                    )
+            if "expectedCwd" in params and current_agent is not None and params.get("expectedCwd") != current_agent.cwd:
                 raise DaemonRequestError(
                     ipc_errors.AGENT_VERSION_CONFLICT,
-                    "Agent changed before fenced start",
+                    "Agent working directory changed before fenced start",
                 )
-        if "expectedCwd" in params and agent is not None and params.get("expectedCwd") != agent.cwd:
-            raise DaemonRequestError(
-                ipc_errors.AGENT_VERSION_CONFLICT,
-                "Agent working directory changed before fenced start",
-            )
-        if params.get("expectedStopped") is True:
-            desired_before = self.desired_state.load()
-            member_name = requested_member or name
-            member_state = next(
-                (
-                    item.status
-                    for item in desired_before.harnesses
-                    if item.name == name and (item.member or name) == member_name
-                ),
-                None,
-            )
-            if member_state not in (None, "stopped"):
-                code = ipc_errors.AGENT_ALREADY_RUNNING if member_state == "running" else ipc_errors.AGENT_VERSION_CONFLICT
-                message = "Agent member is already running" if member_state == "running" else "Agent member is not stopped"
-                raise DaemonRequestError(code, message)
+            if params.get("expectedStopped") is True:
+                member_name = requested_member or name
+                member_state = next(
+                    (
+                        item.status
+                        for item in desired_before.harnesses
+                        if item.name == name and (item.member or name) == member_name
+                    ),
+                    None,
+                )
+                if member_state not in (None, "stopped"):
+                    code = ipc_errors.AGENT_ALREADY_RUNNING if member_state == "running" else ipc_errors.AGENT_VERSION_CONFLICT
+                    message = "Agent member is already running" if member_state == "running" else "Agent member is not stopped"
+                    raise DaemonRequestError(code, message)
+
+        validate_directory_fences(agent, self.desired_state.load())
         if params.get("approve", True) is True:
             restored = self._bring_back(params, name, requested_harness, requested_member or name)
             if restored is not None:
@@ -445,6 +447,7 @@ class _AgentStartMixin:
                 harness=harness,
                 runtime=RUNTIME_INTERACTIVE,
             )
+        validate_directory_fences(self.agents.get(name), self.desired_state.load())
         selected = prepare_start(
             self,
             requested,
