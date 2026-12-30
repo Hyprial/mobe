@@ -106,6 +106,8 @@ export interface OrgMachineRecord {
 }
 
 export interface OrgNetworkView {
+  readonly orgIds: readonly string[] | null;
+  readonly unavailableOrgs: readonly { readonly org: string; readonly reason: string }[];
   readonly panes: Readonly<Record<'directory' | 'mappedPeers' | 'sidecar', boolean>>;
   readonly devices: readonly {
     readonly id: string;

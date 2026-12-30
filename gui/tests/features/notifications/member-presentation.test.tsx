@@ -17,26 +17,33 @@ const org = 'group-mobe-dev';
 const spaceId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const account = 'user:test@example.invalid';
 
-async function openMemberNotification() {
+async function openMemberNotification(options: { readonly networkSelfOwner?: string; readonly networkOrgs?: readonly string[] } = {}) {
   const { connection, calls } = await connectFeedMock({
     scenario: 'success', cases: { 'notifications.list': 'three-kinds', 'notifications.seen': 'see-all' },
   });
   let show!: (rows: unknown) => void;
   let fail!: (error: Error) => void;
+  let memberReads = 0;
   const memberRead = new Promise<unknown>((resolve, reject) => { show = resolve; fail = reject; });
   const port = orgPortDouble((method) => {
     switch (method) {
       case 'org.list': return orgList([{ org, spaceId, current: true }]);
       case 'org.network': return {
-        orgs: [org], unavailableOrgs: [], dataProblems: [], directory: { [org]: [] },
-        self: { deviceId: 'dev-self', owner: account },
+        orgs: options.networkOrgs ?? [org], unavailableOrgs: [], dataProblems: [], directory: { [org]: [] },
+        self: { deviceId: 'dev-self', owner: options.networkSelfOwner ?? account },
       };
       case 'targets': return { targets: [] };
       case 'hosts': return { hosts: [] };
       case 'orgfs.spaces': return {
         spaces: [{ space_id: spaceId, name: org, owner: account, created_at: '2026-12-09T09:30:00Z' }],
       };
-      case 'orgfs.members': return memberRead;
+      case 'orgfs.members':
+        memberReads += 1;
+        return memberReads === 1 ? {
+          members: [
+            { user: account, mode: 'ro', space_id: spaceId, added_by: account, added_at: '2026-12-09T09:30:00Z' },
+          ],
+        } : memberRead;
       default: return notServed(method);
     }
   });
@@ -90,5 +97,23 @@ it('keeps the notification unread when the requested member list fails', async (
   const { fail, seen } = await openMemberNotification();
   await act(async () => fail(domainError('IPC_TIMEOUT', 'orgfs.members')));
   expect(await screen.findByText(/读取成员身份超时/)).toBeVisible();
+  expect(seen()).toEqual([]);
+});
+
+it('keeps the notification unread when the roster contradicts the signed-in account', async () => {
+  const { show, seen } = await openMemberNotification({ networkSelfOwner: 'user:other@example.invalid' });
+  await act(async () => show({ members: [
+    { user: account, mode: 'ro', space_id: spaceId, added_by: account, added_at: '2026-12-09T09:30:00Z' },
+  ] }));
+  await waitFor(() => expect(screen.getByText(/test@example.invalid/)).toBeVisible());
+  expect(seen()).toEqual([]);
+});
+
+it('keeps the notification unread when the network snapshot excludes the target organisation', async () => {
+  const { show, seen } = await openMemberNotification({ networkOrgs: [] });
+  await act(async () => show({ members: [
+    { user: account, mode: 'ro', space_id: spaceId, added_by: account, added_at: '2026-12-09T09:30:00Z' },
+  ] }));
+  await waitFor(() => expect(screen.getByText(/test@example.invalid/)).toBeVisible());
   expect(seen()).toEqual([]);
 });

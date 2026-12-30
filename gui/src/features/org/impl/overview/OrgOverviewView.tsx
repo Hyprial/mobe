@@ -28,6 +28,7 @@ import {
 } from './use-org-overview-controller';
 import './org-overview.css';
 import type { MemberPresentationProof } from '../../../notifications';
+import { sameUser } from '../domain/selectors';
 
 function Title({ org }: { readonly org: OverviewOrg }) {
   return (
@@ -143,15 +144,20 @@ export interface OrgOverviewViewProps {
   readonly notice?: ReactNode;
   readonly onMembersPresented?: (proof: MemberPresentationProof) => void;
   readonly expectedOrgId?: string;
+  readonly expectedAccount?: string | null;
 }
 
-export function OrgOverviewView({ controller, notice, onMembersPresented, expectedOrgId }: OrgOverviewViewProps) {
+export function OrgOverviewView({ controller, notice, onMembersPresented, expectedOrgId, expectedAccount }: OrgOverviewViewProps) {
   const { model } = controller;
   const org = model.org;
   useEffect(() => {
     const currentOrg = model.org;
-    const readable = model.people?.some((person) => person.isMe) === true;
+    const identityMatches = expectedAccount !== null && expectedAccount !== undefined
+      && model.people?.some((person) => sameUser(person.owner, expectedAccount)) === true;
+    const readable = identityMatches && model.people?.some((person) => person.isMe) === true;
     const rowsMatchSpace = model.people?.every((person) => person.spaceId === currentOrg?.spaceId) === true;
+    const networkMatchesOrg = model.networkOrgIds?.includes(currentOrg?.id ?? '') === true
+      && !model.networkUnavailableOrgs.some((item) => item.org === currentOrg?.id);
     if (
       model.status === 'ready'
       && model.tab === 'members'
@@ -162,6 +168,7 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
       && model.membersReadStatus === 'ready'
       && readable
       && rowsMatchSpace
+      && networkMatchesOrg
       && controller.identityIssue === undefined
       && expectedOrgId
     ) {
@@ -172,7 +179,8 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
       };
       onMembersPresented?.(proof);
     }
-  }, [expectedOrgId, model.membersReadStatus, model.org, model.people, model.tab, onMembersPresented]);
+  }, [expectedAccount, expectedOrgId, model.membersReadStatus, model.networkOrgIds, model.networkUnavailableOrgs,
+    model.org, model.people, model.tab, onMembersPresented]);
   return (
     <ShellPage
       title={org ? <Title org={org} /> : '组织'}
@@ -202,9 +210,11 @@ export interface OrgOverviewScreenProps {
   readonly notice?: ReactNode;
   readonly onMembersPresented?: (proof: MemberPresentationProof) => void;
   readonly expectedOrgId?: string;
+  readonly expectedAccount?: string | null;
   readonly navigationInstance?: number;
 }
 
-export function OrgOverviewScreen({ shell, route, access, avatarPorts, notice, onMembersPresented, navigationInstance }: OrgOverviewScreenProps) {
-  return <OrgOverviewView controller={useOrgOverview(shell, route, access, avatarPorts, navigationInstance)} notice={notice} onMembersPresented={onMembersPresented} expectedOrgId={route.orgId} />;
+export function OrgOverviewScreen({ shell, route, access, avatarPorts, notice, onMembersPresented, expectedAccount, navigationInstance }: OrgOverviewScreenProps) {
+  return <OrgOverviewView controller={useOrgOverview(shell, route, access, avatarPorts, navigationInstance)} notice={notice}
+    onMembersPresented={onMembersPresented} expectedOrgId={route.orgId} expectedAccount={expectedAccount} />;
 }

@@ -114,7 +114,8 @@ export function presentPendingNotification(
     || (pending.orgId !== undefined
       && (!proof
         || pending.orgId !== proof.orgId
-        || (pending.spaceId !== undefined && pending.spaceId !== proof.spaceId)
+        || pending.spaceId === undefined
+        || pending.spaceId !== proof.spaceId
         || !proof.readable))
   ) return;
   const current = pending;
@@ -142,6 +143,9 @@ function createStore(port: NotificationsPort): NotificationsStore {
   let seenThroughSeq: number | null = null;
   const confirmedSeenIds = new Set<string>();
   let seenMutationGeneration = 0;
+  let lastListedMutationGeneration = 0;
+  let postMutationListObserved = false;
+  const inFlightSeen = new Map<string, Promise<void>>();
 
   const applySeenBoundary = (items: readonly NoticeItem[]): readonly NoticeItem[] => (
     seenThroughSeq === null
@@ -153,15 +157,20 @@ function createStore(port: NotificationsPort): NotificationsStore {
     applySeenBoundary(items).map((item) => confirmedSeenIds.has(item.id) && item.unseen ? { ...item, unseen: false } : item)
   );
 
+  const localUnseenCount = (): number => state.items.filter((item) => item.unseen).length;
+
   const refreshStatus = async () => {
     const generation = ++statusGeneration;
     const outcome = await port.status();
     if (generation !== statusGeneration) return;
-    if (outcome.status === 'ok') set({ unseenCount: outcome.value.unseenCount });
+    if (outcome.status === 'ok') {
+      set({ unseenCount: Math.max(outcome.value.unseenCount, postMutationListObserved ? localUnseenCount() : 0) });
+    }
   };
 
   const load = async () => {
     const generation = ++listGeneration;
+    const mutationAtStart = seenMutationGeneration;
     set({ status: 'loading', refusal: null });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE });
     if (generation !== listGeneration) return false;
@@ -175,6 +184,10 @@ function createStore(port: NotificationsPort): NotificationsStore {
     }
     const { items, nextCursor } = outcome.value;
     const visibleItems = applyConfirmedSeen(items);
+    if (mutationAtStart > lastListedMutationGeneration) {
+      lastListedMutationGeneration = mutationAtStart;
+      postMutationListObserved = true;
+    }
     set({ status: visibleItems.length === 0 ? 'empty' : 'ready', items: visibleItems, nextCursor });
     return true;
   };
@@ -182,6 +195,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
   const loadMore = async (): Promise<NotificationsOutcome<unknown> | null> => {
     if (state.nextCursor === null || state.loadingMore) return null;
     const generation = listGeneration;
+    const mutationAtStart = seenMutationGeneration;
     const cursor = state.nextCursor;
     set({ loadingMore: true });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, cursor });
@@ -195,32 +209,50 @@ function createStore(port: NotificationsPort): NotificationsStore {
     }
     const known = new Set(state.items.map((item) => item.id));
     const added = applyConfirmedSeen(outcome.value.items).filter((item) => !known.has(item.id));
+    if (mutationAtStart > lastListedMutationGeneration) {
+      lastListedMutationGeneration = mutationAtStart;
+      postMutationListObserved = true;
+    }
     set({ loadingMore: false, items: [...state.items, ...added], nextCursor: outcome.value.nextCursor });
     return outcome;
   };
 
   const markSeen = async (eventId: string) => {
+    const existing = inFlightSeen.get(eventId);
+    if (existing) {
+      await existing;
+      return;
+    }
     if (state.status !== 'ready') return;
     const item = state.items.find((candidate) => candidate.id === eventId);
     if (!item?.unseen) return;
-    const mutation = ++seenMutationGeneration;
-    listGeneration += 1;
-    statusGeneration += 1;
-    const outcome = await port.seen({ eventId });
-    if (outcome.status !== 'ok') {
-      await refreshStatus();
-      return;
+    const operation = (async () => {
+      const mutation = ++seenMutationGeneration;
+      listGeneration += 1;
+      statusGeneration += 1;
+      const outcome = await port.seen({ eventId });
+      if (outcome.status !== 'ok') {
+        await refreshStatus();
+        return;
+      }
+      confirmedSeenIds.add(eventId);
+      if (mutation !== seenMutationGeneration) {
+        set({ items: applyConfirmedSeen(state.items) });
+        return;
+      }
+      statusGeneration += 1;
+      const items = applyConfirmedSeen(state.items);
+      set({
+        items,
+        unseenCount: Math.max(outcome.value.unseenCount, postMutationListObserved ? items.filter((item) => item.unseen).length : 0),
+      });
+    })();
+    inFlightSeen.set(eventId, operation);
+    try {
+      await operation;
+    } finally {
+      if (inFlightSeen.get(eventId) === operation) inFlightSeen.delete(eventId);
     }
-    confirmedSeenIds.add(eventId);
-    if (mutation !== seenMutationGeneration) {
-      set({ items: applyConfirmedSeen(state.items) });
-      return;
-    }
-    statusGeneration += 1;
-    set({
-      unseenCount: outcome.value.unseenCount,
-      items: applyConfirmedSeen(state.items),
-    });
   };
 
   const markAllSeen = async () => {
@@ -240,17 +272,18 @@ function createStore(port: NotificationsPort): NotificationsStore {
       set({ markingAllSeen: false });
       return;
     }
+    seenThroughSeq = Math.max(seenThroughSeq ?? 0, throughSeq);
+    for (const id of ids) confirmedSeenIds.add(id);
     if (mutation !== seenMutationGeneration) {
       set({ markingAllSeen: false, items: applyConfirmedSeen(state.items) });
       return;
     }
     statusGeneration += 1;
-    seenThroughSeq = Math.max(seenThroughSeq ?? 0, throughSeq);
-    for (const id of ids) confirmedSeenIds.add(id);
+    const items = applyConfirmedSeen(state.items);
     set({
       markingAllSeen: false,
-      unseenCount: outcome.value.unseenCount,
-      items: applyConfirmedSeen(state.items),
+      items,
+      unseenCount: Math.max(outcome.value.unseenCount, postMutationListObserved ? items.filter((item) => item.unseen).length : 0),
     });
   };
 

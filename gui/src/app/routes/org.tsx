@@ -110,6 +110,7 @@ function OrgOverviewRoute({ ctx, route }: {
         proof,
         ctx.capabilities.chatSession?.generation,
       )}
+      expectedAccount={ctx.state.sessionIdentity ?? ctx.capabilities.chatSession?.actor ?? null}
     />
   );
 }

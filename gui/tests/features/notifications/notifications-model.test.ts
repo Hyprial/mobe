@@ -173,6 +173,14 @@ describe('notifications adapter and store', () => {
     expect(consumed).toEqual(['event-a']);
   });
 
+  it('refuses presentation when the original organisation space was unknown', () => {
+    const consumed: string[] = [];
+    const route = JSON.stringify({ page: 'org', orgId: 'org-a', tab: 'members' });
+    registerPendingNotification('account-a', 4, route, 'event-a', (id) => consumed.push(id), { orgId: 'org-a', spaceId: null });
+    presentPendingNotification('account-a', 4, route, { orgId: 'org-a', spaceId: 'space-a', readable: true });
+    expect(consumed).toEqual([]);
+  });
+
   it('does not let a remounted session consume an older navigation binding', () => {
     const consumed: string[] = [];
     const route = JSON.stringify({ page: 'org', orgId: 'org-a', tab: 'members' });
@@ -241,6 +249,55 @@ describe('notifications adapter and store', () => {
     release();
     await staleLoad;
     expect(store.get().items.find((item) => item.id === THREE[0].id)?.unseen).toBe(false);
+  });
+
+  it('deduplicates an in-flight single-seen request for the same event', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const seen = vi.fn(async () => {
+      await gate;
+      return { status: 'ok' as const, value: { unseenCount: THREE.length - 1 } };
+    });
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok', value: { items: THREE, nextCursor: null } }),
+      seen,
+      status: async () => ({ status: 'ok', value: { unseenCount: THREE.length - 1 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    const first = store.markSeen(THREE[0].id);
+    const second = store.markSeen(THREE[0].id);
+    expect(seen).toHaveBeenCalledTimes(1);
+    release();
+    await Promise.all([first, second]);
+    expect(store.get().items[0].unseen).toBe(false);
+  });
+
+  it('keeps a later unseen item counted when an older batch acknowledgement returns zero', async () => {
+    let releaseSeen: () => void = () => {};
+    const seenGate = new Promise<void>((resolve) => { releaseSeen = resolve; });
+    const later = { ...THREE[0], id: 'later-after-batch', seq: Math.max(...THREE.map((item) => item.seq)) + 1, unseen: true };
+    let loads = 0;
+    const port: NotificationsPort = {
+      list: async () => {
+        loads += 1;
+        return { status: 'ok', value: { items: loads === 1 ? THREE : [...THREE, later], nextCursor: null } };
+      },
+      seen: async () => {
+        await seenGate;
+        return { status: 'ok', value: { unseenCount: 0 } };
+      },
+      status: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    const marking = store.markAllSeen();
+    await store.load();
+    expect(store.get().items.find((item) => item.id === later.id)?.unseen).toBe(true);
+    releaseSeen();
+    await marking;
+    expect(store.get().unseenCount).toBe(1);
+    expect(store.get().items.find((item) => item.id === later.id)?.unseen).toBe(true);
   });
 
   it('polls the badge every 15 s while visible and stops while hidden', async () => {
