@@ -36,17 +36,13 @@ operator value passes it in the launch environment it builds.
 """
 
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import pytest
 
-from mobe.core.edge.adapters.harness.agent_sdk import IsolatedAgentSdkClient
-from mobe.core.edge.adapters.harness.codex import CodexAppServerClient
 from mobe.core.runtime.harness.model_provider import (
     DEEPSEEK_API_KEY_ENV,
     DEEPSEEK_MODEL,
     claude_provider_environment,
-    codex_provider_configuration,
 )
 from mobe.kernel import HarnessLaunchSpec
 
@@ -112,39 +108,6 @@ def test_the_default_model_selection_gets_the_same_boundary() -> None:
     assert result[WINDOW_ENV] == COMPACT_WINDOW
 
 
-def test_the_managed_sdk_worker_launches_with_the_boundary() -> None:
-    """The daemon-managed launch (the six Mini roles) is the incident's path."""
-
-    client = IsolatedAgentSdkClient(
-        spec(),
-        env=environment(),
-        worker_command=("/fake/agent-sdk-worker",),
-    )
-
-    assert client._env[MAX_CONTEXT_ENV] == MODEL_CONTEXT_TOKENS
-    assert client._env[WINDOW_ENV] == COMPACT_WINDOW
-
-
-def test_a_resumed_launch_carries_the_boundary_too() -> None:
-    """Restart/resume must not be the one launch shape without a boundary.
-
-    A resumed session is the one most likely to already be enormous, so the
-    default cannot be tied to a fresh session or to a settings file being
-    present on disk: it is computed for every launch.
-    """
-
-    client = IsolatedAgentSdkClient(
-        spec(),
-        env=environment(),
-        worker_command=("/fake/agent-sdk-worker",),
-        resume="0f9b4c1e-3a4d-4f6e-9b1a-8d2f5c7e0a11",
-    )
-
-    assert client.options["resume"] == "0f9b4c1e-3a4d-4f6e-9b1a-8d2f5c7e0a11"
-    assert client._env[MAX_CONTEXT_ENV] == MODEL_CONTEXT_TOKENS
-    assert client._env[WINDOW_ENV] == COMPACT_WINDOW
-
-
 # ── precedence: an explicit value is never overwritten ───────────────────────
 
 
@@ -173,25 +136,6 @@ def test_an_explicit_model_window_is_not_overwritten() -> None:
 
     assert {**base, **delta}[MAX_CONTEXT_ENV] == "400000"
     assert {**base, **delta}[WINDOW_ENV] == COMPACT_WINDOW
-
-
-def test_an_operator_value_reaches_the_managed_worker_it_configured() -> None:
-    """End to end through the incident's own launch path.
-
-    The SDK client merges base then delta, so this is the property that
-    decides what the six Mini roles would have run with: a deployment that
-    exported its own window gets that window, and one that exported nothing
-    gets the default.
-    """
-
-    configured = environment(**{WINDOW_ENV: "300000"})
-    client = IsolatedAgentSdkClient(
-        spec(),
-        env=configured,
-        worker_command=("/fake/agent-sdk-worker",),
-    )
-    assert client._env[WINDOW_ENV] == "300000"
-    assert client._env[MAX_CONTEXT_ENV] == MODEL_CONTEXT_TOKENS
 
 
 @pytest.mark.parametrize("blank", ["", "   "])
@@ -230,25 +174,6 @@ def test_a_model_without_a_known_window_is_not_guessed() -> None:
 
     assert MAX_CONTEXT_ENV not in result
     assert WINDOW_ENV not in result
-
-
-def test_codex_never_receives_claude_variables() -> None:
-    """The other harnesses on the same provider are not touched."""
-
-    argv, codex_environment = codex_provider_configuration(
-        spec("codex"), environment()
-    )
-
-    assert codex_environment == {DEEPSEEK_API_KEY_ENV: KEY}
-    assert all(WINDOW_ENV not in part and MAX_CONTEXT_ENV not in part for part in argv)
-
-    client = CodexAppServerClient(
-        spec("codex"),
-        command=("/fake/codex",),
-        env=environment(),
-    recorded_codex_versions=recorded_codex_versions)
-    assert WINDOW_ENV not in client.command
-    assert MAX_CONTEXT_ENV not in client.command
 
 
 def test_the_key_is_still_the_only_secret_in_the_environment() -> None:

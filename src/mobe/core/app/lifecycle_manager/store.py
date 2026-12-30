@@ -624,12 +624,7 @@ class _LifecycleStore:
         return failures
 
     def read_runtime_receipts(self):
-        """Latest reservation per actor, so a subsequent start invalidates a stop.
-
-        A refused Pi version keeps its own error code and is a start failure too.
-        """
-        from mobe.core.edge.adapters.harness.pi.interface import OLD_PI_VERSION_TEXT, PI_VERSION_TEXT
-
+        """Latest reservation per actor, so a subsequent start invalidates a stop."""
         with self._state_db.read() as db:
             rows = db.execute(
                 "SELECT request_json, error, updated_at, state FROM ("
@@ -637,10 +632,8 @@ class _LifecycleStore:
                 "json_extract(request_json, '$.target.actor') ORDER BY rowid DESC) AS position "
                 "FROM lifecycle_operations WHERE json_valid(request_json) = 1) WHERE position = 1 "
                 "AND ((state = 'completed' AND json_extract(request_json, '$.kind') = 'deactivate') "
-                "OR (state = 'compensated' AND (error_code = 'HARNESS_START_FAILED' "
-                "OR (error_code = 'MODEL_COMBINATION_UNSUPPORTED' AND (instr(error, ?) OR instr(error, ?)))) "
-                "AND json_extract(request_json, '$.kind') IN ('create', 'resume')))",
-                (PI_VERSION_TEXT, OLD_PI_VERSION_TEXT),
+                "OR (state = 'compensated' AND error_code = 'HARNESS_START_FAILED' "
+                "AND json_extract(request_json, '$.kind') IN ('create', 'resume')))"
             ).fetchall()
             result = {}
             stops = {}

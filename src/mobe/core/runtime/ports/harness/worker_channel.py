@@ -3,6 +3,9 @@
 #   from core/runtime/harness/turn_delivery/channel/worker_channel into
 #   core/runtime/ports/harness so harness adapters consume them via the
 #   runtime.ports public face without importing runtime.harness.impl.
+# - MOBE_MESSAGE_TOOLS are the tools of mobe's own MCP server that every start allows by name, in addition to the rules
+#   the member already has, so that messages and task results never wait at a permission dialog. Each program adds its
+#   own prefix. harness_delegate, harness_admit_member and shell commands are not part of it.
 """Per-worker Harness MCP channel value types."""
 
 from __future__ import annotations
@@ -18,10 +21,16 @@ from mobe.kernel import child_state_environment
 from ..agent_runtime import AgentRuntimeContext
 
 __all__ = [
+    "MOBE_MESSAGE_TOOLS",
     "WorkerAuthorityPolicy",
     "WorkerChannel",
     "worker_mcp_server_config",
 ]
+
+MOBE_MESSAGE_TOOLS = (
+    "harness_read", "harness_read_body", "harness_reply", "harness_ack", "harness_send", "harness_whoami",
+    "harness_targets", "harness_progress", "workflow_complete", "workflow_fail",
+)
 
 
 @dataclass(frozen=True, slots=True)

@@ -4,6 +4,8 @@
 #   chmod (win-compact W1E-1/W1E-2 and W012/W013 compliance).
 # - Projection is strictly one-way from native_root to session_root; missing or
 #   revoked native tokens actively remove the session_root copy.
+# - A shared sign-in is a link at the native path. Its target is copied, after the
+#   link has been checked; the link itself is never followed here.
 """Agent-home P2 runtime preparation for Antigravity (agy)."""
 
 from __future__ import annotations
@@ -48,10 +50,10 @@ def _validate_projection_paths(session_root: Path, target_dir: Path, dst: Path) 
         raise AgyAgentHomeError("agy oauth token target must be a regular file")
 
 
-def sync_agy_oauth_token(*, native_root: Path, session_root: Path) -> str:
+def sync_agy_oauth_token(*, native_root: Path, session_root: Path, source: Path | None = None) -> str:
     """Atomically project or revoke antigravity-oauth-token in session_root."""
 
-    src = native_root / AGY_OAUTH_TOKEN_FILENAME
+    src = source or native_root / AGY_OAUTH_TOKEN_FILENAME
     target_dir = session_root / AGY_CLI_STATE_DIRNAME
     dst = target_dir / AGY_OAUTH_TOKEN_FILENAME
 
@@ -103,5 +105,6 @@ def prepare_agy_runtime_context(context: AgentRuntimeContext) -> AgentRuntimeCon
     sync_agy_oauth_token(
         native_root=context.roots.native_root,
         session_root=context.roots.session_root,
+        source=None if context.shared_credential is None else context.shared_credential.target_path,
     )
     return context

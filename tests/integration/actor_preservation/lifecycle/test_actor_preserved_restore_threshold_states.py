@@ -24,6 +24,7 @@ from mobe.core.domain.pac.contracts.restore import PacRestoreFacts
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
+from tests.support.members.model_binding import Provider, bind_launch
 from tests.support.runtime.environment import UNIT_USER_ID
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
@@ -173,7 +174,8 @@ def _app(
     app._inbox = _Inbox()  # type: ignore[assignment]
     app._harnesses = _Harnesses()  # type: ignore[assignment]
     app._pac_graph_authority = _Pac()
-    spec = HarnessLaunchSpec("codex", "worker", True)
+    app.model_provider = Provider()
+    spec = bind_launch(app, HarnessLaunchSpec("codex", "worker", True))
     app.desired_state.upsert_harness(spec)
     return app, spec
 
@@ -418,7 +420,10 @@ def test_completed_restore_wake_cannot_replay_for_new_incarnation_or_episode(
         assert len(lifecycle.native_starts) == 1
 
         _compensate_without_freezing(app, "worker")
+        app.desired_state.remove_harness(spec.harness, "worker")
         successor = app.agents.create("worker")
+        spec = bind_launch(app, HarnessLaunchSpec("codex", "worker", True))
+        app.desired_state.upsert_harness(spec)
         app.agents.suppress_restore(
             "worker",
             desired_generation=desired_generation(spec),

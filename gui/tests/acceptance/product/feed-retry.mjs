@@ -7,7 +7,7 @@
  * loses permission. Withdrawing a post is a separate scenario.
  */
 import assert from 'node:assert/strict';
-import { sharedPost } from './shared-post.mjs';
+import { sharedPost, verifyReader } from './shared-post.mjs';
 import { chatPage } from '../support/browser.mjs';
 import { delay, waitFor } from '../support/home.mjs';
 import { close, history, input, open, posted, send, submit } from './feed-comments.mjs';
@@ -176,6 +176,6 @@ await productFeed('F26.03', async (visit, check) => {
   if (!peer.denied || !peer.writeDenied) {
     await check('recovery', async () => assert.fail('removed member still has read or write access'));
   } else {
-    console.log('removed member denied, separate speak-only restriction and draft UI still require a fixture');
+    await verifyReader('retry', check, (step, reason) => console.log(step, 'BLOCKED', reason));
   }
 });

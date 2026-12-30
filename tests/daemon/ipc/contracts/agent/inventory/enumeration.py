@@ -92,7 +92,7 @@ _PRODUCER_MODULES = (
     "core/runtime/harness/actor/behaviors/delivery/gate.py",
     "core/runtime/harness/actor/io_port.py",
     "core/edge/adapters/harness/claude/runtime.py",
-    "core/edge/adapters/harness/pi/loader.py",
+    "core/edge/adapters/harness/pi/bindings/errors.py",
     "core/edge/adapters/harness/codex/app_server.py",
     "core/edge/adapters/harness/codex/native_env.py",
     "core/app/application/actors/agents_admin/registry_ops.py",
@@ -391,7 +391,7 @@ _INVENTORY: tuple[_CodeFact, ...] = (
     _CodeFact("HARNESS_ARGS_INVALID", "application harness-args merge/validation and actor IO preflight", "launch"),
     _CodeFact("HARNESS_CWD_MISSING", "harnesses/actor/io_port launch-cwd validation (forward ensure)", "launch"),
     _CodeFact("HARNESS_CREDENTIAL_MISSING", "Claude and Codex credential preflights", "launch"),
-    _CodeFact("HARNESS_LAUNCH_UNTRUSTED", "harnesses/pi/loader project-trust resolution", "launch"),
+    _CodeFact("HARNESS_LAUNCH_UNTRUSTED", "agent.start with approve: false", "launch"),
     _CodeFact("AGENT_SECRET_RESOLUTION_FAILED", "identity runtime/secrets resolver; agents_admin registry_ops custody materializer", "launch"),
     _CodeFact("AGENT_RUNTIME_LAUNCH_NOT_ACQUIRED", "agents_admin/registry_ops runtime-launch custody lease", "launch"),
     _CodeFact("SHARED_CREDENTIAL_CONFLICT", "identity runtime/context launch shared-credential environment check", "launch"),
@@ -404,6 +404,8 @@ _INVENTORY: tuple[_CodeFact, ...] = (
     _CodeFact("MODEL_RESUME_MISMATCH", "Pi typed connection/session admission", "launch"),
     _CodeFact("MODEL_COMBINATION_UNSUPPORTED", "Pi typed connection/session admission", "launch"),
     _CodeFact("MODEL_AUTH_UNAVAILABLE", "Pi typed connection/session admission", "launch"),
+    _CodeFact("MODEL_OPERATION_CAPACITY_EXCEEDED", "model save before start; binding operation store capacity", "{phase, reason}"),
+    _CodeFact("ORG_SOURCE_UNREACHABLE", "model save before start; Cell update OrgFS source check", "none"),
     _CodeFact("SERVICE_UNAVAILABLE", "model_binding/logical prepare_launch gateway admission (gateway-unavailable)", "launch"),
     _CodeFact("TARGET_NOT_FOUND", "model_binding/logical prepare_launch gateway admission (model-not-found)", "launch"),
 )
@@ -560,6 +562,7 @@ _EXCLUSIONS: dict[str, str] = {
 _STOP_METHOD = "agent.stop"
 _CREATE_METHOD = "agent.create"
 _START_METHOD = "agent.start"
+_START_MODEL_SAVE_ONLY_CODES = frozenset({"MODEL_OPERATION_CAPACITY_EXCEEDED", "ORG_SOURCE_UNREACHABLE"})
 
 #: Codes only the start walk can produce: the launch funnel refuses adapter
 #: harnesses and custody-held agents before any lifecycle operation runs,
@@ -598,7 +601,7 @@ _START_ONLY_CODES = frozenset(
         "SERVICE_UNAVAILABLE",
         "TARGET_NOT_FOUND",
     }
-)
+) | _START_MODEL_SAVE_ONLY_CODES
 
 #: Codes only the stop walk can produce: it runs the deactivate saga (the
 #: compensation half, the harness and route steps); create does not.
@@ -659,12 +662,14 @@ class _Harnesses:
 def _application(root: Path):
     from mobe.core.app.application import DaemonApplication
     from mobe.core.app.daemon_wiring import daemon_dependencies
+    from tests.daemon.cells.runtime.cell_runtime_support import uid_for
 
     app = DaemonApplication(
         state_dir=root,
         socket_path=root / "daemon.sock",
         node_id="inventory-node",
         owner="inventory-owner",
+        user_id=uid_for("user:inventory-owner"),
         **daemon_dependencies(),
     )
     app._inbox = _Unused()  # type: ignore[assignment]
@@ -673,13 +678,16 @@ def _application(root: Path):
     return app
 
 
-def _desired_harness(app) -> None:
+def _desired_harness(app, *, with_model=False) -> None:
     from mobe.kernel import HarnessLaunchSpec
 
     app.agents.create("alpha")
-    app.desired_state.upsert_harness(
-        HarnessLaunchSpec("claude", "alpha", headless=True, cwd=str(app.state_dir))
-    )
+    spec = HarnessLaunchSpec("claude", "alpha", headless=True, cwd=str(app.state_dir))
+    if with_model:
+        from tests.support.members.model_binding import bind_launch
+
+        spec = bind_launch(app, spec)
+    app.desired_state.upsert_harness(spec)
 
 
 class _TerminalManager:

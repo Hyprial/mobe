@@ -44,6 +44,7 @@ type Preparation = { readonly options: AgentStartOptions } | { readonly reason: 
 export const START_REFRESH = '成员配置发生变化，请刷新后核对入口和模型再启用。';
 export const START_NO_MODEL = '请先在「运行」中给 harness 选好程序和模型，发布后再启用。';
 export const START_NO_HARNESS = '还没有 harness，请先选一个 harness';
+const NEEDS_MODEL: ReadonlySet<string> = new Set(['claude', 'codex', 'pi']);
 
 export function startNoEntry(harnessCount: number): string {
   return `有 ${harnessCount} 个 harness，请先选默认 harness`;
@@ -119,7 +120,6 @@ export async function prepareLaunch(input: LaunchInput): Promise<Preparation> {
   const data = draft.members.find((m) => m.ref === member)?.data;
   const kind = data?.kind;
   let harness = typeof kind === 'string' && kind ? kind : self ? agent.preferredHarness : null;
-  let mode: AgentStartOptions['mode'] = 'headless';
   if (!readMember) return { reason: '未能读取成员的运行设置，请刷新后再启用。' };
   try {
     const status = await readMember({ name, member });
@@ -128,18 +128,19 @@ export async function prepareLaunch(input: LaunchInput): Promise<Preparation> {
     if (status.operation?.phase === 'prepared' || status.cleanupPending) return { reason: MODEL_CONFIGURING_TEXT };
     const expected = input.expectedModel;
     const bound = status.binding?.configuration;
-    if (expected && (bound?.harness !== expected.harness || bound.mode !== expected.mode
-        || bound.model !== expected.model.trim())) return { reason: START_REFRESH };
+    if (expected && (bound?.harness !== expected.harness || bound.model !== expected.model.trim())) return { reason: START_REFRESH };
     if (status.binding === null && data?.model) return { reason: MODEL_INTENT_CHANGED_TEXT };
     if (status.binding) {
       if (status.cell.intentMatches !== true) return { reason: MODEL_INTENT_CHANGED_TEXT };
-      ({ harness, mode } = status.binding.configuration);
+      ({ harness } = status.binding.configuration);
+    } else if (harness && NEEDS_MODEL.has(harness)) {
+      return { reason: START_NO_MODEL };
     }
   } catch (error) {
     return { reason: modelReadFailureText(error) };
   }
   if (!harness) return { reason: START_NO_MODEL };
-  const options = { ...(self ? {} : { member }), harness, mode };
+  const options = { ...(self ? {} : { member }), harness };
   if (harness !== 'pi') return { options };
   if (!agent.cwd) return { reason: '未能读取 Pi 工作目录，请刷新后再启用。' };
   if (!active() || !await input.approve(self ? agent.actor : member, agent.cwd)) return { reason: '未授权 Pi 工作目录，本次没有启动。' };

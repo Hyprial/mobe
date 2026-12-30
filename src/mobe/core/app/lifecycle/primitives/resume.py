@@ -104,15 +104,15 @@ def strict_resume(
     )
 
 
-def require_resumable_harness(harness: str, headless: bool) -> None:
-    """Refuse a harness or entrypoint that cannot resume a session."""
+def require_resumable_harness(harness: str) -> None:
+    """Refuse a harness that cannot resume a session."""
 
     if harness not in RESUMABLE_HARNESSES:
         raise DaemonRequestError(
             ipc_errors.INVALID_ARGUMENT,
             f"resuming a session is supported for "
             f"{', '.join(sorted(RESUMABLE_HARNESSES))} only, not "
-            f"{harness}{'' if headless else ' (interactive)'}",
+            f"{harness}",
         )
 
 
@@ -120,19 +120,20 @@ def require_resumable_session(
     *,
     harness: str,
     name: str,
-    headless: bool,
     cwd: str,
     session_ref: str,
     home: Path,
     pi_agent_dir: str | Path | None = None,
     runtime_context: AgentRuntimeContext | None = None,
     config_home: Path | None = None,
+    pi_sessions: Path | None = None,
 ) -> Path:
     """Return the transcript of ``session_ref`` or refuse before anything starts.
 
     pi given an unknown ``--session-id`` warns and begins a fresh session
     under that very id, so a post-start id comparison passes on a cold start;
-    for pi this file check is the gate that holds.
+    for pi this file check is the gate that holds. ``pi_sessions`` is the folder
+    that Pi is given; a session recorded there for another folder is not found.
     """
 
     from mobe.core.engine.transfer.archive.session_files import (
@@ -142,9 +143,9 @@ def require_resumable_session(
         pi_session_file,
     )
 
-    require_resumable_harness(harness, headless)
+    require_resumable_harness(harness)
     try:
-        if runtime_context is None and harness == "pi" and pi_agent_dir:
+        if runtime_context is None and pi_sessions is None and harness == "pi" and pi_agent_dir:
             located = pi_session_file(Path(pi_agent_dir).expanduser(), cwd, session_ref)
         else:
             located = locate_session_file(
@@ -154,6 +155,7 @@ def require_resumable_session(
                 home=home,
                 runtime_context=runtime_context,
                 config_home=config_home,
+                pi_sessions=pi_sessions,
             )
         if not located.is_file():
             raise SessionFileNotFound(f"not a regular session file: {located}")

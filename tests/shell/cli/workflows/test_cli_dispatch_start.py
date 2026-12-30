@@ -19,12 +19,17 @@ from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import shutil as _cli_shutil
+from tests.support.members.model_binding import MODEL, configure_cells, request
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
+from tests.support.providers.codex_login import codex_login as codex_login
 
 
 @pytest.fixture
-def wired(tmp_path, monkeypatch):
-    app = application(tmp_path / "state")
+def wired(tmp_path_factory, monkeypatch, codex_login):
+    state_dir = tmp_path_factory.mktemp("hc") / "state"
+    app = application(state_dir)
+    assert configure_cells(app, monkeypatch) is not None
     calls = []
 
     def ipc(method, params=None, *, timeout=None):
@@ -38,13 +43,13 @@ def wired(tmp_path, monkeypatch):
             )
         )
         try:
-            return app.handle(method, params or {})
+            return request(app, method, params or {})
         except DaemonRequestError as error:
             raise _cli_get_services().CliError(error.code, str(error), error.data) from error
 
     monkeypatch.setattr(_cli_support, "_daemon_request", ipc)
     monkeypatch.setattr(_cli_shutil, "which", lambda _: "/usr/bin/true")
-    return app, calls, tmp_path / "state" / "logs" / "daemon.jsonl"
+    return app, calls, state_dir / "logs" / "daemon.jsonl"
 
 
 def events(path: Path):
@@ -73,7 +78,7 @@ def test_tier_start_resolves_static_choice_without_probing(wired, monkeypatch, t
         return ProbeRun(0, "hello\n")
 
     monkeypatch.setattr(probe_module, "_subprocess_runner", runner)
-    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", tier, "--name", "foo", "--headless", "--json"])
+    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", tier, "--model", MODEL, "--name", "foo", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["ok"] is True
     selected = TIERS[tier][0]
@@ -84,9 +89,9 @@ def test_tier_start_resolves_static_choice_without_probing(wired, monkeypatch, t
     assert calls[0][2] == _DAEMON_IPC_ROUNDTRIP_SECONDS
     launch = next(params for method, params, _ in calls if method == "agent.start")
     assert launch["harness"] == selected.harness
-    assert launch["model"] == selected.model
+    assert launch["model"] == MODEL
     caps = app.agents.require("foo").capabilities
-    assert caps["model"] == selected.model
+    assert caps["model"] == MODEL
     assert caps["interactive"] is False
     audit, = events(log)
     assert audit["tier"] == tier
@@ -113,13 +118,14 @@ def test_tier_start_does_not_route_around_a_probed_dead_candidate(wired, monkeyp
     import mobe.core.runtime.harness.probe as probe_module
     app, calls, log = wired
     monkeypatch.setattr(probe_module, "_subprocess_runner", lambda *_: pytest.fail("selection probed a harness"))
-    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "strong", "--name", "foo", "--headless", "--json"])
+    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "strong", "--model", MODEL, "--name", "foo", "--json"])
     assert result.exit_code == 0, result.output
     selected = TIERS["strong"][0]
     launch = next(params for method, params, _ in calls if method == "agent.start")
     assert launch["harness"] == selected.harness
-    assert launch["model"] == selected.model
-    assert app.agents.require("foo").capabilities["tier"] == "strong"
+    assert launch["model"] == MODEL
+    assert app.agents.require("foo").capabilities["model"] == MODEL
+    assert events(log)[0]["tier"] == "strong"
     assert events(log)[0]["probes"] == []
 
 
@@ -128,7 +134,7 @@ def test_start_without_cwd_uses_and_creates_agent_workspace(wired):
 
     result = CliRunner().invoke(
         _cli_root_app,
-        ["agent", "start", "codex", "--name", "foo", "--headless", "--json"],
+        ["agent", "start", "codex", "--model", MODEL, "--name", "foo", "--json"],
     )
 
     assert result.exit_code == 0, result.output
@@ -146,8 +152,7 @@ def test_start_without_cwd_uses_and_creates_agent_workspace(wired):
     ["pi", "--", "--provider", "kimi-coding", "--model", "k3"],
 ])
 def test_tier_with_an_explicit_selection_is_refused_without_side_effects(wired, monkeypatch, selection):
-    """--tier chooses harness+provider+model; combined with an explicit one it was
-    dropped silently.  Now it is refused before anything happens.
+    """--tier chooses the harness and refuses an explicit harness or provider.
 
     Migration: this replaces ``test_explicit_selection_is_not_resolved_or_audited``,
     which pinned the silent drop.
@@ -157,7 +162,7 @@ def test_tier_with_an_explicit_selection_is_refused_without_side_effects(wired, 
     app, calls, log = wired
     monkeypatch.setattr(probe_module, "_subprocess_runner", lambda *_: pytest.fail("a refused start probed"))
     # mobe options precede the native passthrough separator.
-    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "super", "--name", "foo", "--headless", "--json", *selection])
+    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "super", "--name", "foo", "--json", *selection])
     assert result.exit_code == 1, result.output
     body = json.loads(result.output)
     assert body["code"] == ipc_errors.INVALID_ARGUMENT
@@ -173,25 +178,40 @@ def test_explicit_selection_without_tier_still_starts(wired):
 
     app, calls, log = wired
     result = CliRunner().invoke(_cli_root_app, [
-        "agent", "start", "pi", "--provider", "kimi-coding", "--model", "k3",
-        "--name", "foo", "--headless", "--json",
+        "agent", "start", "pi", "--model", MODEL,
+        "--name", "foo", "--json",
     ])
     assert result.exit_code == 0, result.output
     assert "dispatch.matrix.resolve" not in [method for method, _, _ in calls]
-    assert app.agents.require("foo").capabilities["model"] == "k3"
-    assert app.agents.require("foo").capabilities["provider"] == "kimi-coding"
+    assert app.agents.require("foo").capabilities["model"] == MODEL
+    saved = request(app, "agent.model.status", {"name": "foo"})["binding"]
+    assert (saved["configuration"]["harness"], saved["configuration"]["model"]) == ("pi", MODEL)
 
 
-@pytest.mark.parametrize("selection", [["--provider", "kimi-coding"], ["--model", "k3"], ["--", "--model", "k3"]])
-def test_partial_explicit_selection_without_harness_is_not_guessed(wired, monkeypatch, selection):
+@pytest.mark.parametrize(("selection", "conflict"), [
+    ([], None),
+    (["--provider", "kimi-coding"], "--provider"),
+    (["--", "--model", "k3"], "harness '--model'"),
+], ids=["selection0", "selection1", "selection2"])
+def test_tier_requires_a_mobe_model_option_and_refuses_a_provider(wired, monkeypatch, selection, conflict):
     import mobe.core.runtime.harness.probe as probe_module
     app, calls, _ = wired
     monkeypatch.setattr(probe_module, "_subprocess_runner", lambda *_: pytest.fail("partial explicit selection was probed"))
-    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "fast", "--name", "foo", "--headless", "--json", *selection])
+    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "fast", "--name", "foo", "--json", *selection])
     assert result.exit_code == 1
-    assert json.loads(result.output)["code"] == ipc_errors.INVALID_ARGUMENT
+    body = json.loads(result.output)
+    assert body["code"] == ipc_errors.INVALID_ARGUMENT
+    if conflict is None:
+        assert body["error"] == "请用 --model 指定要保存的 Magpie 模型。"
+    else:
+        assert body["error"] == (
+            f"--tier fast chooses the harness itself; it cannot be combined with {conflict}. "
+            "Use either `mobe agent start --tier fast --name ... --model <Magpie model>` "
+            "or an explicit harness with --provider/--model"
+        )
     assert calls == []
     assert app.agents.get("foo") is None
+    assert app.desired_state.load().harnesses == ()
 
 
 def test_dead_probe_readings_do_not_block_start(wired, monkeypatch):
@@ -205,12 +225,12 @@ def test_dead_probe_readings_do_not_block_start(wired, monkeypatch):
     import mobe.core.runtime.harness.probe as probe_module
     app, calls, log = wired
     monkeypatch.setattr(probe_module, "_subprocess_runner", lambda *_: pytest.fail("selection probed a harness"))
-    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "super", "--name", "foo", "--headless", "--json"])
+    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--tier", "super", "--model", MODEL, "--name", "foo", "--json"])
     assert result.exit_code == 0, result.output
     selected = TIERS["super"][0]
     launch = next(params for method, params, _ in calls if method == "agent.start")
     assert launch["harness"] == selected.harness
-    assert launch["model"] == selected.model
+    assert launch["model"] == MODEL
     assert app.agents.require("foo") is not None
     audit, = events(log)
     assert audit["ok"] is True
@@ -251,10 +271,10 @@ def test_tier_view_and_tier_start_share_one_resolution_source(wired, monkeypatch
 
     seen.clear()
     started = CliRunner().invoke(
-        _cli_root_app, ["agent", "start", "--tier", "fast", "--name", "foo", "--headless", "--json"]
+        _cli_root_app, ["agent", "start", "--tier", "fast", "--model", MODEL, "--name", "foo", "--json"]
     )
     assert started.exit_code == 0, started.output
     assert seen == ["fast"]
     selected = TIERS["fast"][0]
     launch = next(params for method, params, _ in wired[1] if method == "agent.start")
-    assert (launch["harness"], launch["model"]) == (selected.harness, selected.model)
+    assert (launch["harness"], launch["model"]) == (selected.harness, MODEL)

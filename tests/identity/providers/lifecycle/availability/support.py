@@ -68,7 +68,6 @@ _SOURCE_ROOT = _REPO_ROOT / "src" / "mobe"
 #: so a *new* caller shows up as a test failure.  Deliberately no line numbers:
 #: lines move, call sites are the boundary that matters.
 _EXPECTED_SELECTION_CALL_SITES = {
-    "daemon/impl/application/actors/routines.py:resolve",
     "daemon/impl/application/workflows.py:resolve",
     "daemon/impl/pac/actors/coordinator/types.py:resolve_minimum_tier",
     # The explicit diagnostic command is the one production caller allowed to

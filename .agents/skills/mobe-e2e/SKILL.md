@@ -931,18 +931,18 @@ numbered scenario; running it does not substitute for E2E-001.
 
 ### Pi P2 frozen projection settings (2026-10-26)
 
-For changes to the Pi controlled loader or P2 projection validation, run the
-real-SDK regressions with isolated pytest state:
+For changes to how Pi starts (`src/mobe/core/edge/adapters/harness/pi/`) or to P2
+projection validation, run the regressions with the installed Pi and isolated pytest state:
 
 ```bash
 MOBE_REQUIRE_PI_SDK=1 uv run pytest \
-  tests/daemon/harnesses/pi/configuration/test_pi_controlled_loader.py \
+  tests/daemon/harnesses/pi/configuration \
   tests/identity/agents/home/migration/p2/test_projection_modes.py \
   --basetemp=/tmp/hr-pi-projection-<unique-id>
 ```
 
-Test both the CI-pinned Pi version and the deployed supported version. The
-settings setter must not write the frozen projection, including when C has no
+Test both the CI-pinned Pi version and the deployed supported version (0.99.0 or
+newer). A Pi start must not write the frozen projection, including when C has no
 settings.json. These tests prove local SDK/filesystem behavior, not E2E-006 or
 provider authentication. Legacy corrupt projections still refuse start; do not
 chmod them or erase drift as an automatic repair. An authorized operator uses

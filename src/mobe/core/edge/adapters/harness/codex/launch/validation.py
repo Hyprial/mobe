@@ -6,6 +6,14 @@ Decision record (W2B-3 manysys sweep, 2026-11-21):
   Path("/", "etc", "codex", "config.toml") check, while non-POSIX platforms
   accept the single external absolute config.toml reported by Codex outside
   CODEX_HOME and the repository root.
+- 2026-12-24 (#2639): the file mode of ``config.toml`` is not checked, because the
+  user or Codex may have written it and CODEX_HOME itself must be 0700. A linked
+  ``config.toml`` is still refused.
+
+Decision record (hc-only step 2, #2463, 2026-12-24):
+- A member launch may trust its own cwd and approve mobe's own MCP tools.
+  Exactly those two values are accepted, only when ``member_policy`` is given,
+  and they still have to equal the expected launch inputs.
 
 Decision record (#2963, 2026-12-25):
 - ``startup_timeout_sec`` is Codex's own setting: Codex times the wait for
@@ -52,7 +60,7 @@ _CODEX_APPROVED_SESSION_FLAGS = frozenset(
     }
 )
 _CODEX_APPROVED_MCP_SERVERS = frozenset({"mobe"})
-_CODEX_APPROVED_MCP_FIELDS = frozenset({"command", "args", "env", "startup_timeout_sec", "tools"})
+_CODEX_APPROVED_MCP_FIELDS = frozenset({"command", "args", "env", "startup_timeout_sec"})
 CODEX_APPROVED_MCP_SETTINGS = MappingProxyType({"startup_timeout_sec": 120})
 _CODEX_APPROVED_MCP_TOOLS = frozenset({
     "harness_read", "harness_read_body", "harness_reply", "harness_ack", "harness_send", "harness_whoami",
@@ -147,6 +155,15 @@ def _validate_codex_system_layer_files(
         raise CodexAgentHomeError(
             "Codex system config layer must be an external absolute config.toml"
         )
+
+
+def _approved_member_trust(
+    flags: Mapping[str, object], cwd: Path, member_policy: Mapping[str, object] | None
+) -> frozenset[str]:
+    """``projects`` when a member launch trusts its own cwd and nothing else."""
+
+    own = {str(Path(cwd).resolve()): {"trust_level": "trusted"}}
+    return frozenset({"projects"} if member_policy is not None and flags.get("projects") == own else ())
 
 
 def _validate_codex_native_load(
@@ -338,7 +355,8 @@ def _validate_codex_native_load(
             flags.get(key) != value for key, value in approved_policy.items()
         ):
             raise CodexAgentHomeError('Codex member execution policy differs from its launch')
-        extras = sorted(set(flags) - _CODEX_APPROVED_SESSION_FLAGS - set(approved_policy))
+        extras = sorted(set(flags) - _CODEX_APPROVED_SESSION_FLAGS - set(approved_policy)
+                        - _approved_member_trust(flags, cwd, member_policy))
         if extras:
             raise CodexAgentHomeError(
                 "Codex session-flags layer is not an approved launch input: "
@@ -372,16 +390,19 @@ def _validate_codex_native_load(
                 servers.get(_MOBE_MCP_SERVER_NAME),
                 f"{label} mobe MCP server",
             )
-            bridge_extras = sorted(set(bridge) - _CODEX_APPROVED_MCP_FIELDS)
+            if member_policy is not None and bridge.get("default_tools_approval_mode") == "approve":
+                bridge = {key: value for key, value in bridge.items() if key != "default_tools_approval_mode"}
+            allowed_fields = _CODEX_APPROVED_MCP_FIELDS | ({"tools"} if "tools" in bridge else frozenset())
+            bridge_extras = sorted(set(bridge) - allowed_fields)
             if bridge_extras:
                 raise CodexAgentHomeError(
                     "Codex session-flags layer is not an approved launch input: "
                     "mcp_servers.mobe."
                     f"{bridge_extras[0]}"
                 )
-            if set(bridge) != _CODEX_APPROVED_MCP_FIELDS:
+            if set(bridge) != allowed_fields:
                 raise CodexAgentHomeError(
-                    "Codex session-flags mobe must contain command, args, env, startup_timeout_sec, and tools"
+                    "Codex session-flags mobe must contain command, args, env, and startup_timeout_sec"
                 )
             limit = bridge["startup_timeout_sec"]
             if isinstance(limit, bool) or limit != CODEX_APPROVED_MCP_SETTINGS["startup_timeout_sec"]:
@@ -389,14 +410,15 @@ def _validate_codex_native_load(
                     "Codex session-flags layer is not an approved launch input: "
                     "mcp_servers.mobe.startup_timeout_sec"
                 )
-            tools = _require_mapping(bridge["tools"], f"{label} mobe tools")
-            if not set(tools) <= _CODEX_APPROVED_MCP_TOOLS or any(
-                value != {"approval_mode": "approve"} for value in tools.values()
-            ):
-                raise CodexAgentHomeError(
-                    "Codex session-flags layer is not an approved launch input: "
-                    "mcp_servers.mobe.tools"
-                )
+            if "tools" in bridge:
+                tools = _require_mapping(bridge["tools"], f"{label} mobe tools")
+                if not set(tools) <= _CODEX_APPROVED_MCP_TOOLS or any(
+                    value != {"approval_mode": "approve"} for value in tools.values()
+                ):
+                    raise CodexAgentHomeError(
+                        "Codex session-flags layer is not an approved launch input: "
+                        "mcp_servers.mobe.tools"
+                    )
     if observed_flags != expected_flags:
         tool_keys = {"allow_login_shell", "shell_environment_policy"}
         if any(observed_flags.get(key) != expected_flags.get(key) for key in tool_keys):
@@ -463,12 +485,6 @@ def _validate_codex_native_load(
             config_metadata.st_mode
         ):
             raise CodexAgentHomeError("Codex user config.toml must be a regular file")
-        _require_private(
-            expected_user_config,
-            config_metadata,
-            mode=0o600,
-            label="Codex user config.toml",
-        )
 
     auth_store = config.get("cli_auth_credentials_store")
     if auth_store not in _CODEX_SUPPORTED_AUTH_STORES:

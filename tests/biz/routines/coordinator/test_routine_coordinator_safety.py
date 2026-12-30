@@ -33,6 +33,8 @@ class _RoutineList:
 def test_startup_isolates_bad_routine_and_reconciles_sibling() -> None:
     app = object.__new__(DaemonApplication)
     app._routine_service = _RoutineList()
+    reported: list[dict[str, str]] = []
+    app._routine_service.report_fault = lambda **fault: reported.append(fault) or True
     calls: list[str] = []
     logs: list[tuple[str, dict[str, object]]] = []
 
@@ -57,6 +59,9 @@ def test_startup_isolates_bad_routine_and_reconciles_sibling() -> None:
     assert [event for event, _fields in logs] == [
         "routine.coordinator.reconcile_failed",
         "routine.coordinator.reconciled",
+    ]
+    assert reported == [
+        {"name": "bad", "code": "ROUTINE_COORDINATOR_IDENTITY_MISMATCH", "detail": "moved"}
     ]
 
 
@@ -305,37 +310,58 @@ def test_unreadable_routine_retires_only_marker_owned_coordinator() -> None:
 
 
 def test_routine_coordinator_uses_shared_matrix_resolver(monkeypatch) -> None:
+    from mobe.core.app.application.model_binding.admission import ROUTINE_NEEDS_MODEL
+
     app = object.__new__(DaemonApplication)
     app.owner = "test"
     app.node_id = "isolated"
     app.desired_state = SimpleNamespace(
         load=lambda: SimpleNamespace(harnesses=(), adapters=())
     )
-    choice = SimpleNamespace(
-        harness="codex",
-        provider=None,
-        model="gpt-5.6-luna",
-    )
-    calls: list[tuple[str, bool]] = []
+    calls: list[str] = []
+    starts: list[dict[str, object]] = []
 
     def resolve(tier):
         calls.append(tier)
-        return choice
+        return SimpleNamespace(harness="codex", provider=None, model="group/work")
 
     monkeypatch.setattr("mobe.core.domain.messaging.dispatch.matrix.resolve", resolve)
-    app.handle = lambda method, params: {
-        "actor": "agent:test:isolated:coordinator",
-        "operation": params["operationId"],
-    }
-    app._ipc_lifecycle_start = app.handle
+
+    def start(method, params):
+        starts.append(params)
+        return {
+            "actor": "agent:test:isolated:coordinator",
+            "operation": params["operationId"],
+        }
+
+    app.handle = start
+    app._ipc_lifecycle_start = start
+    with pytest.raises(DaemonRequestError) as refused:
+        app._ensure_routine_coordinator(
+            {
+                "name": "selfdrive",
+                "produces": "agent:test:isolated:coordinator",
+            },
+            recovering=False,
+        )
+    assert refused.value.code == ipc_errors.MODEL_CONFIGURATION_INCOMPLETE
+    assert refused.value.data == {"phase": "bind", "reason": "model-not-chosen"}
+    assert ROUTINE_NEEDS_MODEL in str(refused.value)
+    assert calls == [] and starts == []
+
     result = app._ensure_routine_coordinator(
         {
             "name": "selfdrive",
             "produces": "agent:test:isolated:coordinator",
+            "launch": {"harness": "codex", "model": "group/work"},
         },
         recovering=False,
     )
-    assert calls == ["fast"]
+    assert calls == []
+    assert len(starts) == 1
+    assert starts[0]["provider"] == "codex"
+    assert starts[0]["model"] == "group/work"
+    assert starts[0]["headless"] is False
     assert result["actor"] == "agent:test:isolated:coordinator"
 
 

@@ -21,10 +21,10 @@ import pytest
 from mobe.core.app.composition.cells.agents import attach_agent_cells
 from mobe.core.domain.cells.model import CellMember, thaw_json
 from mobe.core.runtime.ports.interface import LifecycleKind, binding_directory
-from mobe.core.runtime.ports.harness.session_files import claude_project_dir_name
 from mobe.kernel import DaemonRequestError
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import rig as rig
 from tests.daemon.cells.runtime.cell_runtime_support import org_fs, runtime
+from tests.support.members.model_binding import write_bound_session
 
 from ..test_gateway import Provider
 
@@ -45,7 +45,7 @@ class Bound:
         app.model_provider = Provider()
         self.revision = 0
         self.bind(FIRST)
-        self.start_params = {**self.target, "harness": harness, "mode": "headless", "cwd": app.test_workspace}
+        self.start_params = {**self.target, "harness": harness, "cwd": app.test_workspace}
         assert self.start()["running"]
         self.launch[2].session_ref = OLD
         app._harnesses.reconcile_session_refs()
@@ -72,13 +72,7 @@ class Bound:
 
     def save_the_conversation(self) -> None:
         root = binding_directory(self.row, self.app._agent_registry.home_receipt("chooser").path)
-        folder, name = {
-            "claude": (root / "claude/projects" / claude_project_dir_name(self.app.test_workspace), f"{OLD}.jsonl"),
-            "codex": (root / "sessions", f"rollout-{OLD}.jsonl"),
-            "pi": (root, f"{OLD}.jsonl"),
-        }[self.harness]
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text("{}\n")
+        write_bound_session(root, self.harness, OLD, self.app.test_workspace)
 
     def store_as_stopped(self) -> None:
         """As a terminal program that ended by itself leaves its row: a plain start takes the conversation up."""
@@ -92,7 +86,7 @@ class Bound:
         self.app.handle("agent.model.configure", {
             **self.target, "operationId": f"select-{self.revision}", "expectedBindingRevision": self.revision,
             "expectedCellRevision": status["cell"]["revision"],
-            "configuration": {"harness": self.harness, "mode": "headless", "model": model},
+            "configuration": {"harness": self.harness, "model": model},
         }, _trusted_message_origin="ipc")
         self.revision += 1
 
@@ -116,13 +110,10 @@ class Bound:
             self.app.handle("agent.stop", {"name": name})
             return
         assert words[2:4] == ["start", self.harness]
-        params = {"harness": words[3], "cwd": self.app.test_workspace, "mode": "interactive"}
+        params = {"harness": words[3], "cwd": self.app.test_workspace}
         rest = iter(words[4:])
         for word in rest:
-            if word == "--headless":
-                params["mode"] = "headless"
-            else:
-                params[{"--name": "name", "--member": "member", "--resume": "sessionRef"}[word]] = next(rest)
+            params[{"--name": "name", "--member": "member", "--resume": "sessionRef"}[word]] = next(rest)
         assert self.app.handle("agent.start", params)["running"]
         assert self.launch[0].member in (self.member, None if self.member else "chooser")
 
@@ -224,3 +215,21 @@ def test_the_commands_name_a_member_whose_name_has_a_space(make) -> None:
     bound.follow(stop)
     bound.follow(start)
     assert (bound.launch[0].member, bound.launch[0].session_ref) == ("second desk", None)
+
+
+def test_stale_running_with_explicit_model_still_pins_and_refuses_resume(make) -> None:
+    bound = make("claude")
+    bound.bind(SECOND)
+    text = bound.refusal("model-changed", model=SECOND, provider="magpie", sessionRef=OLD)
+    assert f"set the model back to {FIRST}" in text
+
+
+def test_truly_running_member_with_different_harness_refuses_already_running(make) -> None:
+    bound = make("claude")
+    bound.launch[2].running = True
+    with pytest.raises(DaemonRequestError) as caught:
+        bound.app.handle(
+            "agent.start",
+            {"name": "chooser", "harness": "codex", "cwd": bound.app.test_workspace},
+        )
+    assert caught.value.code == "AGENT_ALREADY_RUNNING"

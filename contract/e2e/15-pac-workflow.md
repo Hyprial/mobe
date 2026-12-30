@@ -3,14 +3,21 @@
 ## Preconditions
 
 An installed checkout CLI, Python 3.12, and local process creation are required.
-No provider credentials or external network are used.
+`[REAL ENV]` Pi and an explicit Magpie executable (`MOBE_E2E_MAGPIE`) are
+required; the daemon uses its own pinned hc. If one is missing, the runner
+reports BLOCKED, which is not a pass. The Agents
+are real, only their model is a script on this machine, so no provider
+credentials and no real model are used.
 
 ## Steps
 
 Run `uv run --python 3.12 python contract/e2e/run-pac-workflow.py`.
 The runner uses an isolated home/state/socket and the checkout's installed CLI.
-It starts real daemon and worker processes using a deterministic Codex protocol
-fixture. This is CLI/daemon/protocol evidence, not real model/provider evidence.
+It starts a real daemon and real Pi Agents in terminals. The scripted model
+only tells an Agent which tool to call. An Agent reads a step with its own
+`harness_read` and completes or fails it with `workflow_complete` or
+`workflow_fail`. This is CLI, daemon and Agent evidence, not evidence about a
+real model or provider.
 
 ## Assertions
 
@@ -25,20 +32,19 @@ path and stops its owned daemon on every exit path.
 
 Fixture authors read each created agent's official `a.<id>` URI from the agent
 registry rather than constructing a URI from its display name. An actor whose
-flags the runner drives itself is a daemon-started headless member (`agent
-start`) on the fixture in plain `complete` mode; the runner presents the worker
-session the daemon minted for it, and no retired registration or heartbeat
-entry is used. A rejected, forged or stale binding remains a failed assertion.
+flags the runner drives itself is a started Agent that the model leaves alone;
+the runner presents the `sessionRef` that `agent start` printed for it. A
+rejected, forged or stale binding remains a failed assertion.
 The routine status retains its declarative `produces` spelling.
 
 Managed graph owners retain their logical roster spelling. Local managed
 requests go to the official agent URI proven by the current registry entry,
 the worker receipt and the graph roster. Missing or stale proof must prevent
-delivery to a name alias. The same identity check applies to native outcomes
-and expiry of the queued request. The native-failure
-assertion instead selects the official actor from that worker's environment
-receipt, ties its worker log to the failed graph, and still requires exactly
-one native protocol attempt. Missing, foreign or malformed receipts fail.
+delivery to a name alias. The same identity check applies to reported outcomes
+and expiry of the queued request. For a step that the Agent fails, the runner
+requires the reason that the Agent gave, exactly one attempt of the model for
+that graph, and a message that reached an official Agent id of the same owner
+and node. A missing, repeated or foreign attempt fails.
 
 The expansion-v1 acceptance extension is isolated and credential-free. It
 uses a daemon-trusted `pac-expansion.json`, a parent planner plus system-owned
@@ -47,7 +53,7 @@ completion leaves the planner requested, valid completion atomically binds one
 child, managed execute nodes receive distinct pinned worktrees, exact replay
 returns the same child, child terminal state projects to the placeholder, and
 clean cleanup removes only the worktree while preserving its branch and
-commits. Fake harness and local Git evidence are not real-provider or OS
+commits. Scripted-model and local Git evidence are not real-provider or OS
 sandbox evidence.
 
 Old reply-prefix/ACK matching, retry/backoff and automatic summary behavior are
@@ -58,18 +64,13 @@ retired. Their test scenarios are not run against the new execution semantics.
 E2E-015 runs both local and cross-node scenarios. To run only the cross-node
 part, use `uv run python contract/e2e/run-pac-cross-node.py` for two real
 isolated daemons connected only by an ephemeral localhost Zenoh endpoint. Their
-owners differ. A deterministic native worker proves cross-node CLI completion,
-native failure return, borrowed-process survival, session forgery rejection,
+owners differ. A real Pi on the scripted model proves cross-node completion,
+the return of a reported failure, borrowed-process survival, session forgery rejection,
 cancellation fencing, durable offline completion across both daemon restarts,
 and a real scheduled routine occurrence using a borrowed remote actor. Exact
 owned PIDs and daemon locks must clear before the runner prints PASS. This is
 cross-node protocol evidence, not evidence from separate physical hosts or a
 production tailnet/provider account.
-
-The cross-node worker's isolated Codex config explicitly declares the same
-`fixture` model as managed launches. This local protocol fixture needs no
-provider credentials. The normal resume compatibility guard remains enabled
-across the intentional daemon restart.
 
 See `tests/daemon/pac/workflows/delivery/test_pac_remote_workflow.py` for modified-grant rejection, duplicate
 and conflicting outcomes, lost acknowledgements, transitive rework withdrawal,

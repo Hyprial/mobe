@@ -74,7 +74,7 @@ class RoutineOperationProjection:
     result: dict[str, object] | None
     error_code: str | None
     error_detail: str | None
-    error_data: tuple[tuple[str, str], ...] = ()
+    error_data: tuple[tuple[str, str], ...] | dict[str, object] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +101,7 @@ class _EffectCompleted:
     result: dict[str, object] | None = None
     error_code: str | None = None
     error_detail: str | None = None
-    error_data: tuple[tuple[str, str], ...] = ()
+    error_data: tuple[tuple[str, str], ...] | dict[str, object] = ()
 
 
 @dataclass(slots=True)
@@ -121,21 +121,21 @@ class _Operation:
 
     def projection(self) -> RoutineOperationProjection:
         rejection = self.receipts.get("rejectionData")
-        data: tuple[tuple[str, str], ...] = ()
-        if (
-            isinstance(rejection, dict)
-            and rejection.get("code") == self.error_code
-            and isinstance(rejection.get("data"), list)
-        ):
-            pairs: list[tuple[str, str]] = []
-            for item in rejection["data"]:
-                if (
-                    isinstance(item, list)
-                    and len(item) == 2
-                    and all(isinstance(value, str) for value in item)
-                ):
-                    pairs.append((item[0], item[1]))
-            data = tuple(pairs)
+        data: tuple[tuple[str, str], ...] | dict[str, object] = ()
+        if isinstance(rejection, dict) and rejection.get("code") == self.error_code:
+            raw = rejection.get("data")
+            if isinstance(raw, dict):
+                data = deepcopy(raw)
+            elif isinstance(raw, list):
+                pairs: list[tuple[str, str]] = []
+                for item in raw:
+                    if (
+                        isinstance(item, list)
+                        and len(item) == 2
+                        and all(isinstance(value, str) for value in item)
+                    ):
+                        pairs.append((item[0], item[1]))
+                data = tuple(pairs)
         return RoutineOperationProjection(
             self.operation_id, self.name, self.kind, self.state, self.step,
             deepcopy(self.result), self.error_code, self.error_detail,
@@ -146,7 +146,7 @@ class _Operation:
 class RoutineCoordinatorError(RuntimeError):
     def __init__(
         self, code: str, detail: str, operation_id: str,
-        data: tuple[tuple[str, str], ...] = (),
+        data: tuple[tuple[str, str], ...] | dict[str, object] = (),
     ) -> None:
         super().__init__(detail)
         self.code = code
@@ -456,9 +456,14 @@ class _Generation:
             return
         if completion.error_code is not None:
             if completion.error_data:
+                rejection = (
+                    [list(item) for item in completion.error_data]
+                    if isinstance(completion.error_data, tuple)
+                    else deepcopy(completion.error_data)
+                )
                 op.receipts["rejectionData"] = {
                     "code": completion.error_code,
-                    "data": [list(item) for item in completion.error_data],
+                    "data": rejection,
                 }
             if op.kind == "add" and op.step in {"ensure", "resume"}:
                 op.receipts["originalError"] = {

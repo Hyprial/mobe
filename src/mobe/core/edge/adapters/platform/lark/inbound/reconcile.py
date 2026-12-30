@@ -29,6 +29,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from mobe.kernel import ipc_errors, member_actor_parts, parse_agent_uri
 from mobe.core.edge.adapters.platform.lark.contracts.messages import (
     canonical_lark_message_type,
 )
@@ -135,6 +136,14 @@ def _ordered_candidates(
     return ordered
 
 
+def _names_a_member(data: object) -> bool:
+    """Whether a refusal's own data says the target was one member of an agent."""
+
+    target = data.get("target") if isinstance(data, dict) else None
+    address = parse_agent_uri(target) if isinstance(target, str) else None
+    return address is not None and member_actor_parts(address[2]) is not None
+
+
 class _ReconcileDeadLetterMixin:
     def _notify_sender_of_dead_letter(
         self,
@@ -142,6 +151,7 @@ class _ReconcileDeadLetterMixin:
         *,
         reason: str,
         code: str | None,
+        data: object = None,
     ) -> None:
         """Best-effort native "not delivered" reply to the sender (F3).
 
@@ -158,6 +168,13 @@ class _ReconcileDeadLetterMixin:
             "Your message was not delivered. It is preserved in the "
             "dead-letter store for replay."
         )
+        if code == ipc_errors.UNSUPPORTED_TARGET and _names_a_member(data):
+            text += (
+                "\nThe simplest fix is to send it to the agent itself: of an agent's "
+                "members (agent@member), only the entry member receives messages. An "
+                "operator can change the entry (cell.entry) on the daemon machine with: "
+                "mobe agent cell show <agent> / mobe agent cell apply"
+            )
         try:
             self._lark.reply(
                 message.message_id,

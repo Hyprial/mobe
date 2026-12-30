@@ -11,7 +11,7 @@ __all__ = ["MODEL_BINDING_FAILURES"]
 MODEL_BINDING_FAILURES = {
     codes.MODEL_CONFIGURATION_INCOMPLETE: (
         "bind",
-        ("destroy-cleanup-pending", "operation-in-progress", "state-unreadable"),
+        ("destroy-cleanup-pending", "model-not-chosen", "operation-in-progress", "state-unreadable"),
     ),
     codes.MODEL_CONFIGURATION_CONFLICT: (
         "bind",
