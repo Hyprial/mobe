@@ -141,7 +141,7 @@ it.each(['owner', 'space', 'device', 'identity', 'ambiguous', 'deleting'])('stop
   const port = setup({
     'org.list': () => orgList([{ ...target, role: changed && kind === 'owner' ? 'member' : 'owner',
       spaceId: changed && kind === 'space' ? 'other' : spaceId }]),
-    'org.network': () => ({ orgs: [org], directory: { [org]: [] }, self: {
+    'org.network': () => ({ orgs: [org], unavailableOrgs: [], dataProblems: [], directory: { [org]: [] }, self: {
       deviceId: changed && kind === 'device' ? 'other' : machine, owner,
     } }),
     'agent.list': () => ({ ok: true, agents: [{ ...assistant,
@@ -217,4 +217,22 @@ it('distinguishes two matching names by provider and shows actual directory avai
   expect(panel.getByText('user:me · ' + agentId).closest('li')).toHaveTextContent('在线');
   expect(panel.getByText('user:lee · ' + other).closest('li')).toHaveTextContent('离线');
   expect(writes(port)).toEqual([]);
+});
+
+it.each(['owner', 'account', 'network', 'cancelled'])('stops before reading local agents when the target changes (%s)', async kind => {
+  const controller = new AbortController();
+  const port = setup({
+    'org.list': () => {
+      if (kind === 'cancelled') controller.abort();
+      return orgList([{ ...target, role: kind === 'owner' ? 'member' : 'owner' }]);
+    },
+    'org.network': () => ({
+      orgs: kind === 'network' ? ['another'] : [org], dataProblems: [], unavailableOrgs: [],
+      directory: { [org]: [] }, self: { deviceId: machine, owner: kind === 'account' ? 'user:another' : owner },
+    }),
+  });
+  const api = createOrgLiveSourceForPort(port).managedAgents!;
+  await expect(api.candidates({ id: org, spaceId, owner }, controller.signal)).rejects.toThrow();
+  expect(port.calls.map(call => call.method)).toEqual(kind === 'owner' || kind === 'cancelled'
+    ? ['org.list'] : ['org.list', 'org.network']);
 });

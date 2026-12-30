@@ -2,6 +2,7 @@ import { accessRefusal, type MethodAccess } from '../../../../client';
 import type { AgentOrgListResult } from '../../../../client/generated/types';
 import { sameUser } from '../domain/selectors';
 import type { OrgBackendClient } from './backend';
+import { createOrgRequestApi } from './org-request-api';
 
 export interface DirectoryTarget {
   readonly id: string;
@@ -39,18 +40,27 @@ export function createManagedAgents(client: OrgBackendClient, access?: MethodAcc
   if (!agents || !listing || ['org.list', 'org.network', 'agent.list', 'agent.org.list', 'agent.org.add']
     .some(method => accessRefusal(access, method))) return undefined;
 
-  async function registrations(target: DirectoryTarget, signal: AbortSignal) {
-    const [orgs, network, local] = await Promise.all([
-      client.org.list({}, { signal }), client.org.network({ org: target.id }, { signal }), agents!({}, { signal }),
-    ]);
+  const api = createOrgRequestApi(client);
+  const registrations = async (target: DirectoryTarget, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    const orgs = await api.listOrgs(signal);
+    signal.throwIfAborted();
     const rows = orgs.orgs.filter(row => row.org === target.id || row.spaceId === target.spaceId);
     const org = rows[0];
+    if (!orgs.ok || rows.length !== 1 || org.org !== target.id || org.spaceId !== target.spaceId
+      || org.role !== 'owner' || org.state !== 'active' || accessRefusal(access, 'org.network', { org: target.id })) {
+      throw new Error('Cannot confirm the original organization and role');
+    }
+    const network = await api.network(target.id, signal);
+    signal.throwIfAborted();
     const self = network.self;
-    if (!orgs.ok || !local.ok || rows.length !== 1 || org.org !== target.id || org.spaceId !== target.spaceId
-      || org.role !== 'owner' || org.state !== 'active' || !self?.deviceId || !sameUser(self.owner, target.owner)
-      || network.unavailableOrgs?.some(row => row.org === target.id)) {
+    if (!network.orgs?.includes(target.id) || network.unavailableOrgs?.some(row => row.org === target.id)
+      || !self?.deviceId || !sameUser(self.owner, target.owner)) {
       throw new Error('Cannot confirm the organization, account or device');
     }
+    const local = await agents({}, { signal });
+    signal.throwIfAborted();
+    if (!local.ok) throw new Error('Cannot read local agents');
     const candidates: Candidate[] = [];
     const seen = new Set<string>();
     for (const agent of local.agents) {
@@ -63,7 +73,7 @@ export function createManagedAgents(client: OrgBackendClient, access?: MethodAcc
       candidates.push({ agentId, uri, machine, actor, name: agent.displayName || actor });
     }
     return { candidates, label: org.name || org.org };
-  }
+  };
 
   const listed = async (target: DirectoryTarget, agent: Candidate, label: string, signal: AbortSignal) =>
     preference(await listing.list({ name: agent.uri }, { signal }), agent, target, label);
