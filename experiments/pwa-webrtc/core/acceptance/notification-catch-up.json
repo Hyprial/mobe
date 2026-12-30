@@ -1,0 +1,9 @@
+{
+  "id": "notification-foreground-catch-up-v1",
+  "initial": { "cursor": 1, "value": "synthetic message before lock" },
+  "missed": [
+    { "cursor": 2, "value": "synthetic message while locked A" },
+    { "cursor": 3, "value": "synthetic message while locked B" }
+  ],
+  "notice": { "kind": "updates-available" }
+}
