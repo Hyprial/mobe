@@ -3,6 +3,7 @@
  * - jsdom evidence with hand-written ports only.
  */
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { overlapFirstAdd, overlaps } from '../group-journey/group-add-overlap';
 import { conversationsModule } from '../../../src/app/routes/conversations';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import { DomainError, TransportError } from '../../../src/client';
@@ -401,7 +402,7 @@ function groupDirectory(verified: () => boolean, authorityDevice = true, initial
 }
 
 describe('organization members on existing root groups', () => {
-  it.each(['dialog', 'read', 'receipt', 'background'])('stops when a later person joined and left the group (%s)', async stage => {
+  it.each(['dialog', 'read', 'receipt', 'background', 'prior', 'prior-pending', ...overlaps])('stops when a later person joined and left the group (%s)', async stage => {
     const { source } = groupDirectory(() => true, true, true);
     const bob = member('user:bob', 'user', '小鲍');
     const members = [...BASE_MEMBERS];
@@ -421,6 +422,7 @@ describe('organization members on existing root groups', () => {
       return { conversationId: GROUP_ID, members: receipt, entryId: 'added' };
     });
     const load = vi.spyOn(GroupAdminController.prototype, 'loadMembers');
+    const complete = overlapFirstAdd(stage, detail([...members, bob]), read => getGroup.mockReturnValueOnce(read));
     try {
       const caps = capabilities({ addMember, getGroup });
       render(<OrgDomainProvider source={source}><GroupHarness caps={caps} /></OrgDomainProvider>);
@@ -442,12 +444,25 @@ describe('organization members on existing root groups', () => {
       };
       if (stage === 'read') getGroup.mockResolvedValueOnce(detail([...members, bob]));
       if (stage === 'dialog') await act(joinAndLeave);
+      let finishPrior: (() => void) | undefined;
+      if (stage === 'prior' || stage === 'prior-pending') {
+        const snapshot = detail([...members, bob]);
+        getGroup.mockReturnValueOnce(new Promise<GroupDetail>(resolve => { finishPrior = () => resolve(snapshot); }));
+        const older = refresh();
+        await act(async () => { await refresh(); });
+        if (stage === 'prior') getGroup.mockImplementationOnce(async () => {
+          finishPrior?.();
+          await older;
+          return detail(roster());
+        });
+      }
       await act(async () => { fireEvent.click(confirm); });
+      await act(async () => { finishPrior?.(); });
       if (stage === 'background') {
         expect(addMember).toHaveBeenCalledTimes(1);
         await act(async () => { await joinAndLeave(); release(); });
       }
-      const sent = stage === 'receipt' || stage === 'background';
+      const sent = ['receipt', 'background', ...overlaps].includes(stage);
       expect(addMember.mock.calls.map(([params]) => params.member)).toEqual(sent ? [RESEARCH_ID] : []);
       await act(async () => { await refresh(); });
       expect(screen.getByText(sent ? '4 位成员' : '3 位成员')).toBeVisible();
@@ -455,6 +470,7 @@ describe('organization members on existing root groups', () => {
       expect(choice('小鲍')).not.toBeChecked();
       expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
     } finally {
+      await act(async () => { await complete?.(); });
       load.mockRestore();
     }
   });

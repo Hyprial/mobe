@@ -15,6 +15,7 @@ import { DomainError, TransportError } from '../../../src/client';
 import { GroupAdminController, type GroupAdminApi, type GroupDetail } from '../../../src/features/chat-channels';
 import { OrgDomainProvider, createUnwiredGateway, type OrgDomainSource } from '../../../src/features/org';
 import { GROUP_ID, GroupNewHarness, GroupPanelHarness, STATIC_PEOPLE, choosePerson, searchMember, submitGroup } from './group-harness';
+import { overlapFirstAdd, overlaps } from './group-add-overlap';
 import { newOrgDetail } from '../../support/org-fixture-data';
 import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
 import {
@@ -23,10 +24,8 @@ import {
 } from './group-picker-fixtures';
 
 const DIAGNOSTICS = {
-  method: 'conversations.create',
-  requestId: 'req-journey-1', status: 400, dispatch: 'dispatched' as const,
-  catalogDigest: 'd1',
-  attempts: 1, startedAt: 1, durationMs: 4,
+  method: 'conversations.create', requestId: 'req-journey-1', status: 400, dispatch: 'dispatched' as const,
+  catalogDigest: 'd1', attempts: 1, startedAt: 1, durationMs: 4,
 };
 
 afterEach(() => {
@@ -826,6 +825,7 @@ describe('G01 organization owner creates a shared group', () => {
   });
 
   it.each([
+    ...overlaps.map(stage => [stage, 'temporary membership']),
     ['root', 'batched authority loss'], ['addition', 'batched authority loss'], ['background', 'temporary membership'],
     ['root', 'temporary membership'], ['read', 'temporary membership'], ['addition', 'temporary membership'],
   ])('stops a new group queue during %s after %s', async (stage, change) => {
@@ -854,10 +854,14 @@ describe('G01 organization owner creates a shared group', () => {
       await controller.loadMembers(GROUP_ID, { background: true });
       return add(params);
     });
-    try { await act(async () => { submitGroup(); }); } finally { load.mockRestore(); }
+    const complete = overlapFirstAdd(stage, makeGroupDetail(), read => work.getGroup.mockReturnValueOnce(read));
+    try { await act(async () => { submitGroup(); }); } finally {
+      await act(async () => { await complete?.(); });
+      load.mockRestore();
+    }
     if (stage === 'background') expect.soft(work.getGroup).toHaveBeenCalledTimes(3);
     expect(work.createGroup).toHaveBeenCalledTimes(1);
-    expect(work.addMember.mock.calls.map(([params]) => params.member)).toEqual(['addition', 'background'].includes(stage) ? [LIN_REF] : []);
+    expect(work.addMember.mock.calls.map(([params]) => params.member)).toEqual(['addition', 'background', ...overlaps].includes(stage) ? [LIN_REF] : []);
     expect(work.navigate).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: '打开原群' })).toBeEnabled();
   });
