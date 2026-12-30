@@ -16,6 +16,7 @@ import {
   MODEL_INTENT_CHANGED_TEXT,
   modelReadFailureText,
   type AgentModelConfiguration,
+  type AgentModelStatus,
   type HarnessModelPorts,
 } from '../api/model-binding';
 import { draftFromCell, effectiveEntry, harnessRefs, type CellDocument, type CellDraft } from '../edit/cell-draft';
@@ -124,6 +125,10 @@ export async function prepareLaunch(input: LaunchInput): Promise<Preparation> {
   let harness = typeof kind === 'string' && kind ? kind : self
     ? agent.lastHarness ?? agent.harness ?? agent.preferredHarness : null;
   let expectedBindingHarness: string | null = null;
+  let initialBindingRevision: number | null = null;
+  let initialBindingModel: string | null = null;
+  let initialOperation: AgentModelStatus['operation'] = null;
+  let initialCleanupPending = false;
   if (!readMember) return { reason: '未能读取成员的运行设置，请刷新后再启用。' };
   try {
     const status = await readMember({ name, member });
@@ -133,6 +138,10 @@ export async function prepareLaunch(input: LaunchInput): Promise<Preparation> {
     const expected = input.expectedModel;
     const bound = status.binding?.configuration;
     expectedBindingHarness = bound?.harness ?? null;
+    initialBindingRevision = status.binding?.bindingRevision ?? null;
+    initialBindingModel = bound?.model ?? null;
+    initialOperation = status.operation;
+    initialCleanupPending = status.cleanupPending;
     if (expected && (bound?.harness !== expected.harness || bound.model !== expected.model.trim())) return { reason: START_REFRESH };
     if (status.binding === null && data?.model) return { reason: MODEL_INTENT_CHANGED_TEXT };
     if (status.binding) {
@@ -154,6 +163,14 @@ export async function prepareLaunch(input: LaunchInput): Promise<Preparation> {
     const latestMember = await readMember({ name, member });
     if (!active() || latestMember.member !== member || (agent.agentId && latestMember.agentId !== agent.agentId)
         || latestMember.cell.revision !== cell.revision
+        || latestMember.cleanupPending !== initialCleanupPending
+        || latestMember.binding?.bindingRevision !== initialBindingRevision
+        || (latestMember.binding?.configuration.model ?? null) !== initialBindingModel
+        || (latestMember.operation?.operationId ?? null) !== (initialOperation?.operationId ?? null)
+        || (latestMember.operation?.phase ?? null) !== (initialOperation?.phase ?? null)
+        || (latestMember.operation?.expectedBindingRevision ?? null) !== (initialOperation?.expectedBindingRevision ?? null)
+        || (latestMember.operation?.expectedCellRevision ?? null) !== (initialOperation?.expectedCellRevision ?? null)
+        || (latestMember.operation?.resultBindingRevision ?? null) !== (initialOperation?.resultBindingRevision ?? null)
         || (expectedBindingHarness !== null
           ? latestMember.binding?.configuration.harness !== expectedBindingHarness
           : latestMember.binding !== null && latestMember.binding.configuration.harness !== harness)) return { reason: START_REFRESH };

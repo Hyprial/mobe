@@ -1326,7 +1326,7 @@ it('reports an ordinary start failure with the daemon readback state', async () 
   act(() => result.current.actions.onReview?.());
   await act(async () => { result.current.actions.onPublishAndStart?.(); });
   await waitFor(() => expect(shell.notify).toHaveBeenCalled());
-  expect(result.current.model.publish.state).toBe('idle');
+  expect(result.current.model.publish.state).toBe('unknown');
   expect(result.current.model.review).toMatchObject({ kind: 'diff' });
   expect(shell.notify.mock.calls.at(-1)?.[0].text).toContain('当前运行状态：已停止');
 });

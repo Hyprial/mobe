@@ -278,7 +278,7 @@ describe('AgentEditView', () => {
       observedCwd: '/work/new',
       observedCell: cell(),
     })} actions={actions()} />);
-    expect(screen.getByRole('alert')).toHaveTextContent('发布结果未知');
+    expect(screen.getByRole('alert')).toHaveTextContent('启动结果待核实');
     expect(screen.getByRole('alert')).toHaveTextContent('启动结果待核实。');
     expect(screen.getByRole('alert')).toHaveTextContent('已回读目录：/work/new，cell 版本：r4。');
   });

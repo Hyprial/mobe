@@ -34,7 +34,7 @@ function PublishState({ publish, onRefresh, observedCwd, observedCellRevision }:
   }
   if (publish.state === 'unknown') {
     return (
-      <Notice tone="warning" role="alert" title="发布结果未知" action={{ label: '刷新', onClick: onRefresh }}>
+      <Notice tone="warning" role="alert" title="启动结果待核实" action={{ label: '刷新', onClick: onRefresh }}>
         {publish.message ?? '请求已发出但没有收到结果，不会自动重发。刷新后核对 cell 当前版本。'}
         {readback ? <div>{readback}</div> : null}
       </Notice>

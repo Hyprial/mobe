@@ -704,31 +704,28 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
           return null;
         }
       };
-      const unknownMessage = async (prefix: string) => {
-        const result = await readback();
-        const observed = result?.row ?? null;
-        const runtime = observed ? runStateOf(observed) ?? '状态未确认' : '状态未确认';
-        patch({ runState: runtime, observedCwd: observed?.cwd ?? null, observedCell: result?.cell ?? null });
-        return `${prefix}当前运行状态：${runtime}，实际目录：${observed?.cwd ?? '未知'}。`;
-      };
       let outcome: AgentStartOutcome;
       try {
         outcome = await write.start(agentId, options);
       } catch (error) {
         const failure = toAgentRequestError(error);
         const restoreError = restoreErrorOf(failure);
-        const text = await unknownMessage(
-          restoreError
-            ? `会话恢复失败：${restoreError}。原目录仍需核对。`
-            : failure.dispatch === 'unknown'
-              ? '启动结果待核实。'
-              : `新目录 ${selected} 已保留，但启动失败：${startFailureMessage(failure).text}`,
-        );
-        if (failure.dispatch === 'unknown' || restoreError !== null) patch({ publish: { state: 'unknown', message: text }, review: true });
-        else {
-          patch({ publish: IDLE, review: true });
-          shell.notify({ tone: 'error', text });
-        }
+        const result = await readback();
+        const observed = result?.row ?? null;
+        const runtime = observed ? runStateOf(observed) ?? '状态未确认' : '状态未确认';
+        const observedCwd = observed?.cwd ?? null;
+        patch({ runState: runtime, observedCwd, observedCell: result?.cell ?? null });
+        const restoredOriginal = restoreError !== null && observedCwd !== null
+          && observedCwd.trim() === (before.cwd ?? '').trim();
+        const savedNewDirectory = restoreError === null && failure.dispatch !== 'unknown'
+          && observedCwd !== null && observedCwd.trim() === selected.trim();
+        const text = restoredOriginal
+          ? `会话恢复失败：${restoreError}。已恢复原目录：${observedCwd}。`
+          : savedNewDirectory
+            ? `新目录 ${selected} 已保留，但启动失败：${startFailureMessage(failure).text}当前运行状态：${runtime}，实际目录：${observedCwd}。`
+            : `启动结果待核实。当前运行状态：${runtime}，实际目录：${observedCwd ?? '未知'}。`;
+        patch({ publish: { state: 'unknown', message: text }, review: true });
+        shell.notify({ tone: restoredOriginal || savedNewDirectory ? 'error' : 'warning', text });
         return;
       }
       if (!outcome.accepted) {
@@ -748,9 +745,14 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       if (!after || afterResult?.cell === null || (after.cwd ?? '').trim() !== selected || after.startupFailure || sessionLost) {
         const reason = after?.startupFailure?.message ?? (sessionLost ? '已有会话未能保留' : afterResult?.cell === null ? 'cell 回读未确认' : '工作目录回读未确认');
         const runtime = after ? runStateOf(after) ?? '状态未确认' : '状态未确认';
-        const message = sessionLost
-          ? `会话恢复失败，原目录仍需核对。${reason}当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。`
+        const restoredOriginal = sessionLost && after?.cwd !== undefined && after?.cwd !== null
+          && (after.cwd ?? '').trim() === (before.cwd ?? '').trim();
+        const message = restoredOriginal
+          ? `会话恢复失败，已恢复原目录：${after?.cwd ?? '未知'}。${reason}当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。`
+          : sessionLost
+            ? `启动结果待核实。已有会话未能保留：${reason}当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。`
           : after?.startupFailure
+            && (after.cwd ?? '').trim() === selected.trim()
             ? `新目录 ${after.cwd ?? selected} 已保留，但启动失败：${reason}当前运行状态：${runtime}，实际目录：${after.cwd ?? '未知'}。`
             : `启动结果待核实。当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。`;
         patch({
