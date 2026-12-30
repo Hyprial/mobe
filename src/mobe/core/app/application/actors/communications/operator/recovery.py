@@ -1,7 +1,9 @@
 """Settle only a previous daemon's exact external resume before handing the stop back."""
 
 import logging
+from dataclasses import replace
 
+from mobe.core.app.composition import harness_launch_projection
 from mobe.core.app.lifecycle_manager import (
     LifecycleKind, LifecycleState, LifecycleStepFailed, LifecycleStepUnresolved,
 )
@@ -59,11 +61,30 @@ def _expired_stop(app, journal, operation):
             or inverse.attempt_token != f"{operation}:compensation:{ordinal}"):
         return
     snapshot = app._state_persistence.projection()
+    running = next((row for row in snapshot.desired.harnesses
+                    if row.name == target.agent_name and row.status == "running"), None)
+    if running is not None and harness_launch_projection(running) != replace(
+        target.harness, session_ref=target.harness.session_ref or running.session_ref,
+    ):
+        return
     updated = snapshot.desired.confirmed_connector_stop(
-        stopped, original.resource_token, original.attempt_token, inverse.attempt_token,
+        stopped, original.resource_token, original.attempt_token, inverse.attempt_token, running=running,
     )
-    if updated is not None and _stopped(member_supervisor(app), agent, original.resource_token):
+    if (updated is not None and _stopped(member_supervisor(app), agent, original.resource_token)
+            and not app.stop_event.is_set()):
         app.desired_state.compare_and_save(updated, expected_version=snapshot.version)
+
+
+def verify_expired_stops(app, operations):
+    """Run after serving opens. An inconclusive check leaves the exact launch held."""
+    journal = app._state_persistence.settled_journal
+    for operation in operations:
+        if app.stop_event.is_set():
+            return
+        try:
+            _expired_stop(app, journal, operation)
+        except (KeyError, TypeError, ValueError, RuntimeError, OSError, HcTransportError) as error:
+            logging.getLogger(__name__).warning("Connector stop still unverified (%s)", type(error).__name__)
 
 
 def interrupted_resumes(app):
@@ -72,11 +93,10 @@ def interrupted_resumes(app):
     if not any(row.harness == "external" for row in state.harnesses):
         return None
     journal = app._state_persistence.settled_journal
-    for operation in state.connector_stop_operations():
-        try:
-            _expired_stop(app, journal, operation)
-        except (KeyError, TypeError, ValueError, RuntimeError, OSError, HcTransportError) as error:
-            logging.getLogger(__name__).warning("Connector stop still unverified (%s)", type(error).__name__)
+    tokens = {r.resource_token for r in state.lifecycle_resources
+              if r.domain == "harness" and r.resource_key.startswith("harness:external:")}
+    expired = {op: token for op, token in journal.timed_out_harnesses() if token in tokens}
+    app._expired_connector_stops = tuple(expired)
     interrupted = {}
     for operation in journal.pending():
         if ("harness.ensure" not in journal.compensable_forward(operation)
@@ -88,9 +108,11 @@ def interrupted_resumes(app):
             continue
         if retained is not None and retained.harness == "external":
             interrupted[operation] = journal.completed_receipt(operation, "harness.ensure", "forward")
+    app._interrupted_connector_tokens = frozenset(expired.values()).union(
+        r.resource_token for r in interrupted.values()
+    )
     if not interrupted:
         return None
-    app._interrupted_connector_tokens = frozenset(r.resource_token for r in interrupted.values())
 
     def confirm(request):
         original = interrupted.get(request.operation_id)

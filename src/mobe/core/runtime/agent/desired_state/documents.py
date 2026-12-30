@@ -151,25 +151,27 @@ class DesiredState:
         return any(r.domain == "harness" and r.resource_key == f"harness:external:{name}"
                    and CONNECTOR_STOP_ATTEMPT in r.payload for r in self.lifecycle_resources)
 
-    def connector_stop_operations(self):
-        """Limit restart checks to the operations named by outstanding stops."""
-        for resource in self.lifecycle_resources:
-            attempt = resource.payload.get(CONNECTOR_STOP_ATTEMPT)
-            if (resource.domain == "harness" and resource.resource_key.startswith("harness:external:")
-                    and isinstance(attempt, str) and attempt.count(":") >= 2):
-                yield attempt.rsplit(":", 2)[0]
-
-    def confirmed_connector_stop(self, stopped, token, forward, inverse) -> Self | None:
+    def confirmed_connector_stop(self, stopped, token, forward, inverse, *, running=None) -> Self | None:
         """Build a candidate for compare-and-save, contingent on checking hc at this version."""
         key = f"harness:external:{stopped.member or stopped.name}"
         resource = _resource_map(self).get(("harness", key))
         if (stopped.status != "stopped" or stopped.harness != "external" or not token
-                or stopped not in self.harnesses or resource is None or resource.resource_token != token
-                or resource.payload != {**stopped.to_json(), CONNECTOR_STOP_ATTEMPT: forward if resource.active else inverse}
+                or resource is None or resource.resource_token != token
                 or any(r.domain == "harness" and r.resource_key == key and not r.completed
                        for r in self.lifecycle_receipts)):
             return None
-        return _with_external_resource(self, "harness", key, True, stopped.to_json())
+        state = self
+        if running is not None:
+            if (running not in self.harnesses or running.harness != "external" or running.name != stopped.name
+                    or (running.member or running.name) != (stopped.member or stopped.name)
+                    or running.status != "running" or running.connector_version != stopped.connector_version
+                    or not resource.active or resource.payload != running.to_json()):
+                return None
+            state = replace(self, harnesses=tuple(stopped if r == running else r for r in self.harnesses))
+        elif (stopped not in self.harnesses
+              or resource.payload != {**stopped.to_json(), CONNECTOR_STOP_ATTEMPT: forward if resource.active else inverse}):
+            return None
+        return _with_external_resource(state, "harness", key, True, stopped.to_json())
 
     def provisional_connector(self, receipt: StoredLifecycleReceipt) -> bool:
         return (receipt.domain == "harness" and receipt.resource_key.startswith("harness:external:")
