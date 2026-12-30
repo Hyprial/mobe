@@ -4,7 +4,9 @@
  *   cell, the library page and the dialog states into `AgentPanelSource`, and `buildAgentPanelViewModel` turns that into
  *   rows and labels.
  * - `agent.list` is this daemon's own registry, so a running row reads 「运行中 · 本机」; a stopped one 「已停止」; a row
- *   whose run state the daemon does not report reads 「状态未知」.
+ *   whose run state the daemon does not report reads 「状态未知」. While the program stands at its own question or is
+ *   still starting, the line says that instead, with the text every page shares (#2907).
+ * - A row the daemon reports with `restoreStatus: new-session` says that the earlier conversation was not resumed.
  * - While a start or stop is in flight the switch shows the requested state and is disabled; when it settles the switch
  *   follows the reread row, so a failure bounces it back.
  * - Rows: 成员 counts the cell's harness and adapter members; 工作目录 is the row's `cwd`, read-only (decision #12);
@@ -33,6 +35,7 @@ import type { AgentCellGetResult } from '../../../../client/generated/types';
 import type { AgentDirectoryRow } from '../api';
 import { ADAPTER_ROLE, HARNESS_ROLE, draftFromCell } from '../edit/cell-draft';
 import { harnessChoiceHint, launchBlocker } from '../launch/prepare';
+import { waitingText } from '../waiting/waiting-text';
 import type { LibraryItem } from './library-api';
 
 export type AgentPanelTab = 'library' | 'settings';
@@ -178,9 +181,25 @@ function runningOf(row: AgentDirectoryRow | null): boolean | null {
 }
 
 function statusLineOf(running: boolean | null, row: AgentDirectoryRow | null): string {
+  if (row?.runState.waiting) return waitingText(row.runState.waiting, row.harness);
   if (running === true) return '运行中 · 本机';
   if (running === false) return row?.runState.noProcess ? '未运行' : '已停止';
   return '状态未知';
+}
+
+const OLD_PROGRAMS: Readonly<Record<string, string>> = {
+  ended: '更新 mobe 时，旧版打开的程序已经结束；如果当时正在回答，那次没答完的回答丢了。消息都还在',
+  'not-ended': '还不能确认旧版打开的程序已经结束，所以没有启动新的。消息都还在；发消息给它、手动启动或重启 mobe 时会再试一次，一直不行就重启电脑',
+  unknown: '认不出这个程序是不是更新 mobe 之前打开的，所以没有动它。如果它收不到新消息，请停止这个 Agent 再启动',
+};
+
+function sessionNoteOf(row: AgentDirectoryRow | null): string {
+  const session = row?.newSession ? ' · 没有可以接续的会话，已新开' : '';
+  const refused = (row?.sessionInUse ?? [])
+    .map(({ member, usedBy }) => ` · 成员 ${member} 没有启动：会话正被成员 ${usedBy} 使用`).join('');
+  const old = (row?.oldPrograms ?? [])
+    .map(({ member, result }) => ` · 成员 ${member}：${OLD_PROGRAMS[result] ?? result}`).join('');
+  return session + refused + old;
 }
 
 function libraryOf(library: LibraryState | null, now: number): AgentPanelViewModel['library'] {
@@ -223,7 +242,7 @@ export function buildAgentPanelViewModel(source: AgentPanelSource): AgentPanelVi
     avatar: { kind: 'agent', name: title, look: source.avatar.look, image: source.avatar.image },
     activity: running === false ? 'stopped' : 'idle',
     statusLine: deleting ? AGENT_STATUS_LABELS.deleting
-      : source.onlineEntry ? `入口成员 ${source.onlineEntry} 在线` : statusLineOf(running, source.row),
+      : (source.onlineEntry && !source.row?.runState.waiting ? `入口成员 ${source.onlineEntry} 在线` : statusLineOf(running, source.row)) + sessionNoteOf(source.row),
     tab,
     tabs,
     enabled: enabledOf(source, running, title),

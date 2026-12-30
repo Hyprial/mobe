@@ -49,6 +49,10 @@ import pytest
 
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError
+from tests.daemon.cells.runtime.cell_runtime_support import uid_for
+from tests.support.members.model_binding import MODEL, configure_cells
+from tests.support.providers.codex_login import codex_login as codex_login
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 NEUTRAL_CREDENTIAL_MISSING = "HARNESS_CREDENTIAL_MISSING"
 NEUTRAL_LAUNCH_UNTRUSTED = "HARNESS_LAUNCH_UNTRUSTED"
@@ -89,6 +93,7 @@ def _application(root: Path):
         state_dir=root,
         socket_path=root / "d.sock",
         owner="inventory-owner",
+        user_id=uid_for("user:inventory-owner"),
         node_id="inventory-node",
         **daemon_dependencies(),
     )
@@ -116,6 +121,7 @@ def app(monkeypatch, tmp_path):
     state_dir.mkdir()
     application = _application(state_dir)
     try:
+        assert configure_cells(application, monkeypatch) is not None
         yield application
     finally:
         application._close()
@@ -141,7 +147,7 @@ def _names_a_harness(code: str) -> bool:
 
 @pytest.mark.parametrize("harness", ["claude", "codex"])
 def test_start_reports_the_neutral_credential_code_with_the_harness(
-    app, monkeypatch, tmp_path, harness
+    app, monkeypatch, tmp_path, harness, codex_login
 ) -> None:
     cwd = tmp_path / "project"
     cwd.mkdir()
@@ -157,7 +163,7 @@ def test_start_reports_the_neutral_credential_code_with_the_harness(
     with pytest.raises(DaemonRequestError) as refused:
         app.handle(
             "agent.start",
-            {"name": "worker", "harness": harness, "cwd": str(cwd)},
+            {"name": "worker", "harness": harness, "cwd": str(cwd), "model": MODEL},
         )
     assert reached, "the start must reach the lifecycle funnel"
     assert reached[0]["provider"] == harness

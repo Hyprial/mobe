@@ -24,7 +24,9 @@ from mobe.core.app.lifecycle_manager import (
     LifecycleResult,
     LifecycleState)
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
+from mobe.core.app.composition.cells import close_cell_runtime
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.members.model_binding import MODEL, configure_cells
 from tests.support.runtime.environment import UNIT_USER_ID
 
 OWNER = "alice"
@@ -182,11 +184,13 @@ def make_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         node_id: str, launcher: _StubLauncher | None = None
     ) -> DaemonApplication:
         app = _application(tmp_path, node_id, launcher)
+        assert configure_cells(app, monkeypatch) is not None
         apps.append(app)
         return app
 
     yield factory
     for app in apps:
+        close_cell_runtime(app)
         app._harnesses.stop()
         app._routine_service.close()
         app.agents.close()
@@ -198,7 +202,7 @@ def _seed_worker(
 ) -> None:
     app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
-        {"provider": "pi", "name": name, "headless": True, "cwd": WORKSPACE},
+        {"provider": "pi", "name": name, "headless": False, "cwd": WORKSPACE, "model": MODEL},
     )
     launcher = app._harnesses._launcher  # type: ignore[attr-defined]
     launcher.processes[("pi", name)].session_ref = session_ref

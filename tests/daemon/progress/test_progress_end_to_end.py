@@ -102,7 +102,7 @@ def _wait_for(predicate, timeout: float = 5.0) -> None:  # type: ignore[no-untyp
 
 
 def test_worker_progress_reaches_sender_without_becoming_a_prompt(
-    tmp_path: Path, *, actor_host
+    tmp_path: Path, monkeypatch, *, actor_host
 ) -> None:
     state_dir = tmp_path / "state"
     # Explicit permissive premise: SENDER→WORKER is agent-to-agent through a
@@ -124,6 +124,7 @@ def test_worker_progress_reaches_sender_without_becoming_a_prompt(
         harness_actor_uri=lambda name: f"agent:{OWNER}:{NODE}:{name}", actor_host=actor_host,
         cell_delivery=AdmittingCellDelivery(),
     )
+    monkeypatch.setattr(runtime, "_harness_kind", lambda _actor: "narrative")
     original = InboxMessage(
         message_id="delivery-progress-e2e",
         conversation_id="conversation-progress-e2e",
@@ -136,7 +137,7 @@ def test_worker_progress_reaches_sender_without_becoming_a_prompt(
     )
     accepted = inbox.receive(original)
     assert accepted.accepted
-    spec = HarnessLaunchSpec(harness="pi", name="worker", headless=True)
+    spec = HarnessLaunchSpec(harness="jev", name="worker", headless=True)
     runtime.desired_state.upsert_harness(spec)
     harnesses.restore((spec,))
 
@@ -180,6 +181,75 @@ def test_worker_progress_reaches_sender_without_becoming_a_prompt(
         # stays pending in the worker's inbox; no reply is held anywhere.
         assert inbox.outbox_items() == ()
         assert len(inbox.pending_messages(WORKER)) == 1
+    finally:
+        runtime.stop()
+        harnesses.stop()
+        inbox.close()
+
+
+def test_jev_worker_progress_settles_with_mechanism_reply_and_ack(
+    tmp_path: Path, *, actor_host
+) -> None:
+    state_dir = tmp_path / "state"
+    inbox = InboxService(
+        state_dir / "inbox.sqlite3",
+        MemoryDeliveryTransport(),
+        node_id=NODE,
+    )
+    launcher = _Launcher()
+    harnesses = ManagedHarnessRuntime(launcher)  # type: ignore[arg-type]
+    runtime = DaemonEventBridge(
+        state_dir=state_dir,
+        node_id=NODE,
+        desired_state=DesiredStateStore(state_dir / "desired-state.json"),
+        transport=_Transport(),  # type: ignore[arg-type]
+        inbox=inbox,
+        harnesses=harnesses,
+        harness_actor_uri=lambda name: f"agent:{OWNER}:{NODE}:{name}",
+        actor_host=actor_host,
+        cell_delivery=AdmittingCellDelivery(),
+    )
+    original = InboxMessage(
+        message_id="delivery-progress-jev-e2e",
+        conversation_id="conversation-progress-jev-e2e",
+        sender=SENDER,
+        recipient=WORKER,
+        payload=json.dumps({"message": "do the work"}).encode(),
+        intent="request",
+        lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+        created_at_ms=1,
+    )
+    assert inbox.receive(original).accepted
+    spec = HarnessLaunchSpec(harness="jev", name="worker", headless=True)
+    runtime.desired_state.upsert_harness(spec)
+    harnesses.restore((spec,))
+
+    runtime.start()
+    try:
+        runtime.on_timer()
+        process = launcher.process
+        assert process is not None
+        _wait_for(lambda: len(process._turn_runtime.read_results()) == 1)
+
+        summary = runtime.on_timer()
+
+        assert summary.harness_progress == 2
+        assert summary.harness_results == 1
+        stored = inbox.list_progress_events(SENDER, delivery_id=original.message_id)
+        assert len(stored) == 2
+        decoded = [decode_progress_event(item.payload) for item in stored]
+        assert [item.phase for item in decoded if item is not None] == ["tool-call", "turn-end"]
+        assert inbox.system_notices(SENDER) == ()
+        assert all(message.intent != "progress" for message in inbox.pending_messages(SENDER))
+        outbox = inbox.outbox_items()
+        assert len(outbox) == 1
+        reply = outbox[0].message
+        assert (reply.intent, reply.sender, reply.recipient) == ("reply", WORKER, SENDER)
+        body = json.loads(reply.payload)
+        assert body["message"] == "authoritative answer"
+        assert body["replyTo"] == original.message_id
+        assert body["origin"]["mechanism"] == "python_worker"
+        assert inbox.pending_messages(WORKER) == ()
     finally:
         runtime.stop()
         harnesses.stop()

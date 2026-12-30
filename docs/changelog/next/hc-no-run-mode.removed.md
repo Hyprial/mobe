@@ -1,0 +1,1 @@
+- 去掉运行方式选择：`mobe agent start --headless` 与 `mobe agent model configure --mode` 不再存在，新增 `mobe agent start --detach`；界面的成员卡改为显示在终端打开的命令。

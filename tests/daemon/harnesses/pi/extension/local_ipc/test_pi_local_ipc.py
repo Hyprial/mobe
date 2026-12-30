@@ -23,9 +23,10 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.edge.adapters.harness.pi.rpc_client import PI_MOBE_EXTENSION
+from mobe.core.edge.adapters.harness.pi import PI_HARNESS_ATTACH_EXTENSION
 from tests.daemon.harnesses.pi.extension._pi_test_support import RecordingDaemon, node_environment
 
+PI_MOBE_EXTENSION = PI_HARNESS_ATTACH_EXTENSION.with_name("pi_mobe.ts")
 PI_LOCAL_IPC = PI_MOBE_EXTENSION.with_name("pi_local_ipc.ts")
 PI_DAEMON_IPC = PI_MOBE_EXTENSION.with_name("pi_daemon_ipc.ts")
 CONTRACT = (

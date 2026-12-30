@@ -13,7 +13,7 @@ from mobe.error import codes
 tui_app = group(help="Access a member terminal on this machine.", no_args_is_help=True)
 
 
-def member_terminal(name, member, *, json_output, started=None):
+def member_terminal(name, member, *, json_output, started=None, detach=False):
     services = get_services()
     params = {"name": name}
     argv = ["mobe", "agent", "tui", "attach", name]
@@ -21,7 +21,7 @@ def member_terminal(name, member, *, json_output, started=None):
         params["member"] = member
         argv.extend(["--member", member])
     receipt = {**(started or {}), "attachCommand": shlex.join(argv)}
-    with operator_tty(json_output) as fd:
+    with operator_tty(json_output or detach) as fd:
         if fd is None and started is not None:
             return receipt
         if services.runtime.worker_session_binding() is not None:

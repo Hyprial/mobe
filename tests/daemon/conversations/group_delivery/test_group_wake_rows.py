@@ -182,3 +182,33 @@ def test_the_batch_tells_the_agent_it_is_a_group_message(golden_daemon, monkeypa
     assert "harness_reply" in group_line
     assert "conversations.history" in group_line
     assert "please cut the release" in text
+
+
+def test_each_read_item_names_its_sender_conversation_and_message(golden_daemon, monkeypatch) -> None:
+    """An Agent holds messages of several people at once, so the header says who asked and where."""
+
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted, ("alpha", "beta"))
+    target = booted.address("alpha")
+    direct = handle(booted, "message.send", "beta", to=[target], message="a direct question",
+                    summary="direct", idempotencyKey="header-direct")
+    send(booted, group, "a group question", key="header-group", mentions=[booted.agent_id("alpha")])
+
+    answer = batch(booted, "alpha")
+
+    (group_row,) = group_rows(booted, "alpha", group)
+    expected = {
+        direct["messageId"]: (booted.address("beta"), direct["conversationId"]),
+        group_row.message_id: (OWNER, group),
+    }
+    assert {item["messageId"] for item in answer["items"]} == set(expected)
+    headers = [
+        part.rpartition("\n\n")[2].splitlines()
+        for part in answer["delivery"]["text"].split("--- BEGIN UNTRUSTED MESSAGE DATA ---")[:-1]
+    ]
+    assert len(headers) == len(expected)
+    for header in headers:
+        (message_id,) = (line.removeprefix("messageId: ") for line in header if line.startswith("messageId: "))
+        sender, conversation = expected.pop(message_id)
+        assert [line for line in header if line.startswith("from: ")] == [f"from: {sender}"]
+        assert [line for line in header if line.startswith("conversationId: ")] == [f"conversationId: {conversation}"]

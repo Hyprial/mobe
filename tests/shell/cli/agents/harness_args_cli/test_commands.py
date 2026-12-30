@@ -372,11 +372,11 @@ def test_start_ignore_reaches_fast_and_lifecycle_requests(
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
 
     fast = _invoke(
-        "start", "claude", "--name", "fast", "--headless",
+        "start", "claude", "--name", "fast",
         "--ignore-stored-args", "--json",
     )
     lifecycle = _invoke(
-        "start", "claude", "--name", "full", "--headless",
+        "start", "claude", "--name", "full",
         "--cwd", str(tmp_path), "--ignore-stored-args", "--json",
     )
 
@@ -397,7 +397,7 @@ def test_start_without_new_flag_stays_compatible_with_new_daemon(
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
 
     result = _invoke(
-        "start", "claude", "--name", "worker", "--headless", "--json"
+        "start", "claude", "--name", "worker", "--json"
     )
 
     assert result.exit_code == 0, result.output
@@ -414,7 +414,7 @@ def test_start_ignore_translates_old_daemon_schema_refusal(
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
 
     result = _invoke(
-        "start", "claude", "--name", "worker", "--headless",
+        "start", "claude", "--name", "worker",
         "--ignore-stored-args", "--json",
     )
 

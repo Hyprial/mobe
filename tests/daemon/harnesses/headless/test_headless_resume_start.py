@@ -1,4 +1,4 @@
-"""``mobe agent start <claude|pi|codex> --headless --resume <id>``: that session, or a refusal.
+"""``mobe agent start <claude|pi|codex> --resume <id>``: that session, or a refusal.
 
 Two gates, two codes, never the shape of any other failure:
 
@@ -30,13 +30,24 @@ from mobe.core.domain.cells.kinds.agent.runtime.context import (
     resolve_agent_runtime_context,
 )
 from mobe.core.app.application import DaemonRequestError
+from mobe.core.app.lifecycle.primitives import require_resumable_session
 from mobe.core.engine.transfer.archive.session_files import (
     claude_project_dir_name,
     pi_session_dir_name,
 )
+from mobe.kernel import HarnessLaunchSpec
 from tests.integration.transfer.lifecycle.daemon_support import _application, _StubLauncher
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
+from tests.support.members.model_binding import (
+    MODEL,
+    bind_launch,
+    bound_session_root,
+    configure_cells,
+    write_bound_session,
+)
 from tests.support.runtime._owned_applications import close_application
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
+from tests.support.providers.codex_login import codex_login as codex_login
 
 NODE = "server"
 CWD = "/work"
@@ -100,11 +111,26 @@ def _claude_transcript(home: Path, session_id: str) -> Path:
 def _start(app, harness: str = "pi", **extra: object) -> dict[str, object]:
     return app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
-        {"provider": harness, "name": "wk", "headless": True, "cwd": CWD, **extra},
+        {"provider": harness, "name": "wk", "headless": False, "cwd": CWD, **extra},
     )
 
 
-def test_codex_start_returns_nonfatal_skill_warnings(make_app, home):
+def _bind_resumable(
+    app, monkeypatch: pytest.MonkeyPatch, harness: str, session_ref: str
+) -> None:
+    assert configure_cells(app, monkeypatch) is not None
+    app.agents.create("wk")
+    row = bind_launch(
+        app,
+        HarnessLaunchSpec(
+            harness, "wk", False, cwd=CWD, session_ref=session_ref, status="stopped"
+        ),
+    )
+    app.desired_state.upsert_harness(row)
+    write_bound_session(bound_session_root(app, row), harness, session_ref, CWD)
+
+
+def test_codex_start_returns_nonfatal_skill_warnings(make_app, home, monkeypatch):
     warning = "Codex skills/list reported loader errors: missing YAML frontmatter delimited by ---"
 
     class Launcher(_StubLauncher):
@@ -115,17 +141,20 @@ def test_codex_start_returns_nonfatal_skill_warnings(make_app, home):
 
     launcher = Launcher()
     app = make_app(NODE, launcher)
-    result = _start(app, harness="codex")
+    assert configure_cells(app, monkeypatch) is not None
+    result = _start(app, harness="codex", model=MODEL)
     assert result["ok"] is True
     assert result["warnings"] == [warning]
     assert launcher.processes[("codex", "wk")].running
     assert "error" not in result
 
 
-def test_a_found_session_is_resumed_and_reported(make_app, home: Path) -> None:
-    _pi_transcript(home, "session-1")
+def test_a_found_session_is_resumed_and_reported(
+    make_app, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     launcher = _StubLauncher()
     app = make_app(NODE, launcher)
+    _bind_resumable(app, monkeypatch, "pi", "session-1")
 
     result = _start(app, sessionRef="session-1")
 
@@ -135,20 +164,37 @@ def test_a_found_session_is_resumed_and_reported(make_app, home: Path) -> None:
 
 
 def test_a_missing_pi_session_is_refused_before_anything_starts(
-    make_app, home: Path
+    make_app, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The discriminating case: pi would 'resume' an unknown id by making it."""
 
     launcher = _StubLauncher()
     app = make_app(NODE, launcher)
+    assert configure_cells(app, monkeypatch) is not None
+    app.agents.create("wk")
+    row = bind_launch(
+        app,
+        HarnessLaunchSpec(
+            "pi", "wk", False, cwd=CWD, session_ref="session-1", status="stopped"
+        ),
+    )
 
+    with pytest.raises(DaemonRequestError) as provenance:
+        _start(app, sessionRef="session-1")
+
+    assert provenance.value.code == "MODEL_RESUME_MISMATCH"
+    assert provenance.value.data == {"phase": "resume", "reason": "provenance-missing"}
+    assert launcher.started == []
+    assert app.desired_state.load().harnesses == ()
+
+    app.desired_state.upsert_harness(row)
     with pytest.raises(DaemonRequestError) as failure:
         _start(app, sessionRef="session-1")
 
     assert failure.value.code == "RESUME_SESSION_NOT_FOUND"
     assert failure.value.data["reason"] == "not-found"
     assert launcher.started == []
-    assert app.desired_state.load().harnesses == ()
+    assert app.desired_state.load().harnesses == (row,)
 
 
 def test_the_pre_check_reads_pi_agent_dir_like_pi_does(
@@ -157,23 +203,53 @@ def test_the_pre_check_reads_pi_agent_dir_like_pi_does(
     agent_dir = tmp_path / "pi-agent"
     directory = agent_dir / "sessions" / pi_session_dir_name(CWD)
     directory.mkdir(parents=True)
-    (directory / "x_session-1.jsonl").write_text(
+    transcript = directory / "x_session-1.jsonl"
+    transcript.write_text(
         json.dumps({"type": "session", "id": "session-1"}) + "\n", encoding="utf-8"
     )
     monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent_dir))
+    assert (
+        require_resumable_session(
+            harness="pi",
+            name="wk",
+            cwd=CWD,
+            session_ref="session-1",
+            home=home,
+            pi_agent_dir=agent_dir,
+        )
+        == transcript
+    )
     app = make_app(NODE, _StubLauncher())
-
+    assert configure_cells(app, monkeypatch) is not None
+    app.agents.create("wk")
+    row = bind_launch(
+        app,
+        HarnessLaunchSpec(
+            "pi", "wk", False, cwd=CWD, session_ref="session-1", status="stopped"
+        ),
+    )
+    app.desired_state.upsert_harness(row)
+    with pytest.raises(DaemonRequestError) as isolated:
+        _start(app, sessionRef="session-1")
+    assert isolated.value.code == "RESUME_SESSION_NOT_FOUND"
+    write_bound_session(bound_session_root(app, row), "pi", "session-1", CWD)
     assert _start(app, sessionRef="session-1")["sessionRef"] == "session-1"
 
 
 @pytest.mark.parametrize("harness", ["claude", "codex", "pi"])
 def test_p2_resume_reads_the_authorized_session_root_not_host_home(
-    make_app, home: Path, tmp_path: Path, harness: str
+    make_app,
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    harness: str,
+    codex_login,
 ) -> None:
     config = tmp_path / f"{harness}-config"
     config.mkdir()
     launcher = _StubLauncher()
     app = make_app(NODE, launcher)
+    assert configure_cells(app, monkeypatch) is not None
     app.agents.create(
         "wk",
         cwd=CWD,
@@ -219,22 +295,47 @@ def test_p2_resume_reads_the_authorized_session_root_not_host_home(
             encoding="utf-8",
         )
 
-    result = _start(app, harness, sessionRef=session_ref)
-
-    assert result["sessionRef"] == session_ref
+    assert (
+        require_resumable_session(
+            harness=harness,
+            name="wk",
+            cwd=CWD,
+            session_ref=session_ref,
+            home=home,
+            runtime_context=context,
+        )
+        == transcript
+    )
     assert transcript.is_file()
     assert not transcript.is_relative_to(home)
 
+    row = bind_launch(
+        app,
+        HarnessLaunchSpec(
+            harness, "wk", False, cwd=CWD, session_ref=session_ref, status="stopped"
+        ),
+    )
+    app.desired_state.upsert_harness(row)
+    with pytest.raises(DaemonRequestError) as isolated:
+        _start(app, harness, sessionRef=session_ref)
+    assert isolated.value.code == "RESUME_SESSION_NOT_FOUND"
+    bound = write_bound_session(bound_session_root(app, row), harness, session_ref, CWD)
+    result = _start(app, harness, sessionRef=session_ref)
+
+    assert result["sessionRef"] == session_ref
+    assert bound.is_file()
+    assert not bound.is_relative_to(home)
+
 
 def test_a_claude_session_that_did_not_hold_stops_the_worker(
-    make_app, home: Path
+    make_app, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """claude's dead-target fallback: a fresh uuid.  Refused and stopped."""
 
-    _claude_transcript(home, "6b0c2f7e-0000-4000-8000-000000000001")
     launcher = _StubLauncher()
     launcher.ref_override = "fresh-cold-start-id"
     app = make_app(NODE, launcher)
+    _bind_resumable(app, monkeypatch, "claude", "6b0c2f7e-0000-4000-8000-000000000001")
 
     with pytest.raises(DaemonRequestError) as failure:
         _start(app, "claude", sessionRef="6b0c2f7e-0000-4000-8000-000000000001")
@@ -246,12 +347,12 @@ def test_a_claude_session_that_did_not_hold_stops_the_worker(
 
 
 def test_a_resumed_worker_that_never_becomes_ready_is_stopped(
-    make_app, home: Path
+    make_app, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _pi_transcript(home, "session-1")
     launcher = _StubLauncher()
     launcher.not_ready = True
     app = make_app(NODE, launcher)
+    _bind_resumable(app, monkeypatch, "pi", "session-1")
 
     with pytest.raises(DaemonRequestError) as failure:
         _start(app, sessionRef="session-1")
@@ -261,7 +362,7 @@ def test_a_resumed_worker_that_never_becomes_ready_is_stopped(
 
 
 def test_a_start_failure_carries_the_workers_own_last_error(
-    make_app, home: Path
+    make_app, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """D3: the real launch refusal must reach the caller, additively.
 
@@ -272,33 +373,35 @@ def test_a_start_failure_carries_the_workers_own_last_error(
     code is untouched -- instead of being hidden behind the generic code.
     """
 
-    _pi_transcript(home, "session-1")
     launcher = _StubLauncher()
     launcher.not_ready = True
     launcher.start_error = (
-        "Pi P2 headless launch requires explicit --approve trust"
+        "Pi P2 launch requires explicit --approve trust"
     )
     app = make_app(NODE, launcher)
+    _bind_resumable(app, monkeypatch, "pi", "session-1")
 
     with pytest.raises(DaemonRequestError) as failure:
         _start(app, sessionRef="session-1")
 
     assert failure.value.code == "STRICT_RESUME_FAILED"
     assert failure.value.data["lastError"] == (
-        "Pi P2 headless launch requires explicit --approve trust"
+        "Pi P2 launch requires explicit --approve trust"
     )
 
 
-def test_a_start_failure_last_error_is_redacted(make_app, home: Path) -> None:
+def test_a_start_failure_last_error_is_redacted(
+    make_app, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """D3: only the static reason travels; credential-shaped text does not."""
 
-    _pi_transcript(home, "session-1")
     launcher = _StubLauncher()
     launcher.not_ready = True
     launcher.start_error = (
         "launch refused; retry via https://alice:s3cret@example.test/run?token=abc"
     )
     app = make_app(NODE, launcher)
+    _bind_resumable(app, monkeypatch, "pi", "session-1")
 
     with pytest.raises(DaemonRequestError) as failure:
         _start(app, sessionRef="session-1")
@@ -310,15 +413,16 @@ def test_a_start_failure_last_error_is_redacted(make_app, home: Path) -> None:
 
 
 def test_without_a_session_ref_the_default_is_still_a_fresh_session(
-    make_app, home: Path
+    make_app, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Control: no transcript, no ref -> starts, no resume checks at all."""
 
     launcher = _StubLauncher()
     launcher.ref_override = "whatever-the-harness-minted"
     app = make_app(NODE, launcher)
+    assert configure_cells(app, monkeypatch) is not None
 
-    result = _start(app)
+    result = _start(app, model=MODEL)
 
     assert "sessionRef" not in result
     assert launcher.started == [("pi", "wk")]

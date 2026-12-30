@@ -571,7 +571,8 @@ def test_group_data_must_survive_the_retry_and_interruption(tmp_path, monkeypatc
     old = {"message": "升级前的群消息", "messageId": "old", "from": upgrade.ACTOR}
     history = [old]
 
-    def cli(*args):
+    def cli(*args, env=None, timeout=40):
+        del env, timeout
         if args[0] == "agent":
             return {"agents": [{"actor": "external", "uri": "test-agent"}]}
         if args[1] == "conversation":

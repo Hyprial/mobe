@@ -257,6 +257,29 @@ def _repaired(runtime: CellRuntimePort, agent: Any, cell: Cell) -> Cell:
     )
 
 
+def repaired_detached_cell_valid(agent: Any, cell: Cell, member: str) -> bool:
+    """Whether *cell* after adding *agent*'s own harness member passes Cell structure checks."""
+    from mobe.core.domain.cells.structure import parse_structure
+
+    if (
+        cell.retired
+        or is_user_agent_cell(agent, cell)
+        or cell.param(EARLIER_CUSTODY_PARAM) != CUSTODY_EXTERNAL
+        or any(row.ref == member and row.role == HARNESS_ROLE for row in cell.members)
+    ):
+        return False
+    params = {key: cell.param(key) for key in cell.params if key != EARLIER_CUSTODY_PARAM}
+    members = tuple(sorted({*cell.members, *agent_cell_spec(agent).members}))
+    try:
+        projected = replace(cell, members=members, params=params)
+        structure = parse_structure(projected)
+    except Exception:
+        return False
+    return not structure.problems and any(
+        row.name == member and row.role == HARNESS_ROLE for row in structure.members
+    )
+
+
 def register_agents(
     runtime: CellRuntimePort,
     agents: Iterable[Any],
@@ -300,4 +323,5 @@ __all__ = [
     "refuse_before_first_start",
     "refuse_foreign_owner_launch",
     "register_agents",
+    "repaired_detached_cell_valid",
 ]

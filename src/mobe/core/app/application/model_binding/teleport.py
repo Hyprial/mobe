@@ -45,9 +45,7 @@ def _adopt(app, agent, spec, selection, operation_id):
     runtime, _ = gateway_binding(
         app,
         {"name": agent.actor, "member": member},
-        supports=lambda harness, mode: (
-            harness in {"claude", "codex", "pi"} and mode == "headless"
-        ),
+        supports=lambda harness: harness in {"claude", "codex", "pi"},
     )
     revision = runtime.cell.read()[0].revision
     snapshot = runtime.adopt_committed_selection(
