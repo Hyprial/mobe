@@ -1,10 +1,11 @@
 /** Use the writer's posted data or copied reference as the only input to the reader. */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { chatPage } from '../support/browser.mjs';
-import { delay, waitFor } from '../support/home.mjs';
+import { chatPage, recentConversation } from '../support/browser.mjs';
+import { CONNECTED_READY, delay, waitFor } from '../support/home.mjs';
 import { input, open, send, submit } from './feed-comments.mjs';
 import { bar, button, postCard } from './journey.mjs';
+import { chatCleared } from './reader-evidence.mjs';
 import { admission, history } from './paired-session.mjs';
 import { refusedAs } from './paired-membership.mjs';
 import { openList, quoted, replies } from './post-room.mjs';
@@ -52,8 +53,8 @@ export async function follow(page, post, link, allowed) {
   }
 }
 
-async function replyToWriter(lab, card) {
-  const { writer, reader, post, parent, answer, authorPage, mode } = lab;
+async function createParent(lab) {
+  const { writer, reader, post, parent } = lab;
   const { conversationId, blockId } = post;
   const { messageId } = await writer.call('conversations.post', {
     conversationId, feedBlockId: blockId, replyTo: blockId, message: parent, summary: parent,
@@ -63,6 +64,13 @@ async function replyToWriter(lab, card) {
     row.messageId === messageId && row.replyTo?.messageId === blockId &&
     row.from === writer.from && row.message === parent);
   await waitFor(hasParent, 'reader received original comment', 30000);
+  lab.parentId = messageId;
+  return messageId;
+}
+
+async function replyToWriter(lab, card) {
+  const { writer, reader, post: { conversationId }, parent, answer, authorPage, mode } = lab;
+  const messageId = await createParent(lab);
   await open(card);
   const target = replies(card).filter({ hasText: parent });
   await button(target, '回复').click();
@@ -79,6 +87,7 @@ async function replyToWriter(lab, card) {
   assert.equal(rows.length, 1);
   assert.equal(rows[0].from, reader.from);
   assert.equal(rows[0].replyTo?.messageId, messageId);
+  lab.answerId = rows[0].messageId;
   const left = value => card.locator('.feed-reply__text').filter({ hasText: value }).evaluate(node =>
     node.getBoundingClientRect().left);
   assert.ok(await left(answer) > await left(parent));
@@ -88,6 +97,58 @@ async function replyToWriter(lab, card) {
   await waitFor(received, 'author received reply to the original comment', 30000);
   await select(authorPage, conversationId);
   await quoted(authorPage, rows[0].messageId, messageId, answer, parent);
+}
+
+async function originalChat(lab) {
+  const { chat, post, mode, parent, parentId, answer, answerId } = lab;
+  const { conversationId, blockId, message } = post;
+  await chat.bringToFront();
+  if (mode === 'locate') {
+    await openList(chat);
+    const source = postCard(chat, post);
+    await source.hover();
+    await button(source, /^在对话中查看/).click();
+    await item(chat, blockId).and(chat.locator('.chat-message--highlight')).waitFor();
+  } else {
+    await select(chat, conversationId);
+  }
+  assert.ok((await item(chat, blockId).innerText()).includes(message));
+  await quoted(chat, parentId, blockId, parent, message);
+  lab.messages = [{ id: blockId, text: message }, { id: parentId, text: parent }];
+  if (mode === 'reply') {
+    await quoted(chat, answerId, parentId, answer, parent);
+    lab.messages.push({ id: answerId, text: answer });
+  }
+  assert.equal(await recentConversation(chat, conversationId).getAttribute('aria-current'), 'true');
+}
+
+export async function removedChat({ chat, messages, post }, own) {
+  for (const [i, message] of messages.entries()) {
+    const rows = own.filter(row => row.messageId === message.id);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].message, message.text);
+    if (i) assert.equal(rows[0].replyTo?.messageId, messages[i - 1].id);
+  }
+  const cleared = async () => chatCleared(messages, await chat.evaluate(() => {
+    const ids = (selector, attr) => [...document.querySelectorAll(selector)].map(node => node.getAttribute(attr));
+    return {
+      rows: ids('[data-message-id]', 'data-message-id'),
+      highlights: ids('.chat-message--highlight', 'data-message-id'),
+      quotes: ids('[data-quote-id]', 'data-quote-id'),
+      text: document.body.innerText,
+    };
+  }));
+  await chat.bringToFront();
+  await chat.locator(CONNECTED_READY).waitFor();
+  await waitFor(cleared, 'original group messages and quoted content cleared', 8500);
+  await delay(500);
+  assert.ok(await cleared());
+  await chat.reload({ waitUntil: 'domcontentloaded' });
+  await chat.locator(CONNECTED_READY).waitFor();
+  const target = recentConversation(chat, post.conversationId);
+  if (await target.isVisible() && await target.isEnabled()) await target.click();
+  await delay(1000);
+  assert.ok(await cleared());
 }
 
 export async function beforeRemoval(lab) {
@@ -106,6 +167,7 @@ export async function beforeRemoval(lab) {
     await chatPage(page).waitFor();
     await follow(page, post, lab.link, true);
   } else if (mode === 'locate') {
+    await createParent(lab);
     await card.hover();
     await button(card, /^在对话中查看/).click();
     await item(page, blockId).and(page.locator('.chat-message--highlight')).waitFor();
@@ -119,6 +181,7 @@ export async function beforeRemoval(lab) {
   } else {
     await replyToWriter(lab, card);
   }
+  if (mode === 'reply' || mode === 'locate') await originalChat(lab);
   const current = await admission(reader, post.org, conversationId);
   assert.equal(current.joinId, admissionId);
 }

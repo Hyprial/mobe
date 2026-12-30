@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { sameSource, applyReaderEvidence, flashCount, readInterval, selectedGroup } from './reader-evidence.mjs';
+import { sameSource, applyReaderEvidence, flashCount, readInterval, selectedGroup,
+  observedFlashes, unreadPageIds, oldNoticeEvidence, chatCleared } from './reader-evidence.mjs';
 
 const animation = { frames: ['0', '0.45', '0.45', '0'], repeats: 2, active: true, duration: 600,
   target: true, finished: true, offsets: [0, .4, .6, 1] };
@@ -18,6 +19,82 @@ for (const [name, update] of Object.entries({
 })) {
   test('invalid highlight does not count as two pulses: ' + name, () => {
     assert.equal(flashCount([{ ...animation, offsets: [0, .5, 1], ...update }]), 0);
+  });
+}
+
+const visibleSample = (level, index) => ({ at: index * 16, level, visible: true });
+const trace = levels => ({ samples: levels.map(visibleSample), gone: true, ended: true, single: true });
+const twice = trace([0, .08, .45, .32, .01, .07, .45, .09, 0, 0]);
+
+test('two declared cycles with a skipped first cycle and a normal finish produce just one flash', () => {
+  assert.equal(flashCount([animation]), 2);
+  assert.equal(observedFlashes(trace([0, .1, .45, .23, 0, 0])), 1);
+});
+
+test('visible target shows two real peaks, two returns and clears', () => {
+  assert.equal(observedFlashes(twice), 2);
+  assert.equal(observedFlashes(trace([0, .4, 0, .4, 0, .4, 0])), 3);
+});
+
+for (const [label, record] of Object.entries({
+  hidden: { ...twice, samples: twice.samples.map((s, i) => ({ ...s, visible: i !== 2 })) },
+  opaque: trace([0, 1, 0, .4, 0]),
+  never: trace([0, 0, 0]),
+  flicker: trace([0, .45, .32, .35, 0]),
+  clipped: trace([0, .45, 0, .4, .33]),
+  detached: { ...twice, gone: false },
+  interrupted: { ...twice, ended: false },
+  parallel: { ...twice, single: false },
+  stale: { ...twice, samples: twice.samples.map(s => ({ ...s, at: 0 })) },
+})) {
+  test('cannot confirm two visible pulses: ' + label, () => {
+    assert.notEqual(observedFlashes(record), 2);
+  });
+}
+
+const ordered = Array.from({ length: 23 }, (_, index) => ({ id: String(index + 1) }));
+const state = ordered.map(({ id }, i) => [id, i !== 0 && i !== 21]);
+const selectedIds = state.filter(([, unread]) => unread).map(([id]) => id);
+
+test('the unread continuation has an older read row to exclude and an unread one to keep', () => {
+  assert.deepEqual(unreadPageIds(ordered, state, 20), selectedIds);
+  assert.deepEqual(selectedIds.slice(20), ['23']);
+  assert.deepEqual(ordered.slice(21).map(event => event.id), ['22', '23']);
+});
+
+for (const [label, entries] of Object.entries({
+  'missing older read item': state.map(([id, flag]) => [id, id === '22' || flag]),
+  'no next unread': state.slice(0, -1),
+  'unread before the cursor lost': state.filter(([id]) => id !== '7'),
+  'duplicate row': [...state.slice(0, -1), state[21]],
+  'wrong order': [...state].reverse(),
+})) {
+  test('insufficient filter evidence: ' + label, () => {
+    assert.throws(() => unreadPageIds(ordered, entries, 20), assert.AssertionError);
+  });
+}
+
+test('disabled and clicked old notices require different positive observations', () => {
+  assert.equal(oldNoticeEvidence({ unique: true, visible: true, disabled: true, clicked: false }), 'disabled');
+  assert.equal(oldNoticeEvidence({ unique: true, visible: true, disabled: false, clicked: true, observed: true }), 'opened');
+  for (const missing of [{}, { unique: false }, { visible: false }, { disabled: false, clicked: false },
+    { clicked: true, observed: false }, { disabled: true, clicked: true }]) {
+    assert.equal(oldNoticeEvidence({ unique: true, visible: true, ...missing }), null);
+  }
+});
+
+const privateRows = [{ id: 'p', text: 'body' }, { id: 'q', text: 'comment' }, { id: 'r', text: 'answer' }];
+const clean = { rows: ['elsewhere'], highlights: [], quotes: [], text: 'other' };
+test('old chat can show unrelated messages after membership ends', () => {
+  assert.equal(chatCleared(privateRows, clean), true);
+});
+
+for (const [label, delta] of Object.entries({
+  original: { rows: ['p'] }, located: { highlights: ['p'] }, quote: { quotes: ['p'] },
+  nested: { quotes: ['q'] }, reply: { rows: ['r'] }, leaked: { text: 'prior answer' },
+})) {
+  test('cannot confirm removal if old chat retains ' + label, () => {
+    assert.equal(chatCleared(privateRows, { ...clean, ...delta }), false);
   });
 }
 

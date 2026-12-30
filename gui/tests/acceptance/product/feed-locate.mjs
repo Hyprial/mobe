@@ -1,7 +1,8 @@
 /** F26.01. Two recaps have the same text. Trace the highlighted message ID and real animation timings. */
 import assert from 'node:assert/strict';
 import { delay } from '../support/home.mjs';
-import { flashCount } from './reader-evidence.mjs';
+import { flashCount, observedFlashes } from './reader-evidence.mjs';
+import { watchHighlight } from './watch-highlight.mjs';
 import { verifyReader } from './shared-post.mjs';
 import { openDraft, startDraft } from './draft-dialog.mjs';
 import { button, postCard, product } from './journey.mjs';
@@ -9,52 +10,28 @@ import { item, text, verifySingle, writer } from './publication.mjs';
 import { openList, room, thread } from './post-room.mjs';
 
 async function locate(page, action, id, ...others) {
-  await action.click();
   const row = item(page, id);
   const highlighted = page.locator('.chat-message--highlight');
-  await row.and(highlighted).waitFor();
-  const until = performance.now() + 4000;
-  assert.equal(await highlighted.count(), 1);
-  for (const other of others) {
-    assert.notEqual(id, other);
-    assert.equal(await item(page, other).and(highlighted).count(), 0);
+  for (const other of others) assert.notEqual(id, other);
+  await highlighted.waitFor({ state: 'detached' });
+  const watch = await action.evaluateHandle(watchHighlight, id);
+  try {
+    await action.click();
+    await row.and(highlighted).waitFor({ timeout: 4000 });
+    assert.equal(await highlighted.count(), 1);
+    for (const other of others) assert.equal(await item(page, other).and(highlighted).count(), 0);
+    const trace = await watch.evaluate(handle => handle.done);
+    const pulses = observedFlashes(trace);
+    const frames = trace.samples.length;
+    console.log('visible target', { frames, pulses, ended: trace.ended, gone: trace.gone, single: trace.single });
+    if (!trace.gone) await highlighted.waitFor({ state: 'detached', timeout: 4000 });
+    assert.ok(await row.isVisible());
+    assert.equal(await highlighted.count(), 0);
+    return pulses && pulses === flashCount(trace.animations) ? pulses : 0;
+  } finally {
+    await watch.evaluate(handle => handle.stop());
+    await watch.dispose();
   }
-  const actual = await row.evaluate(async el => {
-    const rect = el.getBoundingClientRect();
-    const onScreen = rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth;
-    const matches = el.getAnimations({ subtree: true }).map(async animation => {
-      const { effect } = animation;
-      const node = effect.target;
-      const timing = effect.getTiming();
-      const frames = effect.getKeyframes();
-      const pseudo = effect.pseudoElement;
-      const overlay = ['::before', '::after'].includes(pseudo);
-      const background = !pseudo && frames.every(frame => frame.backgroundColor !== undefined);
-      const target = node?.matches('.chat-message__bubble, .chat-recap') &&
-        node.closest('[data-message-id]') === el && node.getClientRects().length > 0 &&
-        node.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
-        (background || (overlay && !['none', 'normal'].includes(getComputedStyle(node, pseudo).content)));
-      if (!target) return { target: false };
-      const active = animation.playState === 'running' && animation.playbackRate > 0;
-      const finished = active && await Promise.race([
-        animation.finished.then(() => true, () => false),
-        new Promise(resolve => setTimeout(() => resolve(false), 3500)),
-      ]);
-      return {
-        target, active, finished, duration: timing.duration, repeats: timing.iterations,
-        frames: frames.map(frame => background ? frame.backgroundColor : frame.opacity ?? frame.backgroundColor ?? ''),
-        offsets: frames.map(frame => frame.computedOffset),
-      };
-    });
-    return { id: el.dataset.messageId, onScreen, animations: await Promise.all(matches) };
-  });
-  assert.ok(actual.onScreen && actual.id === id);
-  const pulses = flashCount(actual.animations);
-  console.log('target matched', { effects: actual.animations.length, highlights: actual.animations.filter(a => a.target).length, pulses });
-  assert.ok(performance.now() < until);
-  await row.and(highlighted).waitFor({ state: 'detached', timeout: Math.max(1, until - performance.now()) });
-  assert.ok(await row.isVisible());
-  return pulses;
 }
 
 async function publishPair(session) {
