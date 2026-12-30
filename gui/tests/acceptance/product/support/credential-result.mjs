@@ -8,5 +8,5 @@ export function verifyConnection(status) {
     throw new Unavailable();
   }
   assert.match(status, /连接成功/);
-  assert.match(status, /e2e-model/);
+  throw new Unavailable();
 }

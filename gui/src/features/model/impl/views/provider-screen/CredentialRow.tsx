@@ -26,6 +26,7 @@ export interface CredentialRowProps {
   readonly canRemove: boolean;
   readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
   readonly onCheck?: (provider: string, target: ProviderCredential) => void;
+  readonly stale?: boolean;
   readonly checkStatus?: string;
   readonly onAskRemove?: (provider: string, credential: ProviderCredential) => void;
   readonly onUnavailable: (subject: string, source: string) => void;
@@ -55,6 +56,7 @@ export function CredentialRow({
   canRemove,
   onSetEnabled,
   onCheck,
+  stale,
   checkStatus,
   onAskRemove,
   onUnavailable,
@@ -91,7 +93,7 @@ export function CredentialRow({
   }, [menuOpen]);
 
   const handleToggleSwitch = (nextEnabled: boolean) => {
-    if (switchDisabled) return;
+    if (stale || switchDisabled) return;
     if (credential.kind === 'key' && canSwitch && onSetEnabled) {
       onSetEnabled({
         provider,
@@ -123,7 +125,7 @@ export function CredentialRow({
         onUnavailable('查看配额与用量', 'user.provider.quota');
       },
     },
-    ...(!writeBlocked && credential.kind === 'account'
+    ...(!stale && !writeBlocked && credential.kind === 'account'
       ? [{
           id: 'refresh-subscription',
           label: '刷新订阅授权',
@@ -134,7 +136,7 @@ export function CredentialRow({
           },
         }]
       : []),
-    ...(!writeBlocked
+    ...(!stale && !writeBlocked
       ? [{
           id: 'remove',
           label: removeLabel,
@@ -157,20 +159,20 @@ export function CredentialRow({
     <li className="model-credential">
       <div className="model-credential__main">
         <code className="model-credential__id">{displayLabel}</code>
-        <span className={`model-status-pill model-status-pill--${status.tone}`}>
+        <span className={`model-status-pill model-status-pill--${stale ? 'warning' : status.tone}`}>
           <span className="model-status-pill__dot" aria-hidden="true" />
-          {status.label}
+          {stale ? '列表已失效' : status.label}
         </span>
         {checkStatus && <span className="model-credential__check" role="status">{checkStatus}</span>}
       </div>
       <div className="model-credential__actions">
-        <Switch
+        {!stale && <Switch
           hideLabel
           label={`切换 ${provider} ${kindLabel} ${displayLabel} 启用状态`}
           checked={credential.enabled}
           disabled={switchDisabled}
           onChange={handleToggleSwitch}
-        />
+        />}
         <div ref={menuWrapRef} className="model-credential__menu-wrap">
           <IconButton
             icon="dots-three"

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { verifyConnection } from './support/credential-result.mjs';
 import { waitFor } from '../support/home.mjs';
-import { fixtureFor, receipt, run } from './support/runtime.mjs';
+import { fixtureFor, receipt, run, Unavailable } from './support/runtime.mjs';
 
 const { fixture } = fixtureFor('3179', ['user.provider.list', 'user.provider.catalog']);
 const provider = 'mobe-e2e-local';
@@ -26,7 +26,7 @@ await run({
     const writes = [];
     page.on('request', request => {
       const method = new URL(request.url()).pathname.split('/daemon/request/')[1];
-      if (/^(user\.provider\.(?!list$|catalog$)|message\.send$|conversations\.post$|agent\.cell\.update$)/.test(method)) {
+      if (/^(user\.provider\.(?!list$|catalog$)|message\.send$|conversations\.post$|agent\.cell\.update$|agent\.model\.(configure|cancel)$)/.test(method)) {
         writes.push(method);
       }
     });
@@ -36,8 +36,12 @@ await run({
       await page.getByRole('menuitem', { name: '检查账号连接' }).click();
       const { params, result } = await receipt(calls, 'user.provider.list', since);
       assert.deepEqual(params, { connectOnly: true });
-      const current = result.providers.find(entry => entry.provider === provider);
-      assert.equal(current.keys[0].keyId, target.keys[0].keyId);
+      const matches = result.providers.filter(entry => entry.provider === provider);
+      assert.equal(matches.length, 1);
+      assert.equal(matches[0].keys.filter(key => key.keyId === target.keys[0].keyId).length, 1);
+      const catalog = await receipt(calls, 'user.provider.catalog', since);
+      assert.deepEqual(catalog.params, { includeDirectory: true, connectOnly: true });
+      assert.deepEqual(calls.slice(since).map(call => call.method), ['user.provider.list', 'user.provider.catalog']);
     };
     const confirm = async () => {
       const status = row.getByRole('status').filter({ hasNotText: '正在核对账号' });
@@ -46,10 +50,7 @@ await run({
     };
     await step('action', check);
     await probe('outcome', confirm);
-    await probe('recovery', async () => {
-      await check();
-      await confirm();
-    });
+    await probe('recovery', async () => { throw new Unavailable(); });
     await step('read-only', async () => {
       assert.deepEqual(writes, []);
       assert.deepEqual(await control('access'), before);

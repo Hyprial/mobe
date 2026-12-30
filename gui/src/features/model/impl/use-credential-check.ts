@@ -9,29 +9,41 @@ interface Check extends ProviderCredential {
 
 async function describeCredential(
   entries: readonly ProviderEntry[], provider: string, target: ProviderCredential,
-  api: ProviderAccountsApi, signal: AbortSignal,
+  api: ProviderAccountsApi, signal: AbortSignal, invalidate: () => void, previous: readonly ProviderEntry[],
 ) {
   const providers = entries.filter(row => row.provider === provider);
   const missing = '找不到此账号，请刷新列表。';
   const ambiguous = '无法唯一识别此账号，请刷新列表。';
-  if (!providers.length) return missing;
-  if (providers.length !== 1 || !target.id) return ambiguous;
+  const stale = (message: string) => {
+    invalidate();
+    return message;
+  };
+  if (!providers.length) return stale(missing);
+  if (providers.length !== 1 || !target.id) return stale(ambiguous);
   const row = providers[0];
   const matches = target.kind === 'key'
     ? row.keys.filter(key => key.keyId === target.id)
     : row.accounts.filter(account => account.accountId === target.id);
-  if (!matches.length) return missing;
-  if (matches.length !== 1) return ambiguous;
+  if (!matches.length) return stale(missing);
+  if (matches.length !== 1) return stale(ambiguous);
+  const old = previous.find(entry => entry.provider === provider);
+  const wasEnabled = target.kind === 'key' ? old?.keys.find(key => key.keyId === target.id)?.enabled
+    : old?.accounts.find(account => account.accountId === target.id)?.enabled;
+  if (old?.enabled !== row.enabled || wasEnabled !== matches[0].enabled) invalidate();
   const catalog = await api.catalog?.(signal);
-  const capability = catalog?.capabilities.find(entry => entry.provider === provider);
-  if (!row.enabled) {
-    return capability?.canImportKey && !capability.canSetEnabled
-      ? '无法确认服务商状态，请刷新列表。' : '服务商已停用，请先启用服务商。';
+  const capabilities = catalog?.capabilities.filter(entry => entry.provider === provider);
+  const capability = capabilities?.length === 1 ? capabilities[0] : undefined;
+  if (row.enabled !== true) {
+    return row.enabled === false && capability?.canSetEnabled
+      ? '服务商已停用，请先启用服务商。' : stale('无法确认服务商状态，请刷新列表。');
   }
-  if (!matches[0].enabled && target.kind === 'key' && capability?.canImportKey
-      && capability.keys.some(key => key.keyId === target.id && !key.canSetEnabled)) {
-    return '无法确认这把 Key 的状态，请刷新列表。';
+  if (target.kind === 'key' && matches[0].enabled !== true) {
+    const keys = capability?.keys.filter(key => key.keyId === target.id);
+    if (matches[0].enabled !== false || keys?.length !== 1 || !keys[0].canSetEnabled) {
+      return stale('无法确认这把 Key 的状态，请刷新列表。');
+    }
   }
+  if (typeof matches[0].enabled !== 'boolean') return stale('无法确认此账号状态，请刷新列表。');
   if (!matches[0].enabled) return target.kind === 'key' ? '这把 Key 已停用。' : '此账号已停用。';
   const directory = catalog?.directory?.providers.filter(entry => entry.provider === provider);
   const entry = directory?.length === 1 ? directory[0] : undefined;
@@ -51,13 +63,19 @@ function checkFailure(error: unknown) {
   return '未能读取账号，请检查执行电脑和本机网关后重试。';
 }
 
-export function useCredentialCheck(api: ProviderAccountsApi, expanded: ReadonlySet<string>, blocked: boolean) {
+function identity(provider: string, target: ProviderCredential) {
+  return JSON.stringify([provider, target.kind, target.id]);
+}
+
+export function useCredentialCheck(api: ProviderAccountsApi, entries: readonly ProviderEntry[], expanded: ReadonlySet<string>, blocked: boolean) {
+  const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
+  useLayoutEffect(() => { setInvalid(new Set()); }, [api, entries]);
   const active = useRef<AbortController | null>(null);
   const [result, setResult] = useState<Check | null>(null);
   useLayoutEffect(() => {
     setResult(null);
     return () => { active.current?.abort(); };
-  }, [api, expanded, blocked]);
+  }, [api, entries, expanded, blocked]);
 
   async function check(provider: string, target: ProviderCredential) {
     active.current?.abort();
@@ -70,7 +88,10 @@ export function useCredentialCheck(api: ProviderAccountsApi, expanded: ReadonlyS
     try {
       const rows = await api.list(controller.signal);
       if (controller.signal.aborted) return;
-      publish(await describeCredential(rows, provider, target, api, controller.signal));
+      const invalidate = () => {
+        if (!controller.signal.aborted) setInvalid(current => new Set(current).add(identity(provider, target)));
+      };
+      publish(await describeCredential(rows, provider, target, api, controller.signal, invalidate, entries));
     } catch (error) {
       publish(checkFailure(error));
     }
@@ -78,6 +99,7 @@ export function useCredentialCheck(api: ProviderAccountsApi, expanded: ReadonlyS
 
   return {
     check: blocked ? undefined : check,
+    stale: (provider: string, target: ProviderCredential) => invalid.has(identity(provider, target)),
     status(provider: string, target: ProviderCredential) {
       return result?.provider === provider && result.kind === target.kind && result.id === target.id
         ? result.text : undefined;

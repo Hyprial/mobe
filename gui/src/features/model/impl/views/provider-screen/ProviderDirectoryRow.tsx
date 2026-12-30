@@ -145,6 +145,7 @@ export function ProviderDirectoryRow({
                 canRemove={canRemoveChild('account', credential.id)}
                 onSetEnabled={onSetEnabled}
                 onCheck={actions.credentialCheck?.check}
+                stale={actions.credentialCheck?.stale(row.provider, credential)}
                 checkStatus={actions.credentialCheck?.status(row.provider, credential)}
                 onAskRemove={actions.onAskRemove}
                 onUnavailable={onUnavailable}
@@ -184,6 +185,7 @@ export function ProviderDirectoryRow({
                 canRemove={canRemoveChild('key', credential.id)}
                 onSetEnabled={onSetEnabled}
                 onCheck={actions.credentialCheck?.check}
+                stale={actions.credentialCheck?.stale(row.provider, credential)}
                 checkStatus={actions.credentialCheck?.status(row.provider, credential)}
                 onAskRemove={actions.onAskRemove}
                 onUnavailable={onUnavailable}
