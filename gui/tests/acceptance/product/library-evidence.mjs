@@ -19,28 +19,35 @@ export function libraryMode(daemon, session) {
   return original === 'available' && tab === original ? original : null;
 }
 
-function emptyPage(agent, read) {
-  const target = read?.params?.name;
-  const data = read?.body?.result;
-  const limit = read?.params?.limit;
+export function libraryRequest(agent, params) {
+  const target = params?.name;
+  const limit = params?.limit;
   if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100)) return false;
   return typeof target === 'string' && target.length > 0 && [agent.agentId, agent.uri].includes(target) &&
-    Object.keys(read.params).every(key => key === 'name' || key === 'limit') &&
-    read.status === 200 && read.body?.ok === true &&
+    Object.keys(params).every(key => key === 'name' || key === 'limit');
+}
+
+function emptyPage(read) {
+  const data = read.body?.result;
+  return read.status === 200 && read.body?.ok === true &&
     Array.isArray(data?.items) && data.items.length === 0 && data.nextCursor === null;
 }
 
-export function libraryResult(mode, agent, reads, page) {
+const pending = read => read === null || read.pending === true;
+
+export function libraryResult(mode, agent, reads, page, atView = reads) {
   if (page.error || page.ready) return 'FAIL';
+  if (reads.some(read => read && (!libraryRequest(agent, read.params) || !pending(read) && !emptyPage(read)))) return 'FAIL';
   if (mode === 'unavailable') {
-    if (reads.length || page.empty || page.selected || !page.settings) return 'FAIL';
+    if (reads.length || page.empty || page.loading || page.selected || !page.settings) return 'FAIL';
     if (page.stale) return 'BLOCKED';
     return page.unavailable === 1 ? 'PASS' : 'FAIL';
   }
   if (mode !== 'available') return 'BLOCKED';
-  if (page.unavailable || !page.selected || page.settings || page.empty !== 1 || !page.settingsLink) return 'FAIL';
-  if (reads.some(read => read && !emptyPage(agent, read))) return 'FAIL';
-  return reads.length && reads.every(Boolean) ? 'PASS' : 'BLOCKED';
+  if (page.unavailable || !page.selected || page.settings) return 'FAIL';
+  if (page.loading) return !page.empty && atView.some(pending) ? 'BLOCKED' : 'FAIL';
+  if (page.empty !== 1 || !page.settingsLink) return 'FAIL';
+  return atView.some(read => !pending(read) && emptyPage(read)) && !reads.some(pending) ? 'PASS' : 'BLOCKED';
 }
 
 export function panelAccess(expected, fields) {

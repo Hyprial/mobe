@@ -15,9 +15,9 @@ vi.mock('./agent-setup.mjs', () => ({
   edit: page => page,
 }));
 vi.mock('./channel-fixture.mjs', () => ({ binding: { seed: async () => ({ agent: { uri: 'original' } }) }, channel: 'alpha', sentinel: 'synthetic-value' }));
-vi.mock('../support/home.mjs', () => ({ delay: () => Promise.resolve() }));
+vi.mock('../support/home.mjs', () => ({ delay: async () => run.tick?.() }));
 
-async function inspect(available, first, later) {
+async function inspect(available, first, later, { missing, loading } = {}) {
   const name = 'agent.library.list';
   const agent = { agentId: 'original', uri: 'agent:owner:device:original' };
   const catalog = { methods: [available
@@ -27,20 +27,36 @@ async function inspect(available, first, later) {
   const root = 'http://localhost/';
   const frame = {};
   let count = 0, clicked = false, left = false, stopped = false;
+  const onLeave = [];
+  let finishRead;
+  let ticks = 0;
+  run.tick = () => { if (++ticks === 2) finishRead?.(); };
+  const emptyPage = { ok: true, result: { items: [], nextCursor: null } };
   const emit = target => {
     count += 1;
     page.emit('request', {
       method: () => 'POST', frame: () => frame, url: () => root + 'daemon/request/' + name,
-      postDataJSON: () => ({ name: typeof target === 'string' ? target : 'original' }),
+      postDataJSON: () => target.params ?? { name: target === 'other' ? target : 'original' },
       response: async () => {
-        if (target === 'pending') return new Promise(() => {});
+        if (target === 'pending' || target.pending) return new Promise(() => {});
         if (typeof target !== 'string') {
           return {
             status: () => target.status,
-            json: async () => target.pendingBody ? new Promise(() => {}) : JSON.parse('not JSON'),
+            json: async () => {
+              if (target.slow) {
+                await new Promise(resolve => { finishRead = resolve; });
+                return emptyPage;
+              }
+              if (target.pendingBody) return new Promise(() => {});
+              if (target.onLeave) {
+                await new Promise(resolve => onLeave.push(resolve));
+                return target.onLeave === 'empty' ? emptyPage : { ok: false };
+              }
+              return JSON.parse('not JSON');
+            },
           };
         }
-        return { status: () => 200, json: async () => ({ ok: true, result: { items: [], nextCursor: null } }) };
+        return { status: () => 200, json: async () => emptyPage };
       },
     });
   };
@@ -48,20 +64,25 @@ async function inspect(available, first, later) {
     first() { return this; },
     filter() { return this; },
     locator,
-    waitFor: async () => {},
+    waitFor: async () => {
+      if (loading && label === '暂无资料，请在运行设置中选择资料库。') {
+        throw Object.assign(new Error('empty view still loading'), { name: 'TimeoutError' });
+      }
+    },
     isEnabled: async () => available,
-    isVisible: async () => available && label === '运行设置',
+    isVisible: async () => available && label === (loading ? '正在读取资料' : '运行设置'),
     getAttribute: async () => String((label === '资料库') === (available && !left)),
     click: async () => {
       if (label === '资料库') clicked = true;
       if (label === '设置') {
         assert.ok(clicked);
         left = true;
+        for (const done of onLeave) done();
         later.forEach(emit);
       }
     },
     count: async () => Number(clicked && !left && (available
-      ? label === '暂无资料，请在运行设置中选择资料库。' : label === '.toast-host .toast-text:visible')),
+      ? label === (loading ? '正在读取资料' : '暂无资料，请在运行设置中选择资料库。') : label === '.toast-host .toast-text:visible')),
     evaluate: async () => ({ platform: ['alpha'], credentials: ['网关账号'], model: ['library-model-test'] }),
     allInnerTexts: async () => {
       if (label === '.ui-list-row__title:visible') return ['alpha'];
@@ -78,7 +99,7 @@ async function inspect(available, first, later) {
     }),
   });
   run.browser = {
-    fixture: { agent }, ipc: async () => catalog, page, initialSession: { catalog },
+    fixture: { agent }, ipc: async () => catalog, page, initialSession: { catalog: missing ? null : catalog },
     count: key => key === name ? count : 0,
   };
   const results = {};
@@ -90,18 +111,47 @@ async function inspect(available, first, later) {
         results[key] ??= 'PASS';
         return true;
       } catch (error) {
-        if (!(error instanceof assert.AssertionError)) throw error;
+        if (!(error instanceof assert.AssertionError) && error.name !== 'TimeoutError') throw error;
         results[key] = 'FAIL';
         return false;
       }
     },
   });
+  delete run.tick;
   assert.equal(page.listenerCount('request'), 0);
   assert.ok(left && stopped);
   assert.equal(results.action, 'PASS');
   assert.equal(results.outcome, 'PASS');
   return results.recovery;
 }
+
+const delayed = { status: 200, onLeave: 'empty' };
+const wrong = { pending: true, params: { name: 'other' } };
+const pending = { status: 200, pendingBody: true };
+
+for (const [label, before, after, state, expected] of [
+  ['a first read can finish on the active page after the placeholder', [{ status: 200, slow: true }], [], {}, 'PASS'],
+  ['a completed prefetch is valid', ['original'], [], {}, 'PASS'],
+  ['the first response cannot confirm a screen left earlier', [delayed], [], {}, 'BLOCKED'],
+  ['a failure after leaving keeps priority', [{ ...delayed, onLeave: 'error' }], [], {}, 'FAIL'],
+  ['a valid prefetch and a late valid refresh', ['original', delayed], [], {}, 'PASS'],
+  ['still loading the original body', [pending], [], { loading: true }, 'BLOCKED'],
+  ['full response but stuck loading', ['original'], [], { loading: true }, 'FAIL'],
+  ['known HTTP failure while loading', [pending, { status: 503 }], [], { loading: true }, 'FAIL'],
+  ['late broken reply overrides loading', [pending], [{ status: 200 }], { loading: true }, 'FAIL'],
+  ['incorrect target in flight after a valid prefetch', ['original', wrong], [], {}, 'FAIL'],
+  ['incorrect target after leaving', ['original'], [wrong], {}, 'FAIL'],
+  ['later page still in flight', [{ pending: true, params: { name: 'original', cursor: 'next' } }], [], {}, 'FAIL'],
+  ['invalid page size in flight', [{ ...pending, params: { name: 'original', limit: 101 } }], [], {}, 'FAIL'],
+  ['inconclusive capability only', ['original'], [], { missing: true }, 'BLOCKED'],
+  ['inconclusive capability and pending read', [pending], [], { missing: true }, 'BLOCKED'],
+  ['inconclusive capability and explicit error', [{ status: 502 }], [], { missing: true }, 'FAIL'],
+  ['inconclusive capability and failed parse', [{ status: 200 }], [], { missing: true }, 'FAIL'],
+  ['inconclusive capability and late error', [pending], [{ status: 503 }], { missing: true }, 'FAIL'],
+  ['inconclusive capability and wrong target', [wrong], [], { missing: true }, 'FAIL'],
+]) test('F18.02 decides from the original library page: ' + label, async () => {
+  assert.equal(await inspect(true, before, after, state), expected);
+});
 
 for (const [label, available, before, after, verdict] of [
   ['unavailable without a read', false, [], [], 'PASS'],

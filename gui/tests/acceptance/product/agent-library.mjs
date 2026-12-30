@@ -4,7 +4,7 @@ import { delay } from '../support/home.mjs';
 import { button, product } from './journey.mjs';
 import { agents, edit, panel, tab } from './agent-setup.mjs';
 import { binding, channel, sentinel } from './channel-fixture.mjs';
-import { accessNames, panelAccess, libraryMode, libraryResult, observeSecret } from './library-evidence.mjs';
+import { accessNames, panelAccess, libraryMode, libraryRequest, libraryResult, observeSecret } from './library-evidence.mjs';
 
 const model = 'library-model-test';
 const method = 'agent.library.list';
@@ -29,11 +29,11 @@ async function seed(ipc) {
 
 async function capture(request) {
   const response = await request.response();
-  if (!response) return null;
+  if (!response) return { status: null };
   const status = response.status();
   if (status !== 200) return { status };
   try {
-    return { params: request.postDataJSON(), status, body: await response.json() };
+    return { status, body: await response.json() };
   } catch {
     return { status };
   }
@@ -53,15 +53,28 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
   const listen = request => {
     if (request.method() !== 'POST' || request.frame() !== page.mainFrame() ||
       request.url() !== origin + '/daemon/request/' + method) return;
-    const slot = reads.push(null) - 1;
-    capture(request).then(read => { reads[slot] = read; }).catch(() => {});
+    let params;
+    try {
+      params = request.postDataJSON();
+    } catch {
+      params = null;
+    }
+    if (!libraryRequest(fixture.agent, params)) {
+      reads.push({ params, status: null });
+      return;
+    }
+    const slot = reads.push({ params, pending: true }) - 1;
+    capture(request).then(
+      read => { reads[slot] = { params, ...read }; },
+      () => { reads[slot] = { params, status: null }; },
+    );
   };
   const guard = await page.evaluateHandle(observeSecret, sentinel);
   const safe = async () => {
     assert.equal(await guard.evaluate(watch => watch.exposed()), false);
     for (const key of ['adapter.start', 'agent.start', 'agent.cell.update']) assert.equal(count(key), 0);
   };
-  let view;
+  let view, atView;
   page.on('request', listen);
   try {
     const info = await panel(page);
@@ -88,9 +101,21 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       const empty = info.getByText('暂无资料，请在运行设置中选择资料库。', { exact: true }).filter({ visible: true });
       const incomplete = info.getByText('还没有资料', { exact: true }).filter({ visible: true });
       if (mode === 'unavailable') await refusal.first().waitFor();
-      if (mode === 'available') await empty.first().waitFor();
       await delay(180);
+      if (mode === 'available') {
+        const deadline = performance.now() + 8500;
+        try {
+          await empty.first().waitFor({ timeout: 8500 });
+          for (let i = 0; i < 85 && performance.now() < deadline && reads.every(read => read.pending); i += 1) {
+            await delay(100);
+          }
+        } catch (error) {
+          if (error.name !== 'TimeoutError') throw error;
+        }
+      }
+      atView = reads.slice();
       view = {
+        loading: await info.getByText('正在读取资料', { exact: true }).filter({ visible: true }).count() > 0,
         settingsLink: await button(info, '运行设置').isVisible() && await button(info, '运行设置').isEnabled(),
         stale, unavailable: await refusal.count(), empty: await empty.count(),
         selected: await tab(info, '资料库').getAttribute('aria-selected') === 'true',
@@ -101,8 +126,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       };
       await safe();
       assert.equal(count(method), reads.length);
-      if (mode === 'available' && !reads.length) block('recovery', 'No library read for the displayed page');
-      assert.notEqual(libraryResult(mode, fixture.agent, reads, view), 'FAIL');
+      assert.notEqual(libraryResult(mode, fixture.agent, reads, view, atView), 'FAIL');
     });
     await check('outcome', async () => {
       await tab(info, '设置').click();
@@ -128,7 +152,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       if (view) await check('recovery', async () => {
         assert.equal(count(method), reads.length);
         await safe();
-        const verdict = libraryResult(mode, fixture.agent, reads, view);
+        const verdict = libraryResult(mode, fixture.agent, reads, view, atView);
         console.log('F18.02 proof library=' + (mode ?? 'unknown') + ' reads=' + reads.length + ' status=' + verdict.toLowerCase());
         if (verdict === 'BLOCKED') block('recovery', 'Missing catalog, fresh hint or original library read');
         else assert.equal(verdict, 'PASS');
