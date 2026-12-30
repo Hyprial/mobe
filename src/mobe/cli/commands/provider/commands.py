@@ -247,7 +247,7 @@ def logout(
 
 @provider_app.command("disable")
 def disable(
-    provider: str,
+    provider: str = typer.Argument(..., help="Configured provider ID from provider list."),
     provider_wide: bool = typer.Option(False, "--provider-wide", help="Disable the whole provider."),
     key_id: str | None = typer.Option(None, "--key-id", help="Disable only this key."),
     account_id: str | None = typer.Option(None, "--account-id", help="Unsupported for subscriptions. Use logout instead."),
@@ -262,7 +262,7 @@ def disable(
 
 @provider_app.command("enable")
 def enable(
-    provider: str,
+    provider: str = typer.Argument(..., help="Configured provider ID from provider list."),
     provider_wide: bool = typer.Option(False, "--provider-wide", help="Enable the whole provider."),
     key_id: str | None = typer.Option(None, "--key-id", help="Enable only this key."),
     yes: bool = typer.Option(False, "--yes", help="Confirm enabling without prompting."),
