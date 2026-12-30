@@ -1133,7 +1133,7 @@ it('lets the owner edit a stopped local Agent directory and only saves it when s
   let row = {
     actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
     host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
-    capabilities: [], runState: { runtime: 'offline' as const, noProcess: true as const }, cwd: '/work/old',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
     homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
   };
   const start = vi.fn(async (_name: string, options?: { readonly cwd?: string | null }) => {
