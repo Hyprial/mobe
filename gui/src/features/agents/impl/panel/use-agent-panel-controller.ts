@@ -274,16 +274,14 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
       }
       const outcome = launch ? await runtime('start', agentId, launch.options) : await runtime('stop', agentId);
       const warn = () => notifyStartWarnings(outcome.warnings, started, shellRef.current.notify, sessionIdentity);
+      if (outcome.dispatched) onRuntimeChange?.();
       if (current !== lifecycle.current) return warn();
       if (outcome.refusal) shellRef.current.notify(unavailableNotice(on ? '启动 Agent' : '停止 Agent', outcome.refusal));
       else if (outcome.text && outcome.tone === 'error') {
         shellRef.current.notify({ tone: outcome.awaitingObservation ? 'warning' : 'error', text: outcome.text });
       } else if (outcome.text) shellRef.current.toast(outcome.text);
       warn();
-      if (outcome.dispatched) {
-        onRuntimeChange?.();
-        await reload();
-      }
+      if (outcome.dispatched) await reload();
     } finally {
       if (current === lifecycle.current) {
         togglePending.current = false;

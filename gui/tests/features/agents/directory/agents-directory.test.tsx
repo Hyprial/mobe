@@ -18,6 +18,9 @@ describe('agents directory (read-side wiring)', () => {
     leaveFirst();
     expect(store.getSnapshot().hasCompletedRead).toBe(true);
     leaveLast();
+    const reads = list.mock.calls.length;
+    store.reload();
+    expect(list).toHaveBeenCalledTimes(reads);
     expect(store.getSnapshot()).toEqual({ status: 'loading', hasCompletedRead: false, rows: [] });
 
     const leaveNew = store.subscribe(vi.fn(), 2000);

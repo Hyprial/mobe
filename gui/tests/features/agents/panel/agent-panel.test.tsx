@@ -407,11 +407,12 @@ describe('Agent panel on fake ports', () => {
     expect(shell.notify).not.toHaveBeenCalled();
   });
 
-  it('deduplicates runtime actions and ignores an answer after the panel closes', async () => {
+  it('refreshes the shared directory once without touching a closed panel after start', async () => {
     let finish: (outcome: RuntimeActionOutcome) => void = () => {};
     const runtime = vi.fn(() => new Promise<RuntimeActionOutcome>((resolve) => { finish = resolve; }));
     const list = vi.fn(async () => [row('offline')]);
-    const input = { agentId: 'worker', ports: { list, runtime, ...launchPorts() }, shell: fakeShell(), avatar: { look: null, image: null } };
+    const input = { agentId: 'worker', ports: { list, runtime, ...launchPorts() }, shell: fakeShell(),
+      onRuntimeChange: vi.fn(), avatar: { look: null, image: null } };
     const { result, unmount } = renderHook(() => useAgentPanelController(input));
     await waitFor(() => expect(result.current.actions.onToggle).toBeDefined());
     act(() => {
@@ -423,6 +424,7 @@ describe('Agent panel on fake ports', () => {
     await act(async () => { finish({ tone: 'status', text: '启动已受理。', dispatched: true }); });
     expect(input.shell.toast).not.toHaveBeenCalled();
     expect(list).toHaveBeenCalledTimes(1);
+    expect(input.onRuntimeChange).toHaveBeenCalledTimes(1);
   });
 
   it.each([true, false])('invalidates the shared Agent directory only for dispatched starts (%s)', async dispatched => {
