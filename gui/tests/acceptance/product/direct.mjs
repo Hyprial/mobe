@@ -138,12 +138,11 @@ async function exercise({ step, probe, combine }, { views: [recipient, sender], 
     });
   }
   let contact;
-  const ready = await probe('recovery', async () => {
+  const prepare = async () => {
     const original = await roster(recipient, info, 'B');
     contact = button(original, '给 ' + info.nameB + ' 发消息');
     await contact.waitFor();
-  });
-  if (!ready) return;
+  };
   const checkRoster = async () => {
     const since = recipient.calls.length;
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -162,7 +161,7 @@ async function exercise({ step, probe, combine }, { views: [recipient, sender], 
     });
   };
   await checkRevocation({ probe, combine }, receipts, {
-    control, writes: () => writes(recipient).length, check: id => attempt(page, contact, id), checkRoster,
+    prepare, control, writes: () => writes(recipient).length, check: id => attempt(page, contact, id), checkRoster,
   });
 }
 

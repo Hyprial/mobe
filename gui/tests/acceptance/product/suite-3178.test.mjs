@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { checkJourneys } from './support/registration.mjs';
-import { evaluate } from './support/runtime.mjs';
+import { evaluate, Unavailable } from './support/runtime.mjs';
 import { reselectAndCheck, verifyReply, verifyQuestion, verifyPlainText } from './support/replies.mjs';
 import { attempt, checkRevocation, verifyRoster, verifyDenial, verifySnapshot } from './support/revocation.mjs';
 
@@ -83,14 +83,23 @@ describe('conversation journeys', () => {
     expect(() => verifySnapshot(unrelated, receipts)).toThrow();
   });
 
-  async function revoke({ evidence = receipts, before = history, after = history, sent = 0, refusal = denial }) {
+  async function revoke({
+    evidence = receipts, before = history, after = history, sent = 0, refusal = denial,
+    prepareError, revokeError, acknowledged = true,
+  }) {
     const events = [];
     const cases = { direct: ['recovery', 'history-before', 'history-kept', 'denial', 'zero-writes'] };
     const report = await evaluate({ cases }, {
       direct: steps => checkRevocation(steps, evidence, {
+        prepare: async () => {
+          events.push('prepare');
+          if (prepareError) throw prepareError;
+        },
         control: async op => {
           events.push(op);
-          return events.length === 1 ? before : op === 'revoke' ? true : after;
+          if (op === 'history') return events.includes('revoke') ? after : before;
+          if (revokeError) throw revokeError;
+          return acknowledged;
         },
         writes: () => events.includes('check') ? sent : 0,
         check: async id => {
@@ -104,9 +113,29 @@ describe('conversation journeys', () => {
     return { events, ...report.results.direct };
   }
 
+  it.each([
+    ['BLOCKED', new Unavailable()],
+    ['FAIL', new Error('control failed')],
+  ])('records %s for interrupted revocation even after roster readiness', async (recovery, error) => {
+    const pending = { 'history-kept': 'BLOCKED', denial: 'BLOCKED', 'zero-writes': 'BLOCKED' };
+    expect(await revoke({ prepareError: error })).toEqual({
+      events: ['prepare'], recovery, 'history-before': 'BLOCKED', ...pending,
+    });
+    expect(await revoke({ revokeError: error })).toEqual({
+      events: ['prepare', 'history', 'revoke'], recovery, 'history-before': 'PASS', ...pending,
+    });
+  });
+
+  it('does not check a revoked identity without a positive acknowledgement', async () => {
+    expect(await revoke({ acknowledged: false })).toEqual({
+      events: ['prepare', 'history', 'revoke'], recovery: 'FAIL', 'history-before': 'PASS',
+      'history-kept': 'BLOCKED', denial: 'BLOCKED', 'zero-writes': 'BLOCKED',
+    });
+  });
+
   it('keeps refusal and zero writes independent of unavailable or incorrect evidence', async () => {
     expect(await revoke({})).toEqual({
-      events: ['history', 'revoke', 'check', 'roster', 'history'], recovery: 'PASS',
+      events: ['prepare', 'history', 'revoke', 'check', 'roster', 'history'], recovery: 'PASS',
       'history-before': 'PASS', 'history-kept': 'PASS', denial: 'PASS', 'zero-writes': 'PASS',
     });
     for (const key of ['group', 'direct']) {

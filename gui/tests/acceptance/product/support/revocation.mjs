@@ -37,14 +37,20 @@ export function verifySnapshot(before, receipts) {
   }
 }
 
-export async function checkRevocation({ probe, combine }, receipts, { control, writes, check, checkRoster }) {
+export async function checkRevocation({ probe, combine }, receipts, operations) {
+  const completed = await probe('recovery', () => exerciseRevocation(probe, receipts, operations));
+  if (completed) combine('recovery', 'history-before', 'denial', 'zero-writes', 'history-kept');
+}
+
+async function exerciseRevocation(probe, receipts, { prepare, control, writes, check, checkRoster }) {
+  await prepare();
   let before;
   const baseline = await probe('history-before', async () => {
     before = await control('history');
     verifySnapshot(before, receipts);
   });
   const count = writes();
-  if (!await probe('recovery', () => control('revoke'))) return;
+  assert.equal(await control('revoke'), true);
   let denial;
   await probe('denial', async () => {
     denial = await check(receipts.directId ?? before?.directId);
@@ -56,7 +62,6 @@ export async function checkRevocation({ probe, combine }, receipts, { control, w
     assert.equal(writes() - count, 0);
     if (!denial?.opened) throw new Unavailable();
   });
-  combine('recovery', 'history-before', 'denial', 'zero-writes', 'history-kept');
 }
 
 export async function attempt(page, contact, directId) {
