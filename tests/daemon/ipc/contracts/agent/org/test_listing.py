@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import nullcontext
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
 
 from mobe.core.domain.cells.kinds.org.cell_actor import close_org_cell_actors
 from mobe.core.app.application.wiring.services import _WiringServicesMixin
+from mobe.core.app.composition.views import AgentDirectoryFacade
+from mobe.core.domain.cells.kinds.org.membership.context import for_app, settings
 from mobe.core.domain.cells.kinds.org.membership.context.settings import write_current
 from mobe.core.domain.cells.kinds.org.network import ipc, member_agents
 from mobe.core.domain.cells.kinds.org.network.member_agents import listing as listing_service
@@ -19,6 +25,7 @@ from mobe.core.domain.cells.kinds.org.network.member_agents.exclusions import (
     OrgAgentExclusionStore,
 )
 from mobe.core.domain.cells.user_agent import USER_AGENT_NAME
+from mobe.identity import AgentRegistry, DestroyPlan
 from mobe.kernel import DaemonRequestError
 from tests.daemon.org_membership.reads.test_agent_org_labels import (
     AGENT_A,
@@ -47,6 +54,7 @@ def listing(tmp_path, monkeypatch):
         (item for item in app.agents.list() if name in (item.actor, item.agent_id, item.uri)), None
     )
     app.agents.find_destroy_plan = lambda _name: None
+    app.agents.directory_registration = lambda key: nullcontext(app.agents.get(key))
     app._agent_cell_registrar = SimpleNamespace(exclusions_changed=lambda _agent_id: None)
     monkeypatch.setattr(ipc, "ipc_org_list", lambda _app, _params: {"orgs": rows})
 
@@ -456,3 +464,176 @@ def test_bad_management_condition_is_never_treated_as_ordinary_listing(listing, 
         METHOD_REGISTRY.invoke(app, "agent.org.add", params, trusted_message_origin="ipc")
     assert failure.value.code == "INVALID_ARGUMENT"
     assert store.excluded_spaces(AGENT_A) == {ALPHA}
+
+
+@pytest.fixture
+def directory_commit(listing):
+    app, join, call, store = listing
+    join(ALPHA, "Team")
+    join(BETA, "Team")
+    registry = AgentRegistry(
+        app.mobe_home / "agents.sqlite3", owner=app.owner, machine=app.node_id, mobe_home=app.mobe_home,
+    )
+    try:
+        worker = registry.create("worker", cwd=str(app.mobe_home / "agents/worker/workspace"))
+        facade = AgentDirectoryFacade(SimpleNamespace(_registry=registry))
+        app.agents.list = lambda: (worker,)
+        app.agents.directory_registration = lambda key: facade.directory_registration(key)
+        call("remove", org=ALPHA)
+        call("remove", org=BETA)
+        for_app(app).use(org=ALPHA)
+        refreshes = []
+        app._agent_cell_registrar.exclusions_changed = refreshes.append
+        app._request_org_inventory_refresh = lambda: refreshes.append("inventory")
+        yield app, store, worker, registry, refreshes
+    finally:
+        registry.close()
+
+
+def begin_destruction(registry, worker):
+    registry.save_destroy_plan(
+        DestroyPlan(worker.agent_id, worker.entity_token, worker.actor, (), "recorded", None), (),
+    )
+
+
+@pytest.mark.parametrize("change", ["switch", "switch-back", "destroy"])
+def test_management_change_during_staging_aborts_publication(directory_commit, monkeypatch, change):
+    app, store, worker, registry, refreshes = directory_commit
+    before = store.path.read_bytes()
+    staged, release = Event(), Event()
+    sync = os.fsync
+
+    def pause(fd):
+        sync(fd)
+        if not staged.is_set() and list(store.path.parent.glob(f".{store.path.name}.*.tmp")):
+            staged.set()
+            assert release.wait(5)
+
+    monkeypatch.setattr(os, "fsync", pause)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(managed_add, app, agent_id=worker.agent_id)
+        try:
+            assert staged.wait(5)
+            if change == "destroy":
+                begin_destruction(registry, worker)
+                assert registry.list_destroy_plans()[0][0].agent_id == worker.agent_id
+            else:
+                assert for_app(app).use(org=BETA)["current"] == f"group-{BETA}"
+                if change == "switch-back":
+                    assert for_app(app).use(org=ALPHA)["current"] == f"group-{ALPHA}"
+        finally:
+            release.set()
+        with pytest.raises(DaemonRequestError) as refused:
+            pending.result(timeout=5)
+    assert refused.value.code == "CALLER_NOT_AUTHORIZED"
+    assert store.path.read_bytes() == before
+    assert not list(store.path.parent.glob(f".{store.path.name}.*.tmp"))
+    assert refreshes == []
+
+
+def test_switch_completes_while_the_final_selection_read_is_in_flight(directory_commit, monkeypatch):
+    app, store, worker, _, refreshes = directory_commit
+    before = store.path.read_bytes()
+    read, release = Event(), Event()
+    original = settings.read_current
+
+    def delayed_read(home):
+        value = original(home)
+        if not read.is_set() and list(store.path.parent.glob(f".{store.path.name}.*.tmp")):
+            read.set()
+            assert release.wait(5)
+        return value
+
+    monkeypatch.setattr(settings, "read_current", delayed_read)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(managed_add, app, agent_id=worker.agent_id)
+        try:
+            assert read.wait(5)
+            changed = pool.submit(for_app(app).use, org=BETA)
+            assert changed.result(timeout=2)["current"] == f"group-{BETA}"
+            assert original(app.mobe_home) == f"group-{BETA}"
+        finally:
+            release.set()
+        with pytest.raises(DaemonRequestError) as refused:
+            pending.result(timeout=5)
+    assert refused.value.code == "CALLER_NOT_AUTHORIZED"
+    assert store.path.read_bytes() == before
+    assert refreshes == []
+
+
+def test_management_commit_failure_releases_both_guards(directory_commit, monkeypatch):
+    app, store, worker, registry, refreshes = directory_commit
+    before = store.path.read_bytes()
+    replace = os.replace
+
+    def fail_publication(src, dst):
+        if Path(dst) == store.path:
+            raise OSError("publication failed")
+        replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail_publication)
+    with pytest.raises(DaemonRequestError) as refused:
+        managed_add(app, agent_id=worker.agent_id)
+    assert refused.value.code == "SERVICE_UNAVAILABLE"
+    assert store.path.read_bytes() == before
+    assert not list(store.path.parent.glob(f".{store.path.name}.*.tmp"))
+    assert refreshes == []
+    assert registry.registered_agent_id(worker.agent_id, wait=False)
+    assert for_app(app).use(org=BETA)["current"] == f"group-{BETA}"
+
+
+def test_management_may_target_a_noncurrent_org(directory_commit):
+    app, store, worker, _, refreshes = directory_commit
+    for_app(app).use(org=BETA)
+    assert managed_add(app, agent_id=worker.agent_id)["changed"]
+    assert for_app(app).current == f"group-{BETA}"
+    assert not store.is_excluded(worker.agent_id, ALPHA)
+    assert store.is_excluded(worker.agent_id, BETA)
+    assert refreshes == [worker.agent_id, "inventory"]
+
+
+@pytest.mark.parametrize("change", ["switch", "destroy", "other-home"])
+def test_management_publication_precedes_concurrent_change(directory_commit, monkeypatch, change):
+    app, store, worker, registry, refreshes = directory_commit
+    publishing, release, started = Event(), Event(), Event()
+    replace = os.replace
+    order = []
+
+    def publish(src, dst):
+        if Path(dst) == store.path:
+            publishing.set()
+            assert release.wait(5)
+            replace(src, dst)
+            order.append("publish")
+        else:
+            replace(src, dst)
+
+    def concurrent_change():
+        started.set()
+        if change == "switch":
+            for_app(app).use(org=BETA)
+        elif change == "other-home":
+            write_current(app.mobe_home.parent / "other", f"group-{BETA}")
+        else:
+            begin_destruction(registry, worker)
+        order.append("change")
+
+    monkeypatch.setattr(os, "replace", publish)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(managed_add, app, agent_id=worker.agent_id)
+        try:
+            assert publishing.wait(5)
+            other = pool.submit(concurrent_change)
+            assert started.wait(5)
+            if change == "other-home":
+                other.result(timeout=2)
+            else:
+                assert not wait([other], timeout=0.15).done
+        finally:
+            release.set()
+        assert pending.result(timeout=5)["changed"]
+        other.result(timeout=5)
+    assert order == (["change", "publish"] if change == "other-home" else ["publish", "change"])
+    assert not store.is_excluded(worker.agent_id, ALPHA)
+    assert store.is_excluded(worker.agent_id, BETA)
+    assert refreshes == [worker.agent_id, "inventory"]

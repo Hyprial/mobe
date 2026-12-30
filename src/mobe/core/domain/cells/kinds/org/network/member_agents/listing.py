@@ -1,12 +1,13 @@
 """Local Agent visibility in joined organizations."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
 
 from mobe.core.domain.cells.interface import is_user_agent
 from mobe.core.domain.cells.kinds.org.membership.context import for_app
-from mobe.core.domain.cells.kinds.org.membership.context.settings import read_current
+from mobe.core.domain.cells.kinds.org.membership.context.settings import SelectionSnapshot
 from mobe.core.domain.cells.kinds.org.network.create.sub_org import read_org_meta_fields
 from mobe.core.domain.cells.kinds.org.network.ipc import _org_actors
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
@@ -91,25 +92,29 @@ def _management_denied() -> OrgNetworkError:
 
 def _management_check(
     app: Any, agent: Any, row: Mapping[str, Any], store: OrgAgentExclusionStore,
-    identity: tuple[str, str, str], current: str | None,
-) -> Callable[[], None]:
+    identity: tuple[str, str, str], current: SelectionSnapshot,
+) -> Callable[[], AbstractContextManager[None]]:
     uri, agent_id, actor = agent.uri, agent.agent_id, agent.actor
     space_id = row["spaceId"]
+    directory = app.agents
 
-    def validate() -> None:
+    @contextmanager
+    def validate() -> Iterator[None]:
         try:
             fs = app._require_orgfs_runtime().facade
             active = read_org_meta_fields(fs, space_id).get("state") == "active"
-            local = app.agents.get(uri)
-            if (
-                not active or local is None or local.uri != uri or local.agent_id != agent_id
-                or local.actor != actor or is_user_agent(local)
-                or (local.owner, local.machine) != identity[:2]
-                or app.agents.find_destroy_plan(agent_id) is not None or store.carried(actor)
-                or read_current(app.mobe_home) != current or not identity[2]
-                or (app.owner, app.node_id, app.user_id) != identity
-            ):
+            if not active or directory.find_destroy_plan(agent_id) is not None or store.carried(actor):
                 raise _management_denied()
+            with current.unchanged() as valid, directory.directory_registration(agent_id) as local:
+                if (
+                    not valid or local is None or local.uri != uri or local.agent_id != agent_id
+                    or local.actor != actor or is_user_agent(local)
+                    or (local.owner, local.machine) != identity[:2]
+                    or not identity[2] or app.agents is not directory
+                    or (app.owner, app.node_id, app.user_id) != identity
+                ):
+                    raise _management_denied()
+                yield
         except (AgentError, StorageError, DaemonRequestError) as error:
             raise OrgNetworkError(ipc_errors.SERVICE_UNAVAILABLE, "Cannot verify local registration.") from error
 
@@ -126,7 +131,7 @@ def agent_org_listing(app: Any, params: Mapping[str, Any], *, listed: bool | Non
     if condition is not None:
         identity = (app.owner, app.node_id, app.user_id)
         try:
-            current = read_current(app.mobe_home)
+            current = SelectionSnapshot(app.mobe_home)
         except DaemonRequestError as error:
             raise _directory_unavailable() from error
     try:
