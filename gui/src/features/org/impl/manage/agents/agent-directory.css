@@ -1,0 +1,48 @@
+.org-agents__identity,
+.org-agents__choices {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.org-agents__choices {
+  min-width: 0;
+  margin-block: var(--ui-space-4);
+  border: 0;
+  padding: 0;
+}
+
+.org-agents__choices legend,
+.org-agents__choices small,
+.org-agents__identity {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-sm);
+}
+
+.org-agents__choices legend {
+  padding: 0;
+  margin-bottom: var(--ui-space-2);
+}
+
+.org-agents__choices label {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-3);
+  border-radius: var(--ui-radius-row);
+  cursor: pointer;
+}
+
+.org-agents__choices label:has(:checked),
+.org-agents__choices label:hover {
+  background: var(--ui-surface-muted);
+}
+
+.org-agents__choices label:has(:focus-visible) {
+  outline: var(--ui-focus-width) solid var(--ui-focus);
+  outline-offset: calc(-1 * var(--ui-focus-width));
+}
+
+.org-agents__choices small {
+  display: block;
+  margin-top: var(--ui-space-1);
+}

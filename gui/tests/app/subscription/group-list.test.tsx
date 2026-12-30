@@ -396,6 +396,31 @@ it('follows the other groups while the open one refuses this reader', async () =
   expect(listed(view)).toContain('Elsewhere');
 });
 
+it.each([1000, 5000])('opens the document retained by a partial directory with timestamp %i', async timestamp => {
+  const peer = 'user:u.ou_aaaaaaaaaaaaaaaa';
+  const recent = { peer, documentId: DIRECT, conversationId: 'direct-1', lastMessageAtMs: 3000 };
+  const incoming = { ...recent, documentId: 'c.' + 'e'.repeat(26), lastMessageAtMs: timestamp };
+  let first = true;
+  const reads: string[] = [];
+  const controller = new ConnectedChatController({
+    identity: 'u.ou_bbbbbbbbbbbbbbbb', includeGroups: true,
+    conversations: async () => ({ participant: ALICE, entries: [first ? recent : incoming],
+      recordAvailable: first, groups: [], nextCursor: null }),
+    targets: async kind => kind === 'agent' ? [] : [{ targetKind: 'user', actor: peer, targetUri: peer, displayName: 'Member',
+      status: 'unknown', deliverable: true, orgs: ['org'] }],
+    history: async id => { reads.push(id); return { entries: [], nextCursor: null }; },
+  });
+  await controller.start();
+  first = false;
+  await controller.refreshDirectory();
+  const expected = timestamp > recent.lastMessageAtMs ? incoming : recent;
+  expect(controller.getSnapshot().sessions).toEqual([expected]);
+  controller.select(peer);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(reads).toEqual([expected.documentId]);
+  controller.deselect();
+});
+
 it('merges another DM when a partial background lookup answers the only notice', async () => {
   const peer = 'user:u.ou_aaaaaaaaaaaaaaaa';
   const incoming = { peer: 'user:u.ou_cccccccccccccccc', documentId: DIRECT, conversationId: 'new-dm', lastMessageAtMs: 4000 };

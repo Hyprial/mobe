@@ -73,7 +73,7 @@ import hashlib
 import json
 import threading
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -806,13 +806,22 @@ class OrgCellActor:
 
     def include_agent(
         self, agent_id: str, *, expected_space_id: str | None = None, actor: str | None = None,
+        management_check: Callable[[], AbstractContextManager[None]] | None = None,
     ) -> dict[str, Any]:
         """Remove ``(agent_id, directorySpace)`` from local exclusions."""
-        return self._change_agent_exclusion(agent_id, False, expected_space_id, actor)
+        return self._change_agent_exclusion(agent_id, False, expected_space_id, actor, management_check)
 
     def _change_agent_exclusion(
         self, agent_id: str, excluded: bool, expected_space_id: str | None, actor: str | None,
+        management_check: Callable[[], AbstractContextManager[None]] | None = None,
     ) -> dict[str, Any]:
+        from mobe.core.domain.cells.kinds.org.network.member_agents.exclusions import OrgAgentExclusionSyncError
+
+        def notify() -> None:
+            registrar = getattr(self._app, "_agent_cell_registrar", None)
+            if registrar is not None:
+                registrar.exclusions_changed(agent_id)
+
         def _op() -> dict[str, Any]:
             if not isinstance(agent_id, str) or not is_agent_id_segment(agent_id):
                 raise OrgNetworkError(
@@ -824,13 +833,24 @@ class OrgCellActor:
             assert snapshot.space_id is not None
             if actor is not None and store.carried(actor):
                 raise OrgNetworkError(ipc_errors.SERVICE_UNAVAILABLE, "Carried Agent settings are awaiting adoption.")
-            if excluded:
-                changed = store.exclude(agent_id, snapshot.space_id)
-            else:
-                changed = store.include(agent_id, snapshot.space_id)
-            registrar = getattr(self._app, "_agent_cell_registrar", None)
-            if changed and registrar is not None:
-                registrar.exclusions_changed(agent_id)
+            try:
+                if excluded:
+                    changed = store.exclude(agent_id, snapshot.space_id)
+                elif management_check is None:
+                    changed = store.include(agent_id, snapshot.space_id)
+                else:
+                    def authorize() -> AbstractContextManager[None]:
+                        current = org_ownership(self._app, self._org)
+                        if self._retired or not current.writable or current.space_id != expected_space_id:
+                            raise OrgNetworkError(ipc_errors.CALLER_NOT_AUTHORIZED, "Organization ownership changed.")
+                        return management_check()
+
+                    changed = store.include(agent_id, snapshot.space_id, authorize=authorize)
+            except OrgAgentExclusionSyncError:
+                notify()
+                raise
+            if changed:
+                notify()
             return {
                 "org": self._org,
                 "spaceId": snapshot.space_id,
