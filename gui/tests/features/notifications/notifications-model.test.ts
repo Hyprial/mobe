@@ -300,6 +300,57 @@ describe('notifications adapter and store', () => {
     expect(store.get().items.find((item) => item.id === later.id)?.unseen).toBe(true);
   });
 
+  it('keeps a newly listed notification on the badge when a stale status reports zero', async () => {
+    const later = { ...THREE[0], id: 'later-after-reopen', seq: Math.max(...THREE.map((item) => item.seq)) + 1, unseen: true };
+    let loads = 0;
+    let releaseStatus: () => void = () => {};
+    const statusGate = new Promise<void>((resolve) => { releaseStatus = resolve; });
+    const port: NotificationsPort = {
+      list: async () => {
+        loads += 1;
+        return { status: 'ok', value: { items: loads === 1 ? THREE : [...THREE, later], nextCursor: null } };
+      },
+      seen: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+      status: async () => {
+        await statusGate;
+        return { status: 'ok', value: { unseenCount: 0 } };
+      },
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    const stale = store.refreshStatus();
+    await store.load();
+    releaseStatus();
+    await stale;
+    expect(store.get().items.find((item) => item.id === later.id)?.unseen).toBe(true);
+    expect(store.get().unseenCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it('does not let an older batch acknowledgement erase a newer status count', async () => {
+    let releaseSeen: () => void = () => {};
+    const seenGate = new Promise<void>((resolve) => { releaseSeen = resolve; });
+    let statusCalls = 0;
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok', value: { items: THREE, nextCursor: null } }),
+      seen: async () => {
+        await seenGate;
+        return { status: 'ok', value: { unseenCount: 0 } };
+      },
+      status: async () => {
+        statusCalls += 1;
+        return { status: 'ok', value: { unseenCount: statusCalls === 1 ? 1 : 1 } };
+      },
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    const marking = store.markAllSeen();
+    await store.refreshStatus();
+    expect(store.get().unseenCount).toBe(1);
+    releaseSeen();
+    await marking;
+    expect(store.get().unseenCount).toBeGreaterThanOrEqual(1);
+  });
+
   it('polls the badge every 15 s while visible and stops while hidden', async () => {
     vi.useFakeTimers();
     const status = vi.fn(async () => ({ status: 'ok' as const, value: { unseenCount: 2 } }));

@@ -1,5 +1,5 @@
 import { useReducer } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import { AppShell } from '../../../src/app/AppShell';
 import { GuiCapabilitiesProvider } from '../../../src/app/capabilities';
@@ -107,6 +107,25 @@ it('keeps the notification unread when the roster contradicts the signed-in acco
   ] }));
   await waitFor(() => expect(screen.getByText(/test@example.invalid/)).toBeVisible());
   expect(seen()).toEqual([]);
+});
+
+it('keeps the notification unread when identity and isMe belong to different roster rows', async () => {
+  for (const members of [
+    [
+      { user: account, mode: 'ro', space_id: spaceId, added_by: account, added_at: '2026-12-09T09:30:00Z' },
+      { user: 'user:other@example.invalid', mode: 'ro', space_id: spaceId, added_by: account, added_at: '2026-12-09T09:31:00Z' },
+    ],
+    [
+      { user: 'user:other@example.invalid', mode: 'ro', space_id: spaceId, added_by: account, added_at: '2026-12-09T09:31:00Z' },
+      { user: account, mode: 'ro', space_id: spaceId, added_by: account, added_at: '2026-12-09T09:30:00Z' },
+    ],
+  ]) {
+    const { show, seen } = await openMemberNotification({ networkSelfOwner: 'user:other@example.invalid' });
+    await act(async () => show({ members }));
+    await waitFor(() => expect(screen.getByText(/test@example.invalid/)).toBeVisible());
+    expect(seen()).toEqual([]);
+    cleanup();
+  }
 });
 
 it('keeps the notification unread when the network snapshot excludes the target organisation', async () => {

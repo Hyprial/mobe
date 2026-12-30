@@ -145,6 +145,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
   let seenMutationGeneration = 0;
   let lastListedMutationGeneration = 0;
   let postMutationListObserved = false;
+  let lastAppliedStatusMutation = -1;
   const inFlightSeen = new Map<string, Promise<void>>();
 
   const applySeenBoundary = (items: readonly NoticeItem[]): readonly NoticeItem[] => (
@@ -161,9 +162,11 @@ function createStore(port: NotificationsPort): NotificationsStore {
 
   const refreshStatus = async () => {
     const generation = ++statusGeneration;
+    const mutationAtStart = seenMutationGeneration;
     const outcome = await port.status();
     if (generation !== statusGeneration) return;
     if (outcome.status === 'ok') {
+      lastAppliedStatusMutation = Math.max(lastAppliedStatusMutation, mutationAtStart);
       set({ unseenCount: Math.max(outcome.value.unseenCount, postMutationListObserved ? localUnseenCount() : 0) });
     }
   };
@@ -171,6 +174,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
   const load = async () => {
     const generation = ++listGeneration;
     const mutationAtStart = seenMutationGeneration;
+    statusGeneration += 1;
     set({ status: 'loading', refusal: null });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE });
     if (generation !== listGeneration) return false;
@@ -188,7 +192,13 @@ function createStore(port: NotificationsPort): NotificationsStore {
       lastListedMutationGeneration = mutationAtStart;
       postMutationListObserved = true;
     }
-    set({ status: visibleItems.length === 0 ? 'empty' : 'ready', items: visibleItems, nextCursor });
+    const localCount = visibleItems.filter((item) => item.unseen).length;
+    set({
+      status: visibleItems.length === 0 ? 'empty' : 'ready',
+      items: visibleItems,
+      nextCursor,
+      unseenCount: Math.max(state.unseenCount, localCount),
+    });
     return true;
   };
 
@@ -197,6 +207,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     const generation = listGeneration;
     const mutationAtStart = seenMutationGeneration;
     const cursor = state.nextCursor;
+    statusGeneration += 1;
     set({ loadingMore: true });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, cursor });
     if (generation !== listGeneration) {
@@ -213,7 +224,9 @@ function createStore(port: NotificationsPort): NotificationsStore {
       lastListedMutationGeneration = mutationAtStart;
       postMutationListObserved = true;
     }
-    set({ loadingMore: false, items: [...state.items, ...added], nextCursor: outcome.value.nextCursor });
+    const items = [...state.items, ...added];
+    const localCount = items.filter((item) => item.unseen).length;
+    set({ loadingMore: false, items, nextCursor: outcome.value.nextCursor, unseenCount: Math.max(state.unseenCount, localCount) });
     return outcome;
   };
 
@@ -242,9 +255,14 @@ function createStore(port: NotificationsPort): NotificationsStore {
       }
       statusGeneration += 1;
       const items = applyConfirmedSeen(state.items);
+      const localFloor = postMutationListObserved ? items.filter((item) => item.unseen).length : 0;
+      const newerStatusObserved = lastAppliedStatusMutation >= mutation;
+      const unseenCount = newerStatusObserved
+        ? Math.max(outcome.value.unseenCount, state.unseenCount, localFloor)
+        : Math.max(outcome.value.unseenCount, localFloor);
       set({
         items,
-        unseenCount: Math.max(outcome.value.unseenCount, postMutationListObserved ? items.filter((item) => item.unseen).length : 0),
+        unseenCount,
       });
     })();
     inFlightSeen.set(eventId, operation);
@@ -280,10 +298,15 @@ function createStore(port: NotificationsPort): NotificationsStore {
     }
     statusGeneration += 1;
     const items = applyConfirmedSeen(state.items);
+    const localFloor = postMutationListObserved ? items.filter((item) => item.unseen).length : 0;
+    const newerStatusObserved = lastAppliedStatusMutation >= mutation;
+    const unseenCount = newerStatusObserved
+      ? Math.max(outcome.value.unseenCount, state.unseenCount, localFloor)
+      : Math.max(outcome.value.unseenCount, localFloor);
     set({
       markingAllSeen: false,
       items,
-      unseenCount: Math.max(outcome.value.unseenCount, postMutationListObserved ? items.filter((item) => item.unseen).length : 0),
+      unseenCount,
     });
   };
 

@@ -152,9 +152,8 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
   const org = model.org;
   useEffect(() => {
     const currentOrg = model.org;
-    const identityMatches = expectedAccount !== null && expectedAccount !== undefined
-      && model.people?.some((person) => sameUser(person.owner, expectedAccount)) === true;
-    const readable = identityMatches && model.people?.some((person) => person.isMe) === true;
+    const readable = expectedAccount !== null && expectedAccount !== undefined
+      && model.people?.some((person) => person.isMe && sameUser(person.owner, expectedAccount)) === true;
     const rowsMatchSpace = model.people?.every((person) => person.spaceId === currentOrg?.spaceId) === true;
     const networkMatchesOrg = model.networkOrgIds?.includes(currentOrg?.id ?? '') === true
       && !model.networkUnavailableOrgs.some((item) => item.org === currentOrg?.id);
