@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { waitFor } from '../support/home.mjs';
 import { button } from './support/chat.mjs';
-import { run } from './support/runtime.mjs';
+import { receipt, run } from './support/runtime.mjs';
 import { edit, fixture, pickPi, verifyStaleModel } from './edit-journey.mjs';
 
 await run({
@@ -47,12 +47,39 @@ await run({
     const saved = await step('outcome', async () => {
       await button(region, '检查并发布').click();
       await button(page, '发布').click();
-      await waitFor(async () => (await control('model')).binding, 'model binding readback');
+      const { params, result } = await receipt(calls, 'agent.model.configure');
+      assert.equal(params.member, before.member);
+      assert.equal(params.expectedCellRevision, before.cell.revision + 1);
+      assert.equal(params.expectedBindingRevision, 0);
+      assert.deepEqual(params.configuration, { harness: 'pi', model: 'mobe-e2e-local/e2e-model' });
+      assert.ok(params.operationId);
+      assert.equal(result.ok, true);
+      assert.equal(result.agentId, before.agentId);
+      assert.equal(result.member, before.member);
+      assert.equal(result.operation.operationId, params.operationId);
+      assert.equal(result.operation.phase, 'finalized');
+      assert.equal(result.operation.expectedCellRevision, params.expectedCellRevision);
+      assert.equal(result.operation.expectedBindingRevision, params.expectedBindingRevision);
+      assert.equal(result.operation.resultBindingRevision, result.binding.bindingRevision);
+      assert.ok(result.binding.bindingRevision > params.expectedBindingRevision);
+      assert.equal(result.binding.configuration.model, params.configuration.model);
+      assert.equal(result.binding.configuration.harness, params.configuration.harness);
+      assert.equal(result.cleanupPending, false);
+      assert.equal(result.cell.cellId, before.cell.cellId);
+      assert.equal(result.cell.intentMatches, true);
+      assert.ok(Number.isInteger(result.cell.revision) && result.cell.revision >= params.expectedCellRevision);
+      const unknown = page.getByRole('alert').filter({ hasText: '发布结果未知' });
+      const published = page.getByText(`已发布 · cell 版本 r${result.cell.revision}`, { exact: true });
+      await waitFor(async () => {
+        assert.equal(await unknown.isVisible(), false);
+        return await published.isVisible() && !await button(page, '返回修改').isVisible();
+      }, 'model publication confirmation');
       const status = await control('model');
       assert.equal(status.agentId, before.agentId);
       assert.equal(status.member, before.member);
-      assert.equal(status.binding.configuration.model, 'mobe-e2e-local/e2e-model');
-      assert.equal(status.binding.configuration.harness, 'pi');
+      assert.deepEqual(status.cell, result.cell);
+      assert.deepEqual(status.binding, result.binding);
+      assert.equal(calls.filter(c => c.method === 'agent.model.configure').length, 1);
       return status.binding;
     });
     await step('recovery', async () => {
@@ -60,9 +87,7 @@ await run({
       const reopened = await edit(page, '运行');
       await reopened.getByText(/e2e-model/).first().waitFor();
       assert.deepEqual((await control('model')).binding, saved);
-      const writes = calls.filter(c => c.method === 'agent.model.configure');
-      assert.equal(writes.length, 1);
-      assert.equal(writes[0].answer?.ok, true);
+      assert.equal(calls.filter(c => c.method === 'agent.model.configure').length, 1);
     });
   }),
 });

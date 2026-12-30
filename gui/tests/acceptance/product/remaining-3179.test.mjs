@@ -54,3 +54,77 @@ it('F17.10 runs occupied, cancel, unbind, rebind and reopen through the register
     vi.doUnmock('./edit-journey.mjs');
   }
 });
+
+it.each(['late receipt', 'unknown publication', 'wrong member', 'stale revision', 'wrong model', 'wrong operation', 'duplicate'])(
+  'F17.04 verifies the save before reopening with %s', async scenario => {
+    const calls = [];
+    const before = { agentId: 'agent', member: 'lead', cell: { cellId: 'cell', revision: 2 }, binding: null };
+    const refreshed = { ...before, cell: { ...before.cell, revision: 3 } };
+    const configuration = { harness: 'pi', model: 'mobe-e2e-local/e2e-model' };
+    const saved = { ...before, cell: { cellId: 'cell', revision: 4, intentMatches: true },
+      binding: { bindingRef: 'ref', bindingRevision: 1, configuration: { ...configuration, schemaVersion: 2 } } };
+    const params = { name: 'agent', member: 'lead', expectedCellRevision: 3, expectedBindingRevision: 0,
+      operationId: 'save', configuration };
+    const result = { ...saved, ok: true, cleanupPending: false, operation: { operationId: 'save', phase: 'finalized',
+      expectedCellRevision: 3, expectedBindingRevision: 0, resultBindingRevision: 1 } };
+    if (scenario === 'wrong member') params.member = 'other';
+    if (scenario === 'stale revision') params.expectedCellRevision = 2;
+    if (scenario === 'wrong model') params.configuration = { ...configuration, model: 'other' };
+    if (scenario === 'wrong operation') result.operation.operationId = 'other';
+    let status = before;
+    let publishes = 0;
+    let reopens = 0;
+    let confirmed = false;
+    let report;
+    const control = async op => {
+      if (op === 'advance-revision') { status = refreshed; return 3; }
+      return status;
+    };
+    const publish = () => {
+      if (++publishes === 1) return;
+      status = saved;
+      const call = { method: 'agent.model.configure', params };
+      calls.push(call);
+      if (scenario === 'duplicate') calls.push(call);
+      const respond = () => { call.answer = { ok: true, result }; };
+      if (scenario === 'late receipt') setTimeout(respond, 15);
+      else respond();
+    };
+    const locator = name => ({
+      first() { return this; }, last() { return this; }, or() { return this; },
+      filter: ({ hasText }) => locator(hasText),
+      getByRole: (_, options) => locator(options?.name), getByText: text => locator(text),
+      waitFor: async () => {}, innerText: async () => 'e2e-model',
+      click: async () => { if (name === '发布') publish(); },
+      isVisible: async () => {
+        if (name === '发布结果未知') return scenario === 'unknown publication';
+        if (name === '已发布 · cell 版本 r4') confirmed = !!calls[0]?.answer && scenario !== 'unknown publication';
+        return name === '已发布 · cell 版本 r4' && confirmed;
+      },
+    });
+    const page = { ...locator(), reload: async () => { reopens++; expect(confirmed).toBe(true); } };
+    vi.resetModules();
+    vi.doMock('./support/runtime.mjs', async () => ({
+      ...await vi.importActual('./support/runtime.mjs'),
+      run: async handlers => {
+        report = await evaluate({ cases: { 'F17.04': ['action', 'cancel', 'stale', 'outcome', 'recovery'] } }, handlers);
+      },
+    }));
+    vi.doMock('./edit-journey.mjs', async () => ({
+      ...await vi.importActual('./edit-journey.mjs'),
+      fixture: async (_, body) => body({ control, views: [{ page, calls }] }),
+      edit: async () => page,
+    }));
+    try {
+      await import('./agent-model.mjs');
+      const pass = scenario === 'late receipt';
+      expect(report.results['F17.04']).toEqual({ action: 'PASS', cancel: 'PASS', stale: 'PASS',
+        outcome: pass ? 'PASS' : 'FAIL', recovery: pass ? 'PASS' : 'BLOCKED' });
+      expect(reopens).toBe(pass ? 1 : 0);
+    } finally {
+      vi.doUnmock('./support/runtime.mjs');
+      vi.doUnmock('./edit-journey.mjs');
+      vi.resetModules();
+    }
+  },
+);
