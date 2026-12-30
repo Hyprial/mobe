@@ -57,7 +57,7 @@ def test_checkpoint_precedes_devices():
     assert "secrets." not in workflow.read_text()
 
 
-@pytest.mark.parametrize("suite", ["3175", "3180"])
+@pytest.mark.parametrize("suite", ["3175", "3178", "3179", "3180"])
 def test_unverified_hc_never_enters_the_test_tools(tmp_path, monkeypatch, capsys, suite):
     def failed_hc(args, **kwargs):
         (kwargs["cwd"] / "hc").write_bytes(b"unverified")
@@ -67,7 +67,7 @@ def test_unverified_hc_never_enters_the_test_tools(tmp_path, monkeypatch, capsys
     monkeypatch.setattr(fixtures, "_magpie", lambda path: path.write_bytes(b"ok"))
     monkeypatch.setattr(fixtures, "_relay", lambda path, work: path.write_bytes(b"relay"))
     fixtures.prepare(tmp_path, suite)
-    expected = {"magpie"}
+    expected = {"magpie"} if suite in {"3175", "3180"} else set()
     if suite == "3180":
         expected.add("mobe-tailcat-labrelay")
     assert {p.name for p in (tmp_path / "test-tools").iterdir()} == expected

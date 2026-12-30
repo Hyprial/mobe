@@ -35,7 +35,9 @@ def test_existing_wheel_can_also_build_the_test_relay():
     assert steps.index(setup) < steps.index(install)
 
 
-@pytest.mark.parametrize("suite", ["all", "3175", "3176", "3177", "3180", "3181", "3182"])
+@pytest.mark.parametrize(
+    "suite", ["all", "3175", "3176", "3177", "3178", "3179", "3180", "3181", "3182"]
+)
 def test_install_keeps_fixture_tools_out_of_the_batch(tmp_path, monkeypatch, suite):
     (tmp_path / "report").mkdir()
     path = tmp_path / "report/identity.json"
@@ -87,9 +89,9 @@ def test_install_keeps_fixture_tools_out_of_the_batch(tmp_path, monkeypatch, sui
         assert not commands and not tools.exists()
         return
     expected = []
-    if suite in {"all", "3175", "3180"}:
+    if suite in {"all", "3175", "3178", "3179", "3180"}:
         expected.append("hc")
-    if suite != "3175":
+    if suite in {"all", "3176", "3177", "3180", "3181"}:
         expected.append("go")
         assert (tools / "mobe-tailcat-labrelay").read_bytes() == content
     if suite in {"all", "3175", "3180"}:
