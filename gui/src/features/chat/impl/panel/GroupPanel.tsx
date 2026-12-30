@@ -36,7 +36,7 @@ function AddMembers({ model, actions }: Props) {
     >
       {!inlineFailure && <span>{add.failed.targetNotice}</span>}
       <span>{add.failed.notice}</span>
-      {actions.onRetryMember && <Button variant="ghost" size="sm" onClick={actions.onRetryMember}>重试</Button>}
+      {actions.onVerify && <Button variant="ghost" size="sm" onClick={actions.onVerify}>核实结果</Button>}
       {actions.onDismissMember && <Button variant="ghost" size="sm" onClick={actions.onDismissMember}>放弃</Button>}
     </div>
   ) : null;
@@ -66,7 +66,7 @@ function AddMembers({ model, actions }: Props) {
           <ListRow title={row.label} subtitle={row.choiceLabel ? `成员 · ${row.accountLabel}` : row.typeLabel}
             className={row.choiceLabel && 'chat-panel__same-name'} leading={<Avatar size={32} subject={row.avatar} decorative />}
             trailing={<input type="checkbox" className="chat-panel__check" aria-label={row.choiceLabel ?? row.label} checked={add.selected.includes(row.id)}
-              disabled={add.busy || Boolean(row.blocked) || add.failed?.id === row.id} onChange={event => actions.onToggle(row.id, event.target.checked)} />} />
+              disabled={locked || Boolean(row.blocked)} onChange={event => actions.onToggle(row.id, event.target.checked)} />} />
           {row.blocked && row.blocked !== add.scopeHint && <span>{row.blocked}</span>}
           {add.failed?.id === row.id && failure}
         </li>)}
@@ -76,7 +76,7 @@ function AddMembers({ model, actions }: Props) {
       <Button variant="primary" disabled={add.selected.length === 0 || model.operationOpen || add.failed !== null} loading={add.busy}
         onClick={actions.onReviewSelected}>下一步</Button>
       {actions.onCancelAdd && (
-        <Button variant="secondary" disabled={add.busy || Boolean(actions.onRetryMember)}
+        <Button variant="secondary" disabled={add.busy || Boolean(actions.onVerify)}
           onClick={actions.onCancelAdd}>取消</Button>
       )}
     </div>
@@ -86,10 +86,11 @@ function AddMembers({ model, actions }: Props) {
 function Removal({ model, actions }: Props) {
   const { removal } = model;
   if (!removal) return null;
+  const absent = removal.status === 'unknown' && model.status === 'ready' && !model.members.some(row => row.id === removal.id);
   return <div className="chat-panel__controls" role={removal.status === 'rejected' ? 'alert' : 'status'}>
-    <span>{removal.status === 'absent' ? `${removal.name} 已不在群里。` : `移除 ${removal.name}`}</span>
-    {removal.status !== 'absent' && <span>{removal.notice}</span>}
-    {actions.onRetryRemove && <Button variant="ghost" size="sm" onClick={actions.onRetryRemove}>重试</Button>}
+    <span>{absent ? `${removal.name} 已不在群里。` : `移除 ${removal.name}`}</span>
+    <span>{removal.notice}</span>
+    {removal.status === 'unknown' && actions.onVerify && <Button variant="ghost" size="sm" onClick={actions.onVerify}>核实结果</Button>}
     {actions.onDismissRemove && <Button variant="ghost" size="sm" onClick={actions.onDismissRemove}>
       {removal.status === 'unknown' ? '放弃' : '知道了'}
     </Button>}
@@ -114,7 +115,7 @@ function ManageMembers({ model, actions }: Props) {
       </li>)}
     </ul>
     {actions.onAdd && <div className="chat-panel__role-actions">
-      <Button variant="secondary" onClick={actions.onAdd}>＋ 添加成员</Button>
+      <Button variant="secondary" disabled={model.operationOpen && !model.unconfirmedAdd} onClick={actions.onAdd}>＋ 添加成员</Button>
     </div>}
   </>;
 }
@@ -172,6 +173,9 @@ export function GroupPanel({ model, actions, search }: Props) {
         </div>
       </div>}>
       <div className="chat-panel__content">
+        {model.unconfirmedAdd && model.view !== 'manage' && model.view !== 'add' && (
+          <p className="chat-panel__controls" role="status">添加成员的结果未知。</p>
+        )}
         {model.removal && !(model.status === 'ready' && model.view === 'manage' && model.members.some(row => row.id === model.removal?.id))
           && <Removal model={model} actions={actions} />}
         {model.status === 'loading' ? <LoadingState title="正在读取成员" />

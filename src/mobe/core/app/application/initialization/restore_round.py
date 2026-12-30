@@ -80,6 +80,10 @@ class _RestoreRoundMixin:
         as usual, or the Agent would stay held and every later try be refused.
         """
 
+        from mobe.core.app.terminals.members import interrupted_connector
+
+        if spec.harness == "external" and interrupted_connector(self, launch):
+            return None
         try:
             if not self._harnesses.register_restore(settlement_id, (spec,)):
                 return None

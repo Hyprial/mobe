@@ -673,6 +673,25 @@ describe('main Agent conversation on first use (journey A1)', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('lets a configured main Agent with no process reopen its panel and waits for observed readiness', async () => {
+    const openPanel = vi.fn();
+    const config = { preferredHarness: 'codex', lastHarness: 'codex' };
+    let current = mainRow({ ...config, runState: { runtime: 'offline', noProcess: true } });
+    const { capabilities, send } = setup(async () => [current], { deliverable: true });
+    renderChat(capabilities, { targetUri: MAIN }, new Set(), openPanel);
+    fireEvent.click(await screen.findByRole('button', { name: '主 Agent 未运行，打开对象面板' }));
+    expect(openPanel).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: MAIN_ID }));
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    const directory = agentDirectoryOf(capabilities.agents)!;
+    current = mainRow({ ...config, runState: { runtime: 'unknown', starting: true } });
+    await act(async () => { directory.reload(); });
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    current = mainRow({ ...config, runState: { runtime: 'online', summaryState: 'normal' } });
+    await act(async () => { directory.reload(); });
+    expect(await screen.findByRole('textbox', { name: '发消息' })).toBeVisible();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('keeps a saved first configuration behind setup across a reload until start is confirmed', async () => {
     const { capabilities, send } = setup(async () => [mainRow({
       preferredHarness: 'codex', lastHarness: null, runState: { runtime: 'unknown' },
@@ -720,6 +739,68 @@ describe('main Agent conversation on first use (journey A1)', () => {
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(send.mock.calls[0][0]).toMatchObject({ to: [MAIN], message: '保留给主助手的问题' });
+  });
+
+  it.each([
+    { state: 'offline', peer: MAIN, document: DOC_MAIN, recovery: true },
+    { state: 'online', peer: MAIN, document: DOC_MAIN, recovery: false },
+    { state: 'offline', peer: WORKER, document: DOC_WORKER, recovery: false },
+  ])('checks read-only recovery for $peer with main Agent $state', async ({ state, peer, document, recovery }) => {
+    const openPanel = vi.fn();
+    const { capabilities, send } = setup(async () => [mainRow({
+      preferredHarness: 'codex', lastHarness: 'codex', runState: state === 'online'
+        ? { runtime: 'online', summaryState: 'normal' } : { runtime: 'offline', noProcess: true },
+    })]);
+    renderChat({
+      ...capabilities,
+      chatTargets: async kind => (await capabilities.chatTargets!(kind)).map(row => ({ ...row, deliverable: false })),
+      messageRead: {
+        ...capabilities.messageRead!,
+        history: async () => ({ entries: [{
+          kind: 'message', messageId: 'm.previous', conversationId: peer === MAIN ? 'dc.main' : 'dc.worker', from: OWNER, to: peer, intent: 'request',
+          createdAtMs: NOW - 1_000, message: '原来发过的问题', origin: {}, messageClass: 'interaction',
+        }], nextCursor: null, recordAvailable: true }),
+      },
+    }, { conversationId: document }, new Set(), openPanel);
+    expect(await screen.findByText('原来发过的问题')).toBeVisible();
+    const name = '主 Agent 未运行，打开对象面板';
+    if (recovery) {
+      fireEvent.click(await screen.findByRole('button', { name }));
+      expect(openPanel).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', agentId: MAIN_ID });
+    } else {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+      expect(openPanel).not.toHaveBeenCalled();
+    }
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not offer main Agent recovery through a conflicting panel identifier', async () => {
+    const openPanel = vi.fn();
+    const { capabilities, send } = setup(async () => [mainRow({
+      preferredHarness: 'codex', lastHarness: 'codex', runState: { runtime: 'offline', noProcess: true },
+    })]);
+    renderChat({
+      ...capabilities,
+      chatTargets: async kind => (await capabilities.chatTargets!(kind))
+        .filter(row => row.targetUri === MAIN).map(row => ({ ...row, agentId: WORKER_ID })),
+    }, { conversationId: DOC_MAIN }, new Set(), openPanel);
+    await screen.findByRole('button', { name: '新建群聊' });
+    expect(screen.queryByRole('button', { name: '主 Agent 未运行，打开对象面板' })).toBeNull();
+    expect(openPanel).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('opens recovery for a verified main Agent with no process and no deliverable conversation', async () => {
+    const openPanel = vi.fn();
+    const { capabilities, send } = setup(async () => [mainRow({
+      preferredHarness: 'codex', lastHarness: 'codex', runState: { runtime: 'offline', noProcess: true },
+    })], { deliverable: false });
+    renderChat(capabilities, { targetUri: MAIN }, new Set(), openPanel);
+    fireEvent.click(await screen.findByRole('button', { name: '主 Agent 未运行，打开对象面板' }));
+    expect(openPanel).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', agentId: MAIN_ID });
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('keeps the harness prompt when the fresh main Agent cannot receive messages yet', async () => {

@@ -118,6 +118,7 @@ def _expected_tables(state: DesiredState) -> dict[str, list[dict[str, Any]]]:
                 # assertion's observation method (test-local forward mapping
                 # vs the shadow's rows) is unchanged.
                 "status": item.status,
+                "connector_version": item.connector_version,
                 "model_binding_json": _json_text(dict(item.model_binding)) if item.model_binding is not None else None,
             }
             for item in state.harnesses

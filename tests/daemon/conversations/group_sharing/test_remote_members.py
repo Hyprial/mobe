@@ -518,6 +518,45 @@ def test_delayed_remove_after_a_new_join_stays_invalid(golden_daemon, monkeypatc
     assert len(requests.group_log(boot.app).read(cid)) == (5 if initially_present else 3)
 
 
+@pytest.mark.parametrize("lost", ["space-owner", "authority-device"])
+def test_group_read_rechecks_management_after_shared_authority_loss(golden_daemon, monkeypatch, lost):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    private = boot.create(["beta"], title="private", key="private")["conversationId"]
+    routes, _ = _routes(boot, monkeypatch)
+    boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="share")
+    opened = boot.call("conversations.get", conversationId=cid)
+    assert opened["canManageMembers"] is True
+    assert member_ids(opened) == [OWNER, boot.agent_id("alpha"), "user:guest"]
+
+    if lost == "space-owner":
+        _change_space_owner(boot, monkeypatch, routes[0])
+    else:
+        routes[0].view["authorityDeviceId"] = "node-b"
+    error = boot.refused(REMOVE, conversationId=cid, memberId="user:guest", idempotencyKey="stale")
+    assert error.code == "CALLER_NOT_AUTHORIZED"
+    local = boot.call("conversations.get", conversationId=private)
+    assert local["canManageMembers"] is True
+    assert member_ids(local) == [OWNER, boot.agent_id("beta")]
+    refreshed = boot.call("conversations.get", conversationId=cid)
+    assert refreshed["members"] == opened["members"]
+    assert refreshed["canManageMembers"] is False
+
+
+def test_shared_root_still_requires_a_verified_seat_after_the_last_guest_leaves(golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote import seats
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    _routes(boot, monkeypatch)
+    boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="share")
+    boot.call(REMOVE, conversationId=cid, memberId="user:guest", idempotencyKey="remove")
+    before = boot.call("conversations.get", conversationId=cid)
+    assert before["canManageMembers"] is True
+    monkeypatch.setattr(seats, "local_rosters", lambda app: ())
+    error = boot.refused(ADD, conversationId=cid, member="beta", idempotencyKey="local")
+    assert error.code == "CALLER_NOT_AUTHORIZED"
+    assert boot.call("conversations.get", conversationId=cid) == {**before, "canManageMembers": False}
+
+
 @pytest.mark.parametrize("key", ["remove", "unchanged", "new"])
 def test_shared_remove_rechecks_authority_including_replays(golden_daemon, monkeypatch, key):
     boot, cid = _setup(golden_daemon, monkeypatch)

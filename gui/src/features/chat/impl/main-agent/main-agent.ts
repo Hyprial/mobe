@@ -29,7 +29,7 @@ export interface MainAgent {
   readonly actor: string;
   readonly name: string;
   readonly setup: 'choose' | 'start' | 'check' | null;
-  readonly stopped: 'stopped' | 'failed' | null;
+  readonly stopped: 'stopped' | 'failed' | 'not-running' | null;
 }
 
 export function mainRowOf(rows: readonly AgentDirectoryRow[]): AgentDirectoryRow | null {
@@ -74,7 +74,7 @@ export function mainAgentOf(rows: readonly AgentDirectoryRow[], cell: MainAgentC
   const configured = Boolean(row.preferredHarness) || (cell !== null && !missing);
   const failed = configured && row.startupFailure && row.runState.runtime !== 'online' && !row.runState.starting;
   const offline = configured && row.runState.runtime === 'offline' && row.runState.summaryState === 'abnormal';
-  const stopped = failed ? 'failed' : offline ? 'stopped' : null;
+  const stopped = failed ? 'failed' : offline ? 'stopped' : configured && row.runState.noProcess ? 'not-running' : null;
   const same = previous?.agentId === row.agentId && previous.uri === row.uri ? previous : undefined;
   return {
     agentId: row.agentId,

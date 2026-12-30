@@ -1,11 +1,9 @@
 /**
  * Decision record (GUI rework P1 layer F, 2026-12-09; P1-plan §1.13–§1.16):
- * - Pins the group panel (members, member click target, edit and add entries gated by port and permission), the
- *   group title write (in-place refusal, unknown result reconfirmed with the same key), sequential member adds
- *   (partial failure kept on its row, 重试 reusing the key, 放弃 clearing it) and the person panel name source.
  * - jsdom evidence with hand-written ports only.
  */
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { overlapFirstAdd, overlaps } from '../group-journey/group-add-overlap';
 import { conversationsModule } from '../../../src/app/routes/conversations';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import { DomainError, TransportError } from '../../../src/client';
@@ -113,6 +111,20 @@ describe('conversation object panel registration', () => {
 });
 
 describe('group panel members', () => {
+  it.each([
+    [OWNER, true],
+    ['user:u.00000000-0000-4000-8000-000000000002', false],
+    [RESEARCH_ID, false],
+    ['user:', false],
+  ] as const)('checks the authenticated owner for a paired session reading %s', async (self, canManage) => {
+    const actor = 'u.00000000-0000-4000-8000-000000000001';
+    const members = BASE_MEMBERS.map(row => row.manager ? { ...row, memberId: self } : row);
+    const caps = capabilities({ getGroup: async () => ({ ...detail(members), self, createdBy: self }) });
+    render(<GroupHarness caps={{ ...caps, pairedAccount: { owner: actor }, chatSession: { actor, generation: 'one' } }} />);
+    await screen.findByText('3 位成员');
+    expect(Boolean(screen.queryByRole('button', { name: '管理成员' }))).toBe(canManage);
+  });
+
   it('lists members with their type and opens the agent or person panel on click', async () => {
     const openPanel = vi.fn();
     render(<GroupHarness caps={capabilities({})} openPanel={openPanel} />);
@@ -241,7 +253,27 @@ describe('group panel title edit', () => {
 });
 
 describe('group panel add members', () => {
-  it('lists only non-members and keeps an unknown add on its row until 重试 reuses the key', async () => {
+  it.each(['closed', 'account changed'])('stops a confirmed add during the final read when the panel is %s', async reason => {
+    let finish!: (group: GroupDetail) => void;
+    const read = new Promise<GroupDetail>(resolve => { finish = resolve; });
+    const getGroup = vi.fn<GroupAdminApi['getGroup']>()
+      .mockResolvedValueOnce(detail()).mockReturnValueOnce(read).mockResolvedValue(detail());
+    const addMember = vi.fn<GroupAdminApi['addMember']>();
+    const caps = capabilities({ getGroup, addMember });
+    const view = render(<GroupHarness caps={caps} />);
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Research' }));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
+    expect(getGroup).toHaveBeenCalledTimes(2);
+    if (reason === 'closed') view.unmount();
+    else view.rerender(<GroupHarness caps={{ ...caps, chatSession: { actor: 'user:other', generation: 'two' } }} />);
+    await act(async () => { finish(detail()); await read; });
+    expect(addMember).not.toHaveBeenCalled();
+  });
+
+  it('keeps earlier additions and verifies an unknown add without resubmitting', async () => {
     const calls: { member: string; key: string }[] = [];
     let current = [...BASE_MEMBERS];
     const addMember = vi.fn(async (params: AddParams) => {
@@ -252,7 +284,8 @@ describe('group panel add members', () => {
       current = [...current, member(params.member, 'agent', params.member === WRITER_ID ? 'Writer' : 'Research')];
       return { conversationId: GROUP_ID, members: current, entryId: null };
     });
-    render(<GroupHarness caps={capabilities({ addMember })} />);
+    const getGroup = vi.fn(async () => detail(current));
+    render(<GroupHarness caps={capabilities({ addMember, getGroup })} />);
     fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
     fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
     const research = await screen.findByRole('checkbox', { name: 'Research' });
@@ -266,12 +299,13 @@ describe('group panel add members', () => {
     expect(screen.queryByRole('checkbox', { name: 'Research' })).toBeNull();
     expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: '重试' }));
-    expect(await screen.findByText('5 位成员')).toBeInTheDocument();
-    const writerCalls = calls.filter(row => row.member === WRITER_ID);
-    expect(writerCalls).toHaveLength(2);
-    expect(writerCalls[0]?.key).toBe(writerCalls[1]?.key);
-    expect(calls.map(row => row.member)).toEqual([RESEARCH_ID, WRITER_ID, WRITER_ID]);
+    const before = getGroup.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: '核实结果' }));
+    await waitFor(() => expect(getGroup).toHaveBeenCalledTimes(before + 1));
+    expect(screen.getByText('4 位成员')).toBeVisible();
+    expect(screen.getByText('结果未知。')).toBeVisible();
+    expect(calls.map(row => row.member)).toEqual([RESEARCH_ID, WRITER_ID]);
+    expect(calls[0]?.key).not.toBe(calls[1]?.key);
   });
 
   it('stops on a refusal, offers only 放弃, and does not send the remaining selection', async () => {
@@ -312,7 +346,7 @@ describe('group panel add members', () => {
       act(() => { result.current.actions.onReviewSelected(); });
       const submit = result.current.actions.onConfirm;
       act(() => { submit(); submit(); });
-      expect(add).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(add).toHaveBeenCalledTimes(1));
       act(() => { result.current.actions.onBack(); });
       act(() => { result.current.actions.onEdit?.(); });
       await act(async () => {
@@ -368,6 +402,307 @@ function groupDirectory(verified: () => boolean, authorityDevice = true, initial
 }
 
 describe('organization members on existing root groups', () => {
+  it.each(['cancel', 'switch', 'close', 'submit'])('releases dialog reads and ignores the stale action after %s', async stage => {
+    const addMember = vi.fn(async () => ({
+      conversationId: GROUP_ID, members: [...BASE_MEMBERS, member(WRITER_ID, 'agent', 'Writer')], entryId: 'added',
+    }));
+    const caps = capabilities({ addMember });
+    const observe = GroupAdminController.prototype.observeMemberReads;
+    const live = new Set<ReturnType<typeof observe>>();
+    const spy = vi.spyOn(GroupAdminController.prototype, 'observeMemberReads').mockImplementation(
+      function (this: GroupAdminController, ...args) {
+        const read = observe.apply(this, args);
+        live.add(read);
+        return { pending: read.pending, stop: () => { live.delete(read); return read.stop(); } };
+      },
+    );
+    try {
+      const { result, rerender, unmount } = renderHook((conversationId: string) => useGroupPanel({
+        conversationId, capabilities: caps, ports: undefined, canCall: () => true, canChangeAvatar: false,
+        navigate: vi.fn(), openPanel: vi.fn(), notify: vi.fn(),
+      }), { initialProps: GROUP_ID });
+      await waitFor(() => expect(result.current.actions.onAdd).toBeDefined());
+      act(() => { result.current.actions.onAdd?.(); });
+      await waitFor(() => expect(result.current.model.add.candidates.some(row => row.id === WRITER_ID)).toBe(true));
+      act(() => { result.current.actions.onToggle(WRITER_ID, true); });
+      act(() => { result.current.actions.onReviewSelected(); });
+      expect(result.current.model.confirm?.kind).toBe('add');
+      const stale = result.current.actions.onConfirm;
+      if (stage === 'switch') rerender('g.othergroupaaaaaaaaaaaaaaaa');
+      if (stage === 'cancel') act(() => { result.current.actions.onCancelConfirm(); });
+      if (stage === 'close') unmount();
+      if (stage === 'submit') await act(async () => { stale(); });
+      await act(async () => { stale(); });
+      expect(addMember).toHaveBeenCalledTimes(stage === 'submit' ? 1 : 0);
+      expect(live.size).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each([
+    ['小鲍', 'org/group-desk/user:bob', member('user:bob', 'user', '小鲍')],
+    ['Writer', WRITER_ID, member(WRITER_ID, 'agent', 'Writer')],
+  ] as const)('invalidates the old dialog for %s when both reads finish before confirmation', async (name, reference, target) => {
+    const { source } = groupDirectory(() => true, true, true);
+    const members = [...BASE_MEMBERS];
+    const getGroup = vi.fn(async () => detail([...members]));
+    const addMember = vi.fn(async ({ member: requested }: AddParams) => {
+      if (requested === reference) members.push(target);
+      return { conversationId: GROUP_ID, members: [...members], entryId: 'added' };
+    });
+    const load = vi.spyOn(GroupAdminController.prototype, 'loadMembers');
+    try {
+      const caps = capabilities({ addMember, getGroup });
+      render(<OrgDomainProvider source={source}><GroupHarness caps={caps} /></OrgDomainProvider>);
+      fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+      fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+      const choice = (label: string) => screen.getByRole('checkbox', { name: label });
+      const next = () => screen.getByRole('button', { name: '下一步' });
+      const confirm = () => screen.getByRole('button', { name: '确认添加' });
+      await waitFor(() => expect(choice(name)).toBeEnabled());
+      fireEvent.click(choice('Research'));
+      fireEvent.click(choice(name));
+      fireEvent.click(next());
+      const stale = confirm();
+      const controller = load.mock.contexts[0];
+      if (!(controller instanceof GroupAdminController)) throw new Error('Expected the panel controller');
+      const refresh = () => controller.loadMembers(GROUP_ID, { background: true });
+      await act(async () => {
+        let release!: () => void;
+        const snapshot = detail([...members, target]);
+        getGroup.mockReturnValueOnce(new Promise<GroupDetail>(resolve => { release = () => resolve(snapshot); }));
+        const older = refresh();
+        expect((await refresh())?.members).toEqual(BASE_MEMBERS);
+        release();
+        expect(await older).toBeNull();
+      });
+      await act(async () => { fireEvent.click(stale); });
+      expect(addMember).not.toHaveBeenCalled();
+      expect(stale).not.toBeInTheDocument();
+      expect(choice('Research')).not.toBeChecked();
+      expect(choice(name)).not.toBeChecked();
+      expect(next()).toBeDisabled();
+      fireEvent.click(choice(name));
+      fireEvent.click(next());
+      await act(async () => { fireEvent.click(confirm()); });
+      expect(addMember.mock.calls.map(([request]) => request.member)).toEqual([reference]);
+      expect(screen.getByText('4 位成员')).toBeVisible();
+    } finally {
+      load.mockRestore();
+    }
+  });
+
+  it.each(['dialog', 'read', 'receipt', 'background', 'prior', 'prior-pending', ...overlaps])('stops when a later person joined and left the group (%s)', async stage => {
+    const { source } = groupDirectory(() => true, true, true);
+    const bob = member('user:bob', 'user', '小鲍');
+    const members = [...BASE_MEMBERS];
+    let present = false;
+    const roster = () => present ? [...members, bob] : [...members];
+    const getGroup = vi.fn(async () => detail(roster()));
+    let release!: () => void;
+    const paused = new Promise<void>(resolve => { release = resolve; });
+    const addMember = vi.fn(async ({ member: reference }: AddParams) => {
+      if (reference === RESEARCH_ID) {
+        if (stage === 'background') await paused;
+        members.push(member(RESEARCH_ID, 'agent', 'Research'));
+        present = stage === 'receipt';
+      }
+      const receipt = roster();
+      present = false;
+      return { conversationId: GROUP_ID, members: receipt, entryId: 'added' };
+    });
+    const load = vi.spyOn(GroupAdminController.prototype, 'loadMembers');
+    const complete = overlapFirstAdd(stage, detail([...members, bob]), read => getGroup.mockReturnValueOnce(read));
+    try {
+      const caps = capabilities({ addMember, getGroup });
+      render(<OrgDomainProvider source={source}><GroupHarness caps={caps} /></OrgDomainProvider>);
+      fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+      fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+      const choice = (name: string) => screen.getByRole('checkbox', { name });
+      await waitFor(() => expect(choice('小鲍')).toBeEnabled());
+      for (const name of ['Research', 'Writer', '小鲍']) fireEvent.click(choice(name));
+      fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+      const confirm = screen.getByRole('button', { name: '确认添加' });
+      const controller = load.mock.contexts[0];
+      if (!(controller instanceof GroupAdminController)) throw new Error('Expected the panel controller');
+      const refresh = () => controller.loadMembers(GROUP_ID, { background: true });
+      const joinAndLeave = async () => {
+        present = true;
+        expect((await refresh())?.members).toContainEqual(bob);
+        present = false;
+        await refresh();
+      };
+      if (stage === 'read') getGroup.mockResolvedValueOnce(detail([...members, bob]));
+      if (stage === 'dialog') await act(joinAndLeave);
+      let finishPrior: (() => void) | undefined;
+      if (stage === 'prior' || stage === 'prior-pending') {
+        const snapshot = detail([...members, bob]);
+        getGroup.mockReturnValueOnce(new Promise<GroupDetail>(resolve => { finishPrior = () => resolve(snapshot); }));
+        const older = refresh();
+        await act(async () => { await refresh(); });
+        if (stage === 'prior') getGroup.mockImplementationOnce(async () => {
+          finishPrior?.();
+          await older;
+          return detail(roster());
+        });
+      }
+      await act(async () => { fireEvent.click(confirm); });
+      await act(async () => { finishPrior?.(); });
+      if (stage === 'background') {
+        expect(addMember).toHaveBeenCalledTimes(1);
+        await act(async () => { await joinAndLeave(); release(); });
+      }
+      const sent = ['receipt', 'background', ...overlaps].includes(stage);
+      expect(addMember.mock.calls.map(([params]) => params.member)).toEqual(sent ? [RESEARCH_ID] : []);
+      await act(async () => { await refresh(); });
+      expect(screen.getByText(sent ? '4 位成员' : '3 位成员')).toBeVisible();
+      expect(choice('Writer')).not.toBeChecked();
+      expect(choice('小鲍')).not.toBeChecked();
+      expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+    } finally {
+      await act(async () => { await complete?.(); });
+      load.mockRestore();
+    }
+  });
+
+
+  it.each(['dialog', 'read', 'receipt', 'unknown', 'batched'])('does not revive an invalidated queue after the identity returns (%s)', async stage => {
+    const { source } = groupDirectory(() => true, true, true);
+    const missing = groupDirectory(() => false, true, true).source.initial;
+    let publish!: (verified: boolean) => void;
+    const directory: OrgDomainSource = {
+      ...source,
+      createGateway(store) {
+        publish = verified => store.update(() => verified ? source.initial : missing);
+        return source.createGateway(store);
+      },
+    };
+    let release!: () => void;
+    const paused = new Promise<void>(resolve => { release = resolve; });
+    let holdRead = false;
+    const members = [...BASE_MEMBERS];
+    const getGroup = vi.fn(async () => {
+      if (holdRead) await paused;
+      return detail([...members]);
+    });
+    const addMember = vi.fn(async (params: AddParams) => {
+      if (params.member === RESEARCH_ID) {
+        await paused;
+        if (stage === 'unknown') {
+          throw new TransportError('network', 'DAEMON_UNAVAILABLE', 'dropped', { ...DIAGNOSTICS, method: 'conversations.members.add' });
+        }
+        members.push(member(RESEARCH_ID, 'agent', 'Research'));
+      }
+      return { conversationId: GROUP_ID, members: [...members], entryId: 'added' };
+    });
+    const caps = capabilities({ addMember, getGroup });
+    render(<OrgDomainProvider source={directory}><GroupHarness caps={caps} /></OrgDomainProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    const choice = (name: string) => screen.getByRole('checkbox', { name });
+    await waitFor(() => expect(choice('小鲍')).toBeEnabled());
+    for (const name of ['Research', 'Writer', '小鲍']) fireEvent.click(choice(name));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    const submit = screen.getByRole('button', { name: '确认添加' });
+    if (stage === 'dialog') {
+      act(() => { publish(false); publish(true); });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await act(async () => { release(); fireEvent.click(submit); });
+      expect(addMember).not.toHaveBeenCalled();
+      for (const name of ['Research', 'Writer', '小鲍']) expect(choice(name)).not.toBeChecked();
+      expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+      return;
+    }
+    holdRead = stage === 'read';
+    const before = getGroup.mock.calls.length;
+    fireEvent.click(submit);
+    if (holdRead) await waitFor(() => expect(getGroup).toHaveBeenCalledTimes(before + 1));
+    else await waitFor(() => expect(addMember).toHaveBeenCalledTimes(1));
+    if (stage === 'batched') {
+      act(() => { publish(false); publish(true); });
+    } else {
+      act(() => publish(false));
+      expect(choice('小鲍')).toBeDisabled();
+      act(() => publish(true));
+    }
+    await act(async () => { release(); });
+    if (stage === 'unknown') {
+      const reads = getGroup.mock.calls.length;
+      fireEvent.click(await screen.findByRole('button', { name: '核实结果' }));
+      await waitFor(() => expect(getGroup).toHaveBeenCalledTimes(reads + 1));
+      expect(screen.getByText('结果未知。')).toBeVisible();
+    }
+    expect(addMember.mock.calls.map(([params]) => params.member)).toEqual(holdRead ? [] : [RESEARCH_ID]);
+    expect(choice('小鲍')).not.toBeChecked();
+    expect(choice('Writer')).not.toBeChecked();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+    if (stage === 'receipt') {
+      expect(screen.getByText('4 位成员')).toBeVisible();
+      fireEvent.click(choice('小鲍'));
+      fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认添加' })); });
+      expect(addMember.mock.calls.map(([params]) => params.member)).toEqual([RESEARCH_ID, 'org/group-desk/user:bob']);
+    }
+  });
+
+  it.each([
+    ['dialog', 'changed'], ['dialog', 'missing'],
+    ['submit', 'changed'], ['submit', 'missing'],
+    ['queue', 'changed'], ['queue', 'missing'],
+    ['receipt', 'changed'], ['receipt', 'missing'],
+    ['interleaved', 'changed'], ['interleaved', 'missing'],
+  ])('stops before a different or unverified identity on the same account and the rest of the queue (%s, %s)', async (stage, change) => {
+    const queued = stage === 'queue' || stage === 'receipt' || stage === 'interleaved';
+    const people: NonNullable<OrgDetail['people']>[number][] = [{
+      id: 'user:alice', account: 'alice', displayName: 'Alice', isMe: false, source: 'orgfs', role: 'member',
+      sync: 'synced', chatTargetId: 'user:u.ou_cccccccccccccccc', machineIds: [], agentIds: [],
+    }];
+    const replace = () => {
+      people[0] = { ...people[0], chatTargetId: change === 'changed' ? 'user:u.ou_dddddddddddddddd' : undefined };
+    };
+    const { source } = groupDirectory(() => true, true, false, true, people);
+    let refresh!: () => Promise<unknown>;
+    const directory: OrgDomainSource = {
+      ...source,
+      createGateway(store) {
+        const gateway = source.createGateway(store);
+        refresh = () => gateway.loadOrgDetail('group-desk');
+        return gateway;
+      },
+    };
+    const members = [...BASE_MEMBERS];
+    const addMember = vi.fn(async ({ member: reference }: AddParams) => {
+      if (reference === 'org/group-desk/user:bob') {
+        members.push(member('user:bob', 'user', '小鲍'));
+        replace();
+        if (stage === 'receipt' || stage === 'interleaved') await refresh();
+      }
+      return { conversationId: GROUP_ID, members: [...members], entryId: 'added' };
+    });
+    const caps = capabilities({ addMember, getGroup: async () => detail([...members]) });
+    render(<OrgDomainProvider source={directory}><GroupHarness caps={caps} /></OrgDomainProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    const choice = (name: string) => screen.getByRole('checkbox', { name });
+    await waitFor(() => expect(choice('Alice')).toBeEnabled());
+    if (queued) fireEvent.click(choice('小鲍'));
+    const rest = stage === 'interleaved' ? ['Writer', 'Alice'] : ['Alice', 'Writer'];
+    for (const name of rest) fireEvent.click(choice(name));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    const submit = await screen.findByRole('button', { name: '确认添加' });
+    if (!queued) replace();
+    if (stage === 'dialog') {
+      await act(async () => { await refresh(); });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    }
+    await act(async () => { fireEvent.click(submit); });
+    expect(addMember.mock.calls.map(([params]) => params.member)).toEqual(queued ? ['org/group-desk/user:bob'] : []);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+    expect(choice('Writer')).not.toBeChecked();
+  });
+
   it.each([
     { name: 'Alice', accounts: ['alice-east', 'alice-west'] },
     { name: '联系人 · e1bb', accounts: ['u.00000000-0000-4000-8000-00000001e1bb', 'u.00000000-0000-4000-8000-00000002e1bb'] },
@@ -404,8 +739,17 @@ describe('organization members on existing root groups', () => {
     expect(dialog.getByText(`@${second}`)).toBeVisible();
     expect(dialog.queryByText(`@${first}`)).toBeNull();
     fireEvent.click(dialog.getByRole('button', { name: '取消' }));
-    expect(choice(second)).toBeChecked();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('list', { name: '待添加成员' })).toBeNull();
+    expect(screen.getByText('3 位成员')).toBeVisible();
     expect(addMember).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    const reopen = (account: string) => screen.getByRole('checkbox', { name: `${name} @${account}` });
+    await waitFor(() => expect(reopen(second)).toBeEnabled());
+    expect(reopen(first)).not.toBeChecked();
+    expect(reopen(second)).not.toBeChecked();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+    fireEvent.click(reopen(second));
     fireEvent.click(screen.getByRole('button', { name: '下一步' }));
     fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
     expect(await screen.findByText('4 位成员')).toBeVisible();
@@ -414,6 +758,36 @@ describe('organization members on existing root groups', () => {
     fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
     expect(await screen.findByRole('checkbox', { name: `${name} @${first}` })).toBeVisible();
     expect(screen.queryByRole('checkbox', { name: `${name} @${second}` })).toBeNull();
+  });
+
+  it('stops the existing group queue when another read replaced both snapshots', async () => {
+    const { source } = groupDirectory(() => true);
+    let replaced = false;
+    const directory: OrgDomainSource = { ...source, createGateway(store) {
+      const gateway = source.createGateway(store);
+      return { ...gateway, async loadOrgDetail(id, check) {
+        const result = await gateway.loadOrgDetail(id);
+        if (!replaced) return result;
+        store.update(state => ({ ...state, orgs: state.orgs?.map(row => ({ ...row })) ?? [] }));
+        if (check && 'requireApplied' in check) return { kind: 'skipped', message: '' };
+        return result;
+      } };
+    } };
+    const addMember = vi.fn(async (_params: AddParams) => ({
+      conversationId: GROUP_ID, members: [...BASE_MEMBERS, member('user:bob', 'user', '小鲍')], entryId: 'added',
+    }));
+    render(<OrgDomainProvider source={directory}><GroupHarness caps={capabilities({ addMember })} /></OrgDomainProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    const bob = await screen.findByRole('checkbox', { name: '小鲍' });
+    await waitFor(() => expect(bob).toBeEnabled());
+    fireEvent.click(bob);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Writer' }));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    replaced = true;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认添加' })); });
+    expect(addMember).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
   });
 
   it('loads the selected organization on opening, searches by account and submits one scoped reference', async () => {
@@ -432,6 +806,7 @@ describe('organization members on existing root groups', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
     expect(await screen.findByText('4 位成员')).toBeTruthy();
     expect(addMember.mock.calls.map(([params]) => params.member)).toEqual(['org/group-desk/user:bob']);
+    expect(reads.mock.calls).toEqual([['group-desk'], ['group-desk']]);
   });
 
   it('explains missing verification and reloads without granting admission or replaying a selection', async () => {

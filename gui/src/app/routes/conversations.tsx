@@ -112,7 +112,7 @@ function ChatNewRoute({ ctx }: { readonly ctx: Ctx }) {
 
 function GroupNewRoute({ ctx }: { readonly ctx: Ctx }) {
   const onCreateOrg = useJoinOrCreate(ctx.shell);
-  const view = useGroupNewController({ capabilities: ctx.capabilities, navigate: ctx.shell.navigate, onCreateOrg,
+  const view = useGroupNewController({ currentOrgId: ctx.shell.currentOrgId, capabilities: ctx.capabilities, navigate: ctx.shell.navigate, onCreateOrg,
     backToChat: ctx.shell.backToChat, notify: ctx.shell.notify, avatar: ctx.ports?.avatar, people: ctx.ports?.people });
   return <GroupNewView {...view} />;
 }
