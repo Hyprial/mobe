@@ -1,9 +1,8 @@
 /** Same Chrome tab and launcher origin across A, B and A, each operator in its own isolated home. */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
 import { launchBrowser } from '../support/browser.mjs';
-import { ipcCall } from '../support/daemon.mjs';
+import { operator, source } from './reader-identity.mjs';
 import { freePort } from '../support/ipc-proxy.mjs';
 import { sidebarPill } from '../org/org-page.mjs';
 import { close, commentScope, input, open } from './feed-comments.mjs';
@@ -15,28 +14,6 @@ const [writerRoot, readerRoot, conversationId, blockId, org] = process.argv.slic
 const target = { conversationId, blockId };
 const note = '未提交的评论 ' + randomUUID();
 
-async function operator(root) {
-  const ipc = (method, params = {}) => ipcCall(join(root, 'state', 'daemon.sock'), method, params);
-  const login = await ipc('onboarding.status');
-  assert.ok(login.authenticated && login.deviceReady && !login.loginExpired && login.owner);
-  const from = 'user:' + login.owner;
-  return { root, from, ipc, call: (method, params) => ipc(method, { ...params, from }) };
-}
-
-async function source(actor) {
-  const { ipc, call, from } = actor;
-  const [status, orgs, view, listing, detail] = await Promise.all([
-    ipc('onboarding.status'), ipc('org.list'), call('conversations.get', { conversationId }),
-    call('feed.blocks.list', { list: 'all', org }), call('feed.blocks.get', target),
-  ]);
-  const current = orgs.orgs.filter(row => row.current === true);
-  const matching = row => row?.conversationId === conversationId && row.blockId === blockId && row.org === org;
-  if (!status.authenticated || !status.deviceReady || status.loginExpired || 'user:' + status.owner !== from ||
-      current.length !== 1 || current[0].org !== org || view.self !== from || view.conversationId !== conversationId ||
-      listing.items.filter(matching).length !== 1 || !matching(detail.item)) return null;
-  return detail.item;
-}
-
 async function exercise(page, port, writer, reader) {
   const writes = [];
   page.on('request', request => {
@@ -46,7 +23,7 @@ async function exercise(page, port, writer, reader) {
   return commentScope(audience, note, async (who, enter) => {
     const actor = who === writer.from ? writer : reader;
     return inSameTab({ page, port, root: actor.root }, async () => {
-      const item = await source(actor);
+      const item = await source(actor, target, org);
       if (!item) return null;
       await sidebarPill(page).click();
       const switcher = page.getByRole('group', { name: '切换组织' });
@@ -67,7 +44,7 @@ async function exercise(page, port, writer, reader) {
       await close(card);
       const { entries } = await actor.call('conversations.history', { conversationId, mode: 'tail', limit: 50 });
       const original = entries.filter(row => row.messageId === blockId && row.message === item.message);
-      if (original.length !== 1 || !await source(actor)) return null;
+      if (original.length !== 1 || !await source(actor, target, org)) return null;
       return {
         who: actor.from, origin: new URL(page.url()).origin, value, writes: writes.length,
         org: item.org, conversationId: item.conversationId, blockId: item.blockId,
