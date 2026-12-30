@@ -105,3 +105,5 @@ on every use, never cached, and has no environment override and no writer.
 
 On a refused gate, launch reports `AGENT_SECRET_RESOLUTION_FAILED`, and the
 legacy `agent.secret.*` adapter applies its §8.5 mapping.
+
+The paired page catalog follows the page methods under the paired-app decision (#2429). A verified, negotiated paired page acts for its user. Ordinary remote peers do not acquire local operator authority. The legacy phone catalog is unchanged.

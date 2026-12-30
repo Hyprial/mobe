@@ -213,7 +213,7 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 - 确认：停用或退出先用 `--dry-run` 列出确定失去选择和可能受影响的本机成员，提示主 Agent 和未核实部分。明确同意后用 `--impact-version <版本> --yes` 提交。启用单独确认。
 - daemon：`user.provider.impact`、`user.provider.setEnabled`、`user.provider.logout`。预览变化拒绝写入，成功后区分新失去的模型与无法复查。
 - GUI：账号行开关与删除。预览确认待 #1886。
-- 手机：不适用
+- 手机：遵循有效配对设备与页面同权的裁定。旧版手机不新增方法。
 - 缺口：AC-G10、AC-G15 的 GUI 接入与真实环境复验。
 
 ## 缺口
