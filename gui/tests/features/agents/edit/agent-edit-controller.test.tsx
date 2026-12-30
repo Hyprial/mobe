@@ -1222,3 +1222,22 @@ it('invalidates the directory draft when the saved Agent changes before confirma
   expect(drafts.get('agent:a.lead')).toBeUndefined();
   expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: 'Agent 状态或工作目录已变化，草稿已作废，请重新打开后再试。' });
 });
+
+it('restores the saved directory when the edit draft is discarded', async () => {
+  const row = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: null, model: null, harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const, noProcess: true as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  const { result, shell } = harness({
+    sessionIdentity: 'alice',
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row] },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  expect(result.current.model.run.cwd).toBe('/work/new');
+  act(() => result.current.actions.onDiscard?.());
+  expect(result.current.model.run.cwd).toBe('/work/old');
+  expect(shell.toast).toHaveBeenCalledWith('已放弃改动');
+});
