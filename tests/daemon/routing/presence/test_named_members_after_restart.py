@@ -13,17 +13,16 @@ from __future__ import annotations
 
 import pytest
 
-from .restart_world import World, stand_in_for_the_codex_pair
+from .restart_world import World
 
 
 @pytest.fixture
-def make_world(tmp_path_factory, monkeypatch):
+def make_world(tmp_path_factory):
     built: list[World] = []
 
     def make(harness: str) -> World:
-        world = World(tmp_path_factory.mktemp("hc"), "editor", harness)
+        world = World(tmp_path_factory.mktemp("hc"), "editor", harness, save_models=True)
         built.append(world)
-        stand_in_for_the_codex_pair(monkeypatch, world)
         return world
 
     yield make

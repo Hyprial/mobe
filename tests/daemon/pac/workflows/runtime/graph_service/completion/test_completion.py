@@ -260,53 +260,114 @@ def test_transitive_stale_approval_cannot_authorize_downstream_completion(servic
         store.close()
 
 
-def test_back_edge_delivers_explicit_rework_without_resetting_other_owners(service):
-    svc, sender, _ = service
+def _node(svc, graph, name):
+    return next(n for n in svc.status(run_id=graph)["nodes"] if n["nodeId"] == name)
+
+
+def _hand_in(svc, graph, name, actor, request_id, **result):
+    store = PacGraphStore(svc.database)
+    try:
+        PacReactor(store, clock=svc.clock).set_flag(
+            graph, name, actor=actor, expected_request=request_id, **result)
+    finally:
+        store.close()
+
+
+def _sent_back(service, *, policy="terminate", late=0):
+    """plan, build and review are done; then reject sends build back."""
+
+    svc, _sender, clock = service
     graph = start(
         svc,
         [
-            {"id": "build", "task": "build", "owner": AGENT},
-            {
-                "id": "review",
-                "task": "review",
-                "owner": USER,
-                "kind": "approval",
-                "after": ["build"],
-            },
-            {
-                "id": "reject",
-                "task": "request rework",
-                "owner": USER,
-                "kind": "approval",
-                "after": ["review"],
-            },
-            {
-                "id": "accept",
-                "task": "accept",
-                "owner": USER,
-                "kind": "end",
-                "after": ["review"],
-            },
+            {"id": "plan", "task": "plan", "owner": AGENT},
+            {"id": "build", "task": "build", "owner": AGENT, "after": ["plan"]},
+            {"id": "review", "task": "review", "owner": USER, "kind": "approval", "after": ["build"]},
+            {"id": "reject", "task": "request rework", "owner": USER, "kind": "approval",
+             "after": ["review"], "timeout": "3h"},
+            {"id": "accept", "task": "accept", "owner": USER, "kind": "end", "after": ["review"], "timeout": "3h"},
         ],
+        policy=policy,
         edges=[{"from": "reject", "to": "build", "kind": "back"}],
     )
     svc._tick()
+    complete(svc, graph, "plan")
+    old = _node(svc, graph, "build")["requestId"]
     complete(svc, graph, "build")
     complete(svc, graph, "review")
+    clock[0] += late
     complete(svc, graph, "reject")
-    assert any(
-        "Explicit rework" in m["text"] and m["recipient"] == AGENT
-        for m in sender.messages.values()
-    )
+    svc._tick()
+    return graph, old
+
+
+def test_back_edge_resets_only_the_returned_step_and_asks_again(service):
+    svc, sender, _clock = service
+    graph, old = _sent_back(service)
+
+    [rework] = [m["text"] for m in sender.messages.values()
+                if "Explicit rework" in m["text"] and m["recipient"] == AGENT]
+    assert "mobe workflow reset" not in rework
+    assert 0 < rework.index("workflow_complete tool") < rework.index("mobe workflow inspect")
+    build = _node(svc, graph, "build")
+    assert build["state"] == "requested" and build["requestId"] != old
     store = PacGraphStore(svc.database)
     try:
-        assert store.node(graph, "build").flag is True
-        assert store.graph(graph)["closed_at"] is None
+        assert {name: store.node(graph, name).flag for name in ("plan", "build", "review", "reject")} == {
+            "plan": True, "build": False, "review": True, "reject": True}
     finally:
         store.close()
+
+    with pytest.raises(PacError) as late:
+        _hand_in(svc, graph, "build", AGENT, old, reason_ref="late")
+    assert late.value.code == "WORKFLOW_OUTCOME_CONFLICT"
+    _hand_in(svc, graph, "build", AGENT, old, reason_ref="result:test")
+    assert _node(svc, graph, "build") == build
+
+
+def test_back_edge_does_not_start_another_round_by_itself(service):
+    svc, sender, _clock = service
+    graph, _old = _sent_back(service)
+    complete(svc, graph, "build")
     count = len(sender.messages)
-    svc._tick()
+    for _ in range(3):
+        svc._tick()
     assert len(sender.messages) == count
+    assert svc.status(run_id=graph)["state"] == "running"
+
+
+def test_a_returned_step_is_redone_reviewed_again_and_the_workflow_completes(service):
+    svc, sender, clock = service
+    graph, _old = _sent_back(service)
+    complete(svc, graph, "build")
+    assert {name: _node(svc, graph, name)["state"] for name in ("review", "reject", "accept")} == {
+        "review": "stale", "reject": "stale", "accept": "pending"}
+
+    store = PacGraphStore(svc.database)
+    try:
+        reactor = PacReactor(store, clock=svc.clock)
+        with pytest.raises(PacError) as refused:
+            reactor.reset_flag(graph, "review", actor=AGENT)
+        assert refused.value.code == "PAC_FLAG_NOT_OWNER"
+        before = set(sender.messages)
+        reactor.reset_flag(graph, "review", actor=USER)
+    finally:
+        store.close()
+    svc._tick()
+    [again] = [m for key, m in sender.messages.items() if key not in before]
+    assert again["recipient"] == USER and again["text"].startswith("review")
+    complete(svc, graph, "review")
+    complete(svc, graph, "accept")
+    assert svc.status(run_id=graph)["state"] == "completed"
+
+
+def test_a_step_returned_after_its_deadline_fails_and_says_so(service):
+    svc, sender, _clock = service
+    graph, _old = _sent_back(service, policy="hold", late=2 * 3_600_000)
+    build = _node(svc, graph, "build")
+    assert (build["state"], build["reasonRef"]) == ("failed", "pac:deadline-expired")
+    assert any(m["recipient"] == USER and "node build failed: pac:deadline-expired" in m["text"]
+               for m in sender.messages.values())
 
 
 def test_native_completed_turn_is_not_completion_and_failed_turn_does_not_retry(

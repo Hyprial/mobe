@@ -55,7 +55,7 @@ _V1_DOCUMENT: dict[str, Any] = {
         {
             "provider": "codex",
             "name": "worker-1",
-            "headless": True,
+            "headless": False,
             "args": ["--full-auto"],
             "ownership": "managed",
             "nickname": "w1",

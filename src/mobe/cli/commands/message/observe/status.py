@@ -4,11 +4,23 @@ from __future__ import annotations
 
 from mobe.cli.commands.common.services import get_services
 
+from collections.abc import Mapping
 from typing import Any
 import typer
 
 from mobe.cli.commands.common.support import _message_claim_params
 from mobe.cli.commands.message import message_app
+from mobe.cli.output import CliResult, render_generic
+from mobe.kernel import parse_agent_uri
+
+
+def _render_status(data: Mapping[str, Any]) -> str:
+    """``fetched`` stays as it is after the Agent has read the message, so the text claims neither."""
+    lines = [render_generic(data)]
+    for row in data.get("records") or ():
+        if row.get("state") == "fetched" and parse_agent_uri(str(row.get("recipient"))) is not None:
+            lines.append(f"{row['messageId']}：已存到对方设备；对方 Agent 读了没有，这里还不知道")
+    return "\n".join(lines)
 
 
 @message_app.command("status")
@@ -41,6 +53,6 @@ def message_status(
             params["messageId"] = message_id
         if timeout is not None:
             params["timeoutSeconds"] = timeout
-        return services.runtime.request("message.status", params)
+        return CliResult(services.runtime.request("message.status", params), render=_render_status)
 
     services.runtime.execute(operation, json_output=json_output)

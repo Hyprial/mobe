@@ -4,9 +4,13 @@ Decision record (file header; no inline comments by repository rule):
 - The harness is the repository's own, not a new one: ``IsolatedDaemon`` in
   contract/e2e/_daemon_runner.py (an isolated MOBE_HOME and state dir per
   daemon, MOBE_NETWORK_ISOLATED=1, loopback endpoints only, peer discovery
-  off, no service install) and the fake codex member of
-  contract/e2e/_fake_codex_member.py. Nothing stages, signs in, touches a Lark
+  off, no service install) and the fake hc core of
+  tests/daemon/terminals/fake_hc. Nothing stages, signs in, touches a Lark
   App or the production daemon.
+- An Agent runs in a terminal of the daemon's private hc. Here that hc is the
+  fake, so each member is started as in production but no program runs in it,
+  and the ``agy`` on PATH only has to exist. The test asserts that the fake is
+  the core each daemon used.
 - Both sides run a STARTED member, not merely a created persona. ``agent
   create`` alone announces no actor liveliness: the actor token belongs to the
   harness route registration (lifecycle_ops.py::_lifecycle_spec), so a daemon
@@ -37,6 +41,7 @@ Decision record (file header; no inline comments by repository rule):
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import tempfile
@@ -48,13 +53,8 @@ from pathlib import Path
 import pytest
 
 from contract.e2e._daemon_runner import IsolatedDaemon, mobe_executable
-from contract.e2e._fake_codex_member import (
-    MEMBER_START_TIMEOUT,
-    install_fake_codex,
-    minted_session,
-    start_arguments,
-)
 from contract.e2e._runner_shared.probe_support import free_tcp_endpoint, teardown_guard
+from tests.daemon.terminals.fake_hc.core import fake_core_pid, install_fake_hc
 from tests.support.runtime._daemon_diagnostics import child_pid_state
 from tests.support.runtime._tmp import mobe_test_tmp_root
 
@@ -66,17 +66,15 @@ MESSAGE_RL = "right-to-left-between-daemons"
 DELIVERY_SECONDS = 90.0
 LEFT_ROOTS = ("left", "left2", "left3")
 """One root for each start of the left daemon, short because sockets live below."""
+MEMBER_START_TIMEOUT = 90.0
 
 
 class Daemons:
     """Two started daemons, each hosting a started member for bidirectional exchange."""
 
-    def __init__(
-        self, left: IsolatedDaemon, right: IsolatedDaemon, personalities: dict[str, Path]
-    ) -> None:
+    def __init__(self, left: IsolatedDaemon, right: IsolatedDaemon) -> None:
         self.left = left
         self.right = right
-        self.personalities = personalities
         self.left_member = ""
         self.left_session = ""
         self.right_member = ""
@@ -115,10 +113,15 @@ class StartFailed(AssertionError):
 
 def _start_side(
     executable: Path, root: Path, node_id: str, impl: str, *, listen: str | None, connect: str | None
-) -> tuple[IsolatedDaemon, Path]:
+) -> IsolatedDaemon:
     daemon = IsolatedDaemon(executable, root, node_id, listen=listen, connect=connect)
     daemon.env["MOBE_TRANSPORT_IMPL"] = impl
-    personality = install_fake_codex(daemon.root, daemon.env)
+    install_fake_hc(Path(daemon.env["MOBE_HOME"]))
+    programs = root / "bin"
+    programs.mkdir(parents=True, mode=0o700)
+    (programs / "agy").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (programs / "agy").chmod(0o700)
+    daemon.env["PATH"] = str(programs) + os.pathsep + daemon.env.get("PATH", "")
     try:
         daemon.start()
     except AssertionError as error:
@@ -131,7 +134,7 @@ def _start_side(
         raise StartFailed(
             f"{error}\n{node_id} recorded: {failures}", daemon, failures
         ) from error
-    return daemon, personality
+    return daemon
 
 
 def _require_gone(daemon: IsolatedDaemon) -> None:
@@ -156,13 +159,13 @@ def _port_taken(line: str, endpoint: str) -> bool:
     return named is not None and "address already in use" in line.lower()
 
 
-def _start_left(executable: Path, root: Path, impl: str) -> tuple[IsolatedDaemon, Path, str]:
+def _start_left(executable: Path, root: Path, impl: str) -> tuple[IsolatedDaemon, str]:
     """Start the listening daemon, again only when its port was taken meanwhile."""
 
     for name in LEFT_ROOTS:
         endpoint = free_tcp_endpoint()
         try:
-            daemon, personality = _start_side(
+            daemon = _start_side(
                 executable, root / name, "parity-left", impl, listen=endpoint, connect=None
             )
         except StartFailed as error:
@@ -174,12 +177,12 @@ def _start_left(executable: Path, root: Path, impl: str) -> tuple[IsolatedDaemon
             print(text, file=sys.stderr, flush=True)
             warnings.warn(text, stacklevel=2)
         else:
-            return daemon, personality, endpoint
+            return daemon, endpoint
     raise AssertionError("unreachable: the last start returns or raises")
 
 
-def _create(daemon: IsolatedDaemon, name: str, personality: Path) -> str:
-    created = daemon.command("agent", "create", "--name", name, "--config", str(personality), "--json")
+def _create(daemon: IsolatedDaemon, name: str) -> str:
+    created = daemon.command("agent", "create", "--name", name, "--json")
     agent = created.get("agent")
     uri = agent.get("uri") if isinstance(agent, dict) else None
     if not isinstance(uri, str) or not uri.startswith("agent:") or ":a." not in uri:
@@ -187,24 +190,25 @@ def _create(daemon: IsolatedDaemon, name: str, personality: Path) -> str:
     return uri
 
 
-def _start_member(daemon: IsolatedDaemon, name: str, personality: Path) -> tuple[str, str]:
-    uri = _create(daemon, name, personality)
+def _start_member(daemon: IsolatedDaemon, name: str) -> tuple[str, str]:
+    uri = _create(daemon, name)
     workspace = daemon.root / "workspace"
     workspace.mkdir(parents=True, exist_ok=True)
-    started = daemon.command(*start_arguments(name, workspace), timeout=MEMBER_START_TIMEOUT)
-    if started.get("running") is not True:
-        raise AssertionError(f"member {name!r} did not start: {started}")
-    return uri, minted_session(daemon.root, uri)
+    started = daemon.command(
+        "agent", "start", "agy", "--name", name, "--cwd", str(workspace), "--json",
+        timeout=MEMBER_START_TIMEOUT,
+    )
+    session = started.get("sessionRef") if started.get("running") is True else None
+    if not isinstance(session, str) or not session:
+        raise AssertionError(f"member {name!r} did not start with a session: {started}")
+    assert fake_core_pid(Path(daemon.env["MOBE_HOME"])), f"{daemon.node_id} did not use the fake hc"
+    return uri, session
 
 
 def _prepare(daemons: Daemons) -> Daemons:
     left, right = daemons.left, daemons.right
-    daemons.left_member, daemons.left_session = _start_member(
-        left, LEFT_MEMBER, daemons.personalities["left"]
-    )
-    daemons.right_member, daemons.right_session = _start_member(
-        right, RIGHT_MEMBER, daemons.personalities["right"]
-    )
+    daemons.left_member, daemons.left_session = _start_member(left, LEFT_MEMBER)
+    daemons.right_member, daemons.right_session = _start_member(right, RIGHT_MEMBER)
     for observer, target in ((left, right), (right, left)):
         observer.wait(
             lambda obs=observer: obs.command("host", "list", "--json"),
@@ -219,6 +223,7 @@ def _prepare(daemons: Daemons) -> Daemons:
 
 
 def _stop(daemon: IsolatedDaemon) -> None:
+    daemon.command("agent", "stop", "--all", "--json", exits=(0, 1), timeout=60)
     daemon.stop()
     daemon.wait_stopped()
 
@@ -231,16 +236,16 @@ def daemons(request: pytest.FixtureRequest) -> Iterator[Daemons]:
     executable = mobe_executable()
     with tempfile.TemporaryDirectory(prefix="parity-daemons-", dir=mobe_test_tmp_root()) as temporary:
         root = Path(temporary)
-        left, left_personality, endpoint = _start_left(executable, root, left_impl)
+        left, endpoint = _start_left(executable, root, left_impl)
         try:
-            right, right_personality = _start_side(
+            right = _start_side(
                 executable, root / "right", "parity-right", right_impl, listen=None, connect=endpoint
             )
         except BaseException:
             left.stop()
             left.wait_stopped()
             raise
-        pair = Daemons(left, right, {"left": left_personality, "right": right_personality})
+        pair = Daemons(left, right)
         with teardown_guard(
             lambda: _stop(right),
             lambda: _stop(left),
@@ -393,7 +398,7 @@ def test_only_a_taken_port_starts_the_left_daemon_again(
         if len(seen) <= len(failures):
             line = failures[len(seen) - 1].replace("ENDPOINT", listen)
             raise StartFailed("did not start", root, [line])
-        return root, tmp_path
+        return root
 
     monkeypatch.setattr(sys.modules[__name__], "free_tcp_endpoint", lambda: next(endpoints))
     monkeypatch.setattr(sys.modules[__name__], "_start_side", start)
@@ -402,7 +407,7 @@ def test_only_a_taken_port_starts_the_left_daemon_again(
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         if succeeds:
-            daemon, _personality, endpoint = _start_left(tmp_path, tmp_path, "python")
+            daemon, endpoint = _start_left(tmp_path, tmp_path, "python")
             assert (daemon, endpoint) == seen[-1]
         else:
             with pytest.raises(StartFailed):

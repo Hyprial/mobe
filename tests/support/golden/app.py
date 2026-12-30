@@ -444,19 +444,48 @@ def _write_home(home: Path) -> None:
     )
 
 
-def _bring_online(app: DaemonApplication, name: str, root: Path) -> None:
+def _bring_online(
+    app: DaemonApplication,
+    name: str,
+    root: Path,
+    *,
+    seed_model_binding: bool = True,
+) -> None:
     """Bring ``name`` up as a live interactive claude member in ``root/work``.
 
     A daemon launch records the member's runtime facts and launch cwd on the
     agent through ``_ensure_agent`` (``lifecycle_ops`` after a create,
     ``_seed_agent_bindings`` on restart); ``bring_member_online`` writes only
     the harness spec, the projected ref and the binding, so this step is
-    taken here as the launch takes it.
+    taken here as the launch takes it.  When ``seed_model_binding`` is True
+    (the default for golden scenarios), a finalized logical binding is also
+    written to ``desired_state.model_binding_store`` so waiting-for-model
+    projections stay quiet without faking connector status; tests that assert
+    lazy first-composition Cell policy seeding pass ``seed_model_binding=False``.
     """
 
     work = root / "work"
-    app._ensure_agent(name, harness="claude", interactive=True, cwd=str(work))
+    app._ensure_agent(name, harness="claude", cwd=str(work))
     bring_member_online(app, name, SESSIONS[name], cwd=work, create=False, live=True)
+    if not seed_model_binding:
+        return
+    from mobe.core.app.application.model_binding.admission import intent_digest
+
+    agent = app.agents.require(name)
+    store = app.desired_state.model_binding_store
+    done = store.prepare(
+        agent.agent_id,
+        agent.uri,
+        f"golden-model-{name}",
+        0,
+        {
+            "schemaVersion": 2,
+            "harness": "claude",
+            "model": "group/work",
+            "intentDigest": intent_digest(agent.uri, "claude", "group/work"),
+        },
+    )
+    store.finalize(agent.agent_id, agent.uri, f"golden-model-{name}", done.request_digest, 0)
 
 
 def build_golden_daemon(
@@ -469,6 +498,7 @@ def build_golden_daemon(
     user_agent: bool = False,
     bound_owner: bool = False,
     node: str = NODE,
+    seed_model_bindings: bool = True,
 ) -> GoldenDaemon:
     """Assemble one isolated golden daemon; the caller closes ``app``.
 
@@ -580,8 +610,12 @@ def build_golden_daemon(
         if user_agent:
             install_retained_user_agent(app)
             local_first.register_actor(OWNER_USER)
+        frozen_monotonic = time.monotonic()
+        app._agent_session_domains.agent._liveness._clock = lambda: frozen_monotonic
         for name in SESSIONS:
-            _bring_online(app, name, tmp_path)
+            _bring_online(
+                app, name, tmp_path, seed_model_binding=seed_model_bindings
+            )
     except BaseException:
         close_golden_daemon(app)
         raise

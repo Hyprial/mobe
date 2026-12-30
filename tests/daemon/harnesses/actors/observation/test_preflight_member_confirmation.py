@@ -78,7 +78,8 @@ from mobe.kernel import (
     ProcessLivenessState,
 )
 
-SPEC = HarnessLaunchSpec("pi", "offline", True)
+SPEC = HarnessLaunchSpec("jev", "offline", True)
+AGENT = SimpleNamespace(agent_id="a.offline", actor=SPEC.name)
 
 
 class Process:
@@ -143,10 +144,10 @@ def _daemon_call(call, *args) -> Future:
     return result
 
 
-def _compose(composition, launcher, tmp_path):
+def _compose(composition, launcher, home):
     options = dict(
         clock=lambda: 0.0, restart_backoff_seconds=60, failure_budget=0,
-        orphan_state_path=tmp_path / "orphans.json",
+        orphan_state_path=home / "orphans.json",
     )
     if composition == "managed":
         return ManagedHarnessRuntime(launcher, **options)
@@ -160,7 +161,7 @@ def composition(request) -> str:
     return request.param
 
 
-def _member(tmp_path, composition):
+def _member(tmp_path_factory, composition):
     processes: list[Process] = []
 
     class Launcher:
@@ -169,14 +170,21 @@ def _member(tmp_path, composition):
             processes.append(process)
             return process
 
-    runtime = _compose(composition, Launcher(), tmp_path)
+    home = tmp_path_factory.mktemp("hc")
+    runtime = _compose(composition, Launcher(), home)
     runtime.start(SPEC)
     for _ in range(50):
         if _running(runtime):
             break
         runtime.reconcile()
     assert _running(runtime) and len(processes) == 1
-    app = SimpleNamespace(_harnesses=runtime, mobe_home=tmp_path / "home")
+    app = SimpleNamespace(
+        _harnesses=runtime,
+        _agent_registry=SimpleNamespace(secret_inventory=lambda _actor: ()),
+        mobe_home=home,
+        state_dir=home / "state",
+        _member_terminal_supervisor=SimpleNamespace(member_snapshot=lambda _key: None),
+    )
     return runtime, processes[0], app
 
 
@@ -202,18 +210,18 @@ def _unobserved_exit(runtime, process, monkeypatch) -> None:
     assert _running(runtime)
 
 
-def test_preflight_confirms_an_exit_whose_poll_was_not_yet_observed(tmp_path, monkeypatch, composition):
-    runtime, process, app = _member(tmp_path, composition)
+def test_preflight_confirms_an_exit_whose_poll_was_not_yet_observed(tmp_path_factory, monkeypatch, composition):
+    runtime, process, app = _member(tmp_path_factory, composition)
     try:
         _unobserved_exit(runtime, process, monkeypatch)
-        check_member(app, object(), SPEC, [])
+        check_member(app, AGENT, SPEC, [])
         assert not _running(runtime)
     finally:
         _stop(runtime)
 
 
-def test_preflight_rereads_a_projection_published_before_the_answer(tmp_path, monkeypatch, composition):
-    runtime, process, app = _member(tmp_path, composition)
+def test_preflight_rereads_a_projection_published_before_the_answer(tmp_path_factory, monkeypatch, composition):
+    runtime, process, app = _member(tmp_path_factory, composition)
     actor = _actor(runtime)
     emit = actor._emit_event
     answered = threading.Event()
@@ -249,7 +257,7 @@ def test_preflight_rereads_a_projection_published_before_the_answer(tmp_path, mo
         monkeypatch.setattr(actor, "_publish", publish_then_poll)
         monkeypatch.setattr(actor, "_emit_event", emit_then_hold)
         try:
-            check_member(app, object(), SPEC, [])
+            check_member(app, AGENT, SPEC, [])
         finally:
             answered.set()
         assert resumed.wait(5)
@@ -261,8 +269,8 @@ def test_preflight_rereads_a_projection_published_before_the_answer(tmp_path, mo
         _stop(runtime)
 
 
-def test_preflight_confirms_when_the_owner_observation_wins(tmp_path, monkeypatch, composition):
-    runtime, process, app = _member(tmp_path, composition)
+def test_preflight_confirms_when_the_owner_observation_wins(tmp_path_factory, monkeypatch, composition):
+    runtime, process, app = _member(tmp_path_factory, composition)
     record, = _actor(runtime)._records.values()
     owner = record.process
     observer = owner._observer
@@ -281,15 +289,15 @@ def test_preflight_confirms_when_the_owner_observation_wins(tmp_path, monkeypatc
             return facts
 
         monkeypatch.setattr(owner, "observe_facts", observe_then_wait_for_exit)
-        check_member(app, object(), SPEC, [])
+        check_member(app, AGENT, SPEC, [])
         assert published == [True]
         assert record.process is None
     finally:
         _stop(runtime)
 
 
-def test_preflight_refuses_a_member_another_start_ran_during_confirmation(tmp_path, monkeypatch, composition):
-    runtime, process, app = _member(tmp_path, composition)
+def test_preflight_refuses_a_member_another_start_ran_during_confirmation(tmp_path_factory, monkeypatch, composition):
+    runtime, process, app = _member(tmp_path_factory, composition)
     record, = _actor(runtime)._records.values()
     owner = record.process
     observer = owner._observer
@@ -324,7 +332,7 @@ def test_preflight_refuses_a_member_another_start_ran_during_confirmation(tmp_pa
 
         def preflight():
             try:
-                check_member(app, object(), SPEC, [])
+                check_member(app, AGENT, SPEC, [])
                 outcome.append(None)
             except DaemonRequestError as error:
                 outcome.append(error.code)
@@ -356,8 +364,8 @@ def test_preflight_refuses_a_member_another_start_ran_during_confirmation(tmp_pa
         _stop(runtime)
 
 
-def test_confirming_a_member_whose_exit_was_handled_is_answered_at_once(tmp_path, composition):
-    runtime, process, _app = _member(tmp_path, composition)
+def test_confirming_a_member_whose_exit_was_handled_is_answered_at_once(tmp_path_factory, composition):
+    runtime, process, _app = _member(tmp_path_factory, composition)
     try:
         process.alive = False
         record, = _actor(runtime)._records.values()
@@ -374,8 +382,8 @@ def test_confirming_a_member_whose_exit_was_handled_is_answered_at_once(tmp_path
         _stop(runtime)
 
 
-def test_preflight_refuses_when_the_confirmation_poll_fails(tmp_path, monkeypatch, composition):
-    runtime, process, app = _member(tmp_path, composition)
+def test_preflight_refuses_when_the_confirmation_poll_fails(tmp_path_factory, monkeypatch, composition):
+    runtime, process, app = _member(tmp_path_factory, composition)
     record, = _actor(runtime)._records.values()
     owner = record.process
     try:
@@ -387,14 +395,14 @@ def test_preflight_refuses_when_the_confirmation_poll_fails(tmp_path, monkeypatc
 
         monkeypatch.setattr(owner, "observe_facts", closed)
         with pytest.raises(DaemonRequestError) as raised:
-            check_member(app, object(), SPEC, [])
+            check_member(app, AGENT, SPEC, [])
         assert raised.value.code == "AGENT_ALREADY_RUNNING"
     finally:
         _stop(runtime)
 
 
-def test_confirming_an_unknown_member_is_answered_at_once(tmp_path, composition):
-    runtime, _process, _app = _member(tmp_path, composition)
+def test_confirming_an_unknown_member_is_answered_at_once(tmp_path_factory, composition):
+    runtime, _process, _app = _member(tmp_path_factory, composition)
     try:
         began = time.monotonic()
         runtime.confirm_member_observation("pi", "nobody", None, timeout=5.0)
@@ -404,20 +412,20 @@ def test_confirming_an_unknown_member_is_answered_at_once(tmp_path, composition)
         _stop(runtime)
 
 
-def test_preflight_still_refuses_a_member_that_is_running(tmp_path, monkeypatch, composition):
-    runtime, _process, app = _member(tmp_path, composition)
+def test_preflight_still_refuses_a_member_that_is_running(tmp_path_factory, monkeypatch, composition):
+    runtime, _process, app = _member(tmp_path_factory, composition)
     try:
         _park_observer(runtime, monkeypatch)
         with pytest.raises(DaemonRequestError) as raised:
-            check_member(app, object(), SPEC, [])
+            check_member(app, AGENT, SPEC, [])
         assert raised.value.code == "AGENT_ALREADY_RUNNING"
         assert _running(runtime)
     finally:
         _stop(runtime)
 
 
-def test_preflight_refuses_when_the_confirmation_misses_its_deadline(tmp_path, monkeypatch, composition):
-    runtime, process, app = _member(tmp_path, composition)
+def test_preflight_refuses_when_the_confirmation_misses_its_deadline(tmp_path_factory, monkeypatch, composition):
+    runtime, process, app = _member(tmp_path_factory, composition)
     release = threading.Event()
     wait_for_release = release.wait
     monkeypatch.setattr(release, "wait", lambda _timeout: wait_for_release())
@@ -435,7 +443,7 @@ def test_preflight_refuses_when_the_confirmation_misses_its_deadline(tmp_path, m
 
     def preflight():
         with pytest.raises(DaemonRequestError) as refused:
-            check_member(app, object(), SPEC, [], confirm_deadline=time.monotonic() + 1.0)
+            check_member(app, AGENT, SPEC, [], confirm_deadline=time.monotonic() + 1.0)
         assert refused.value.code == "AGENT_ALREADY_RUNNING"
 
     failure = None
@@ -471,8 +479,8 @@ def test_preflight_refuses_when_the_confirmation_misses_its_deadline(tmp_path, m
             failure.add_note(f"Harness cleanup failed: {cleanup_error!r}")
 
 
-def test_preflight_does_not_confirm_a_member_that_is_not_running(tmp_path, monkeypatch, composition):
-    runtime, process, app = _member(tmp_path, composition)
+def test_preflight_does_not_confirm_a_member_that_is_not_running(tmp_path_factory, monkeypatch, composition):
+    runtime, process, app = _member(tmp_path_factory, composition)
     try:
         process.alive = False
         deadline = time.monotonic() + 5
@@ -485,7 +493,7 @@ def test_preflight_does_not_confirm_a_member_that_is_not_running(tmp_path, monke
             runtime, "confirm_member_observation",
             lambda *args, **kwargs: calls.append(args), raising=False,
         )
-        check_member(app, object(), SPEC, [])
+        check_member(app, AGENT, SPEC, [])
         assert calls == []
     finally:
         _stop(runtime)

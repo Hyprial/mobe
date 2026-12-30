@@ -177,6 +177,14 @@ class MarkHarnessFailed:
 
 
 @dataclass(frozen=True, slots=True)
+class MarkHarnessStopped:
+    correlation_id: str
+    harness: str
+    name: str
+    member: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ShelveTerminalLaunch:
     correlation_id: str
     spec: HarnessLaunchSpec
@@ -366,6 +374,7 @@ StateCommand = (
     | RollbackHarnessLifecycle
     | FailHarnessRemoval
     | MarkHarnessFailed
+    | MarkHarnessStopped
     | ShelveTerminalLaunch
     | ConfirmTerminalEnd
     | UpsertHarness

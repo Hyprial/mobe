@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import { openContacts, chatPage } from '../support/browser.mjs';
 import { button, product } from './journey.mjs';
+import { chooseWorkspace } from './workspace-choice.mjs';
 import { agents, agentPanel, duty, edit, editor, name, tab, writeMethods } from './agent-setup.mjs';
 
-await product('F18.01', async ({ check }) => {
+await product('F18.01', async ({ check, block }) => {
   await agents(async ({ page, ipc, fixture: { agent }, count }) => {
     const current = async () => (await ipc('agent.cell.get', { name })).cell;
     const original = await current();
@@ -57,4 +58,5 @@ await product('F18.01', async ({ check }) => {
       assert.equal(await chatPage(page).locator('article').filter({ hasText: agent.cwd }).count(), 0);
     });
   });
+  await chooseWorkspace({ check, block });
 });

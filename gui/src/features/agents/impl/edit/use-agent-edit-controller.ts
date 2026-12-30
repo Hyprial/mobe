@@ -17,7 +17,7 @@ import type {
   AgentCellUpdateResult,
 } from '../../../../client/generated/types';
 import type { AgentEditTab, GuiRoute } from '../../../../state/routes';
-import { directoryRow, useOnlineMembers, type ReadTargets } from '../launch/online-entry';
+import { directoryRow, modelChoiceEditor, useOnlineMembers, useTerminalReread, type FollowsRun, type ReadTargets } from '../launch/online-entry';
 import { UNKNOWN_AGENT_HOST, type AgentDirectoryRow } from '../api';
 import {
   CELL_GET_DECLARED_ERROR_TEXT,
@@ -40,7 +40,6 @@ import {
   type AgentModelConfiguration,
   type AgentModelConfigureRequest,
   type AgentModelHarness,
-  type AgentModelMode,
   type AgentModelStatus,
   type HarnessModelPorts,
 } from '../api/model-binding';
@@ -116,7 +115,7 @@ export interface AgentEditAvatar {
   readonly imageChange?: 'uploaded' | 'removed';
 }
 
-export interface AgentEditControllerInput {
+export interface AgentEditControllerInput extends FollowsRun {
   readonly sessionIdentity?: string | null;
   readonly chatAfterStart?: (targetUri: string) => Extract<GuiRoute, { page: 'chat' }>;
   readonly editAvailable?: boolean;
@@ -242,7 +241,7 @@ function modelSelection(state: EditState, ref: string): AgentModelConfiguration 
   if (observed) return selectionOf(observed);
   const member = state.draft.members.find((row) => row.ref === ref && row.role === HARNESS_ROLE);
   if (!member || !isModelHarness(member.data?.kind)) return null;
-  return { harness: member.data.kind, mode: 'headless', model: typeof member.data.model === 'string' ? member.data.model : '' };
+  return { harness: member.data.kind, model: typeof member.data.model === 'string' ? member.data.model : '' };
 }
 
 function modelSaveBlock(state: EditState, ref: string): string | null {
@@ -379,7 +378,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       actor: row?.actor ?? null,
       agentDirectory: rows,
       cwd: row?.cwd ?? '',
-      runState: runStateOf(row),
+      runState: runStateOf(row), ...(s.base === null ? modelChoiceEditor(inputRef.current.mode, row) : {}),
       tab: s.base === null ? modeTab ?? stored?.tab ?? s.tab : s.tab,
     }));
   }, [agentId, modeTab, patch]);
@@ -436,6 +435,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     });
     return () => { live = false; };
   }, [agentId, cellRevision, memberInEditor, patch, readModel, savedHarnessInEditor]);
+
+  useTerminalReread(savedHarnessInEditor ? memberInEditor : null, agentId, ports?.cellGet, loadSeq, patch, input.liveRun, state.snapshot);
 
   useEffect(() => {
     if (drafts && state.status === 'ready' && !state.unconfirmed) drafts.set(key, retainedDraft(state));
@@ -783,7 +784,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       if (!live()) return;
       if (avatarFailure !== null) failures.push(avatarFailure);
       const launch = s.startAfterCreate && harnessRefs(s.draft).length > 0
-        ? await startCreatedAgent(current, { ...created, displayName: created.displayName || receipt.displayName || name }, base, approve, live, failures) : '未请求启动。';
+        ? await startCreatedAgent(current, created, base, approve, live, failures) : '未请求启动。';
       if (!live()) return;
       if (created.orgMembership?.state === 'pending') failures.push('组织关联结果未知，请在组织详情核对。');
       if (created.orgMembership?.state === 'unassigned') failures.push('尚未关联组织，可在组织详情关联。');
@@ -917,7 +918,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
           return {
             draft: addHarnessMember(s.draft, { ref, role: HARNESS_ROLE, data: null }),
             editor: { kind: 'member', ref },
-            modelEdits: { ...s.modelEdits, [ref]: { harness: 'claude', mode: 'headless', model: '' } },
+            modelEdits: { ...s.modelEdits, [ref]: { harness: 'claude', model: '' } },
           };
         });
       },
@@ -927,12 +928,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
           if (!isModelHarness(harness)) return;
           updateModel(ref, (selection) => {
             const model = selection?.harness === harness ? selection.model : '';
-            return harness === 'jev' ? { harness, model, mode: 'headless' } : { harness, model, mode: selection?.mode ?? 'headless' };
+            return { harness, model };
           });
         },
-        onSetModelMode: (ref: string, mode: AgentModelMode) => updateModel(ref, (selection) => (
-          selection && selection.harness !== 'jev' ? { ...selection, mode } : selection
-        )),
         onSetModel: (ref: string, model: string) => updateModel(ref, (selection) => selection ? { ...selection, model } : null),
       } : {}),
     } : {}),

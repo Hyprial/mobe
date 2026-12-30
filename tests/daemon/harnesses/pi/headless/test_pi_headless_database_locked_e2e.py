@@ -21,11 +21,14 @@ reservation now has its own bounded completion contract: the caller receives
 ``SUBMIT_OUTCOME_UNKNOWN`` with the stable operation ID while the accepted
 reservation keeps its original custody and completes after the lock clears.
 
-Decision (S9 layer C/E, 2026-12-09): ``lifecycle.start`` is deleted, so the
-start goes through ``agent.start``; the sleeping worker double is the ``pi``
-binary on the daemon's PATH (``IsolatedHarness.pin_harness``).  The cwd is a
-``workspace`` beside the daemon home: ``agent.start`` refuses a cwd that
-contains the agent's config root.
+Decision (S9 layer C/E, 2026-12-09; #2827, 2026-12-29): ``lifecycle.start`` is
+deleted, so the start goes through ``agent.start``; after Pi headless mode was
+retired, this shared lifecycle-queue SQLite write-lock regression pins the
+sleeping worker double as ``agy`` on the daemon's PATH
+(``IsolatedHarness.pin_harness``) while keeping the file path and node ID for
+historical C26/C28 reconciliation (Pi native and historical headless evidence
+remain separate).  The cwd is a ``workspace`` beside the daemon home:
+``agent.start`` refuses a cwd that contains the agent's config root.
 """
 
 from __future__ import annotations
@@ -67,16 +70,17 @@ def harness() -> Iterator[IsolatedHarness]:
     root = Path(tempfile.mkdtemp(dir=mobe_test_tmp_root(), prefix="mobe-dblock-"))
     value = IsolatedHarness(root)
     value.write_owner(OWNER)
-    value.pin_harness("pi", [sys.executable, "-c", "import time; time.sleep(10)"])
+    value.pin_harness("agy", [sys.executable, "-c", "import time; time.sleep(10)"])
     value.start_daemon()
     try:
         yield value
     finally:
         try:
-            value.ipc("down", {"target": WORKER, "provider": "pi"})
+            value.ipc("down", {"target": WORKER, "provider": "agy"})
         except Exception:  # noqa: BLE001 - teardown must not mask the failure
             pass
         value.stop_daemon()
+        value.stop_private_hc()
         shutil.rmtree(root, ignore_errors=True)
 
 
@@ -108,7 +112,7 @@ def test_agent_start_survives_a_writer_past_the_busy_timeout(
             try:
                 observed["value"] = harness.ipc(
                     "agent.start",
-                    {"name": WORKER, "harness": "pi", "cwd": str(workspace)},
+                    {"name": WORKER, "harness": "agy", "cwd": str(workspace)},
                 )
             except BaseException as error:  # noqa: BLE001 - surfaced below
                 observed["error"] = error

@@ -2,17 +2,16 @@
 
 ## Preconditions
 
-隔离 daemon + 确定性 fake codex 成员（无需外部服务与模型；`real_environment_required: false`）。
+`[REAL ENV]` 需要 Pi 和用 `MOBE_E2E_MAGPIE` 指明的 Magpie；hc 用 daemon 自己锁定的版本。
+缺少时报 BLOCKED，不算通过。成员是终端里的真 Pi，只有模型是本机脚本，不用真实模型和账号。
 运行：`contract/e2e/run-pac-graph-slice.py`。
 
 ## Steps
 
 1. `mobe init`（隔离根）+ `mobe agent create` 建 7 个 owner：feat-bot / pm-helper /
    pm / dev-help / dev / deploy-help / deploy；从 `agent list` 读取各自的正式 `a.<id>` URI，
-   不再用名字构造地址。每个 owner 再以 `mobe agent start codex --headless` 由 daemon 启动，
-   harness 是确定性 fake codex 的 `complete` 模式（只结束 turn，不代为 complete/reset）；
-   PATH 上的包装记下 daemon 为该成员签发的 `MOBE_WORKER_ACTOR` / `MOBE_WORKER_SESSION_REF`。
-   不再使用已退役的 `session.register` / `session.heartbeat`。
+   不再用名字构造地址。每个 owner 再以 `mobe agent start pi --json` 在终端里启动，
+   会话编号取自回答里的 `sessionRef`。模型只让成员读信，不代为 complete/reset。
 2. 用一个 workflow v2 JSON 文档声明 spec（丙）版的 13 节点、10 forward、2 back；
    `mobe workflow plan <file> --json` 验证后，以带唯一 operation key 的
    `mobe workflow run <file> --yes --json` 发布。format 2 的 node id 只允许 ASCII，
@@ -20,27 +19,26 @@
    `dev-不通过 → dev-reject`、`上线 → go-live`。
 3. 两个声明式负例均不落库：forward 环由 plan 以 `WORKFLOW_SCHEMA_ERROR` 拒绝；
    未注册的完整 owner URI 由 run 以 `SENDER_UNRESOLVED` 拒绝。
-4. 每个 set 以 daemon 为 owner 签发的 worker session 运行
+4. 每个 set 以该 owner 启动时得到的会话运行
    `mobe workflow complete <graph> <node> --request-id <current> --reason-ref <ref>`；
    每个 reset 运行 `mobe workflow reset`。human 冒充 owner、过期 sessionRef、
    错误 requestId 都被拒绝且不写 flag fact。过期 session 的 CLI 公开错误为
    `PAC_PRINCIPAL_UNVERIFIED`，其 `cause` 仍为 `CALLER_NOT_AUTHORIZED`。
 5. 首条 workflow dispatch 带 task brief reference 和 request event id，conversation 为
-   `pac-<graph>`。live 成员以 turn 领取投递，所以一条投递要么仍在 pending，要么是该成员
-   已领取的 turn，后者以其 worker session 经 `message.read_body` 读回。reset 后公开事件出现 `workflow_changed state=withdrawn`；旧 request id
+   `pac-<graph>`。成员收到了什么，以它自己的 `harness_read` 返回为准。reset 后公开事件出现 `workflow_changed state=withdrawn`；旧 request id
    以 `WORKFLOW_REQUEST_STALE` 拒绝，后置 flag 不自动改变。
-   每次完成成功后，成员用原 worker session 对该图、该节点仍待处理的工作流通知逐条执行
+   每次完成成功后，runner 用该成员的会话对该图、该节点仍待处理的工作流通知逐条执行
    `mobe message ack`，核对返回的消息编号和 `acknowledged=true`。同一编号只确认一次。
    10 秒内须连续两次查询没有匹配通知，未确认或一直待处理均失败。确认收件不发回复，也不代替节点完成。
 6. `demo` 完成后 `pm-confirm-2`（pm 的第二个确认节点）为第 1 round 的 current request，
-   且 `deploy-help` 尚未收到 request。
-7. `pm-reject` back edge 后，pm-helper 按 explicit rework 先 reset；隔离 cadence tick 随后
+   且 `deploy-help` 既没有读到、也没有待处理的本图消息。
+7. `pm-reject` back edge 后，daemon 清掉 pm-helper 的 flag，pm-helper 不用自己 reset；隔离 cadence tick 随后
    产生新的 workflow request。审计这两个不同 delivery 的 event id、edge、text head、sender；
    节点仍为 13 个，flag facts 数出 pm-helper 第 2 次 set。同一 `(event_id, edge)` 不重复。
 8. 中途 `mobe workflow inspect <graph> --node pm-confirm-2 --context --json` 显示
    `completedCount=0`、`currentActivation.round=1`、前驱为 demo，读取前后数据库逻辑行不变。
 9. `mobe workflow events <graph> --after 0 --json` 精确匹配 26 个 flag facts、
-   18 个非控制根的逻辑 workflow requests 和 7 个显式 resets；纯 flag fold / 全字段 drift
+   18 个非控制根的逻辑 workflow requests 和 7 个 resets（6 个显式，1 个来自 back edge）；纯 flag fold / 全字段 drift
    继续由 `tests/daemon/pac/projection/test_pac_restate.py` 等单测把关。
 10. 向 pm-helper inbox 写入毒回复正文，断言 flags / notifications / snapshot / 数据库字节均不变。
 
@@ -50,7 +48,7 @@
    分别以实测 v2 code 拒绝，且无坏图落库。
 2. owner/session/current-request 三重 fence 生效；dispatch 带 brief reference、request event id
    和 `pac-<graph>` conversation。
-3. reset 产生公开 withdrawn transition，旧 request 变 stale，后置 flag 不自动改变。
+3. reset 产生公开 withdrawn transition，旧 request 变 stale，后置 flag 不自动改变（back edge 只清它的目标节点）。
 4. demo 只触发 pm-confirm-2 的第 1 round，deploy-help 不提前执行。
 5. pm-reject 产生 explicit rework + 新 workflow request 两个独立 delivery；节点数不变，
    pm-helper set #2 可数，且 `(event_id, edge)` 幂等。
