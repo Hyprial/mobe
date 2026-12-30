@@ -1199,3 +1199,26 @@ it('refuses an invalid directory without dispatching agent.start', async () => {
   expect(start).not.toHaveBeenCalled();
   expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: '工作目录必须是非空的绝对路径。' });
 });
+
+it('invalidates the directory draft when the saved Agent changes before confirmation', async () => {
+  let row = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: null, model: null, harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const, noProcess: true as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  const start = vi.fn(async () => ({ accepted: true, running: false, warnings: [] }));
+  const shell = fakeShell();
+  const { result, drafts } = harness({
+    sessionIdentity: 'alice', shell,
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row], start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  row = { ...row, cwd: '/work/external' };
+  await act(async () => { result.current.actions.onPublishAndStart?.(); });
+  expect(start).not.toHaveBeenCalled();
+  expect(drafts.get('agent:a.lead')).toBeUndefined();
+  expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: 'Agent 状态或工作目录已变化，草稿已作废，请重新打开后再试。' });
+});

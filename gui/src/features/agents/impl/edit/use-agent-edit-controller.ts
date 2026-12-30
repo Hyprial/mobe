@@ -608,7 +608,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     patch({ publish: { state: 'busy' } });
     try {
       const before = directoryRow(await write.list(), agentId);
-      if (!before || before.actor !== s.actor || !cwdEditableOf(before, current.sessionIdentity)
+      const original = directoryRow(s.agentDirectory, agentId);
+      if (!before || !original || before.uri !== original.uri || before.actor !== s.actor || !cwdEditableOf(before, current.sessionIdentity)
           || (before.cwd ?? '').trim() !== s.baseCwd.trim()) {
         current.drafts?.clear(key);
         patch({ publish: IDLE, review: false });
