@@ -81,12 +81,13 @@ def _request_start(
 )
 def start(
     ctx: typer.Context,
-    harness_kind: str | None = typer.Argument(None, help="claude, pi, codex, jev, or agy; optional with --tier."),
+    harness_kind: str | None = typer.Argument(None, help="claude, pi, codex, jev, agy or external. Optional with --tier."),
     name: str = typer.Option(..., "--name"),
     tier: str | None = typer.Option(None, "--tier", help="Select the harness of fast, strong, or super; needs --model and cannot be combined with an explicit harness or --provider."),
     nickname: str | None = typer.Option(None, "--nickname"),
     cwd: Path | None = typer.Option(None, "--cwd"),
     detach: bool = typer.Option(False, "--detach", help="Start without entering the screen."),
+    connector_stdin: bool = typer.Option(False, "--connector-stdin", help="Read an operator-approved connection or handover as JSON from stdin."),
     member: str | None = typer.Option(None, "--member", help="Select the harness member to start."),
     resume: str | None = typer.Option(
         None,
@@ -127,6 +128,15 @@ def start(
         from mobe.kernel import TIERS
 
         runtime_args = tuple(ctx.args)
+        if connector_stdin or harness_kind == "external":
+            from mobe.cli.commands.agent.connector import start_program
+
+            if (not connector_stdin or detach or ignore_stored_args or runtime_args
+                    or any(value is not None for value in (member, nickname, tier, resume, cwd, model_provider, effort))):
+                raise services.CliError(
+                    codes.INVALID_ARGUMENT, "Use --connector-stdin without additional launch options."
+                )
+            return start_program(name, harness_kind, model)
         given_args = (harness_kind or "", *runtime_args)
         gone = {arg.split("=", 1)[0] for arg in given_args} & {"--replace-interactive", "--headless"}
         if gone:

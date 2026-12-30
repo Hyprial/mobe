@@ -5715,11 +5715,24 @@
             "type": "string"
           },
           "harness": {
-            "description": "Harness to start on; omitted uses the registered preference.",
-            "minLength": 1,
-            "type": [
-              "string",
-              "null"
+            "allOf": [
+              {
+                "description": "Harness to start on; omitted uses the registered preference.",
+                "minLength": 1,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              {
+                "not": {
+                  "const": "external"
+                },
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
             ]
           },
           "ignoreStoredHarnessArgs": {
