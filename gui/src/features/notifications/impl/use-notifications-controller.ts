@@ -97,7 +97,7 @@ export function useNotificationsController(input: NotificationsControllerInput):
         (input.navigationInstance ?? 0) + 1,
         JSON.stringify(route),
         id,
-        (eventId) => { void store.markSeen(eventId); },
+        (eventId) => { store.markSeenWhenReady(eventId, () => mounted.current); },
         route.page === 'org' && route.orgId
           ? { orgId: route.orgId, spaceId: input.resolveOrgTarget?.(route.orgId)?.spaceId ?? null }
           : undefined,

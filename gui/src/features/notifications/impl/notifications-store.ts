@@ -40,6 +40,7 @@ export interface NotificationsStore {
   readonly load: (unseenOnly?: boolean) => Promise<boolean>;
   readonly loadMore: () => Promise<NotificationsOutcome<unknown> | null>;
   readonly markSeen: (eventId: string) => Promise<void>;
+  readonly markSeenWhenReady: (eventId: string, isLive?: () => boolean) => void;
   readonly markAllSeen: () => Promise<void>;
   readonly refreshStatus: () => Promise<void>;
   readonly watchBadge: () => () => void;
@@ -158,6 +159,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
   let postMutationListObserved = false;
   let lastAppliedStatusMutation = -1;
   const inFlightSeen = new Map<string, Promise<void>>();
+  const pendingSeen = new Map<string, () => boolean>();
 
   const applySeenBoundary = (items: readonly NoticeItem[]): readonly NoticeItem[] => (
     seenThroughSeq === null
@@ -168,6 +170,11 @@ function createStore(port: NotificationsPort): NotificationsStore {
   const applyConfirmedSeen = (items: readonly NoticeItem[]): readonly NoticeItem[] => (
     applySeenBoundary(items).map((item) => confirmedSeenIds.has(item.id) && item.unseen ? { ...item, unseen: false } : item)
   );
+
+  const visibleItems = (items: readonly NoticeItem[], unseenOnly = state.unseenOnly): readonly NoticeItem[] => {
+    const confirmed = applyConfirmedSeen(items);
+    return unseenOnly ? confirmed.filter((item) => item.unseen) : confirmed;
+  };
 
   const localUnseenCount = (): number => state.items.filter((item) => item.unseen).length;
 
@@ -198,18 +205,19 @@ function createStore(port: NotificationsPort): NotificationsStore {
       return false;
     }
     const { items, nextCursor } = outcome.value;
-    const visibleItems = applyConfirmedSeen(items);
+    const visible = visibleItems(items, unseenOnly);
     if (mutationAtStart > lastListedMutationGeneration) {
       lastListedMutationGeneration = mutationAtStart;
       postMutationListObserved = true;
     }
-    const localCount = visibleItems.filter((item) => item.unseen).length;
+    const localCount = visible.filter((item) => item.unseen).length;
     set({
-      status: visibleItems.length === 0 ? 'empty' : 'ready',
-      items: visibleItems,
+      status: visible.length === 0 ? 'empty' : 'ready',
+      items: visible,
       nextCursor,
       unseenCount: Math.max(state.unseenCount, localCount),
     });
+    drainPendingSeen();
     return true;
   };
 
@@ -230,7 +238,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
       return outcome;
     }
     const known = new Set(state.items.map((item) => item.id));
-    const added = applyConfirmedSeen(outcome.value.items).filter((item) => !known.has(item.id));
+    const added = visibleItems(outcome.value.items).filter((item) => !known.has(item.id));
     if (mutationAtStart > lastListedMutationGeneration) {
       lastListedMutationGeneration = mutationAtStart;
       postMutationListObserved = true;
@@ -242,6 +250,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
   };
 
   const markSeen = async (eventId: string) => {
+    pendingSeen.delete(eventId);
     const existing = inFlightSeen.get(eventId);
     if (existing) {
       await existing;
@@ -261,11 +270,12 @@ function createStore(port: NotificationsPort): NotificationsStore {
       }
       confirmedSeenIds.add(eventId);
       if (mutation !== seenMutationGeneration) {
-        set({ items: applyConfirmedSeen(state.items) });
+        const items = visibleItems(state.items);
+        set({ items, status: items.length === 0 && state.unseenOnly ? 'empty' : state.status });
         return;
       }
       statusGeneration += 1;
-      const items = applyConfirmedSeen(state.items);
+      const items = visibleItems(state.items);
       const localFloor = postMutationListObserved ? items.filter((item) => item.unseen).length : 0;
       const newerStatusObserved = lastAppliedStatusMutation >= mutation;
       const unseenCount = newerStatusObserved
@@ -283,6 +293,24 @@ function createStore(port: NotificationsPort): NotificationsStore {
       if (inFlightSeen.get(eventId) === operation) inFlightSeen.delete(eventId);
     }
   };
+
+  const markSeenWhenReady = (eventId: string, isLive: () => boolean = () => true): void => {
+    if (state.status === 'ready') {
+      void markSeen(eventId);
+      return;
+    }
+    if (!isLive()) return;
+    pendingSeen.set(eventId, isLive);
+  };
+
+  function drainPendingSeen(): void {
+    if (state.status !== 'ready' || pendingSeen.size === 0) return;
+    const queued = [...pendingSeen.entries()];
+    pendingSeen.clear();
+    for (const [eventId, isLive] of queued) {
+      if (isLive()) void markSeen(eventId);
+    }
+  }
 
   const markAllSeen = async () => {
     if (state.status !== 'ready' || state.markingAllSeen) return;
@@ -357,6 +385,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     load,
     loadMore,
     markSeen,
+    markSeenWhenReady,
     markAllSeen,
     refreshStatus,
     watchBadge() {

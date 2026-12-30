@@ -106,6 +106,65 @@ describe('notifications adapter and store', () => {
     expect(store.get().items).toEqual([]);
   });
 
+  it('filters acknowledged rows when the backend includes them in an unread page', async () => {
+    const seen = vi.fn(async () => ({ status: 'ok' as const, value: { unseenCount: 1 } }));
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok', value: { items: THREE, nextCursor: null } }),
+      seen,
+      status: async () => ({ status: 'ok', value: { unseenCount: 2 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load(true);
+    expect(store.get().items.every((item) => item.unseen)).toBe(true);
+    await store.markSeen(THREE[0].id);
+    expect(store.get().items.some((item) => item.id === THREE[0].id)).toBe(false);
+    expect(store.get().items.every((item) => item.unseen)).toBe(true);
+    expect(seen).toHaveBeenCalledWith({ eventId: THREE[0].id });
+  });
+
+  it('waits for the notification list before marking a presented target, but drops an unmounted queue', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const seen = vi.fn(async () => ({ status: 'ok' as const, value: { unseenCount: 1 } }));
+    const port: NotificationsPort = {
+      list: async () => {
+        await gate;
+        return { status: 'ok', value: { items: THREE, nextCursor: null } };
+      },
+      seen,
+      status: async () => ({ status: 'ok', value: { unseenCount: 2 } }),
+    };
+    const store = notificationsStoreFor(port);
+    let live = true;
+    store.markSeenWhenReady(THREE[0].id, () => live);
+    const loading = store.load();
+    release();
+    await loading;
+    await Promise.resolve();
+    expect(seen).toHaveBeenCalledWith({ eventId: THREE[0].id });
+
+    let releaseUnmounted: () => void = () => {};
+    const unmountedGate = new Promise<void>((resolve) => { releaseUnmounted = resolve; });
+    const unmountedSeen = vi.fn(async () => ({ status: 'ok' as const, value: { unseenCount: 1 } }));
+    const unmountedPort: NotificationsPort = {
+      list: async () => {
+        await unmountedGate;
+        return { status: 'ok', value: { items: THREE, nextCursor: null } };
+      },
+      seen: unmountedSeen,
+      status: async () => ({ status: 'ok', value: { unseenCount: 2 } }),
+    };
+    const unmountedStore = notificationsStoreFor(unmountedPort);
+    let stillLive = true;
+    unmountedStore.markSeenWhenReady(THREE[0].id, () => stillLive);
+    stillLive = false;
+    const unmountedLoad = unmountedStore.load();
+    releaseUnmounted();
+    await unmountedLoad;
+    await Promise.resolve();
+    expect(unmountedSeen).not.toHaveBeenCalled();
+  });
+
   it('does not resend or clear when marking the loaded snapshot fails', async () => {
     const seen = vi.fn(async () => ({ status: 'error' as const, code: 'DAEMON_UNAVAILABLE' }));
     const port: NotificationsPort = {
