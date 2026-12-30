@@ -1162,7 +1162,7 @@ it('lets the owner edit a stopped local Agent directory and only saves it when s
     actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
     host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
     capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
-    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: true, sessionRef: 'session-1', lastActiveAtMs: null,
   };
   const start = vi.fn(async (_name: string, options?: { readonly cwd?: string | null }) => {
     row = { ...row, cwd: options?.cwd ?? row.cwd };
@@ -1185,15 +1185,63 @@ it('lets the owner edit a stopped local Agent directory and only saves it when s
   expect(result.current.model.review?.kind === 'diff'
     && result.current.model.review.groups.flatMap((group) => group.lines)).toContainEqual({ label: '工作目录', value: '/work/old → /work/new' });
   expect(result.current.model.review?.kind === 'diff'
-    && result.current.model.review.groups.flatMap((group) => group.lines)).toContainEqual({ label: '启动方式', value: '普通启动（新会话）' });
+    && result.current.model.review.groups.flatMap((group) => group.lines)).toContainEqual({ label: '启动方式', value: '恢复现有会话 · session-1' });
   expect(result.current.actions.onPublishAndStart).toBeDefined();
   expect(result.current.actions.onPublish).toBeUndefined();
 
   await act(async () => { result.current.actions.onPublishAndStart?.(); });
   expect(start).toHaveBeenCalledWith('a.lead', {
-    cwd: '/work/new', member: 'lead', harness: 'claude', expectedCwd: '/work/old', expectedStopped: true,
+    cwd: '/work/new', member: 'lead', harness: 'claude', sessionRef: 'session-1', expectedCwd: '/work/old', expectedStopped: true,
   });
   expect(cellUpdate).not.toHaveBeenCalled();
+});
+
+it('carries the explicitly selected retained session into a changed directory start', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: true, sessionRef: 'session-1', lastActiveAtMs: null,
+  };
+  const start = vi.fn(async () => ({ accepted: true, running: false, warnings: [] }));
+  const { result } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row], start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  await act(async () => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(start).toHaveBeenCalled());
+  expect(start).toHaveBeenCalledWith('a.lead', {
+    cwd: '/work/new', member: 'lead', harness: 'claude', sessionRef: 'session-1', expectedCwd: '/work/old', expectedStopped: true,
+  });
+});
+
+it('invalidates the start when the confirmed host changes', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  let listCalls = 0;
+  const list = vi.fn(async () => {
+    listCalls += 1;
+    return listCalls >= 3 ? [{ ...row, host: 'other-device' }] : [row];
+  });
+  const start = vi.fn(async () => ({ accepted: true, running: false, warnings: [] }));
+  const { result } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list, start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  await act(async () => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(result.current.model.publish.state).toBe('idle'));
+  expect(start).not.toHaveBeenCalled();
+  expect(result.current.model.run.observedCwd).toBe('/work/old');
 });
 
 it('uses the daemon Pi binding and explicit approval instead of row harness hints', async () => {
