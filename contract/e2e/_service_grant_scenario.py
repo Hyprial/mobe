@@ -59,6 +59,14 @@ WAIT_SECONDS = 75
 TAILCAT = runpy.run_path(str(Path(__file__).with_name("run-tailcat-org-invite-join.py")))
 
 
+class InvalidGrantReceipt(ScenarioFailure):
+    """The CLI reported success without a usable grant identifier."""
+
+
+class DuplicateReceivedGrant(ValueError):
+    """More than one received grant matches the same organization, grantor and ID."""
+
+
 class ScenarioTimeout(RuntimeError):
     """The post-login scenario deadline expired."""
 
@@ -828,7 +836,7 @@ class Scenario:
         result = self.a.command(*args, timeout=45)
         grant = result.get("grant")
         if not isinstance(grant, dict) or not isinstance(grant.get("grantId"), str) or not re.fullmatch(r"sg\.[a-z2-7]{26}", grant["grantId"]):
-            raise ScenarioFailure("service grant returned no grant id")
+            raise InvalidGrantReceipt("service grant returned no grant id")
         if any(value in json.dumps(result) for value in self.protected):
             raise ScenarioFailure("service grant returned a protected value")
         return result
@@ -853,7 +861,7 @@ class Scenario:
         origin = (ORG, self.devices["a"].owner, grant_id)
         matched = [row for row in rows if (row.get("org"), row.get("grantor"), row.get("grantId")) == origin]
         if len(matched) > 1:
-            raise ValueError("duplicate received rows for the exact grant origin")
+            raise DuplicateReceivedGrant("duplicate received rows for the exact grant origin")
         return matched[0] if matched else None
 
     def _wait_key(self, description: str, grant_id: str) -> dict[str, Any]:
