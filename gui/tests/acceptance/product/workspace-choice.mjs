@@ -5,6 +5,7 @@ import { openContacts, openFromPlus } from '../support/browser.mjs';
 import { CONNECTED_READY } from '../support/home.mjs';
 import { button, desktop } from './journey.mjs';
 import { duty, tab, writeMethods } from './agent-setup.mjs';
+import { showsWorkspace } from './workspace-evidence.mjs';
 
 export async function chooseWorkspace({ check, block }) {
   await desktop({ options: { registryDouble: true } }, async ({ page, root, ipc, count }) => {
@@ -42,9 +43,8 @@ export async function chooseWorkspace({ check, block }) {
       await tab(form, '身份').click();
       assert.equal(await form.getByRole('textbox', { name: /职责/ }).inputValue(), duty);
       await tab(form, '运行').click();
-      const field = directory(form);
-      if (await field.isVisible()) assert.equal(await field.inputValue(), cwd);
-      else assert.equal(await form.getByText(cwd, { exact: true }).count(), 1);
+      const run = form.getByRole('region', { name: '本机运行', exact: true });
+      assert.ok(await run.evaluate(showsWorkspace, { cwd }));
       await local();
     };
     if (!await check('action', async () => {
