@@ -67,19 +67,6 @@ MESSAGE_WAIT_SLICE_SECONDS = 0.5
 MESSAGE_WAIT_RESCAN_SECONDS = 0.25
 
 
-def _payload_reply_to(payload: bytes) -> str | None:
-    """The explicit request id a reply carries inside its payload, if any."""
-
-    try:
-        body = json.loads(payload)
-    except (ValueError, RecursionError):
-        return None
-    if not isinstance(body, dict):
-        return None
-    value = body.get("replyTo")
-    return value if isinstance(value, str) else None
-
-
 def new_message_wait_slots() -> threading.BoundedSemaphore:
     return threading.BoundedSemaphore(MESSAGE_WAIT_CAPACITY)
 

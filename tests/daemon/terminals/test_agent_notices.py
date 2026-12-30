@@ -566,7 +566,7 @@ def _members(tmp_path, rows, unread, start, entries=None):
                                                  status=status))
     logged = []
     app = SimpleNamespace(
-        stop_event=threading.Event(), desired_state=desired, _inbox=SimpleNamespace(has_pending_work=set(map(_uri, unread)).__contains__),
+        stop_event=threading.Event(), desired_state=desired, _inbox=SimpleNamespace(has_pending_native_work=set(map(_uri, unread)).__contains__),
         agents=SimpleNamespace(get=agents.get, require=agents.__getitem__), start_agent=lambda params, *, still: start(params),
         _harness_entry_member=lambda agent: (entries or {}).get(agent.actor),
         _agent_address=lambda name, owner=None: f"agent:{owner}:node:{name}",

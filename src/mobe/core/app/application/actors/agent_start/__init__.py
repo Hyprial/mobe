@@ -89,7 +89,7 @@ from mobe.core.edge.api.ipc.params import (
 )
 from mobe.core.runtime.harness import STORED_MODEL_KEY_REFUSED
 from ..harness_args import PI_APPROVAL, pi_folder_now
-from .preflight import check_member, check_member_not_running, clear_old_member, requires_secret
+from .preflight import check_member, check_member_not_running, clear_old_member, matches_member, requires_secret
 from .orchestrator import member_start_gate, old_codex_warning, start_member
 from mobe.kernel import DECLARED_HARNESSES, WORKER_HARNESS, DaemonRequestError, HarnessLaunchSpec, ipc_errors
 from mobe.kernel import LIFECYCLE_WAIT_MARGIN_SECONDS
@@ -110,6 +110,15 @@ def _with_harness(error: DaemonRequestError, harness: str) -> DaemonRequestError
 
 class _AgentStartMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
+
+    def _startup_warnings(self, spec: HarnessLaunchSpec) -> list[str]:
+        """What the program of this member reported when it started."""
+        return [
+            warning
+            for row in (self._harnesses.status() if self._harnesses is not None else ())
+            if row.get("runtime") == spec.harness and matches_member(row, spec.name, spec.member)
+            for warning in row.get("warnings", ())
+        ]
 
     def agent_connector(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
         from ..communications.operator import connection_status, prepare_connection, release_connection

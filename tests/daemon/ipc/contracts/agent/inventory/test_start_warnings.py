@@ -22,7 +22,7 @@ def test_start_result_names_an_unpassed_no_proxy_without_its_value(
 
     supervisor = Supervisor()
     monkeypatch.setattr(members, 'member_supervisor', lambda _: supervisor)
-    connector = MemberTerminalConnector(app, inbox=SimpleNamespace(has_pending_work=lambda _: False),
+    connector = MemberTerminalConnector(app, inbox=SimpleNamespace(has_pending_native_work=lambda _: False),
                                         drain_member_turns=lambda: None,
                                         supervisor_for=members.member_supervisor)
 

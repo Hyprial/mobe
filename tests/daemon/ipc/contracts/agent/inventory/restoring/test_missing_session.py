@@ -53,7 +53,7 @@ def ended_member(app, lifecycle_host, tmp_path, monkeypatch):
     supervisor, logged, withheld = Supervisor(), [], []
     monkeypatch.setattr(members, 'member_supervisor', lambda _: supervisor)
     monkeypatch.setattr(app, '_log', lambda level, component, event, **fields: logged.append((event, fields)))
-    connector = MemberTerminalConnector(app, inbox=SimpleNamespace(has_pending_work=lambda _: False),
+    connector = MemberTerminalConnector(app, inbox=SimpleNamespace(has_pending_native_work=lambda _: False),
                                         drain_member_turns=lambda: None, supervisor_for=members.member_supervisor)
 
     def channel(spec):
@@ -85,7 +85,7 @@ def ended_member(app, lifecycle_host, tmp_path, monkeypatch):
     def reconnect():
         """The launcher of a daemon that was started again and remembers nothing."""
         others.append(MemberTerminalConnector(
-            app, inbox=SimpleNamespace(has_pending_work=lambda _: False), drain_member_turns=lambda: None,
+            app, inbox=SimpleNamespace(has_pending_native_work=lambda _: False), drain_member_turns=lambda: None,
             supervisor_for=members.member_supervisor))
         return launch_with(others[-1]).start
 

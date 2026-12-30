@@ -225,7 +225,7 @@ class InboxServiceProjectionMixin:
         ).fetchall()
         return tuple((str(row["recipient"]), int(row["pending"])) for row in rows)
     @_synchronized
-    def unfetched_recipient_stats(self) -> tuple[tuple[str, int, int], ...]:
+    def unfetched_recipient_stats(self, *, native_only: bool = False) -> tuple[tuple[str, int, int], ...]:
         """Per-recipient depth and oldest arrival over mail NOBODY HAS TAKEN.
 
         "Taken" has TWO spellings, because the two dispatch paths mark
@@ -246,9 +246,10 @@ class InboxServiceProjectionMixin:
         """
 
         rows = self._db.execute(
-            """SELECT recipient, COUNT(*) AS pending, MIN(received_at_ms) AS oldest
+            f"""SELECT recipient, COUNT(*) AS pending, MIN(received_at_ms) AS oldest
                FROM inbox
                WHERE consumed = 0
+                 AND {NATIVE_INPUT if native_only else "1"}
                  AND fetched_at_ms IS NULL
                  AND (message_expires_at_ms IS NOT NULL
                       OR expires_at_ms <= received_at_ms + ?)
