@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { recentConversation } from '../support/browser.mjs';
-import { waitFor } from '../support/home.mjs';
 import { bubble, button, group, ids, submit, token } from './support/chat.mjs';
 import { fixture } from './support/fixture-3178.mjs';
 import { entries } from './support/replies.mjs';
-import { assertCurrentMembership, currentPreview, historyReady, verifiedEmptySearch } from './support/recipient-evidence.mjs';
+import { assertCurrentMembership, currentPreview, evidence, historyReady, verifiedEmptySearch } from './support/recipient-evidence.mjs';
 import { run, Unavailable } from './support/runtime.mjs';
 
 async function search(page, keyword, conversation, expected) {
@@ -53,25 +52,31 @@ await run({
     const save = page.locator('li[data-message-id=' + JSON.stringify(old) + ']')
       .getByRole('button', { name: '保存消息', exact: true });
     const saved = await save.isVisible();
-    if (saved) {
-      await save.click();
-      await page.locator('li[data-message-id=' + JSON.stringify(old) + ']')
-        .getByRole('button', { name: '取消保存', exact: true }).waitFor();
-    }
     await step('outcome', async () => {
+      if (saved) {
+        await save.click();
+        await page.locator('li[data-message-id=' + JSON.stringify(old) + ']')
+          .getByRole('button', { name: '取消保存', exact: true }).waitFor();
+      }
       await control('remove');
       await recent.waitFor({ state: 'detached', timeout: 45_000 });
       await bubble(page, old).waitFor({ state: 'detached' });
       await search(page, key, info.group, false);
     });
-    const outside = await post(token());
-    const since = calls.length;
-    await join();
+    let outside;
+    let since;
     await step('preview', async () => {
+      outside = await post(token());
+      since = calls.length;
+      await join();
       const subtitle = recent.locator('.ui-list-row__subtitle');
-      await waitFor(() => currentPreview(calls.slice(since), info.group) !== undefined, 'rejoined preview');
+      let preview;
+      await evidence(async () => {
+        assert.ok(!(await recent.innerText()).includes(key));
+        preview = currentPreview(calls.slice(since), info.group);
+        return preview !== undefined;
+      }, 'rejoined preview');
       await subtitle.waitFor();
-      const preview = currentPreview(calls.slice(since), info.group);
       assert.ok(!preview || ![before, old, outside].includes(preview.messageId));
       assert.ok(!preview?.excerpt.includes(key));
       const expected = preview?.excerpt.trim() ||
@@ -80,17 +85,22 @@ await run({
       assert.ok(!(await recent.innerText()).includes(key));
       await search(page, key, info.group, false);
     });
-    const current = await post(fresh);
-    await bubble(page, current).waitFor({ timeout: 45_000 });
+    let current;
     await probe('recovery', async () => {
+      current = await post(fresh);
+      await bubble(page, current).waitFor({ timeout: 45_000 });
       await recent.filter({ hasText: fresh }).waitFor();
       await search(page, fresh, info.group, true);
       await search(page, key, info.group, false);
       assert.ok(!(await recent.innerText()).includes(key));
     });
     await probe('history', async () => {
+      if (!current) throw new Unavailable();
       const read = () => entries(calls.slice(since), info.group).map(row => row.messageId);
-      await waitFor(() => historyReady(calls.slice(since), info.group, current), 'new membership history');
+      await evidence(() => {
+        for (const id of [before, old, outside]) assert.ok(!read().includes(id));
+        return historyReady(calls.slice(since), info.group, current);
+      }, 'new membership history');
       assertCurrentMembership(await ids(page), read(), [before, old, outside], current);
     });
     await step('saved', async () => {

@@ -1,10 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
+import { evaluate } from './support/runtime.mjs';
 import { checkJourneys } from './support/registration.mjs';
 
 import {
   acceptedPost, assertCurrentMembership, currentPreview, firstReply, hasTopic,
-  historyReady, repliesFor, verifyRecipients, verifiedEmptySearch,
+  evidence, historyReady, readTopics, repliesFor, verifyRecipients, verifiedEmptySearch,
 } from './support/recipient-evidence.mjs';
 
 describe('conversation release coverage', () => checkJourneys({
@@ -83,7 +84,7 @@ it('needs a fresh directory and unread preview for the rejoined group', () => {
 it('requires the new topic id and title on the member side', () => {
   const topic = { groupId: 'g', conversationId: 't', title: 'new' };
   const item = { method: 'conversations.group.list', params: { groupId: 'g' },
-    answer: { ok: true, result: { ok: true, groupId: 'g', conversations: [topic] } } };
+    answer: { ok: true, result: { ok: true, groupId: 'g', conversations: [{ groupId: 'g', conversationId: 'g' }, topic] } } };
   expect(hasTopic([item], topic)).toBe(true);
   expect(hasTopic([item], { ...topic, conversationId: 'wrong' })).toBe(false);
 });
@@ -92,4 +93,45 @@ it('rejects the identical empty result text when search is unavailable', () => {
   expect(verifiedEmptySearch('empty', 'old', 'old')).toBe(true);
   expect(verifiedEmptySearch('unavailable', 'old', 'old')).toBe(false);
   expect(verifiedEmptySearch('empty', 'another', 'old')).toBe(false);
+});
+
+it('requires contiguous after ranges and accepts a complete retry of the same range', () => {
+  const page = (mode, cursor, headCursor, messageId, pageCompleteness = 'complete', nextCursor = null) => ({
+    method: 'conversations.history', params: { conversationId: 'g', mode, cursor },
+    answer: { ok: true, result: { conversationId: 'g', mode, ok: true, recordAvailable: true,
+      entries: [{ conversationId: 'g', messageId }], pageCompleteness, headCursor, nextCursor, nextOlderCursor: null } },
+  });
+  const start = page('tail', undefined, 'one', 'first');
+  const end = page('after', 'one', 'two', 'new');
+  expect(historyReady([start, page('after', 'unrelated', 'two', 'new')], 'g', 'new')).toBe(false);
+  expect(historyReady([start, page('after', 'one', 'two', 'new', 'syncing'), end], 'g', 'new')).toBe(true);
+  const middle = page('after', 'one', 'three', 'middle', 'complete', 'two');
+  expect(historyReady([start, middle], 'g', 'first')).toBe(false);
+  expect(historyReady([start, middle, page('after', 'two', 'three', 'new')], 'g', 'new')).toBe(true);
+  expect(historyReady([start, middle, page('after', 'three', 'four', 'new')], 'g', 'new')).toBe(false);
+});
+
+it('requires both topic ids in the same snapshot and bounds stale rereads', async () => {
+  const topic = { groupId: 'g', conversationId: 't', title: 'new' };
+  const main = { groupId: 'g', conversationId: 'g', title: 'main' };
+  const snapshot = conversations => ({ method: 'conversations.group.list', params: { groupId: 'g' },
+    answer: { ok: true, result: { ok: true, groupId: 'g', conversations } } });
+  const seen = [snapshot([main]), snapshot([topic])];
+  expect(hasTopic(seen, topic)).toBe(false);
+  let attempts = 0;
+  expect(await readTopics(async () => ++attempts === 2 ? [snapshot([topic, main])] : seen, topic)).toBe(true);
+  expect(attempts).toBe(2);
+  attempts = 0;
+  expect(await readTopics(async () => { attempts++; return seen; }, topic)).toBe(false);
+  expect(attempts).toBe(3);
+});
+
+it('blocks only missing evidence and preserves the initial result', async () => {
+  const request = { cases: { sample: ['action', 'preview', 'history'] } };
+  const result = await evaluate(request, { sample: async ({ step, probe }) => {
+    await step('action', () => true);
+    await probe('preview', () => evidence(() => false, 'preview', 0));
+    await probe('history', () => evidence(() => { throw new Error('contradiction'); }, 'history'));
+  } });
+  expect(result.results.sample).toEqual({ action: 'PASS', preview: 'BLOCKED', history: 'FAIL' });
 });

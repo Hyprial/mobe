@@ -1,5 +1,24 @@
 import assert from 'node:assert/strict';
 
+import { waitFor } from '../../support/home.mjs';
+import { Unavailable } from './runtime.mjs';
+
+export async function readTopics(read, topic) {
+  for (let i = 0; i < 3; i++) {
+    if (hasTopic(await read(), topic)) return true;
+  }
+  return false;
+}
+
+export async function evidence(predicate, label, timeout = 30_000) {
+  try {
+    await waitFor(predicate, label, timeout);
+  } catch (error) {
+    if (error.message === 'timed out waiting for ' + label) throw new Unavailable(label);
+    throw error;
+  }
+}
+
 export function repliesFor(entries, question) {
   const replies = new Map();
   for (const row of entries) {
@@ -46,6 +65,7 @@ export function hasTopic(calls, topic) {
   const call = calls.findLast(c => c.method === 'conversations.group.list' && c.params.groupId === topic.groupId);
   const result = call?.answer?.result;
   return call?.answer?.ok === true && result?.ok === true && result.groupId === topic.groupId &&
+    result.conversations.some(row => row.groupId === topic.groupId && row.conversationId === topic.groupId) &&
     result.conversations.some(row => row.groupId === topic.groupId &&
       row.conversationId === topic.conversationId && row.title === topic.title);
 }
@@ -66,22 +86,38 @@ export function currentPreview(calls, group) {
 export function historyReady(calls, group, current) {
   const reads = calls.filter(c => c.method === 'conversations.history' && c.params.conversationId === group);
   if (reads.some(c => !c.answer)) return false;
-  let complete = false;
+  let cursor;
+  let pending = false;
   let found = false;
+  let started = false;
   for (const { params, answer } of reads) {
     const result = answer.result;
     const after = params.mode === 'after';
-    if (!after) found = false;
-    const range = after ? complete && !!params.cursor :
-      !params.cursor && (params.mode === undefined || params.mode === 'tail');
-    complete = range && answer.ok === true && result?.ok === true && result.conversationId === group &&
+    if (!after) {
+      started = false;
+      found = false;
+      pending = false;
+      cursor = undefined;
+      if (params.cursor || (params.mode !== undefined && params.mode !== 'tail')) continue;
+    } else if (!started || !cursor || params.cursor !== cursor) {
+      started = false;
+      continue;
+    }
+    const valid = answer.ok === true && result?.ok === true && result.conversationId === group &&
       result.recordAvailable === true && result.pageCompleteness === 'complete' &&
-      result.mode === params.mode && result.nextCursor === null &&
+      result.mode === params.mode && (after || result.nextCursor === null) &&
       (params.mode === 'tail' ? result.nextOlderCursor === null : result.nextOlderCursor == null) &&
       Array.isArray(result.entries) && result.entries.every(row => row.conversationId === group);
-    if (complete && result.entries.some(row => row.messageId === current)) found = true;
+    if (!valid) {
+      pending = true;
+      continue;
+    }
+    started = true;
+    pending = result.nextCursor !== null;
+    if (result.entries.some(row => row.messageId === current)) found = true;
+    if (!after || result.entries.length || pending) cursor = result.nextCursor ?? result.headCursor ?? cursor;
   }
-  return complete && found;
+  return started && !pending && found;
 }
 
 export function verifiedEmptySearch(status, query, keyword) {

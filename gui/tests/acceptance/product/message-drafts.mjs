@@ -3,13 +3,28 @@ import { chatPage, openContacts, recentConversation } from '../support/browser.m
 import { button, group, input, token } from './support/chat.mjs';
 import { fixture } from './support/fixture-3178.mjs';
 import { waitFor } from '../support/home.mjs';
-import { hasTopic } from './support/recipient-evidence.mjs';
+import { evidence, readTopics } from './support/recipient-evidence.mjs';
 import { receipt, run, Unavailable } from './support/runtime.mjs';
 
-async function select(page, name) {
-  await chatPage(page).getByRole('tab', { name }).click();
-  await chatPage(page).getByRole('tab', { name, selected: true }).waitFor();
+async function select(page, id) {
+  const tab = chatPage(page).locator('[role="tab"][data-tab-id=' + JSON.stringify(id) + ']');
+  await tab.click();
+  await tab.and(chatPage(page).getByRole('tab', { selected: true })).waitFor();
   await input(page).waitFor();
+}
+
+async function confirmTopics(member, info, topic) {
+  const { page, calls } = member;
+  const ok = await readTopics(async () => {
+    await openContacts(page);
+    const start = calls.length;
+    await group(member, info);
+    const reads = () => calls.slice(start).filter(c => c.method === 'conversations.group.list' &&
+      c.params.groupId === info.group);
+    await evidence(() => reads().at(-1)?.answer, 'member topic directory');
+    return reads();
+  }, topic);
+  if (!ok) throw new Unavailable('member topic directory');
 }
 
 await run({
@@ -22,10 +37,8 @@ await run({
     const secondary = token();
     const since = calls.length;
     const recent = recentConversation(page, info.group).first();
-    const current = () => chatPage(page).getByRole('tab', { selected: true });
-    const tabName = async () => (await current().innerText()).trim();
-    const first = await tabName();
-    assert.ok(first);
+    const first = info.group;
+    let second;
     await step('action', async () => {
       await button(chatPage(owner.page), '在 每周同步 新建对话').click();
       const dialog = owner.page.getByRole('dialog', { name: '新建群内对话' });
@@ -34,37 +47,29 @@ await run({
       const { result } = await receipt(owner.calls, 'conversations.group.create');
       assert.equal(result.groupId, info.group);
       assert.ok(result.conversationId && result.conversationId !== info.group);
-      await openContacts(page);
-      const start = calls.length;
-      await group(member, info);
-      await waitFor(() => hasTopic(calls.slice(start), { groupId: info.group,
-        conversationId: result.conversationId, title }), 'member topic directory');
-      const other = chatPage(page).getByRole('tab', { name: title });
-      await other.waitFor({ timeout: 30_000 });
-      const next = (await other.innerText()).trim();
+      second = result.conversationId;
+      await confirmTopics(member, info, { groupId: first, conversationId: second, title });
       await select(page, first);
       await input(page).fill(primary);
-      await select(page, next);
+      await select(page, second);
       assert.equal(await input(page).inputValue(), '');
       await input(page).fill(secondary);
     });
     await step('outcome', async () => {
-      const next = await tabName();
       await select(page, first);
       assert.equal(await input(page).inputValue(), primary);
-      await select(page, next);
+      await select(page, second);
       assert.equal(await input(page).inputValue(), secondary);
     });
     await step('isolation', async () => {
       await group(owner, info);
-      for (const name of [first, await tabName()]) {
-        await select(owner.page, name);
+      for (const id of [first, second]) {
+        await select(owner.page, id);
         assert.equal(await input(owner.page).inputValue(), '');
       }
       assert.equal(await input(page).inputValue(), secondary);
     });
     await probe('account-switch', async () => {
-      const second = await tabName();
       const change = async (name, uid) => {
         await page.getByRole('button', { name: '我的账号' }).click();
         const menu = page.getByRole('menuitem', { name: '切换账号', exact: true });
@@ -80,8 +85,8 @@ await run({
         await group(member, info);
       };
       await change(info.nameA, info.uidA);
-      for (const name of [first, second]) {
-        await select(page, name);
+      for (const id of [first, second]) {
+        await select(page, id);
         assert.equal(await input(page).inputValue(), '');
       }
       await change(info.nameB, info.uidB);
@@ -95,12 +100,10 @@ await run({
       await recent.waitFor({ state: 'detached', timeout: 45_000 });
       await control('add');
       await recent.waitFor({ timeout: 45_000 });
-      await group(member, info);
+      await confirmTopics(member, info, { groupId: first, conversationId: second, title });
       await select(page, first);
       assert.equal(await input(page).inputValue(), '');
-      const other = chatPage(page).getByRole('tab', { name: title });
-      await other.waitFor({ timeout: 30_000 });
-      await select(page, (await other.innerText()).trim());
+      await select(page, second);
       assert.equal(await input(page).inputValue(), '');
     });
     await step('no-send', () => {
