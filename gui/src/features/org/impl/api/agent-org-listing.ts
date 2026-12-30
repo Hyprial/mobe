@@ -61,6 +61,9 @@ export function createAgentOrgListingApi(client: AgentOrgListingClient, access?:
       } catch (error) {
         if (error instanceof ClientError && error.dispatch === 'unknown') return { kind: 'unknown' };
         if (error instanceof DomainError && error.code === 'ORG_ACTOR_TIMEOUT') return { kind: 'unknown' };
+        if (error instanceof DomainError && error.code === 'SERVICE_UNAVAILABLE'
+          && typeof error.data === 'object' && error.data !== null && 'outcomeUnknown' in error.data
+          && error.data.outcomeUnknown === true) return { kind: 'unknown' };
         if (error instanceof DomainError && (error.code === 'ORG_SPACE_NOT_JOINED' || error.code === 'AGENT_NOT_FOUND')) {
           return { kind: 'refused' };
         }

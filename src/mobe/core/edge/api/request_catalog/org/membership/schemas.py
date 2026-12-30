@@ -45,10 +45,16 @@ AUTHORITY_VIEW = {
     "required": ["policy", "authorities", "eligibleDevices", "localRole", "syncState", "leaseRemainingSeconds"],
     "additionalProperties": False,
 }
+LIST_PARAMS = {
+    "type": "object",
+    "properties": {"includeSelectionRevision": {"type": "boolean"}},
+    "additionalProperties": False,
+}
 LIST_RESULT = {
     "type": "object",
     "properties": {
         "ok": {"const": True}, "notices": NOTICES, "leftOrgs": NOTICES,
+        "selectionRevision": {"type": "string", "minLength": 1},
         "orgs": {"type": "array", "items": {
             "type": "object",
             "properties": {

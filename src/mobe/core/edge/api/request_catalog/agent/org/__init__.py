@@ -23,6 +23,11 @@ _CHANGED = {"type": "boolean"}
 def _spec(action: str, *, listed: bool | None) -> MethodSpec:
     mutates = listed is not None
     params = _object({"name": _TEXT, "org": _TEXT}, "name", "org") if mutates else _object({"name": _TEXT}, "name")
+    if listed is True:
+        params["properties"]["management"] = _object(
+            {"orgId": _TEXT, "agentId": _AGENT, "selectionRevision": _TEXT},
+            "orgId", "agentId", "selectionRevision",
+        )
     row = _object({**_ORG, "listed": {"type": "boolean"}}, "org", "spaceId", "listed")
     if mutates:
         result = _object(
@@ -32,6 +37,9 @@ def _spec(action: str, *, listed: bool | None) -> MethodSpec:
     else:
         result = _object({"agentId": _AGENT, "orgs": {"type": "array", "items": row}}, "agentId", "orgs")
     invalid = _object({"candidates": {"type": "array", "items": _SPACE}}, "candidates") if mutates else None
+    unavailable = {"retryable": {"const": True, "type": "boolean"}}
+    if mutates:
+        unavailable["outcomeUnknown"] = {"const": True, "type": "boolean"}
     errors = (
         MethodError(ipc_errors.INVALID_ARGUMENT, invalid, "Invalid input or ambiguous organization name."),
         MethodError(ipc_errors.AGENT_NOT_FOUND, description="The Agent is unknown."),
@@ -41,13 +49,19 @@ def _spec(action: str, *, listed: bool | None) -> MethodSpec:
         ),
         MethodError(ipc_errors.ORG_SPACE_NOT_JOINED, description="Organization membership is not active."),
         MethodError(
-            ipc_errors.SERVICE_UNAVAILABLE, _object({"retryable": {"const": True, "type": "boolean"}}, "retryable"),
-            "Settings or membership are unavailable, or transferred settings still await adoption. Retry later.",
+            ipc_errors.SERVICE_UNAVAILABLE, _object(unavailable, "retryable"),
+            "Read the original listing if outcomeUnknown is true. Otherwise retry when settings are available."
+            if mutates else "Settings or membership are unavailable, or transferred settings still await adoption. Retry later.",
         ),
         MethodError(ipc_errors.ORG_ACTOR_TIMEOUT, description="The organization actor did not reply in time."),
         MethodError(ipc_errors.LOCAL_OPERATOR_REQUIRED, description="This operation requires local IPC."),
         MethodError(AgentError.code, description="The local Agent registry could not be read."),
     )
+    if listed is True:
+        errors += (MethodError(
+            ipc_errors.CALLER_NOT_AUTHORIZED,
+            description="The organization selection, original organization, owner or local Agent changed.",
+        ),)
     retry = "never" if mutates else "safe"
     return MethodSpec(
         name=f"agent.org.{action}", owner="daemon.agent", params_schema=params, result_schema=result, errors=errors,
