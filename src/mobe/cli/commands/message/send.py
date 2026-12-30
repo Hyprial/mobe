@@ -208,6 +208,7 @@ def _warn_offline_agent(result: Mapping[str, Any]) -> None:
         row.get("accepted") is not True
         or row.get("queued") is not False
         or row.get("outcomeKnown") is False
+        or row.get("reason") == "waiting-for-model"
         or parse_agent_uri(target) is None
     ):
         return
@@ -256,7 +257,8 @@ def _render_send(data: Mapping[str, Any]) -> str:
         elif row.get("queued") is True:
             lines.append(f"expired {short} -> {target}")
         else:
-            lines.append(f"sent    {target.ljust(width)}  {short}")
+            waits = "   在等选模型" if row.get("reason") == "waiting-for-model" else ""
+            lines.append(f"sent    {target.ljust(width)}  {short}{waits}")
     if queued:
         lines.append(RESEND_GUARD)
     return "\n".join(lines)

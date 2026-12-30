@@ -11,15 +11,25 @@ from mobe.core.runtime.agent.interface import refuse
 
 
 class CellIntent:
-    def __init__(self, app, agent, member):
+    def __init__(self, app, agent, member, *, expected_entity_token=None):
         self.app, self.agent, self.member = app, agent, member
         self.cell_id = agent.cell_id
+        self.expected_entity_token = expected_entity_token
+
+    def _verify_incarnation(self, current_agent):
+        if self.expected_entity_token is not None:
+            if current_agent is None or current_agent.entity_token != self.expected_entity_token:
+                raise DaemonRequestError(
+                    codes.AGENT_INCARNATION_MISMATCH,
+                    "Agent changed before fenced start",
+                )
+        elif current_agent is None or current_agent.agent_id != self.agent.agent_id:
+            refuse(codes.MODEL_CONFIGURATION_CONFLICT, "agent-incarnation-changed")
 
     def read(self):
         try:
             current_agent = self.app.agents.get(self.agent.actor)
-            if current_agent is None or current_agent.agent_id != self.agent.agent_id:
-                refuse(codes.MODEL_CONFIGURATION_CONFLICT, "agent-incarnation-changed")
+            self._verify_incarnation(current_agent)
             cell = _require_agent_cell(self.app._cell_runtime, current_agent)
             structure = parse_structure(cell)
             if _is_user_agent_cell(current_agent, cell):
@@ -44,6 +54,7 @@ class CellIntent:
             member.pop(key, None)
         member.update(intent)
         try:
+            self._verify_incarnation(self.app.agents.get(self.agent.actor))
             update_agent_cell(self.app, {
                 "name": self.agent.actor,
                 "expectedRevision": current.revision,

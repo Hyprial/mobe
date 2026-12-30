@@ -82,8 +82,8 @@ def _settle(
             succeeded=succeeded,
             reported_digest=reported,
             adopted=adopted,
-            error_code=None if succeeded else "POLICY_NOT_ACKNOWLEDGED",
-            error_detail=None if succeeded else "harness acknowledged a different policy digest",
+            error_code=None if succeeded else "MEMBER_NOT_READY",
+            error_detail=None if succeeded else "w1 did not report ready",
         )
     )
 
@@ -150,7 +150,9 @@ def test_a_completion_without_a_recheck_issues_nothing() -> None:
 
 
 def test_a_recheck_during_a_drift_restart_waits_for_the_restart_to_finish() -> None:
-    coordinator, effects, cell, _ = _rig()
+    coordinator, effects, cell, facts = _rig(_CarrierFacts)
+    assert isinstance(facts, _CarrierFacts)
+    facts.turn_open = False
     _kept(coordinator, effects.intents[-1])
     coordinator.reconcile_cell(cell, recheck=("w1",))
     _settle(coordinator, effects.intents[-1], reported="0" * 64, adopted=True)

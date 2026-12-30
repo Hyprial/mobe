@@ -22,7 +22,7 @@ def intent_digest(member, harness, model):
 
 
 def logical_configuration(member, selection):
-    raw = record(selection, ("model", "harness", "mode"))
+    raw = record(selection, ("model", "harness"))
     model, harness = text(raw["model"]), text(raw["harness"])
     return LogicalConfiguration.from_json(
         {
@@ -61,11 +61,13 @@ class GatewayModels:
         self.gateway = gateway
         self.supports = supports
 
-    def check_mode(self, config):
+    def check_harness(self, config):
         if config.harness == "agy":
+            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "runtime-option", "admission", message=(
+                   "agy runs with its own sign-in only, so Magpie models are not available for it. "
+                   "Remove the model binding of this Agent, or choose another program."))
+        if not self.supports(config.harness):
             refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "runtime-option", "admission")
-        if not self.supports(config.harness, config.mode):
-            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "mode", "admission")
 
     def require_models(self, phase):
         """List the models, or refuse with the first problem the user has to fix in Magpie."""
@@ -78,7 +80,7 @@ class GatewayModels:
         return models
 
     def authorize(self, config):
-        self.check_mode(config)
+        self.check_harness(config)
         if config.harness != "jev":
             if config.model not in self.require_models("validate"):
                 refuse(codes.TARGET_NOT_FOUND, "model-not-found", "validate")
@@ -105,8 +107,6 @@ class GatewayModels:
             ):
                 refuse(codes.MODEL_CONFIGURATION_CONFLICT, "revision-mismatch")
             config = binding.configuration
-            if not isinstance(config, LogicalConfiguration):
-                refuse(codes.MODEL_CONFIGURATION_INVALID, "binding-format")
             _, intent = coordinator.cell.read()
             if intent != {
                 "kind": config.harness,
@@ -128,7 +128,7 @@ class GatewayModels:
             return None
         revision = binding.binding_ref, binding.binding_revision
         config = self._selection(coordinator, *revision)
-        self.check_mode(config)
+        self.check_harness(config)
         answer = self.gateway.complete_chat(config.model, messages, temperature=temperature)
         self._selection(coordinator, *revision)
         return answer
@@ -137,7 +137,7 @@ class GatewayModels:
         self, coordinator, binding_ref, binding_revision, *, resume_model=None
     ):
         config = self._selection(coordinator, binding_ref, binding_revision)
-        self.check_mode(config)
+        self.check_harness(config)
         if resume_model is not None and resume_model != config.model:
             refuse(codes.MODEL_RESUME_MISMATCH, "model-changed", "resume")
         try:

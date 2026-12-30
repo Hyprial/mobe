@@ -26,6 +26,10 @@ Decision record (S3, 2026-11-27 design; bounded waits 2026-12-03)
   retry loop; the idle stop waits at most one second for the socket to
   close, reusing the same value.  It is the one symbol of this module
   registered in ``tests/supervision_exemptions.json``.
+- Events of an unknown terminal are kept only while a launch is pending,
+  because only a launch can still ask for them. The core also reports the
+  removal of a terminal that this supervisor has just removed itself; kept,
+  that event would hold back the idle stop for good.
 - A start may wait long for the lifecycle lock or the core.  A daemon that
   began to stop meanwhile runs no terminal: ``wanted`` is asked once more
   directly before the run, in the one place every start passes (#2853).
@@ -35,13 +39,20 @@ Decision record (S3, 2026-11-27 design; bounded waits 2026-12-03)
 - A very small gap stays between that question and the run.  A program started
   in it is ended again, or it runs on and the next daemon adopts it.  A core
   started just before the stop runs on without terminals; the next daemon adopts it.
-- The background way (headless) does not pass here and is not covered.
+- Member stop confirmation and idle core shutdown are separate (#2827):
+  ``stop_member_terminal`` confirms identity and non-unknown evidence on a fresh
+  ``terminal.get``, refuses ``ended_only`` on a live terminal, verifies
+  ``terminal.kill`` leaves ``live`` before ``terminal.rm``, and pops ``_tracked``
+  only after confirmed removal.  Post-removal ``_maybe_stop_when_idle`` is
+  best-effort: a failed ``server.stop`` or lingering core socket logs a warning
+  and preserves real core running state without reversing the confirmed member stop.
 """
 
 from __future__ import annotations
 
 from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass, replace
+import logging
 import os
 from pathlib import Path
 import subprocess
@@ -51,7 +62,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 from uuid import UUID, uuid4
 
-from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal
+from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from mobe.kernel import cleanup_private_hc_runtime_dirs
 from mobe.kernel import hc_bin_root
 from mobe.kernel import hc_core_socket_path
@@ -69,14 +80,25 @@ from ..client import HcTransportError
 from ..client import TerminalRecord
 from ..client import probe_socket_alive
 from .environment import build_private_hc_environment
+from .environment import launch_environment
 from .environment import write_private_hc_config
 from .naming import member_terminal_labels
 from .naming import member_terminal_name
+from .naming import parse_member_terminal_labels
 from .naming import reconcile_orphan_terminals
 from .observations import member_observations
 
 
 _NOT_WANTED = "mobe is stopping. The Agent was not started."
+_LOG = logging.getLogger(__name__)
+
+
+class TerminalStopUnconfirmedError(RuntimeError):
+    """Raised when the supervisor cannot confirm a member terminal stop or removal."""
+
+
+class TerminalStopRefusedError(TerminalStopUnconfirmedError):
+    """Raised when a member terminal stop is explicitly refused by guard or hc policy."""
 
 
 class HcGenerationIncompatibleError(RuntimeError):
@@ -108,6 +130,9 @@ class SupervisorSnapshot:
     tracked_terminals: tuple[str, ...]
 
 
+_FOLDER_QUESTION = "trust this folder"
+
+
 class PrivateCoreSupervisor:
     """Own one private hc core and its daemon-owned terminal records."""
 
@@ -126,6 +151,7 @@ class PrivateCoreSupervisor:
         version_remover: Callable[[str, Path], bool] | None = None,
         active_launch_rows: Iterable[Any] | None = None,
         active_launch_rows_source: Callable[[], Iterable[Any]] | None = None,
+        preserved_terminals_source: Callable[[], Iterable[tuple[str, str, str, str, str]]] | None = None,
         subscription_timeout: float = 0.2,
         startup_timeout: float = 5.0,
         acquire_timeout: float = 30.0,
@@ -157,6 +183,7 @@ class PrivateCoreSupervisor:
         else:
             rows = tuple(active_launch_rows or ())
             self._active_launch_rows = lambda: rows
+        self._preserved_terminals = preserved_terminals_source or (lambda: ())
         self._subscription_timeout = subscription_timeout
         self._startup_timeout = startup_timeout
         self._acquire_timeout = acquire_timeout
@@ -176,6 +203,7 @@ class PrivateCoreSupervisor:
         self._pending_old_versions: set[str] = set()
         self._runtime_cleanup_warnings: tuple[str, ...] = ()
         self._closed = False
+        self._watchers: list[Callable[[str | None], None]] = []
 
     def snapshot(self) -> SupervisorSnapshot:
         with self._state_lock:
@@ -223,16 +251,27 @@ class PrivateCoreSupervisor:
             result.extend(role)
         return tuple(result)
 
+    def _live_record(self, observed: ObservedTerminal) -> TerminalRecord | None:
+        """The stream cache's record of a current launch; the caller holds the state lock."""
+        if (self._closed or not self._running or self._generation_incompatible
+                or not observed.core_id or self._status_core_id != observed.core_id):
+            return None
+        record = self._tracked.get(observed.ref)
+        if record is None or record.state != 'live' or not observed.launch_id or not observed.process_pid:
+            return None
+        return record if member_observations((record,), observed.key, observed.core_id) == (observed,) else None
+
+    def member_started_ms(self, observed: ObservedTerminal) -> int | None:
+        """When hc started a current launch that has no state, None for every other launch."""
+        with self._state_lock:
+            record = self._live_record(observed)
+            return record.created_ms if record is not None and record.status is None else None
+
     def member_status(self, observed: ObservedTerminal) -> tuple[str, str | None, int] | None:
         """Read a current launch's self-report from the supervisor's stream cache."""
         with self._state_lock:
-            if (self._closed or not self._running or self._generation_incompatible
-                    or not observed.core_id or self._status_core_id != observed.core_id):
-                return None
-            record = self._tracked.get(observed.ref)
-            if record is None or record.state != 'live' or not observed.launch_id or not observed.process_pid:
-                return None
-            if member_observations((record,), observed.key, observed.core_id) != (observed,):
+            record = self._live_record(observed)
+            if record is None:
                 return None
             status, since = record.status, record.status_ms
             if status is None or type(since) is not int or since < 0:
@@ -240,7 +279,33 @@ class PrivateCoreSupervisor:
             if status.state not in {'working', 'idle', 'done', 'error', 'blocked'}:
                 return None
             kind = status.kind if status.state == 'blocked' and status.kind in {'permission', 'question', 'auth'} else None
+            if kind == 'permission' and status.msg == _FOLDER_QUESTION:
+                kind = 'trust'
             return status.state, kind, since
+
+    def member_records(self) -> dict[MemberTerminalKey, TerminalRecord] | None:
+        """What the event stream last said about each member terminal, None while it says nothing."""
+        with self._state_lock:
+            if self._closed or not self._running or self._generation_incompatible or self._status_core_id is None:
+                return None
+            records = tuple(self._tracked.values())
+        result: dict[MemberTerminalKey, TerminalRecord] = {}
+        for record in records:
+            labels = parse_member_terminal_labels(record.labels)
+            if labels is not None:
+                key = MemberTerminalKey(labels['agent_id'], labels['member'], labels['role'])
+                if record.state == 'live' or key not in result:
+                    result[key] = record
+        return result
+
+    def watch(self, changed: Callable[[str | None], None]) -> Callable[[], None]:
+        """Call *changed* with the address of each event, or None after a whole new snapshot."""
+        self._watchers.append(changed)
+        return lambda: self._watchers.remove(changed)
+
+    def _tell(self, terminal: str | None) -> None:
+        for changed in tuple(self._watchers):
+            changed(terminal)
 
     def observe_existing_member(self, observed: ObservedTerminal) -> None:
         """Subscribe on adoption without starting a missing core."""
@@ -341,6 +406,7 @@ class PrivateCoreSupervisor:
                 labels["mobe.hc_version"] = self._core_version
                 if not wanted():
                     raise HcNotWantedError(_NOT_WANTED)
+                argv, env = launch_environment(argv, env, self._environment)
                 terminal = client.terminal_run(
                     argv,
                     cwd=cwd,
@@ -361,6 +427,8 @@ class PrivateCoreSupervisor:
         finally:
             with self._state_lock:
                 self._pending_launches -= 1
+                if not self._pending_launches:
+                    self._pending_events.clear()
 
     def viewer_executable(self) -> Path:
         return self._acquire().result(timeout=self._acquire_timeout)
@@ -377,15 +445,20 @@ class PrivateCoreSupervisor:
             client = self._client_factory(self._socket)
             hello = client.hello()
             if hello.generation != self.lock.generation or hello.core.id != observed.core_id:
-                raise RuntimeError("Cannot stop a terminal after the core identity changed")
+                raise TerminalStopUnconfirmedError("Cannot stop a terminal after the core identity changed")
             record = client.terminal_get(observed.ref)
             matches = member_observations((record,), observed.key, hello.core.id)
             if not matches or not observed.launch_id or matches[0].launch_id != observed.launch_id:
-                raise RuntimeError("Cannot stop a different member launch")
-            if ended_only and record.state == "live":
-                return
-            if record.state == "live":
-                client.terminal_kill(record.address)
+                raise TerminalStopUnconfirmedError("Cannot stop a different member launch")
+            evidence = matches[0].evidence
+            if evidence is TerminalEvidence.UNKNOWN:
+                raise TerminalStopUnconfirmedError("Cannot confirm member terminal state before stop")
+            if ended_only and evidence is TerminalEvidence.LIVE:
+                raise TerminalStopRefusedError("Cannot remove a live member terminal under ended_only")
+            if evidence is TerminalEvidence.LIVE:
+                killed = client.terminal_kill(record.address)
+                if killed.state == "live":
+                    raise TerminalStopUnconfirmedError("Terminal remained live after terminal.kill")
             client.terminal_rm(record.address)
             with self._state_lock:
                 self._tracked.pop(record.address, None)
@@ -393,7 +466,7 @@ class PrivateCoreSupervisor:
 
     def remove_terminal(self, terminal: str) -> Mapping[str, Any]:
         with self._lifecycle_lock:
-            client = self._require_client()
+            client = self.require_client()
             result = client.terminal_rm(terminal)
             with self._state_lock:
                 self._tracked.pop(terminal, None)
@@ -424,7 +497,7 @@ class PrivateCoreSupervisor:
         return current
 
     def reconcile_versions(self) -> None:
-        client = self._require_client()
+        client = self.require_client()
         status = client.server_status()
         if not all(holder.current for holder in status.holders):
             return
@@ -510,7 +583,13 @@ class PrivateCoreSupervisor:
         with self._lifecycle_lock:
             with self._state_lock:
                 terminals = tuple(self._tracked.values())
-            orphaned = reconcile_orphan_terminals(terminals, self._active_launch_rows())
+                core_id = self._status_core_id
+            orphaned = reconcile_orphan_terminals(
+                terminals,
+                self._active_launch_rows(),
+                preserved_terminals=self._preserved_terminals(),
+                core_id=core_id,
+            )
             for address in orphaned:
                 try:
                     client.terminal_kill(address)
@@ -557,6 +636,7 @@ class PrivateCoreSupervisor:
 
     def _follow_events(self, client: HcClient, subscription: HcEventSubscription) -> None:
         delay = 0.05
+        self._tell(None)
         while True:
             with self._state_lock:
                 if self._closed or self._subscription is not subscription:
@@ -585,8 +665,10 @@ class PrivateCoreSupervisor:
                     self._status_core_id = core_id
                     self._tracked = {item.address: item for item in fresh.snapshot.terminals}
                 delay = 0.05
+                self._tell(None)
                 continue
             self._apply_event(event, subscription)
+            self._tell(None if event.type == "missed" else event.terminal)
 
     def _apply_event(self, event: HcStreamEvent, subscription: HcEventSubscription) -> None:
         if event.type == 'status' and event.terminal:
@@ -600,7 +682,7 @@ class PrivateCoreSupervisor:
                 self._tracked = {
                     item.address: item for item in event.snapshot.terminals
                 }
-            self._reconcile_orphans(self._require_client())
+            self._reconcile_orphans(self.require_client())
             self._maybe_stop_when_idle()
             return
         terminal = event.terminal
@@ -612,11 +694,12 @@ class PrivateCoreSupervisor:
             current = self._tracked.get(terminal)
             if event.type == "removed":
                 self._tracked.pop(terminal, None)
-                if current is None:
+                if current is None and self._pending_launches:
                     self._pending_events.setdefault(terminal, set()).add("removed")
             elif event.type in {"finished", "lost"}:
                 if current is None:
-                    self._pending_events.setdefault(terminal, set()).add(event.type)
+                    if self._pending_launches:
+                        self._pending_events.setdefault(terminal, set()).add(event.type)
                 else:
                     self._tracked[terminal] = replace(current, state=event.type)
         if event.type == "removed":
@@ -660,10 +743,27 @@ class PrivateCoreSupervisor:
                 client = self._client
             if client is None:
                 return
-            client.server_stop()
+            try:
+                client.server_stop()
+            except (HcTransportError, OSError) as error:
+                _LOG.warning("private hc idle server.stop failed: %s", error)
+                with self._state_lock:
+                    self._runtime_cleanup_warnings = (
+                        *self._runtime_cleanup_warnings,
+                        f"idle server.stop failed: {error}",
+                    )
+                return
             deadline = time.monotonic() + min(self._startup_timeout, 1.0)
             while time.monotonic() < deadline and probe_socket_alive(self._socket):
                 time.sleep(0.01)
+            if probe_socket_alive(self._socket):
+                _LOG.warning("private hc idle server.stop left core socket alive")
+                with self._state_lock:
+                    self._runtime_cleanup_warnings = (
+                        *self._runtime_cleanup_warnings,
+                        "idle server.stop left core socket alive",
+                    )
+                return
             failures = tuple(self._cleanup(hc_session_name(self.home)))
             with self._state_lock:
                 self._running = False
@@ -702,7 +802,7 @@ class PrivateCoreSupervisor:
             time.sleep(0.01)
         raise RuntimeError("private hc core did not open its socket")
 
-    def _require_client(self) -> HcClient:
+    def require_client(self) -> HcClient:
         with self._state_lock:
             client = self._client
         if client is None:

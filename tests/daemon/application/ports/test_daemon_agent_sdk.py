@@ -1,17 +1,10 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from tests.daemon.harnesses.agent_sdk.driver.support import (
-    ClientFactory as StreamingClientFactory,
-    FakeClient as StreamingFakeClient,
-    process as streaming_process,
-    wait_for_results as wait_for_streaming_results,
-)
 
 from mobe.core.app import (
     DaemonEventBridge,
@@ -21,7 +14,6 @@ from mobe.core.app import (
     HarnessResultStatus,
     ManagedHarnessRuntime,
 )
-from mobe.core.runtime.ports import delivery_prompt
 from mobe.kernel import canonical_agent_uri
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 from mobe.core.domain.messaging.inbox import (
@@ -53,42 +45,9 @@ def _isolated_environment(tmp_path: Path, monkeypatch) -> None:  # type: ignore[
     monkeypatch.setenv("MOBE_NETWORK_ISOLATED", "1")
 
 
-@dataclass(frozen=True)
-class _RenderedBatchDelivery:
-    """Future batch envelope accepted by the real streaming process boundary."""
-
-    delivery_id: str
-    conversation_id: str
-    sender: str
-    recipient: str
-    message: str
-    batch_cursor: str
-    message_ids: tuple[str, ...]
-    origin: object | None = None
-    hook_text: str | None = None
-    hook_request: bool = False
-    notice: bool = False
-
-
 class FakeTransport:
     def close(self) -> None:
         pass
-
-
-class _TurnObserver:
-    def __init__(self) -> None:
-        self.started: list[str] = []
-        self.completed: list[str] = []
-
-    def turn_started(self, delivery, *, started_at_ms: int, turn_id: str) -> None:
-        assert turn_id
-        del started_at_ms
-        self.started.append(delivery.delivery_id)
-
-    def __call__(self, delivery, result, *, turn_id: str, **kwargs) -> None:
-        assert turn_id
-        del result, kwargs
-        self.completed.append(delivery.delivery_id)
 
 
 class StreamingProcess:
@@ -214,7 +173,7 @@ def write_desired_state(path: Path) -> None:
                     {
                         "provider": "claude",
                         "name": "claude-worker",
-                        "headless": True,
+                        "headless": False,
                         "args": [],
                         "ownership": "managed",
                     }
@@ -281,67 +240,6 @@ def test_batch_delivery_and_result_reject_a_non_member_identity() -> None:
             status=HarnessResultStatus.COMPLETED,
             message_ids=("delivery-1", "delivery-2"),
         )
-
-
-def test_real_streaming_client_query_gets_batch_text_without_scalar_wrapping() -> None:
-    client = StreamingFakeClient(["batch complete"])
-    observer = _TurnObserver()
-    process = streaming_process(
-        StreamingClientFactory([client]), on_turn_completed=observer
-    )
-    batch = _RenderedBatchDelivery(
-        delivery_id="delivery-1",
-        conversation_id="conversation-batch",
-        sender="requester",
-        recipient=WORKER_URI,
-        message=BATCH_TEXT,
-        batch_cursor="cursor-runtime",
-        message_ids=("delivery-1", "delivery-2"),
-    )
-    try:
-        assert process.enqueue(batch)  # type: ignore[arg-type]
-        [result] = wait_for_streaming_results(process, 1)
-
-        assert result.status is HarnessResultStatus.COMPLETED
-        assert result.delivery_id == "delivery-1"
-        assert result.message_ids == ("delivery-1", "delivery-2")
-        assert observer.started == ["delivery-1", "delivery-2"]
-        assert observer.completed == ["delivery-1", "delivery-2"]
-        assert client.queries == [BATCH_TEXT]
-        assert client.queries[0].startswith("[Harness Network inbox batch")
-        assert "message from requester" not in client.queries[0]
-    finally:
-        process.stop()
-
-
-def test_real_streaming_client_query_preserves_hook_text_protocol() -> None:
-    client = StreamingFakeClient(["hook complete"])
-    process = streaming_process(StreamingClientFactory([client]))
-    hook = HarnessDelivery(
-        delivery_id="hook-1",
-        conversation_id="conversation-hook",
-        sender="mechanism",
-        recipient=WORKER_URI,
-        message='{"request":"raw hook protocol"}',
-        hook_text="HOOK-TEXT-SENTINEL",
-        hook_request=True,
-    )
-    expected = (
-        f"[Harness Network message from mechanism to {WORKER_URI}]\n"
-        '{"request":"raw hook protocol"}\n\n'
-        "<<<MOBE-HOOK>>>\n"
-        "HOOK-TEXT-SENTINEL\n"
-        "<<<END-MOBE-HOOK>>>"
-    )
-    try:
-        assert process.enqueue(hook)
-        [result] = wait_for_streaming_results(process, 1)
-
-        assert result.status is HarnessResultStatus.COMPLETED
-        assert delivery_prompt(hook) == expected
-        assert client.queries == [expected]
-    finally:
-        process.stop()
 
 
 def test_daemon_managed_model_edge_dispatches_one_canonical_batch(

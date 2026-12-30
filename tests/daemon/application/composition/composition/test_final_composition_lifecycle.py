@@ -366,7 +366,7 @@ def test_production_lifecycle_composition_runs_all_four_domain_ports(
 
 
 def test_explicit_lifecycle_start_retires_same_entity_restore_aba(
-    tmp_path: Path, request,
+    tmp_path: Path, request, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A prior A suppression cannot revive after explicit A -> B -> A."""
 
@@ -399,9 +399,14 @@ def test_explicit_lifecycle_start_retires_same_entity_restore_aba(
         restart_backoff_seconds=0,
     actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     harnesses = HarnessPortClient(harness_actor, harness_events)
+    from tests.daemon.cells.runtime.cell_runtime_support import uid_for
+    from tests.support.members.model_binding import bind_launch, configure_cells
+
     app._harnesses = harnesses
     app._inbox = _Inbox()  # type: ignore[assignment]
     app._presence = _Presence()  # type: ignore[assignment]
+    app.user_id = uid_for("user:owner")
+    assert configure_cells(app, monkeypatch) is not None
     app._start_lifecycle_manager(
         transport=_Transport(),  # type: ignore[arg-type]
         inbox=app._inbox,  # type: ignore[arg-type]
@@ -409,13 +414,14 @@ def test_explicit_lifecycle_start_retires_same_entity_restore_aba(
         harnesses=harnesses,  # type: ignore[arg-type]
     )
 
-    spec_a = HarnessLaunchSpec(
-        "codex", "worker", True, args=("--sandbox", "read-only")
-    )
-    spec_b = HarnessLaunchSpec(
-        "codex", "worker", True, args=("--sandbox", "workspace-write")
-    )
     agent = app.agents.create("worker")
+    spec_a = bind_launch(
+        app, HarnessLaunchSpec("codex", "worker", True, args=("--sandbox", "read-only"))
+    )
+    spec_b = bind_launch(
+        app,
+        HarnessLaunchSpec("codex", "worker", True, args=("--sandbox", "workspace-write")),
+    )
     app.desired_state.upsert_harness(spec_a)
     app.agents.suppress_restore(
         agent.actor,
@@ -561,7 +567,7 @@ def test_application_preserves_lifecycle_domain_error_code(
         LifecycleSpec(
             agent_name="worker",
             actor="agent:owner:node-1:worker",
-            harness=HarnessLaunchProjection("pi", "worker", True),
+            harness=HarnessLaunchProjection("jev", "worker", True),
             route=RouteSpec("agent:owner:node-1:worker", "live/worker", "inbox/worker"),
         ),
     )
@@ -581,7 +587,7 @@ def _lifecycle_create_operation(operation_id: str = "op") -> LifecycleOperation:
         LifecycleSpec(
             agent_name="worker",
             actor="agent:owner:node-1:worker",
-            harness=HarnessLaunchProjection("pi", "worker", True),
+            harness=HarnessLaunchProjection("jev", "worker", True),
             route=RouteSpec("agent:owner:node-1:worker", "live/worker", "inbox/worker"),
         ),
     )

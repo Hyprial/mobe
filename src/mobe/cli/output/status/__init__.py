@@ -3,6 +3,9 @@
 The 主 Agent label and the reset views render the daemon's ``main`` field and
 ``agent.reset(.preview)`` answers as given (#1519); nothing here decides
 which Agent is main or what a reset clears.
+
+A running program without a state is not at its input box yet (#2473). Its row
+says so in place of ``online``, by the reason of the run state alone.
 """
 from __future__ import annotations
 
@@ -15,7 +18,13 @@ _STATES = frozenset({
     "unknown", "starting", "idle", "in-turn", "blocked", "suspected-stuck",
     "stopping", "not-running",
 })
+_WAITING = {
+    "trust-wait": "等你在终端里确认是否信任这个文件夹",
+    "program-starting": "正在启动",
+    "no-input-yet": "还没到输入框，可能在等你确认，请打开终端看看",
+}
 _REASONS = frozenset({
+    *_WAITING,
     "source-unavailable", "process-exited", "start-pending", "stop-pending",
     "carrier-stale", "conflicting-facts", "observation-gap", "partial-turn-coverage",
     "permission-wait", "provider-block", "turn-over-budget", "producer-quiet",
@@ -88,10 +97,33 @@ def _list_label(row: Mapping[str, Any]) -> str:
     return f"{label}（主 Agent）" if row.get("main") is True else label
 
 
+_OLD_PROGRAMS = {
+    "ended": "更新 mobe 时，旧版打开的程序已经结束；如果当时正在回答，那次没答完的回答丢了。消息都还在",
+    "not-ended": "还不能确认旧版打开的程序已经结束，所以没有启动新的。消息都还在；"
+                 "发消息给它、手动启动或重启 mobe 时会再试一次，一直不行就重启电脑",
+    "unknown": "认不出这个程序是不是更新 mobe 之前打开的，所以没有动它。如果它收不到新消息，请停止这个 Agent 再启动",
+}
+
+
 def _session_note(row: Mapping[str, Any]) -> dict[str, str]:
-    if row.get("restoreStatus") != "new-session":
-        return {}
-    return {"restoreStatus": "没有找到之前的会话，已新开"}
+    notes = {}
+    if row.get("restoreStatus") == "new-session":
+        notes["restoreStatus"] = "没有可以接续的会话，已新开"
+    if row.get("restoreStatus") == "waiting-for-model":
+        notes["restoreStatus"] = "在等选模型"
+    if row.get("sessionInUse"):
+        notes["sessionInUse"] = "；".join(
+            f"成员 {item['member']} 没有启动：会话正被成员 {item['usedBy']} 使用" for item in row["sessionInUse"])
+    if row.get("oldPrograms"):
+        notes["oldPrograms"] = "；".join(
+            f"成员 {item['member']}：{_OLD_PROGRAMS.get(item['result'], item['result'])}" for item in row["oldPrograms"])
+    return notes
+
+
+def _waiting_status(row: Mapping[str, Any]) -> dict[str, str]:
+    run = row.get("runState")
+    text = _WAITING.get(str(run.get("reason"))) if isinstance(run, Mapping) else None
+    return {"status": text} if text else {}
 
 
 def render_agent_list(data: Mapping[str, Any]) -> str:
@@ -103,6 +135,7 @@ def render_agent_list(data: Mapping[str, Any]) -> str:
     visible = dict(data)
     visible["agents"] = [
         {"agent": _list_label(row), **row, "runState": format_run_state(row.get("runState")),
+         **_waiting_status(row),
          **({"status": "正在删除"} if row.get("status") == "deleting" else {}),
          **_session_note(row)}
         for row in data["agents"]

@@ -100,6 +100,7 @@ class ReconcileStepKind(StrEnum):
     """Planned reconcile action per member."""
 
     NOOP = "noop"
+    DEFER = "defer"
     START = "start"
     DRAIN_AND_RESTART = "drain-and-restart"
     FENCE_DRAIN_AND_STOP = "fence-drain-and-stop"
@@ -122,6 +123,7 @@ class MemberRuntimeRecord:
     pending_revision: int | None = None
     stop_failed: bool = False
     active_base_digest: str | None = None
+    binding_deferred: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +134,7 @@ class PlannedMemberAction:
     kind: ReconcileStepKind
     desired: DesiredMemberSpec | None = None
     reason: str | None = None
+    drain_carrier: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,8 +162,11 @@ def _digest_of(cell: Cell) -> str:
 
 def _awaits_local_facts(current_members: Mapping[str, MemberRuntimeRecord]) -> bool:
     return any(
-        record.phase is ReconcileMemberPhase.FAILED
-        and (record.last_error or "").startswith(MISSING_FACTS_PREFIX)
+        record.binding_deferred
+        or (
+            record.phase is ReconcileMemberPhase.FAILED
+            and (record.last_error or "").startswith(MISSING_FACTS_PREFIX)
+        )
         for record in current_members.values()
     )
 
@@ -288,6 +294,19 @@ def plan_cell_reconcile(
         desired_names.add(doc_member.name)
         key = ReconcileMemberKey(agent_id, doc_member.name)
         facts = facts_port.facts_for(agent_id, doc_member.name)
+        if (
+            facts is not None
+            and facts.binding_pending
+            and current_members.get(doc_member.name) is not None
+        ):
+            actions.append(
+                PlannedMemberAction(
+                    key=key,
+                    kind=ReconcileStepKind.DEFER,
+                    reason="model-binding-pending",
+                )
+            )
+            continue
         spec, error_reason = resolve_member_desired_spec(agent_id, doc_member, facts)
         if spec is not None and facts is not None and facts.held:
             missing_facts_problem = True
@@ -306,6 +325,7 @@ def plan_cell_reconcile(
                     key=key,
                     kind=ReconcileStepKind.FAIL_MISSING_FACTS,
                     reason=error_reason,
+                    drain_carrier=bool(facts is not None and facts.binding_drain),
                 )
             )
             continue

@@ -116,7 +116,12 @@ class _GraphWorkflowServiceOps:
                 if item.kind == "turn" and not item.event_id.startswith(
                     "workflow-request:"
                 ):
-                    text += f"\nExplicit rework: inspect mobe workflow inspect {graph_id}. Reset your old completion flag before acting on a new request; do not reuse an old request ID."
+                    text += (
+                        "\nExplicit rework: your earlier result is already cleared, there is nothing to reset. "
+                        "A new request with its own requestId follows; do the work again and hand it in with "
+                        "the workflow_complete tool and that requestId. Do not reuse an old request ID. "
+                        f"Only when you need the current state: mobe workflow inspect {graph_id} --json"
+                    )
                 message = self.sender.send(
                     recipient=item.recipient,
                     text=text,

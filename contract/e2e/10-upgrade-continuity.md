@@ -145,8 +145,9 @@ track and receipt rather than Git tags or `settings.json`.
     `mobe agent config rebind <session agent> --source <private copy of its config> --dry-run`
     passes the same quiescence proof a real rebind takes (KP-238). The copy has
     directories 700 and files 600, which rebind requires of every staging entry. Then
-    `mobe agent start --headless` starts it under a fresh daemon-minted session
-    with the same id address.
+    `mobe agent start --json` starts it under a fresh session
+    with the same id address. There is no real program in its terminal, so this
+    proves the registration and nothing about a program.
 11. Look at both messages in FIFO order with `message.query`, restart and look
     again: each still waits once. The new daemon runs with its default sender
     check (`MOBE_SENDER_AUTH_MODE=enforce`), where the driver has no session,
@@ -238,8 +239,7 @@ Removed checks, with the reason and where the replacement lives:
   `mobe agent config rebind --dry-run` on the session agent is not refused with
   `AGENT_CONFIG_REBIND_NOT_QUIESCENT` (KP-238).
 - The session agent registered on the old daemon starts again on the upgraded
-  daemon as a daemon-managed headless member under a fresh minted session: the
-  same id address, a new session generation, listed among the daemon's agents.
+  daemon in a terminal under a fresh session: the same id address, a new session generation, listed among the daemon's agents.
   Nothing on the upgraded daemon registers a session by hand; the retired
   `session.register` is not a replacement surface.
 - The held-open old Channel is explicitly refused rather than carried over: the
