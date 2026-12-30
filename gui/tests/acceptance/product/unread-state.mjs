@@ -117,11 +117,20 @@ function sidebar(root, ids) {
         range.setEnd(text, index + char.length);
         const box = range.getBoundingClientRect();
         const inset = Math.min(0.5, box.width / 4);
-        const xs = [box.left + inset, box.x + box.width / 2, box.right - inset];
+        const hitLine = y => {
+          if (document.elementFromPoint(box.left + inset, y) !== area.hit ||
+              document.elementFromPoint(box.x + box.width / 2, y) !== area.hit) return false;
+          const end = document.elementFromPoint(box.right - inset, y);
+          if (end === area.hit) return true;
+          if (!end || !node.contains(end) || !(text.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+          const start = end.getBoundingClientRect().left;
+          return start >= box.right - 0.5 && start <= box.right + 1 &&
+            document.elementFromPoint(box.right - Math.min(1.5, box.width / 3), y) === area.hit;
+        };
         const upper = box.top + box.height / 4, lower = box.bottom - box.height / 4;
         if (!box.width || !box.height || box.left < area.left - 0.5 || box.right > area.right + 0.5 ||
             upper < area.top || lower > area.bottom || !button && box.bottom > area.bottom + 0.5 ||
-            !xs.every(x => [upper, box.y + box.height / 2, lower].every(y => document.elementFromPoint(x, y) === area.hit))) return null;
+            ![upper, box.y + box.height / 2, lower].every(hitLine)) return null;
         if (observe && area.hit !== text.parentElement) {
           const target = text.parentElement;
           if (!through.has(target)) through.set(target, []);

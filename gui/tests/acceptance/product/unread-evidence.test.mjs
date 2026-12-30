@@ -19,7 +19,8 @@ function session(badges, total, replies = items) {
   let painted, center;
   Object.defineProperty(document, 'elementFromPoint', {
     configurable: true, value: x => painted?.closest('[data-clipped]') ||
-      painted?.closest('[data-slit]') && Math.abs(x - center) > 0.5 ? null : painted,
+      painted?.closest('[data-slit]') && Math.abs(x - center) > 0.5 ? null :
+      painted?.dataset.adjacent && painted.nextElementSibling && x - center > 1.1 ? painted.nextElementSibling : painted,
   });
   vi.spyOn(document, 'createRange').mockImplementation(() => {
     let element, start;
@@ -526,6 +527,42 @@ function withOtherCount(second, count) {
   mark.append(full);
   sample.root.querySelector('ul').append(extra);
   return { ...sample, mark, visual, full };
+}
+
+for (const target of ['total', 'badge']) {
+  test('adjoining spans keep the full ' + target + ' across a rounded pixel boundary', async () => {
+    const sample = second => {
+      const { page, root, visual } = withOtherCount(second, 102);
+      const host = target === 'total' ? root.firstElementChild : visual;
+      const digits = target === 'total' ? String(103 + second) : '99+';
+      host.replaceChildren(target === 'total' ? '会话未读 · ' : '');
+      const parts = Array.from(digits, (char, i) => {
+        const span = document.createElement('span');
+        span.dataset.left = String(48.25 + 5 * i);
+        span.dataset.adjacent = 'true';
+        span.textContent = char;
+        host.append(span);
+        return span;
+      });
+      return { read: () => sidebarCounts(page, ids), parts };
+    };
+    const before = await sample(1).read();
+    assert.ok(pairedCounts(before, counts));
+    const { read, parts } = sample(0);
+    const matches = async () => pairedCounts(await read(), [1, 0], before);
+    assert.ok(await matches());
+    parts[1].dataset.left = '60';
+    assert.equal(await matches(), false);
+    parts[1].dataset.left = '53.25';
+    assert.ok(await matches());
+    parts[1].dataset.clipped = 'true';
+    assert.equal(await matches(), false);
+    delete parts[1].dataset.clipped;
+    parts[1].dataset.left = '42';
+    assert.equal(await matches(), false);
+    parts[1].remove();
+    assert.equal(await matches(), false);
+  });
 }
 
 for (const count of [99, 100, 102]) {
