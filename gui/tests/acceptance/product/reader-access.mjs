@@ -7,7 +7,7 @@ import { feedPage, inBrowser, postCard } from './journey.mjs';
 import { admissionStatus, expectedRoster, verifyDenial, verifyReceipt, verifyRoster } from './paired-membership.mjs';
 import { admission, history, until } from './paired-session.mjs';
 import { openList } from './post-room.mjs';
-import { beforeRemoval, follow } from './reader-actions.mjs';
+import { beforeRemoval, follow, removedChat } from './reader-actions.mjs';
 import { sameSource } from './reader-evidence.mjs';
 import { operator, source } from './reader-identity.mjs';
 
@@ -59,10 +59,12 @@ async function remove({ writer, reader, original }) {
   assert.ok(removed);
 }
 
-async function hidden({ writer, reader, post, page, parent, answer, link }) {
+async function hidden(lab) {
+  const { writer, reader, post, page, parent, answer, link } = lab;
   const refused = request => verifyDenial(request, conversationId, 'removed');
   await refused(() => history(reader, conversationId));
   await refused(() => reader.call('feed.blocks.get', target));
+  if (lab.chat) await refused(() => reader.call('feed.blocks.replies.list', target));
   await refused(() => reader.call('feed.blocks.ref.resolve', { ref: post.ref }));
   const stale = 'stale-' + randomUUID();
   await refused(() => reader.call('conversations.post', {
@@ -71,6 +73,10 @@ async function hidden({ writer, reader, post, page, parent, answer, link }) {
   const own = await history(writer, conversationId);
   assert.ok(own.some(row => row.messageId === blockId && row.message === post.message && row.published === true));
   assert.ok(!own.some(row => row.message === stale));
+  if (lab.chat) {
+    await removedChat(lab, own);
+    await page.bringToFront();
+  }
   if (mode === 'comment' || mode === 'retry') assert.ok(!own.some(row => row.message === answer));
   for (const params of [{}, { org }]) {
     const list = await reader.call('feed.blocks.list', { ...params, list: 'all', limit: 50 });
@@ -94,8 +100,8 @@ async function hidden({ writer, reader, post, page, parent, answer, link }) {
   await absent();
 }
 
-async function exercise(writer, reader, post, original, authorPage, page) {
-  const lab = { writer, reader, post, original, page, authorPage, mode, admissionId: original.joinId,
+async function exercise(writer, reader, post, original, authorPage, page, chat) {
+  const lab = { chat, writer, reader, post, original, page, authorPage, mode, admissionId: original.joinId,
     parent: 'question-' + randomUUID(), answer: 'answer-' + randomUUID(),
     replySent: () => { report.sent = true; } };
   if (!await observe('before', () => beforeRemoval(lab))) {
@@ -120,8 +126,11 @@ async function run() {
   const browser = await launchBrowser();
   try {
     await inBrowser({ ...writer, browser, visit: ({ page: authorPage }) =>
-      inBrowser({ ...reader, browser, visit: ({ page }) =>
-        exercise(writer, reader, post, original, authorPage, page) }) });
+      inBrowser({ ...reader, browser, visit: ({ page }) => {
+        const runWith = chat => exercise(writer, reader, post, original, authorPage, page, chat);
+        if (!['locate', 'reply'].includes(mode)) return runWith();
+        return inBrowser({ ...reader, browser, visit: ({ page: chat }) => runWith(chat) });
+      } }) });
   } finally {
     await browser.close();
   }

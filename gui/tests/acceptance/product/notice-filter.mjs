@@ -1,7 +1,8 @@
-/** F27.11. Open the newest entry first and verify the unread IDs on both pages before reading the rest. */
+/** F27.11. Read the newest and penultimate entries before testing the mixed continuation. */
 import assert from 'node:assert/strict';
 import { waitFor } from '../support/home.mjs';
 import { button, product } from './journey.mjs';
+import { unreadPageIds } from './reader-evidence.mjs';
 import { badge, noticeDesk, popup, row, settle, show, snapshot, visitMember } from './notices.mjs';
 
 const area = page => page.locator('[data-page="notifications"]');
@@ -31,7 +32,7 @@ async function full(page, event) {
 }
 
 await product('F27.11', async ({ check, block }) => {
-  await noticeDesk(22, async session => {
+  await noticeDesk(23, async session => {
     const { page, ipc, fixture: { events } } = session;
     const oldest = events[0];
     const newest = events.at(-1);
@@ -47,7 +48,7 @@ await product('F27.11', async ({ check, block }) => {
       await row(page, oldest).waitFor();
       await pageIds(page, descending);
       assert.ok(available);
-      await readFilter(page, 22);
+      await readFilter(page, descending.length);
       await pageIds(page, descending.slice(0, 20));
       await filter(page, '全部').click();
       await row(page, newest).waitFor();
@@ -58,21 +59,43 @@ await product('F27.11', async ({ check, block }) => {
     if (!available) return block('outcome', 'Unread filter unavailable');
     await check('outcome', async () => {
       await visitMember(page, newest);
+      await badge(page, 22);
+      await full(page, newest);
+      await button(page, '加载更多').click();
+      await pageIds(page, descending);
+      const olderRead = events[1];
+      await visitMember(page, olderRead);
       await badge(page, 21);
       await full(page, newest);
-      const unread = descending.slice(1);
-      const split = [[newest.id, false], ...unread.map(event => [event.id, true])];
-      assert.deepEqual(await snapshot(ipc), split);
-      await readFilter(page, 21);
+      const split = descending.map(event => [event.id, event !== newest && event !== olderRead]);
+      const actual = await settle(session);
+      assert.deepEqual(actual, split);
+      const unread = descending.filter(event => event !== newest && event !== olderRead);
+      assert.deepEqual(unreadPageIds(descending, actual, 20), unread.map(event => event.id));
+      assert.deepEqual(descending.slice(21), [olderRead, oldest]);
+      assert.equal(session.count('notifications.seen'), 2);
+      await readFilter(page, unread.length);
       await row(page, newest).waitFor({ state: 'detached' });
       await pageIds(page, unread.slice(0, 20));
-      await button(page, '加载更多').click();
+      assert.deepEqual(await settle(session), split);
+      const continuation = page.waitForRequest(r => r.url().endsWith('/notifications.list') &&
+        r.method() === 'POST' && Boolean(r.postDataJSON()?.cursor), { timeout: 5000 });
+      const [request] = await Promise.all([continuation, button(page, '加载更多').click()]);
+      assert.equal(request.postDataJSON().unseenOnly, true);
       await row(page, oldest).waitFor();
       await pageIds(page, unread);
+      assert.equal(await row(page, olderRead).count(), 0);
       assert.deepEqual(await settle(session), split);
-      assert.equal(session.count('notifications.seen'), 1);
+      assert.equal(session.count('notifications.seen'), 2);
       await filter(page, '全部').click();
       await row(page, newest).waitFor();
+      await pageIds(page, descending.slice(0, 20));
+      await button(page, '加载更多').click();
+      await row(page, olderRead).waitFor();
+      await pageIds(page, descending);
+      assert.deepEqual(await settle(session), split);
+      assert.equal(session.count('notifications.seen'), 2);
+      console.log('read and unread after cursor, only unread appended, both restored, status unchanged');
       for (const [index, event] of unread.slice(0, -1).entries()) {
         if (!await row(page, event).count()) await button(page, '加载更多').click();
         await visitMember(page, event);
