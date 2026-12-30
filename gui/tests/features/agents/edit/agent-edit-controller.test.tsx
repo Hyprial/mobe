@@ -14,7 +14,7 @@ import { connectContractMock } from '../../../../src/dev/contract-mock/index';
 import { AgentRequestError } from '../../../../src/features/agents/impl/api/agent-writes';
 import type { AgentModelConfigureRequest, AgentModelStatus } from '../../../../src/features/agents/impl/api/model-binding';
 import { draftFromCell, setResponsibility, type CellDocument } from '../../../../src/features/agents/impl/edit/cell-draft';
-import { prepareAssistantDraft, draftStoreFor, createAgentDraftStore, type AgentDraftStore } from '../../../../src/features/agents/impl/edit/draft-store';
+import { prepareAssistantDraft, draftKey, draftStoreFor, createAgentDraftStore, type AgentDraftStore } from '../../../../src/features/agents/impl/edit/draft-store';
 import {
   useAgentEditController,
   type AgentEditControllerInput,
@@ -1240,4 +1240,25 @@ it('restores the saved directory when the edit draft is discarded', async () => 
   act(() => result.current.actions.onDiscard?.());
   expect(result.current.model.run.cwd).toBe('/work/old');
   expect(shell.toast).toHaveBeenCalledWith('已放弃改动');
+});
+
+it('drops a stored directory draft when the Agent is running again', async () => {
+  const row = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: null, model: null, harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'online' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  const drafts = createAgentDraftStore();
+  drafts.set(draftKey('a.lead', 'alice'), {
+    base: cellAt(1), draft: draftFromCell(cellAt(1)), displayName: 'Lead', cwd: '/work/new', baseCwd: '/work/old',
+    startAfterCreate: false, tab: 'run',
+  });
+  const { result } = harness({
+    sessionIdentity: 'alice', drafts,
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row] },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  expect(result.current.model.run.cwd).toBe('/work/old');
+  expect(result.current.model.run.cwdEditable).toBe(false);
 });

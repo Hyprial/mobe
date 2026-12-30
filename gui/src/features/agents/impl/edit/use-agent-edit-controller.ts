@@ -381,9 +381,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     const draft = rebased?.draft ?? stored?.draft ?? draftFromCell(got.cell);
     const overlaps = [...new Set([...(stored?.overlaps ?? []), ...(rebased?.overlaps ?? [])])];
     const baseDisplayName = row ? row.displayName : null;
-    const baseCwd = stored?.baseCwd ?? row?.cwd ?? '';
-    const cwd = stored?.cwd ?? row?.cwd ?? '';
     const cwdEditable = cwdEditableOf(row, inputRef.current.sessionIdentity);
+    const baseCwd = cwdEditable ? stored?.baseCwd ?? row?.cwd ?? '' : row?.cwd ?? '';
+    const cwd = cwdEditable ? stored?.cwd ?? row?.cwd ?? '' : row?.cwd ?? '';
     patch((s) => ({
       status: 'ready',
       error: null,
