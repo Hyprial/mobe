@@ -17392,6 +17392,24 @@
                   }
                 ],
                 "properties": {
+                  "management": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "agentId": {
+                        "pattern": "^a\\.[a-z2-7]{26}$",
+                        "type": "string"
+                      },
+                      "orgId": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "orgId",
+                      "agentId"
+                    ],
+                    "type": "object"
+                  },
                   "name": {
                     "minLength": 1,
                     "type": "string"
@@ -17631,6 +17649,22 @@
                       "properties": {
                         "code": {
                           "const": "AGENT_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
                         },
                         "message": {
                           "type": "string"
@@ -141939,6 +141973,11 @@
           "code": "AGENT_ERROR",
           "dataSchema": null,
           "description": "The local Agent registry could not be read."
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "The original organization, owner or local Agent no longer matches the confirmation."
         }
       ],
       "httpBinding": {
@@ -141961,6 +142000,24 @@
       "paramsSchema": {
         "additionalProperties": false,
         "properties": {
+          "management": {
+            "additionalProperties": false,
+            "properties": {
+              "agentId": {
+                "pattern": "^a\\.[a-z2-7]{26}$",
+                "type": "string"
+              },
+              "orgId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "orgId",
+              "agentId"
+            ],
+            "type": "object"
+          },
           "name": {
             "minLength": 1,
             "type": "string"

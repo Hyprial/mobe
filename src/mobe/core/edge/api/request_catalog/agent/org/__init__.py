@@ -23,6 +23,8 @@ _CHANGED = {"type": "boolean"}
 def _spec(action: str, *, listed: bool | None) -> MethodSpec:
     mutates = listed is not None
     params = _object({"name": _TEXT, "org": _TEXT}, "name", "org") if mutates else _object({"name": _TEXT}, "name")
+    if listed is True:
+        params["properties"]["management"] = _object({"orgId": _TEXT, "agentId": _AGENT}, "orgId", "agentId")
     row = _object({**_ORG, "listed": {"type": "boolean"}}, "org", "spaceId", "listed")
     if mutates:
         result = _object(
@@ -48,6 +50,11 @@ def _spec(action: str, *, listed: bool | None) -> MethodSpec:
         MethodError(ipc_errors.LOCAL_OPERATOR_REQUIRED, description="This operation requires local IPC."),
         MethodError(AgentError.code, description="The local Agent registry could not be read."),
     )
+    if listed is True:
+        errors += (MethodError(
+            ipc_errors.CALLER_NOT_AUTHORIZED,
+            description="The original organization, owner or local Agent no longer matches the confirmation.",
+        ),)
     retry = "never" if mutates else "safe"
     return MethodSpec(
         name=f"agent.org.{action}", owner="daemon.agent", params_schema=params, result_schema=result, errors=errors,

@@ -591,11 +591,15 @@ class OrgAgentExclusionStore:
             self._save_locked(rows)
             return True
 
-    def include(self, agent_id: str, directory_space: str) -> bool:
+    def include(
+        self, agent_id: str, directory_space: str, *, authorize: Callable[[], None] | None = None,
+    ) -> bool:
         valid_agent = _validate_agent_id(agent_id)
         space_id = _validate_space_id(directory_space)
         with self._locked_mutation():
             rows = self._load_locked()
+            if authorize is not None:
+                authorize()
             filtered = [
                 row
                 for row in rows
