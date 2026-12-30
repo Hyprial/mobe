@@ -160,6 +160,7 @@ interface EditState {
   readonly actor: string | null;
   readonly cwd: string;
   readonly sessionRef: string | null;
+  readonly hasLastSessionId: boolean | null;
   readonly observedCwd: string | null;
   readonly observedCell: CellDocument | null;
   readonly cwdVisible: boolean;
@@ -211,6 +212,7 @@ function initialState(mode: AgentEditMode, drafts: AgentDraftStore | undefined, 
     actor: null,
     cwd: stored?.cwd ?? '',
     sessionRef: null,
+    hasLastSessionId: null,
     observedCwd: null,
     observedCell: null,
     cwdVisible: mode.kind === 'create',
@@ -425,6 +427,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       agentDirectory: rows,
       cwd,
       sessionRef: row?.sessionRef ?? null,
+      hasLastSessionId: row?.hasLastSessionId ?? null,
       observedCwd: row?.cwd ?? null,
       observedCell: got.cell,
       cwdVisible,
@@ -636,7 +639,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       const before = directoryRow(await write.list(), agentId);
       const original = directoryRow(s.agentDirectory, agentId);
       if (!before || !original || before.uri !== original.uri || before.actor !== s.actor || !cwdEditableOf(before, current.sessionIdentity)
-          || (before.cwd ?? '').trim() !== s.baseCwd.trim() || (before.sessionRef ?? null) !== (s.sessionRef ?? null)) {
+          || (before.cwd ?? '').trim() !== s.baseCwd.trim() || (before.sessionRef ?? null) !== (s.sessionRef ?? null)
+          || (before.hasLastSessionId ?? null) !== (s.hasLastSessionId ?? null)) {
         current.drafts?.clear(key);
         patch({ publish: IDLE, review: false });
         shell.notify({ tone: 'warning', text: 'Agent 状态或工作目录已变化，草稿已作废，请重新打开后再试。' });
@@ -673,7 +677,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       const confirmed = directoryRow(await write.list(), agentId);
       if (!confirmed || confirmed.uri !== before.uri || confirmed.actor !== before.actor
           || !cwdEditableOf(confirmed, current.sessionIdentity)
-          || (confirmed.cwd ?? '').trim() !== s.baseCwd.trim() || (confirmed.sessionRef ?? null) !== (before.sessionRef ?? null)) {
+          || (confirmed.cwd ?? '').trim() !== s.baseCwd.trim() || (confirmed.sessionRef ?? null) !== (before.sessionRef ?? null)
+          || (confirmed.hasLastSessionId ?? null) !== (before.hasLastSessionId ?? null)) {
         current.drafts?.clear(key);
         patch({ publish: IDLE, review: false });
         shell.notify({ tone: 'warning', text: '批准后 Agent 状态或工作目录已变化，草稿已作废，请重新打开后再试。' });
@@ -715,7 +720,13 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       } catch (error) {
         const failure = toAgentRequestError(error);
         const restoreError = restoreErrorOf(failure);
-        const text = await unknownMessage(restoreError ? `会话恢复失败：${restoreError}。` : startFailureMessage(failure).text);
+        const text = await unknownMessage(
+          restoreError
+            ? `会话恢复失败：${restoreError}。原目录仍需核对。`
+            : failure.dispatch === 'unknown'
+              ? '启动结果待核实。'
+              : `新目录 ${selected} 已保留，但启动失败：${startFailureMessage(failure).text}`,
+        );
         if (failure.dispatch === 'unknown' || restoreError !== null) patch({ publish: { state: 'unknown', message: text }, review: true });
         else {
           patch({ publish: IDLE, review: true });
@@ -740,11 +751,16 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       if (!after || (after.cwd ?? '').trim() !== selected || after.startupFailure || sessionLost) {
         const reason = after?.startupFailure?.message ?? (sessionLost ? '已有会话未能保留' : '工作目录回读未确认');
         const runtime = after ? runStateOf(after) ?? '状态未确认' : '状态未确认';
+        const message = sessionLost
+          ? `会话恢复失败，原目录仍需核对。${reason}当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。`
+          : after?.startupFailure
+            ? `新目录 ${after.cwd ?? selected} 已保留，但启动失败：${reason}当前运行状态：${runtime}，实际目录：${after.cwd ?? '未知'}。`
+            : `启动结果待核实。当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。`;
         patch({
           runState: runtime,
           observedCwd: after?.cwd ?? null,
           observedCell: afterResult?.cell ?? null,
-          publish: { state: 'unknown', message: `启动已受理，但${reason}。当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。` },
+          publish: { state: 'unknown', message },
           review: true,
         });
         return;
@@ -782,7 +798,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
             runState: runtime,
             observedCwd: observed.cwd ?? null,
             observedCell: cell?.cell ?? null,
-            publish: { state: 'unknown', message: `启动结果仍未确认。当前运行状态：${runtime}。` },
+            publish: { state: 'unknown', message: `启动结果待核实。当前保留目录：${observed.cwd ?? '未知'}，运行状态：${runtime}。` },
             review: true,
           });
         } else {
@@ -790,7 +806,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
             runState: runtime,
             observedCwd: observed?.cwd ?? null,
             observedCell: cell?.cell ?? null,
-            publish: { state: 'unknown', message: `启动结果仍未确认，目录回读为 ${(observed?.cwd ?? '未知')}。当前运行状态：${runtime}。` },
+            publish: { state: 'unknown', message: `启动结果待核实。目录回读为 ${observed?.cwd ?? '未知'}，当前目录：${observed?.cwd ?? '未知'}，运行状态：${runtime}。` },
             review: true,
           });
         }
@@ -1111,6 +1127,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     routes: state.routes,
     cwd: state.cwd,
     sessionRef: state.sessionRef,
+    hasLastSessionId: state.hasLastSessionId,
     observedCwd: state.observedCwd,
     observedCell: state.observedCell,
     cwdVisible: state.cwdVisible,

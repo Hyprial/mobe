@@ -292,6 +292,7 @@ export interface AgentEditSource {
   readonly routes: Readonly<Record<string, readonly string[]>>;
   readonly cwd: string;
   readonly sessionRef?: string | null;
+  readonly hasLastSessionId?: boolean | null;
   readonly observedCwd?: string | null;
   readonly observedCell?: CellDocument | null;
   readonly cwdVisible?: boolean;
