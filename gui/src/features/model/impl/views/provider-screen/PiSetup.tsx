@@ -16,6 +16,11 @@ type Result = {
 
 const uncertain = '暂时无法确认本机 Pi 的版本，请重新检查。';
 
+function canUsePi(tool?: UserProviderToolsInspectResult) {
+  return tool?.tool === 'pi' && tool.state === 'installed' && !!tool.version?.trim()
+    && (tool.compatibility === 'supported' || tool.compatibility === 'unknown');
+}
+
 export function PiSetup({ ports, provider, authorize }: {
   ports: Ports;
   provider: string;
@@ -64,7 +69,7 @@ export function PiSetup({ ports, provider, authorize }: {
       if (tool.state === 'missing' || (tool.state === 'installed' && tool.compatibility === 'unsupported')) {
         return show({ tool, message: '请先按指引安装兼容的 Pi，再检查连接。' });
       }
-      if (tool.state !== 'installed' || tool.compatibility !== 'supported') return show({ message: uncertain });
+      if (!canUsePi(tool)) return show({ message: uncertain });
       await read(tool, false);
     }
     show();
@@ -72,7 +77,7 @@ export function PiSetup({ ports, provider, authorize }: {
     return () => controller.abort();
   }, [open, tools, models, provider, attempt]);
   const retry = () => setAttempt(n => n + 1);
-  const ready = result?.tool?.state === 'installed' && result.tool.compatibility === 'supported';
+  const ready = canUsePi(result?.tool);
   return (
     <div className="device-tools">
       <Button variant="secondary" size="sm" aria-expanded={open} onClick={() => {

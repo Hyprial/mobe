@@ -256,6 +256,29 @@ describe('catalog add flow', () => {
     expect(models.mock.calls.map(([params]) => params)).toEqual([read, read, { harness: 'pi' }, read]);
   });
 
+  it.each([false, true])('F16.10 #3455 accepts an installed Pi with unknown compatibility after failure %s', async retry => {
+    const inspect = vi.fn();
+    const pi = { tool: 'pi', state: 'installed', version: '0.99.0', service: 'on-demand',
+      platform: 'Windows/AMD64', compatibility: 'unknown', automatic: false };
+    if (retry) inspect.mockResolvedValueOnce({ ...pi, state: 'failed', version: '' });
+    inspect.mockResolvedValue(pi);
+    const models = vi.fn().mockResolvedValue({ models: [] });
+    const { dialog, actions } = openPi(inspect, models);
+    if (retry) {
+      expect(await dialog.findByText(/暂时无法确认本机 Pi/)).toBeVisible();
+      expect(models).not.toHaveBeenCalled();
+      fireEvent.click(dialog.getByRole('button', { name: '检查连接' }));
+    }
+    expect(await dialog.findByText('网关可读。')).toBeVisible();
+    expect(inspect).toHaveBeenCalledTimes(retry ? 2 : 1);
+    expect(models).toHaveBeenCalledOnce();
+    expect(models).toHaveBeenCalledWith({ harness: 'pi', connectOnly: true }, { signal: expect.any(AbortSignal) });
+    fireEvent.click(dialog.getByRole('button', { name: '授权 Pi 使用此供应商' }));
+    expect(actions.onOpenAdd).toHaveBeenCalledOnce();
+    expect(actions.onOpenAdd).toHaveBeenCalledWith({ provider: 'example', method: 'api-key', keepExisting: true });
+    expect(actions.onSubmitKey).not.toHaveBeenCalled();
+  });
+
   it('F16.10 #3455 opens Pi installation for this provider and only lists its visible models after recheck', async () => {
     const catalog = contractCatalog('directory');
     const inspect = vi.fn().mockResolvedValueOnce({ tool: 'pi', state: 'missing', automatic: false })
