@@ -29,6 +29,7 @@ export interface MessageListProps {
   readonly loadingOlder: boolean;
   readonly historyNotice: string | null;
   readonly onLoadOlder?: () => void;
+  readonly latestReadableId?: string;
   readonly onLatestVisible?: () => void;
   readonly onOpenReference: (ref: string) => void;
   readonly onQuote?: (messageId: string) => void;
@@ -43,9 +44,19 @@ function rowOf(root: HTMLElement | null, messageId: string): HTMLElement | undef
     .find(node => node.getAttribute('data-message-id') === messageId);
 }
 
+function latestVisible(node: HTMLElement, id: string | undefined): boolean {
+  if (!id || node.clientHeight <= 0) return false;
+  const row = rowOf(node, id);
+  if (!row) return false;
+  const viewport = node.getBoundingClientRect();
+  const bounds = row.getBoundingClientRect();
+  if (!bounds.height || !viewport.height) return node.scrollHeight - node.scrollTop - node.clientHeight <= 1;
+  return bounds.bottom <= viewport.bottom + 1 && bounds.top >= viewport.top - 1;
+}
+
 export function MessageList({
   items, canLoadOlder, loadingOlder, historyNotice, onLoadOlder, onLatestVisible, onOpenReference, onQuote,
-  focusRequest, focusMessageId, recapActions, assistantOwner, onCreateAssistant,
+  latestReadableId, focusRequest, focusMessageId, recapActions, assistantOwner, onCreateAssistant,
 }: MessageListProps) {
   const hint = assistantOwner && onCreateAssistant ? firstTaskReply(items) : null;
   const scroller = useRef<HTMLDivElement>(null);
@@ -94,7 +105,7 @@ export function MessageList({
     if (items.some(item => item.kind === 'message' && item.id === locating)) {
       const node = scroller.current;
       rowOf(node, locating)?.scrollIntoView?.({ block: 'center' });
-      pinned.current = !!node && node.clientHeight > 0 && node.scrollHeight - node.scrollTop - node.clientHeight <= 1;
+      pinned.current = !!node && latestVisible(node, latestReadableId);
       setHighlight(locating);
       setLocating(null);
       return;
@@ -110,17 +121,18 @@ export function MessageList({
     pinned.current = true;
     const node = scroller.current;
     if (node) node.scrollTop = node.scrollHeight;
-  }, [locating, items, loadingOlder, loadOlder]);
+  }, [locating, items, loadingOlder, loadOlder, latestReadableId]);
 
   useEffect(() => {
     if (!onLatestVisible || locating) return;
     const visible = () => {
-      if (pinned.current && document.visibilityState !== 'hidden') onLatestVisible();
+      if (!pinned.current || document.visibilityState === 'hidden') return;
+      if (!focusMessageId || (scroller.current && latestVisible(scroller.current, latestReadableId))) onLatestVisible();
     };
     visible();
     document.addEventListener('visibilitychange', visible);
     return () => document.removeEventListener('visibilitychange', visible);
-  }, [focusMessageId, focusRequest, lastId, locating, onLatestVisible]);
+  }, [focusMessageId, focusRequest, lastId, latestReadableId, locating, onLatestVisible]);
 
   useEffect(() => {
     if (!highlight) return undefined;
@@ -140,7 +152,7 @@ export function MessageList({
         }
         lastViewport.current = { height: node.clientHeight, top: node.scrollTop };
         const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
-        pinned.current = distance <= (focusMessageId ? 1 : NEAR_BOTTOM_PX);
+        pinned.current = focusMessageId ? latestVisible(node, latestReadableId) : distance <= NEAR_BOTTOM_PX;
         if (pinned.current && !locating && document.visibilityState !== 'hidden') onLatestVisible?.();
         if (node.scrollTop <= NEAR_TOP_PX && loadOlder && !loadingOlder) loadOlder();
       }}

@@ -894,7 +894,8 @@ describe('useChatController', () => {
     expect(await screen.findByText('找不到这条消息')).toBeInTheDocument();
   });
 
-  it.each([true, false])('F13.02 #3443 同群重复定位并按定位后的可见范围标记已读，短列表 %s', async short => {
+  it.each(['short', 'padding', 'outside'])('F13.02 #3443 同群重复定位并按定位后的可见范围标记已读 %s', async mode => {
+    const short = mode !== 'outside';
     const { capabilities } = world({ groupHistory: async () => ({
       entries: [entry('g-0', WORKER_ID, GROUP, '早期消息', GROUP), entry('g-1', WORKER_ID, GROUP, '最近消息', GROUP)],
       nextCursor: null,
@@ -909,8 +910,11 @@ describe('useChatController', () => {
       if (!stream) return;
       Object.defineProperties(stream, {
         clientHeight: { configurable: true, value: 400 },
-        scrollHeight: { configurable: true, value: short ? 400 : 1400 },
+        scrollHeight: { configurable: true, value: mode === 'padding' ? 425 : short ? 400 : 1400 },
       });
+      const latest = stream.querySelector<HTMLElement>('[data-message-id="g-1"]')!;
+      stream.getBoundingClientRect = () => new DOMRect(0, 100, 360, 400);
+      latest.getBoundingClientRect = () => new DOMRect(0, (short ? 455 : 1455) - stream.scrollTop, 320, 40);
       stream.scrollTop = 0;
     });
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });

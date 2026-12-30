@@ -146,7 +146,14 @@ export function MessageLookup({ returning, read, groups, groupId, memory, onOpen
 
   if (groupId ? !groups : !read) return null;
   return <>
-    <Button variant="ghost" onClick={() => setOpen(true)}>{returning ? '返回搜索' : '搜索消息'}</Button>
+    <Button variant="ghost" onClick={() => {
+      if (returning) {
+        reset();
+        setQuery(previous?.query ?? '');
+        setFilter(previous?.filter ?? '全部');
+      }
+      setOpen(true);
+    }}>{returning ? '返回搜索' : '搜索消息'}</Button>
     <Dialog open={open} title="搜索消息" onClose={() => { reset(); setOpen(false); }}>
       <form onSubmit={event => { event.preventDefault(); void search(); }}>
         <input type="search" className="ui-input" aria-label="消息正文" autoComplete="off" placeholder="输入消息关键词"

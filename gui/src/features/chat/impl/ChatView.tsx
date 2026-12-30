@@ -135,6 +135,7 @@ function Body({ model, actions, mainAgent, focusRequest }: ChatViewProps) {
           loadingOlder={model.history.loadingOlder}
           historyNotice={model.history.notice}
           onLoadOlder={actions.onLoadOlder}
+          latestReadableId={actions.latestReadableId}
           onLatestVisible={actions.onLatestVisible}
           onOpenReference={actions.onOpenReference}
           onQuote={actions.onQuote}

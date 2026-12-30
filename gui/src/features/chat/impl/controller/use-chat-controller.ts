@@ -667,6 +667,7 @@ function useChatProjection({
       navigate({ page: 'agent-create' });
     } : undefined,
     ...recaps.actions,
+    latestReadableId: latest,
     onLatestVisible,
     onRecapDraftChange: (draft) => {
       if (groupSelected) groupSend?.setRecapDraft(groupSelected, draft);

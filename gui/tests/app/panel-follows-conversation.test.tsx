@@ -57,8 +57,20 @@ function capabilities(): GuiCapabilities {
       agentId: WORKER_ID, displayName: 'worker', status: 'online',
     }],
     messageRead: read,
+    groupAdmin: {
+      createGroup: async () => { throw new Error('unused'); },
+      addMember: async () => { throw new Error('unused'); },
+      removeMember: async () => { throw new Error('unused'); },
+      getGroup: async () => ({
+        conversationId: FIRST, title: '群甲', createdBy: OWNER, createdAtMs: 1, self: OWNER, canManageMembers: true,
+        members: [{ memberId: OWNER, kind: 'user', displayName: '我', manager: true, joinedAtMs: 1, addedBy: OWNER }],
+      }),
+    },
     groupChatRead: {
-      history: (id) => id === SECOND ? new Promise(() => {}) : Promise.resolve({ entries: [], nextCursor: null }),
+      history: (id) => id === SECOND ? new Promise(() => {}) : Promise.resolve({ entries: [
+        { messageId: 'minute-1', message: '会议纪要', from: OWNER, to: FIRST, conversationId: FIRST,
+          kind: 'message' as const, intent: 'request' as const, origin: {}, createdAtMs: 1234 },
+      ], nextCursor: null }),
     },
     chatSession: { actor: OWNER, generation: 'g-1' },
   };
@@ -91,6 +103,26 @@ async function openPanel(route: ChatRoute, title: RegExp) {
 }
 
 describe('the object panel and the open conversation', () => {
+  it('F13.02 #3443 经群详情两次定位同一行，返回恢复第二次的条件', async () => {
+    await openPanel({ page: 'chat', conversationId: FIRST }, /群甲/);
+    for (const query of ['会议', '纪要']) {
+      if (query === '纪要') fireEvent.click(screen.getByRole('button', { name: '打开对象面板' }));
+      fireEvent.click(await screen.findByRole('button', { name: '搜索消息' }));
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: query } });
+      const dialog = within(screen.getByRole('dialog', { name: '搜索消息' }));
+      fireEvent.click(dialog.getByRole('button', { name: '搜索' }));
+      fireEvent.click(await dialog.findByRole('button', { name: /会议纪要/ }));
+      await waitFor(() => expect(panel()).toBeNull());
+      expect(state.route).toMatchObject({ conversationId: FIRST, focusMessageId: 'minute-1' });
+      fireEvent.click(await screen.findByRole('button', { name: '返回搜索' }));
+      expect(screen.getByRole('searchbox')).toHaveValue(query);
+      const restored = within(screen.getByRole('dialog', { name: '搜索消息' }));
+      expect(restored.queryByText(/会议纪要/)).toBeNull();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('searchbox')).toBeNull());
+    }
+  });
+
   it('closes the first group panel at once when another group is opened, while that group is still loading', async () => {
     await openPanel({ page: 'chat', conversationId: FIRST }, /群甲/);
     expect(state.shell?.panel).toEqual({ kind: 'group', conversationId: FIRST });

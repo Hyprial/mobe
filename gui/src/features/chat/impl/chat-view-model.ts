@@ -104,6 +104,7 @@ export interface ChatActions extends RecapActions {
   readonly onDraftChange: (draft: string) => void;
   readonly onRecapDraftChange?: (draft: RecapDraft) => void;
   readonly onLoadOlder?: () => void;
+  readonly latestReadableId?: string;
   readonly onLatestVisible?: () => void;
   readonly onRetryRead?: () => void;
   /** The organisation's contacts, offered to a reader who was removed from the group. */
