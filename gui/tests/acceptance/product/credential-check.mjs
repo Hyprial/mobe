@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { verifyConnection } from './support/credential-result.mjs';
 import { waitFor } from '../support/home.mjs';
 import { fixtureFor, receipt, run } from './support/runtime.mjs';
 
@@ -6,7 +7,7 @@ const { fixture } = fixtureFor('3179', ['user.provider.list', 'user.provider.cat
 const provider = 'mobe-e2e-local';
 
 await run({
-  'F16.04': ({ step }) => fixture('main', async ({ views: [{ page, calls }], control }) => {
+  'F16.04': ({ step, probe }) => fixture('main', async ({ views: [{ page, calls }], control }) => {
     const before = await control('access');
     const target = before.find(row => row.provider === provider);
     assert.equal(target.keys.length, 1);
@@ -39,16 +40,19 @@ await run({
       assert.equal(current.keys[0].keyId, target.keys[0].keyId);
     };
     const confirm = async () => {
-      await row.getByRole('status').filter({ hasText: '尚未核实此账号' }).waitFor();
-      assert.doesNotMatch(await row.innerText(), /连接成功/);
+      const status = row.getByRole('status').filter({ hasNotText: '正在核对账号' });
+      await status.waitFor();
+      verifyConnection(await status.innerText());
     };
     await step('action', check);
-    await step('outcome', confirm);
-    await step('recovery', async () => {
+    await probe('outcome', confirm);
+    await probe('recovery', async () => {
       await check();
       await confirm();
+    });
+    await step('read-only', async () => {
+      assert.deepEqual(writes, []);
       assert.deepEqual(await control('access'), before);
     });
-    await step('read-only', () => assert.deepEqual(writes, []));
   }),
 });
