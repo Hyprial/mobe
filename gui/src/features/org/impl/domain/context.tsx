@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { needsMembershipCheck } from './membership';
+import type { ManagedAgents } from '../api/managed-agents';
 import type { AgentOrgListingApi } from '../api/agent-org-listing';
 import type { MethodRefusal } from '../../../../client';
 import { useNotifyUnavailable } from '../../../../components/notifications';
@@ -34,6 +35,7 @@ export interface OrgStore {
 
 /** 组合入口提供的数据源：初始快照与动作实现。 */
 export interface OrgDomainSource {
+  readonly managedAgents?: ManagedAgents;
   readonly initial: OrgDomainSnapshot;
   readonly createGateway: (store: OrgStore) => OrgGateway;
   readonly agentListing?: AgentOrgListingApi | undefined;
@@ -53,6 +55,7 @@ export interface OrgDomainValue {
   readonly currentSnapshot: () => OrgDomainSnapshot;
   /** 没有 provider 时为 false：各 tab 保持基线视图，组织相关的新入口都不渲染。 */
   readonly provided: boolean;
+  readonly managedAgents?: ManagedAgents;
   readonly snapshot: OrgDomainSnapshot;
   readonly gateway: OrgGateway;
   readonly agentListing?: AgentOrgListingApi | undefined;
@@ -202,6 +205,7 @@ export function OrgDomainProvider({
       currentSnapshot,
       snapshot,
       gateway,
+      managedAgents: source.managedAgents,
       agentListing: source.agentListing,
       refusal,
       tabRefusal,
@@ -220,6 +224,7 @@ export function OrgDomainProvider({
     [
       currentSnapshot,
       source.autoload,
+      source.managedAgents,
       source.agentListing,
       snapshot,
       gateway,

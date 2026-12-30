@@ -136,6 +136,7 @@ import {
   type OrgCreateOutcome,
 } from '../api/org-request-api';
 import type { OrgBackendClient } from '../api/backend';
+import { createManagedAgents } from '../api/managed-agents';
 import { createAgentOrgListingApi } from '../api/agent-org-listing';
 import {
   createOrgRequestActions,
@@ -440,6 +441,7 @@ function detailFor(
 export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAccess): OrgDomainSource {
   return {
     initial: { ...UNWIRED_SNAPSHOT, status: 'loading' },
+    managedAgents: createManagedAgents(client, access),
     agentListing: createAgentOrgListingApi(client, access),
     autoload: true,
     refusal: (method) => orgMethodRefusal(access, method),
@@ -622,6 +624,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
                   ownerLabel: `user:${parts[1] ?? ''}`,
                   machineLabel: parts[2] ?? ORG_COPY.unknown,
                   runState: 'unknown' as const,
+                  ...(row.status === 'online' || row.status === 'offline' ? { presence: row.status } : {}),
                   orgIds: [org.id],
                   chatTargetId: row.targetUri,
                 };

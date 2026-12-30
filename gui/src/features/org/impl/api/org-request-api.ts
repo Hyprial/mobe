@@ -169,7 +169,7 @@ export interface OrgRepairApplied {
 }
 
 export interface OrgRequestApi {
-  listOrgs(): Promise<OrgListResult>;
+  listOrgs(signal?: AbortSignal): Promise<OrgListResult>;
   fetchContext(options?: OrgFetchOptions): Promise<OrgContextSyncResult>;
   createOrg(name: string, spaceId: string, parent?: string): Promise<OrgCreateOutcome>;
   renameOrg(spaceId: string, name: string): Promise<{ readonly spaceId: string; readonly name: string }>;
@@ -181,7 +181,7 @@ export interface OrgRequestApi {
   requestJoin(address: string): Promise<OrgJoinOutcome>;
   configureAuthorities(org: string, change: AuthorityChange): Promise<void>;
   setRequestPolicy(org: string, accept: boolean): Promise<OrgRequestPolicyView>;
-  network(org: string): Promise<OrgNetworkResult>;
+  network(org: string, signal?: AbortSignal): Promise<OrgNetworkResult>;
   hosts(): Promise<HostsResult>;
   topSnapshot(): Promise<TopSnapshotResult>;
   previewRepair(org: string | null): Promise<readonly OrgRepairCandidate[]>;
@@ -725,8 +725,8 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
   }
 
   return {
-    async listOrgs() {
-      return checkList(await client.org.list({}));
+    async listOrgs(signal) {
+      return checkList(await client.org.list({}, { signal }));
     },
     async fetchContext(options = {}) {
       const timeoutSeconds = options.timeoutSeconds ?? 2;
@@ -801,8 +801,8 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
     async setRequestPolicy(org, accept) {
       return checkRequestPolicy(await client.org.requestPolicy.set({ org, accept }), org);
     },
-    async network(org) {
-      return checkNetwork(await client.org.network({ org }));
+    async network(org, signal) {
+      return checkNetwork(await client.org.network({ org }, { signal }));
     },
     async hosts() {
       return checkHosts(await client.hosts({}));

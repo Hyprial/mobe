@@ -66,7 +66,7 @@ import {
 } from '../../features/agents';
 import { prepareTrialChat, useSharedConnectedChat } from '../../features/chat';
 import { useAccountSettings } from '../../features/account';
-import { AgentOrgPanel } from '../../features/org';
+import { AgentOrgPanel, useOrgDomain } from '../../features/org';
 import {
   AvatarPageView,
   avatarFailureMessage,
@@ -360,6 +360,8 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
 }
 
 function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
+  const { managedAgents, gateway } = useOrgDomain();
+  const directory = ctx.shell.route.page === 'agent-create' ? ctx.shell.route.directory : undefined;
   const { ref, facade } = useShellRef(ctx.shell);
   const shared = useSharedInput(ctx, ref);
   const avatarShown = usePageAvailable('avatar');
@@ -391,6 +393,13 @@ function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
     shell: facade,
     avatar: { look: draft?.look ?? null, image, ...(draft?.imageId ? { imageChange: 'uploaded' as const } : {}) },
     saveCreatedAvatar,
+    ...(directory ? {
+      verifyCreatedListing: async (agentId: string, uri?: string) => {
+        const listed = await managedAgents?.verifyCreated(directory, agentId, uri);
+        if (listed) void gateway.refresh(directory.id);
+        return listed === true;
+      },
+    } : {}),
     ...(avatarShown ? {
       onChangeAvatar: () => ref.current.navigate({ page: 'avatar', subject: { kind: 'agent', agentId: null } }),
     } : {}),
