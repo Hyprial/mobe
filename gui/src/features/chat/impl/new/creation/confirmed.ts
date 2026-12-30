@@ -137,6 +137,9 @@ export async function addToCreatedGroup(
     const group = controller.getSnapshot().groups[id];
     if (group?.status === 'ready' && conflict(group.detail.members, submitted)) conflicted = true;
   };
+  const reads = controller.observeMemberReads(id, members => {
+    if (conflict(members, submitted)) conflicted = true;
+  });
   const unsubscribe = controller.subscribe(observe);
   try {
     observe();
@@ -146,7 +149,7 @@ export async function addToCreatedGroup(
       const ready = await refresh();
       if (!current() || conflicted) return unfinished(people.slice(index));
       const before = ready ? await controller.loadMembers(id) : null;
-      if (!current() || conflicted) return unfinished(people.slice(index));
+      if (!current() || conflicted || reads.pending()) return unfinished(people.slice(index));
       if (!person.reference || !before || !valid(before) || conflict(before.members, index)) {
         return `群聊已创建。无法确认以下成员的添加条件，请到群内管理成员核对：${pending.join('、')}。`;
       }
@@ -167,6 +170,7 @@ export async function addToCreatedGroup(
     const after = await controller.loadMembers(id);
     return current() && valid(after) ? undefined : '群聊已创建。请到群内管理成员核对最新名单。';
   } finally {
+    reads.stop();
     unsubscribe();
   }
 }

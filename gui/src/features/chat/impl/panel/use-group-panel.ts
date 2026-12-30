@@ -398,6 +398,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       return !invalid;
     };
     const unsubscribe = pending.some(seed => seed.kind === 'user') ? subscribeSnapshot(stillValid) : undefined;
+    const reads = pending.length ? controller.observeMemberReads(id, stillValid) : undefined;
     const unsubscribeGroup = pending.length ? controller.subscribe(() => {
       const group = controller.getSnapshot().groups[id];
       if (group?.status === 'ready') stillValid(group.detail.members);
@@ -423,7 +424,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
         const current = ready ? await readCurrent() : null;
         const candidate = eligibleNow.current.get(seed.id);
         const reference = seed.reference ?? seed.id;
-        if (!current || !sameCandidate(seed, candidate) || !stillValid(current.members)) {
+        if (!current || reads?.pending() || !sameCandidate(seed, candidate) || !stillValid(current.members)) {
           if (memberView.current === scope) setSelected([]);
           return;
         }
@@ -437,6 +438,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       setAddQuery('');
       leaveAdd('manage');
     } finally {
+      reads?.stop();
       unsubscribeGroup?.();
       unsubscribe?.();
       if (memberView.current === scope) setChecking(false);

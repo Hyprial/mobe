@@ -451,6 +451,21 @@ export class GroupAdminController {
   private listeners = new Set<() => void>();
   private readonly memberReads = new Map<string, PendingMemberRead>();
 
+  private readonly activeMemberReads = new Map<PendingMemberRead, string>();
+  private readonly memberReadObservers = new Set<{
+    groupId: string;
+    observe: (members: readonly GroupMember[]) => void;
+  }>();
+
+  observeMemberReads(groupId: string, observe: (members: readonly GroupMember[]) => void) {
+    const observer = { groupId, observe };
+    this.memberReadObservers.add(observer);
+    return {
+      pending: () => [...this.activeMemberReads.values()].includes(groupId),
+      stop: () => this.memberReadObservers.delete(observer),
+    };
+  }
+
   constructor(private readonly port: GroupAdminPort) {}
 
   getSnapshot = (): GroupAdminSnapshot => this.snapshot;
@@ -616,11 +631,15 @@ export class GroupAdminController {
     if (!groupId) return null;
     const read: PendingMemberRead = { publish: new Map() };
     this.memberReads.set(groupId, read);
+    this.activeMemberReads.set(read, groupId);
     if (!options?.background || this.snapshot.groups[groupId]?.status !== 'ready') {
       this.setGroupEntry(groupId, { status: 'loading' });
     }
     try {
       const result = await this.port.api.getGroup(groupId);
+      for (const observer of this.memberReadObservers) {
+        if (observer.groupId === groupId) observer.observe(result.members);
+      }
       if (this.memberReads.get(groupId) !== read) return null;
       const members = read.members ?? result.members;
       const detail = {
@@ -658,6 +677,7 @@ export class GroupAdminController {
       });
       return null;
     } finally {
+      this.activeMemberReads.delete(read);
       if (this.memberReads.get(groupId) === read) this.memberReads.delete(groupId);
     }
   }
