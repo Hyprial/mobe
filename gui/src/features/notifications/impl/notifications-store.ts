@@ -50,6 +50,9 @@ const INITIAL: NotificationsState = {
 };
 
 const stores = new WeakMap<NotificationsPort, NotificationsStore>();
+let pending: { route: string; id: string; present: (id: string) => void } | null = null;
+export function registerPendingNotification(route: string, id: string, present: (id: string) => void): void { pending = { route, id, present }; }
+export function presentPendingNotification(route: string): void { if (pending?.route === route) { const current = pending; pending = null; current.present(current.id); } }
 
 function hidden(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'hidden';
