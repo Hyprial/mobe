@@ -629,12 +629,15 @@ def test_mail_for_an_agent_starts_the_entry_of_its_cell(tmp_path, arrival):
 def test_many_ended_agents_start_within_the_existing_limit(tmp_path):
     names = [f"m{index}" for index in range(START_ADMISSION_WIDTH_DEFAULT * 5)]
     lock, running, most, done = threading.Lock(), [], [], []
+    first_wave = threading.Barrier(START_ADMISSION_WIDTH_DEFAULT, timeout=5)
 
     def start(params):
         with lock:
             running.append(params["name"])
             most.append(len(running))
-        time.sleep(0.02)
+            wait_for_peers = len(most) <= START_ADMISSION_WIDTH_DEFAULT
+        if wait_for_peers:
+            first_wave.wait()
         with lock:
             running.remove(params["name"])
             done.append(params["name"])
