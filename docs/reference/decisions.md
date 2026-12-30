@@ -101,6 +101,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
+| <a id="d-disabled-result"></a>[F16.05 按原问题核对模型账号停用结果](../design/disabled-result-2026-12-30.md) | 2026-12-30 | #3483 | 提案 | 私聊与执行结果 | 待契约与编号验收 |
 | <a id="d-agent-creation-recovery"></a>新建 Agent 启动确认后进入对话，启动失败时在原对象上恢复 | 2026-12-30 提案 | [设计](../design/agent-creation-recovery-2026-12-30.md) · #3410 | 待评审 | 本机 Agent 创建与启动 | #3411 验证创建次数、目录修正与首答，评审前保留原结果页 |
 | <a id="d-local-agent-reset-connection"></a>主助手与自建 Agent 分别确认重置范围，连接结论按指定账号核实 | 2026-12-29 | #3114、#3179、[设计 #3331](../design/local-agent-reset-and-connection-2026-12-29.md) | 提案，未实现 | 本机 Agent、本人私聊、模型账号 | #3330 首次修改前核实待投递问题和在途回答可隔离，重启后不重投、不写回旧内容。另验原对话重新设置和同一账号恢复，保留现行服务启动确认 |
 | <a id="d-magpie-service-consent"></a>本机模型账号、目录与模型选择自动读取时只连接已有网关 | 2026-12-22 | #1283、设计 #1869、实现 #1870、[服务操作与确认](../design/magpie-service-consent.md) | 负责人已选定运行中直接查看。#1872 已合入，#1865 实现，独立 macOS 验收见 #1870 | 仅局部取代[原设计](../design/provider-magpie-2026-11-27.md)第 4、19 条以及[产品旅程](../design/user-journey/agent-config/journey.md)和[服务蓝图](../design/user-journey/agent-config/blueprint.md) AC-2、AC-3、AC-15 的 GUI 确认条件。保留 CLI、显式允许后的读取与模型执行规则 | 验证服务在检查后退出、旧端拒绝、身份不符与独立系统用户的实际注册。管理密钥初始化仍按原契约执行 |
