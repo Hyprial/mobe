@@ -55,6 +55,7 @@ async function openMemberNotification() {
   }]);
   const capabilities = {
     ...AUTHENTICATED_TEST_CAPABILITIES,
+    chatSession: { actor: account, generation: 'generation-1' },
     client: connection.client,
     methodAccess: connection.methodAccess,
     orgSource: createOrgLiveSource(orgBackendFor(port), () => ({ available: true })),

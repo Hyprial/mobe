@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DomainError, type RequestDiagnostics } from '../../../src/client';
-import { createUnwiredGateway, OrgDomainProvider, UNWIRED_SNAPSHOT, useViewedOrgDetail, type OrgGateway, type OrgSummary } from '../../../src/features/org';
+import { createUnwiredGateway, OrgDomainProvider, UNWIRED_SNAPSHOT, useViewedOrgDetail, type OrgDetail, type OrgGateway, type OrgResult, type OrgSummary } from '../../../src/features/org';
 import type { GuiRoute } from '../../../src/state/routes';
 import {
   agentTarget,
@@ -173,6 +173,32 @@ function detailHarness(loadOrgDetail: OrgGateway['loadOrgDetail']) {
 }
 
 describe('viewed organisation detail', () => {
+  it('keeps a cached members page unconfirmed until the current navigation refresh succeeds', async () => {
+    let finish!: (result: OrgResult) => void;
+    const refresh = vi.fn<OrgGateway['refresh']>().mockImplementation(() => new Promise<OrgResult>(resolve => { finish = resolve; }));
+    const org: OrgSummary = {
+      id: 'group-a', name: 'group-a', kind: 'work', role: 'member', lifecycle: 'active', ownerLabel: null,
+      authorityDevice: null, deviceCount: 1, parentId: null, tailnetId: null, spaceId: 'space-a',
+    };
+    const detail: OrgDetail = {
+      membersStatus: 'ready',
+      people: [{ id: 'me', displayName: 'Me', account: 'user:me', role: 'member', source: 'orgfs', sync: 'synced', isMe: true, machineIds: [], agentIds: [] }],
+      agents: [], machines: [], network: null, spaces: [], files: {}, trash: {}, filesStatus: 'ready', config: null, routes: null, stats: null, updatedAt: null,
+    };
+    const source = {
+      initial: { ...UNWIRED_SNAPSHOT, status: 'ready' as const, orgs: [org], details: { 'group-a': detail } },
+      createGateway: () => ({ ...createUnwiredGateway(), refresh }),
+    };
+    const hook = renderHook(() => useViewedOrgDetail({ currentOrgId: null }, 'group-a', 'members', 7), {
+      wrapper: ({ children }: { readonly children: ReactNode }) => <OrgDomainProvider source={source}>{children}</OrgDomainProvider>,
+    });
+    expect(hook.result.current.membersReadStatus).toBe('loading');
+    expect(refresh).toHaveBeenCalledWith('group-a', { requireApplied: true });
+    await act(async () => finish({ kind: 'failed', message: 'refresh failed' }));
+    await waitFor(() => expect(hook.result.current.membersReadStatus).toBe('error'));
+    expect(hook.result.current.membersReadStatus).not.toBe('ready');
+  });
+
   it('starts a fresh detail read when returning to an organisation whose read failed', async () => {
     const load = vi.fn<OrgGateway['loadOrgDetail']>().mockImplementation(async (id) => ({ kind: 'failed', message: id }));
     const hook = detailHarness(load);

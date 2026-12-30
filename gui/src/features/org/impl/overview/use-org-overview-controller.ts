@@ -95,7 +95,7 @@ export function useViewedOrgDetail(
     setMembersRead({ scope, status: 'loading' });
     if (!listed || !loaded || viewedId === null || snapshot.status !== 'ready') return;
     if (tab !== 'overview' && tab !== 'members' && tab !== 'machines' && tab !== 'roster') return;
-    void gateway.refresh(viewedId).then(result => {
+    void gateway.refresh(viewedId, { requireApplied: true }).then(result => {
       if (visit.current?.scope === scope) setMembersRead({ scope, status: result.kind === 'ok' ? 'ready' : 'error' });
     });
   }, [gateway, listed, loaded, scope, snapshot.status, tab, viewedId]);
@@ -130,7 +130,10 @@ export function useViewedOrgDetail(
     retry: () => {
       if (snapshot.status === 'error' || !listed || viewedId === null) {
         setMembersRead({ scope, status: 'loading' });
-        void gateway.refresh(listed ? viewedId : null).then(result => {
+        const refreshResult = listed && viewedId !== null
+          ? gateway.refresh(viewedId, { requireApplied: true })
+          : gateway.refresh(null);
+        void refreshResult.then(result => {
           if (visit.current?.scope === scope) setMembersRead({ scope, status: result.kind === 'ok' ? 'ready' : 'error' });
         });
         return;
