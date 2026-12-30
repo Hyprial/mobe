@@ -42,7 +42,6 @@ def interrupted(rig, monkeypatch, home, stage):
     def capture():
         host = type(rig.supervisor)()
         host.rows = rig.supervisor.rows
-        host.close_for_daemon_shutdown = lambda *args, **kwargs: None
         host.core_absent = lambda: host.rows == ()
         try:
             restart._copy_restart_state(app.state_db, home)

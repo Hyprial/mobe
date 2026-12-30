@@ -19,7 +19,6 @@ def operator(real_rig, monkeypatch):
     local = SimpleNamespace(app=app, launcher=launcher, store=Selections(app.state_dir), signer=key,
                             login=("test-issuer", "test-user", 4), supervisor=Supervisor(), orgs=[])
     local.supervisor.core_absent = lambda: not local.supervisor.rows
-    local.supervisor.close_for_daemon_shutdown = lambda *args, **kwargs: None
     app._member_terminal_supervisor = local.supervisor
     app._inbox.member_deliveries = lambda *a, **kw: []
     app._inbox.expire_member_retries = lambda actor, member: True

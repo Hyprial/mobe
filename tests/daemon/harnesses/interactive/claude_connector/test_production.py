@@ -97,6 +97,9 @@ class Supervisor:
     def core_absent(self):
         return False
 
+    def close_for_daemon_shutdown(self):
+        """This host has no background reader to join and keeps terminals across daemon restarts."""
+
     def stop_member_terminal(self, row, *, ended_only=False):
         current = next(r for r in self.rows if r.ref == row.ref and r.launch_id == row.launch_id)
         if ended_only:

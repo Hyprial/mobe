@@ -51,7 +51,7 @@ def ended_member(app, lifecycle_host, tmp_path, monkeypatch):
     monkeypatch.setattr('mobe.core.app.application.actors.agent_start.preflight.check_codex_launch', lambda *_args: None)
     monkeypatch.setattr(app, '_agent_runtime_launch_custody', lambda _context: nullcontext())
     supervisor, logged, withheld = Supervisor(), [], []
-    monkeypatch.setattr(members, 'member_supervisor', lambda _: supervisor)
+    monkeypatch.setattr(app, '_member_terminal_supervisor', supervisor, raising=False)
     monkeypatch.setattr(app, '_log', lambda level, component, event, **fields: logged.append((event, fields)))
     connector = MemberTerminalConnector(app, inbox=SimpleNamespace(has_pending_native_work=lambda _: False),
                                         drain_member_turns=lambda: None, supervisor_for=members.member_supervisor)
