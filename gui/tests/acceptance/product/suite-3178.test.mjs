@@ -129,6 +129,15 @@ describe('conversation journeys', () => {
     });
   });
 
+  it.each(['direct', 'group'])('preserves a failed %s history baseline when revocation is unavailable', async key => {
+    const result = await revoke({ before: { ...history, [key]: [] }, revokeError: new Unavailable() });
+    expect(result).toEqual({
+      events: ['prepare', 'history', 'revoke'],
+      'history-before': 'FAIL', recovery: 'BLOCKED',
+      'history-kept': 'BLOCKED', denial: 'BLOCKED', 'zero-writes': 'BLOCKED',
+    });
+  });
+
   it('does not check a revoked identity without a positive acknowledgement', async () => {
     expect(await revoke({ acknowledged: false })).toEqual({
       events: ['prepare', 'history', 'revoke'], recovery: 'FAIL', 'history-before': 'PASS',
