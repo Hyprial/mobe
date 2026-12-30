@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict';
 import { recentConversation } from '../support/browser.mjs';
 import { delay } from '../support/home.mjs';
+import { agentUnread } from './agent-unread.mjs';
 import { from, product } from './journey.mjs';
 import { badge, noticeDesk, snapshot } from './notices.mjs';
 import { chatTotals, seedUnread } from './unread-state.mjs';
 
 const seed = ipc => seedUnread(ipc, { publish: false });
 
-await product('F27.02', async ({ check }) => {
+await product('F27.02', async ({ check, block }) => {
   await noticeDesk(2, async session => {
     const { page, ipc, fixture: { data } } = session;
     const original = await snapshot(ipc);
@@ -36,4 +37,5 @@ await product('F27.02', async ({ check }) => {
       await badge(session.page, 2);
     });
   }, seed);
+  await agentUnread({ check, block });
 });
