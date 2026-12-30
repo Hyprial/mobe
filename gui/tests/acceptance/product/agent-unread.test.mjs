@@ -9,7 +9,12 @@ vi.mock('./notices.mjs', () => ({
   badge: (page, count) => assert.equal(run.bell().length, count),
 }));
 vi.mock('../support/browser.mjs', () => ({ recentConversation: (page, id) => page.row(id) }));
-vi.mock('../support/home.mjs', () => ({ waitFor: async check => assert.ok(await check()), delay: () => run.settled() }));
+vi.mock('../support/home.mjs', () => ({
+  waitFor: async check => {
+    if (!await check()) assert.ok(await check());
+  },
+  delay: () => run.settled(),
+}));
 vi.mock('./journey.mjs', () => ({ from: 'user:owner' }));
 vi.mock('./publication.mjs', () => ({
   select: (page, id) => page.select(id),
@@ -51,6 +56,16 @@ async function scenario(fault) {
     isVisible: () => true,
     count: () => 1,
   };
+  const replyVisible = (id, text) => {
+    assert.ok(active() && replies.some(row => row.message === text && row.messageId === id));
+    if (id === 'm1' && fault === 'blur opening') blur();
+    if (id === 'm2') {
+      if (fault === 'blur without second' || fault === 'failed then lost second') blur();
+      if (fault === 'hidden with second') hide();
+      if (fault === 'no second' || fault === 'blur without second' || fault === 'failed then lost second') return false;
+    }
+    return true;
+  };
   const page = {
     context: () => ({
       newCDPSession: target => {
@@ -78,14 +93,16 @@ async function scenario(fault) {
       waitFor: () => assert.equal(id, data.anchor),
       isVisible: () => id === data.anchor ? selected === data.other : active(),
       count: () => fault === 'duplicate active' ? 2 : 1,
-      getByText: text => ({ first: () => ({ waitFor: () => {
-        assert.ok(active() && replies.some(row => row.message === text && row.messageId === id));
-      } }) }),
+      getByText: text => ({ first: () => ({
+        isVisible: () => replyVisible(id, text),
+        waitFor: () => assert.ok(replyVisible(id, text)),
+      }) }),
     }),
     sidebar: ids => {
       assert.deepEqual(ids, [data.direct, data.other]);
-      const total = fault === 'missing total' ? 0 : active() && fault === 'stale total' ? 1 : count();
-      return { counts: [count(), 0], total, selected: [selected] };
+      const stale = fault === 'stale total' || (fault === 'failed then lost second' && replies.length === 1);
+      const total = fault === 'missing total' ? 0 : active() && stale ? 1 : count();
+      return { counts: [count(), 0], total, selected: [selected], others: [], main: 0 };
     },
   };
   run.bell = () => fault === 'mixed bell' && replies.length === 2 ? ['a'] : ['a', 'b'];
@@ -139,6 +156,11 @@ for (const [description, verdict, sends] of [
   ['hidden on second', 'PPB', 2],
   ['blur while waiting', 'PPB', 2],
   ['failed then blurred', 'PFB', 2],
+  ['blur opening', 'PPB', 1],
+  ['no second', 'PPF', 2],
+  ['blur without second', 'PPB', 2],
+  ['hidden with second', 'PPB', 2],
+  ['failed then lost second', 'PPF', 2],
   ['mixed bell', 'PPF', 2],
   ['other sender', 'PPF', 2],
   ['duplicate active', 'PPF', 2],

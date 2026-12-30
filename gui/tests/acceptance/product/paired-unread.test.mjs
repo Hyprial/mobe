@@ -1,0 +1,107 @@
+/** Exercise both roles through the paired step recorder with controlled read positions and UI observations. */
+import assert from 'node:assert/strict';
+import { test, vi } from 'vitest';
+import { runChecks } from './paired-session.mjs';
+import './paired-unread.mjs';
+
+const run = vi.hoisted(() => ({}));
+vi.mock('./paired-session.mjs', async original => ({
+  ...await original(),
+  pairedProduct: (id, exercise) => { run.exercise = exercise; },
+  until: async read => read(),
+  personal: () => 'personal',
+  admission: () => ({ joinId: 'original' }),
+  history: () => [{ from: 'member', message: run.ready }],
+}));
+vi.mock('./notices.mjs', () => ({
+  snapshot: () => ['untouched'],
+  badge: (_, n) => assert.equal(n, 1),
+}));
+vi.mock('../support/browser.mjs', () => ({
+  recentConversation: (page, id) => ({ click: () => page.open(id) }),
+}));
+vi.mock('../support/home.mjs', async original => ({ ...await original(), delay: async () => {} }));
+vi.mock('./unread-state.mjs', async original => ({
+  ...await original(), sidebarCounts: page => page.sidebar(),
+}));
+
+async function scenario(role, faults) {
+  const session = 'a'.repeat(64);
+  const marker = 'mobe-pair-' + '3'.repeat(32);
+  const pair = role === 'A' ? { role, session, marker } : { role, session };
+  run.ready = marker + ' window open';
+  let writes = 0, stage = 'before';
+  const groups = ['first', 'second'];
+  const counts = () => stage === 'before' ? [1, 1] : [1, 0];
+  const faulty = kind => faults.includes(stage + ' ' + kind);
+  const page = {
+    sidebar() {
+      const total = counts()[1] + 1 + (faulty('surplus') ? 2 : 0);
+      return { counts: counts(), selected: writes ? ['second'] : [], total, others: [], main: 0 };
+    },
+    open(id) {
+      assert.equal(id, 'second');
+      stage = 'synced';
+      writes++;
+    },
+    context: () => ({ setOffline() {} }),
+    reload: () => { stage = 'reloaded'; },
+    waitForResponse: () => ({ status: () => 200 }),
+  };
+  const member = {
+    account: 'synthetic', device: 'device-' + role, from: 'member',
+    async call(method, params) {
+      if (method === 'conversations.post') {
+        assert.equal(params.message, run.ready);
+        stage = 'synced';
+        return { conversationId: 'first', messageId: 'own-control' };
+      }
+      assert.equal(method, 'conversations.unread.list');
+      assert.deepEqual(params.conversationIds, groups);
+      const original = faults.includes('existing') ? 'own-previous' : null;
+      const first = faulty('moved') ? 'own-control' : original;
+      const second = stage === 'before' || faulty('miss') ? null : 'incoming-two';
+      const items = [
+        { conversationId: 'second', unreadCount: counts()[1], lastReadMessageId: second },
+        { conversationId: 'first', unreadCount: 1, lastReadMessageId: first },
+      ];
+      if (faulty('missing')) delete items[1].lastReadMessageId;
+      return { items };
+    },
+    async ipc(method, { path }) {
+      if (method === 'orgfs.stat') return { space_id: 'personal', version: 2 };
+      assert.equal(method, 'orgfs.ls');
+      return { nodes: [{ name: path ? 'block-state.blocks' : 'personal' }] };
+    },
+  };
+  const result = await runChecks(pair, tools => run.exercise({
+    ...tools, member, groups, pair, homeId: 'personal',
+    admissions: groups.map(() => ({ joinId: 'original' })),
+    session: { page, count: () => writes },
+    setup: { ids: ['incoming-one', 'incoming-two'], originalVersion: 1, before: ['untouched'], bellCount: 1, marker },
+  }));
+  assert.equal(writes, role === 'A' ? 0 : 1);
+  assert.equal(stage, 'reloaded');
+  return Object.values(result.checks).map(s => s[0]).join('');
+}
+
+for (const role of ['A', 'B']) {
+  for (const [verdict, ...faults] of [
+    ['PPP'],
+    ['PPP', 'existing'],
+    ['FBB', 'before surplus'],
+    ['FFB', 'before surplus', 'synced surplus'],
+    ['FBF', 'before surplus', 'reloaded moved'],
+    ['FBB', 'before missing'],
+    ['FFB', 'before missing', 'synced miss'],
+    ['PFP', 'synced moved'],
+    ['PPF', 'reloaded moved'],
+    ['PFP', 'existing', 'synced moved'],
+    ['PPF', 'existing', 'reloaded moved'],
+    ['PFP', 'synced miss'],
+    ['PPF', 'reloaded miss'],
+    ['FFF', 'before surplus', 'synced surplus', 'reloaded surplus'],
+  ]) test('F27.02 ' + role + ' checks each phase independently ' + faults.join(', '), async () => {
+    assert.equal(await scenario(role, faults), verdict);
+  });
+}

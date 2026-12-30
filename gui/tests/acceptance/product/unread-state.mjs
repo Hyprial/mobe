@@ -116,15 +116,16 @@ function sidebar(root, ids) {
         range.setStart(text, index);
         range.setEnd(text, index + char.length);
         const box = range.getBoundingClientRect();
-        const x = box.x + box.width / 2;
+        const inset = Math.min(0.5, box.width / 4);
+        const xs = [box.left + inset, box.x + box.width / 2, box.right - inset];
         const upper = box.top + box.height / 4, lower = box.bottom - box.height / 4;
         if (!box.width || !box.height || box.left < area.left - 0.5 || box.right > area.right + 0.5 ||
             upper < area.top || lower > area.bottom || !button && box.bottom > area.bottom + 0.5 ||
-            ![upper, box.y + box.height / 2, lower].every(y => document.elementFromPoint(x, y) === area.hit)) return '';
+            !xs.every(x => [upper, box.y + box.height / 2, lower].every(y => document.elementFromPoint(x, y) === area.hit))) return '';
         if (observe && area.hit !== text.parentElement) {
           const target = text.parentElement;
           if (!through.has(target)) through.set(target, []);
-          through.get(target).push({ x, upper, lower });
+          through.get(target).push({ left: box.left, right: box.right, upper, lower });
         }
         if (/\d/.test(char)) {
           if (previous && (box.left < previous.right - 0.5 || upper >= previous.bottom || lower <= previous.top)) ordered = false;
@@ -149,6 +150,23 @@ function sidebar(root, ids) {
     const text = number && visibleText(number, button, true)?.trim();
     return /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : null;
   };
+  const mainCount = () => {
+    const cards = root.querySelectorAll('[data-mobe-card]');
+    if (!cards.length) return 0;
+    const card = one(cards);
+    if (card?.dataset.mobeCard !== 'true') return null;
+    const badges = card.querySelectorAll('.ui-list-row__badge');
+    const label = card.getAttribute('aria-label') ?? '';
+    const announced = label.match(/，([1-9]\d*) 条未读$/);
+    if (!badges.length) return announced ? null : 0;
+    const badge = one(badges);
+    if (!badge || !card.matches('button') || !announced) return null;
+    const number = Number(announced[1]);
+    const text = visibleText(badge, card, true)?.trim();
+    return Number.isSafeInteger(number) && text === (number > 99 ? '99+' : announced[1]) ? number : null;
+  };
+  const main = mainCount();
+  if (main === null) return null;
   const rows = [...nav.querySelectorAll('[data-conversation-id]')];
   const byId = new Map();
   const selected = [];
@@ -173,7 +191,7 @@ function sidebar(root, ids) {
   const labels = candidates.filter(node => !candidates.some(parent => node !== parent && parent.contains(node)));
   const label = labels.length === 1 && visibleText(labels[0], null, true)?.trim().match(/^会话未读 · ([1-9]\d*)$/);
   const total = !labels.length ? 0 : label && Number.isSafeInteger(Number(label[1])) ? Number(label[1]) : null;
-  const view = { counts, total, selected, others };
+  const view = { counts, total, selected, others, main };
   if (!through.size) return view;
   if (typeof IntersectionObserver !== 'function') return null;
   return new Promise(resolve => {
@@ -186,8 +204,8 @@ function sidebar(root, ids) {
       for (const { target, isIntersecting, intersectionRect: rect } of entries) {
         const samples = through.get(target);
         if (!samples) continue;
-        if (!isIntersecting || rect.width <= 0 || rect.height <= 0 || !samples.every(({ x, upper, lower }) =>
-          x >= rect.left && x <= rect.right && upper >= rect.top && lower <= rect.bottom)) return finish(null);
+        if (!isIntersecting || rect.width <= 0 || rect.height <= 0 || !samples.every(({ left, right, upper, lower }) =>
+          left >= rect.left - 0.5 && right <= rect.right + 0.5 && upper >= rect.top && lower <= rect.bottom)) return finish(null);
         through.delete(target);
       }
       if (!through.size) finish(view);
@@ -203,25 +221,30 @@ export async function sidebarCounts(page, ids) {
   return root.evaluate(sidebar, ids);
 }
 
-export function assertSidebar(view, expected, active, total = expected.reduce((sum, n) => sum + n, 0)) {
+export function assertSidebar(view, expected, active) {
   assert.deepEqual(view?.counts, expected);
-  assert.equal(view.total, total);
+  assert.deepEqual(view.others, []);
+  assert.equal(view.main, 0);
+  assert.equal(view.total, expected.reduce((sum, n) => sum + n, 0));
   if (active !== undefined) assert.deepEqual(view.selected, [active]);
 }
 
-function validCounts(view, expected) {
+export function exactCounts(view, expected, active) {
   if (!view || !Array.isArray(view.counts) || view.counts.length !== expected.length ||
       !view.counts.every((count, i) => count === expected[i]) ||
       !Number.isSafeInteger(view.total) || !Array.isArray(view.others)) return false;
-  const visible = view.others.reduce((sum, [, value]) => sum + value, expected[0] + expected[1]);
-  return visible <= view.total;
+  if (active !== undefined && (view.selected.length !== 1 || view.selected[0] !== active)) return false;
+  const main = view.main ?? 0;
+  if (!Number.isSafeInteger(main) || main < 0) return false;
+  const all = view.others.reduce((sum, [, n]) => sum + n, main + expected[0] + expected[1]);
+  return all === view.total;
 }
 
 export function pairedCounts(view, expected, before, active) {
-  if (!validCounts(view, expected)) return false;
-  if (active !== undefined && (view.selected.length !== 1 || view.selected[0] !== active)) return false;
+  if (!exactCounts(view, expected, active)) return false;
   if (expected[1] === 1) return before === undefined;
-  return validCounts(before, [1, 1]) && view.total === before.total - 1 &&
+  return exactCounts(before, [1, 1]) && view.total === before.total - 1 &&
+    (view.main ?? 0) === (before.main ?? 0) &&
     view.others.length === before.others.length && view.others.every(([id, count], i) =>
       id === before.others[i][0] && count === before.others[i][1]);
 }

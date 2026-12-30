@@ -1,11 +1,15 @@
-/** F27.02. Only B opens the second conversation. A observes the original window and the personal read position. */
+/**
+ * F27.02. Only B opens the second conversation. A observes the original window and the personal read position.
+ * The paired recorder starts at BLOCKED. Without a baseline, later checks can still record an independent failure
+ * but cannot attest the change in totals or the original read position.
+ */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { recentConversation } from '../support/browser.mjs';
 import { delay } from '../support/home.mjs';
 import { badge, snapshot, status } from './notices.mjs';
 import { admission, history, pairedProduct, personal, requireLab, sameSpace, spaceProof, until } from './paired-session.mjs';
-import { orderedUnread, pairedCounts, sidebarCounts } from './unread-state.mjs';
+import { exactCounts, orderedUnread, pairedCounts, sidebarCounts } from './unread-state.mjs';
 
 async function positionVersion(member, spaceId) {
   const { nodes } = await member.ipc('orgfs.ls', { spaceId, path: '' });
@@ -74,15 +78,30 @@ async function read({ member, groups }) {
   return orderedUnread(groups, items);
 }
 
+function positions(items) {
+  return items.map(({ lastReadMessageId: id }) => {
+    assert.ok(id === null || typeof id === 'string' && id.trim().length > 0);
+    return id;
+  });
+}
+
+function checkPositions(items, ids, before) {
+  const [first, second] = positions(items);
+  assert.equal(second, ids[1]);
+  assert.notEqual(first, ids[0]);
+  if (before) assert.equal(first, before[0]);
+}
+
 async function totals(lab, expected, before, active) {
   const { session: { page }, groups } = lab;
-  const matches = view => pairedCounts(view, expected, before, active);
+  const matches = view => before ? pairedCounts(view, expected, before, active) : exactCounts(view, expected, active);
   const view = await until(() => sidebarCounts(page, groups), matches, 11500);
-  const backend = (await read(lab)).map(row => row.unreadCount);
+  const rows = await read(lab);
+  const backend = rows.map(row => row.unreadCount);
   console.log('chat totals', lab.pair.role, 'backend', ...backend, 'visible', view?.counts, 'total', view?.total);
   assert.deepEqual(backend, expected);
   assert.ok(matches(view));
-  return view;
+  return { view, rows };
 }
 
 async function checkContext(lab, space, before, bellCount) {
@@ -114,37 +133,53 @@ await pairedProduct('F27.02', async lab => {
   const { page } = session;
   const writes = () => session.count('conversations.read.mark');
   const originalWrites = writes();
-  let initialView;
+  let initialView, initialPositions;
+  const verifyLater = async (phase, verify) => {
+    if (initialView && initialPositions) return step(phase, verify);
+    try {
+      await verify();
+    } catch (error) {
+      await step(phase, () => { throw error; });
+    }
+  };
+  const afterRead = async active => {
+    const { rows } = await totals(lab, [1, 0], initialView, active);
+    checkPositions(rows, ids, initialPositions);
+    await checkContext(lab, space, before, bellCount);
+  };
   await step('action', async () => {
-    initialView = await totals(lab, [1, 1]);
+    const original = positions(await read(lab));
+    original.forEach((position, i) => assert.notEqual(position, ids[i]));
+    initialPositions = original;
+    const { view, rows } = await totals(lab, [1, 1]);
+    assert.deepEqual(positions(rows), initialPositions);
+    initialView = view;
     await checkContext(lab, space, before, bellCount);
     assert.equal(writes(), originalWrites);
   });
   const ready = marker + ' window open';
   if (pair.role === 'B') {
     requireLab(await receive(lab, ready) === ready);
-    await step('outcome', async () => {
+    await verifyLater('outcome', async () => {
       const [response] = await Promise.all([
         page.waitForResponse(r => r.url().endsWith('/conversations.read.mark')),
         recentConversation(page, groups[1]).click(),
       ]);
       assert.equal(response.status(), 200);
       assert.equal(writes(), originalWrites + 1);
-      assert.equal((await read(lab))[1]?.lastReadMessageId, ids[1]);
-      await totals(lab, [1, 0], initialView, groups[1]);
-      await checkContext(lab, space, before, bellCount);
+      checkPositions(await read(lab), ids, initialPositions);
+      await afterRead(groups[1]);
     });
   } else {
     await control(lab, ready);
-    await step('outcome', async () => {
+    await verifyLater('outcome', async () => {
       const synced = await until(() => read(lab), items => items[1]?.lastReadMessageId === ids[1], 90000);
-      assert.equal(synced[1]?.lastReadMessageId, ids[1]);
+      checkPositions(synced, ids, initialPositions);
       assert.equal(writes(), originalWrites);
-      await totals(lab, [1, 0], initialView);
-      await checkContext(lab, space, before, bellCount);
+      await afterRead();
     });
   }
-  await step('recovery', async () => {
+  await verifyLater('recovery', async () => {
     await page.context().setOffline(true);
     try {
       await delay(1200);
@@ -153,13 +188,9 @@ await pairedProduct('F27.02', async lab => {
     }
     await page.reload({ waitUntil: 'domcontentloaded' });
     const synced = await until(() => read(lab), items => items[1]?.lastReadMessageId === ids[1], 15000);
-    assert.equal(synced[1]?.lastReadMessageId, ids[1]);
+    checkPositions(synced, ids, initialPositions);
     const revision = await positionVersion(member, space);
     assert.ok(revision && revision !== originalVersion);
-    await totals(lab, [1, 0], initialView);
-    const current = await read(lab);
-    assert.equal(current[1]?.lastReadMessageId, ids[1]);
-    assert.notEqual(current[0]?.lastReadMessageId, ids[0]);
-    await checkContext(lab, space, before, bellCount);
+    await afterRead();
   });
 }, incoming);

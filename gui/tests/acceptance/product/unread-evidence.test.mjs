@@ -16,9 +16,10 @@ function session(badges, total, replies = items) {
   });
   root.innerHTML = header + '<nav aria-label="最近对话" data-recents="ready"><ul>' + rows.join('') + '</ul></nav>';
   document.body.replaceChildren(root);
-  let painted;
+  let painted, center;
   Object.defineProperty(document, 'elementFromPoint', {
-    configurable: true, value: () => painted?.closest('[data-clipped]') ? null : painted,
+    configurable: true, value: x => painted?.closest('[data-clipped]') ||
+      painted?.closest('[data-slit]') && Math.abs(x - center) > 0.5 ? null : painted,
   });
   vi.spyOn(document, 'createRange').mockImplementation(() => {
     let element, start;
@@ -27,6 +28,7 @@ function session(badges, total, replies = items) {
       painted = element;
       while (painted && getComputedStyle(painted).pointerEvents === 'none') painted = painted.parentElement;
       if (start === undefined) return box;
+      center = box.x + start * 5 + 2.5;
       return new DOMRect(box.x + start * 5, box.y, 5, box.height);
     };
     return {
@@ -43,7 +45,7 @@ function session(badges, total, replies = items) {
       Object.defineProperty(el, 'innerText', { configurable: true, get: () => el.textContent });
       const x = Number(el.dataset.left ?? 8);
       const y = Number(el.dataset.top ?? (el.closest('[data-recents]') ? 60 : 4));
-      const width = el.matches('li, button') ? 200 : Math.max(14, el.textContent.length * 5);
+      const width = el.dataset.narrow ? 5 : el.matches('li, button') ? 200 : Math.max(14, el.textContent.length * 5);
       el.getBoundingClientRect = () => el === root ? new DOMRect(0, 0, 320, 230) : new DOMRect(x, y, width, 18);
       Object.defineProperty(el, 'clientWidth', { configurable: true, value: width });
       Object.defineProperty(el, 'clientHeight', { configurable: true, value: Number(el.dataset.height ?? 18) });
@@ -371,7 +373,8 @@ function intersections() {
     observe(target) {
       const { left, top, width, height } = target.getBoundingClientRect();
       const h = Number(target.closest('[data-intersection]')?.dataset.intersection ?? height);
-      const intersectionRect = new DOMRect(left, top + (height - h) / 2, width, h);
+      const w = Number(target.closest('[data-width]')?.dataset.width ?? width);
+      const intersectionRect = new DOMRect(left + (width - w) / 2, top + (height - h) / 2, w, h);
       queueMicrotask(() => {
         if (active.has(this)) this.callback([{ target, isIntersecting: true, intersectionRect }]);
       });
@@ -422,3 +425,94 @@ test('missing or unfinished intersection evidence cannot confirm a pointer-trans
   assert.equal(await verify(sample), false);
   assert.equal(disconnect.mock.calls.length, 1);
 });
+
+function addAssistant(sample, unread) {
+  const card = document.createElement('button');
+  card.dataset.mobeCard = 'true';
+  card.className = 'mobe-card';
+  card.setAttribute('aria-label', '和 mobe 对话，' + unread + ' 条未读');
+  card.innerHTML = '<span class="ui-list-row__badge" aria-hidden="true">' + (unread > 99 ? '99+' : unread) + '</span>';
+  sample.root.prepend(card);
+  return card;
+}
+
+test('a constant surplus cannot stand for another conversation before or after synchronizing', async () => {
+  const initial = await sidebarCounts(session(counts, 4).page, ids);
+  const after = await sidebarCounts(session([1, 0], 3).page, ids);
+  assert.equal(pairedCounts(initial, counts), false);
+  assert.equal(pairedCounts(after, [1, 0], initial), false);
+});
+
+test('an isolated run must have no unplanned unread rows or assistant badge', async () => {
+  const sample = session(counts, 2);
+  const third = sample.root.querySelector('li').cloneNode(true);
+  third.dataset.conversationId = 'third';
+  third.dataset.objectId = 'three';
+  sample.root.querySelector('ul').append(third);
+  assert.equal(await verify(sample), false);
+  third.remove();
+  const card = addAssistant(sample, 1);
+  assert.equal(await verify(sample), false);
+  card.remove();
+  assert.equal(await verify(sample), true);
+});
+
+test('the paired baseline includes the separate main assistant, even above the displayed cap', async () => {
+  for (const value of [2, 102]) {
+    const a = session(counts, value + 2);
+    addAssistant(a, value);
+    const first = await sidebarCounts(a.page, ids);
+    assert.ok(pairedCounts(first, counts));
+    const b = session([1, 0], value + 1);
+    const card = addAssistant(b, value);
+    const matches = async () => pairedCounts(await sidebarCounts(b.page, ids), [1, 0], first);
+    assert.ok(await matches());
+    card.setAttribute('aria-label', '和 mobe 对话，3 条未读');
+    assert.equal(await matches(), false);
+    card.remove();
+    assert.equal(await matches(), false);
+    const other = b.root.querySelector('li').cloneNode(true);
+    other.dataset.conversationId = 'other';
+    other.dataset.objectId = 'o';
+    other.querySelector('[aria-hidden]').textContent = String(value);
+    b.root.querySelector('ul').append(other);
+    assert.equal(await matches(), false);
+  }
+});
+
+for (const target of ['total', 'row', 'other after reconnect', 'assistant']) {
+  for (const through of [false, true]) {
+    test('a central vertical sliver cannot prove the ' + target + ' count, pointer-transparent=' + through, async () => {
+      const active = intersections();
+      const extra = target === 'other after reconnect';
+      const main = target === 'assistant';
+      const row = session([1, 0], extra || main ? 2 : 1);
+      const label = row.root.firstChild;
+      label.innerHTML = '会话未读 · <span>' + (extra || main ? '2' : '1') + '</span>';
+      let digit = target === 'total' ? label.lastChild : row.root.querySelector('[aria-hidden]');
+      if (extra) {
+        const third = row.root.querySelector('li').cloneNode(true);
+        third.dataset.conversationId = 'third';
+        third.dataset.objectId = 'three';
+        row.root.querySelector('ul').append(third);
+        digit = third.querySelector('[aria-hidden]');
+      }
+      if (main) digit = addAssistant(row, 1).querySelector('[aria-hidden]');
+      const before = { counts, total: extra || main ? 3 : 2, selected: [], main: main ? 1 : 0, others: extra ? [['third', 1]] : [] };
+      if (through) digit.style.pointerEvents = 'none';
+      const matches = async () => pairedCounts(await sidebarCounts(row.page, ids), [1, 0], before);
+      assert.ok(await matches());
+      if (through) {
+        digit.dataset.narrow = 'true';
+        digit.dataset.width = '1';
+      } else {
+        digit.dataset.slit = 'true';
+      }
+      assert.equal(await matches(), false);
+      delete digit.dataset.slit;
+      delete digit.dataset.width;
+      assert.ok(await matches());
+      assert.equal(active.size, 0);
+    });
+  }
+}

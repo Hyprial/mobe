@@ -82,6 +82,19 @@ async function observe({ page, ipc, fixture: { data } }, { check, block }, focus
     for (const step of steps) block(step, 'Continuous foreground observation unavailable');
     return false;
   };
+  const whileFocused = async (predicate, label, timeout) => {
+    try {
+      await waitFor(async () => !await focused() || await predicate(), label, timeout);
+    } catch (error) {
+      if (error.message?.startsWith('timed out waiting for ') && !await available('recovery')) return false;
+      throw error;
+    }
+    return available('recovery');
+  };
+  const waitForReply = async (id, text) => {
+    const reply = item(page, id).getByText(text, { exact: true }).first();
+    return whileFocused(() => reply.isVisible(), 'Agent reply in the selected conversation');
+  };
   if (!await available('action', 'outcome', 'recovery')) return;
   const draft = '未发出的讨论意见';
   await field(page).fill(draft);
@@ -130,13 +143,14 @@ async function observe({ page, ipc, fixture: { data } }, { check, block }, focus
   if (!await available('outcome', 'recovery')) return;
   await check('recovery', async () => {
     await recent.click();
-    await item(page, incoming).getByText(message, { exact: true }).first().waitFor();
-    await waitFor(() => clearedConversation(recent, direct), 'selected Agent chat without unread badge', 6000);
+    if (!await waitForReply(incoming, message)) return;
+    if (!await whileFocused(() => clearedConversation(recent, direct), 'selected Agent chat without unread badge', 6000)) return;
     assert.deepEqual(await snapshot(ipc), notifications);
     await badge(page, 2);
     assert.ok(await clearedConversation(recent, direct));
     assertSidebar(await observed(), [0, 0], direct);
   });
+  if (!await available('recovery')) return;
   await check('recovery', async () => {
     assert.ok(await item(page, incoming).isVisible());
     if (!await available('recovery')) return;
@@ -152,7 +166,7 @@ async function observe({ page, ipc, fixture: { data } }, { check, block }, focus
     const [row] = matches;
     assert.deepEqual([row.from, row.to, row.conversationId, row.message], [sender, owner, legacy, next]);
     if (!await available('recovery')) return;
-    await item(page, sent.messageId).getByText(next, { exact: true }).first().waitFor();
+    if (!await waitForReply(sent.messageId, next)) return;
     assert.equal(await item(page, sent.messageId).count(), 1);
     assertSidebar(await observed(), [0, 0], direct);
     await delay(1400);
