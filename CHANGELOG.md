@@ -14,6 +14,8 @@ All notable changes to mobe are documented here.
 
 ### Added
 
+- 组织所有者可以在「管理组织 → Agent」把本机的本人 Agent 列入当前组织，也可以从这里创建 Agent。确认时会重新核对组织、账号和所选 Agent。列入名录不会授予调用权限（#3235）。
+
 - 登录后每台设备自动有一个主 Agent（默认名 mobe，起初不带 harness）。左上角的 mobe 直接打开与它的对话，它的私聊不进最近列表；它可以改名和停止，但不能删除，也不能迁到其他设备（#1518、#1520）。
 - 任何 Agent 都可以重置：停止运行并清掉 harness、模型和启动设置，保留地址、名称、头像、记忆、会话和群组。主 Agent 用它回到未配置的状态（#1518、#1502）。
 - `mobe agent list --main` 只列出本机主 Agent，`mobe agent reset NAME` 重置 Agent，先显示会清掉和保留的内容再确认（#1519）。
