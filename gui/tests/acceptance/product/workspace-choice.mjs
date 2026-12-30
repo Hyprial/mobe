@@ -5,7 +5,7 @@ import { openContacts, openFromPlus } from '../support/browser.mjs';
 import { CONNECTED_READY } from '../support/home.mjs';
 import { button, desktop } from './journey.mjs';
 import { duty, tab, writeMethods } from './agent-setup.mjs';
-import { discardWorkspace, showsWorkspace } from './workspace-evidence.mjs';
+import { discardWorkspace, readWorkspace } from './workspace-evidence.mjs';
 
 export async function chooseWorkspace({ check, block }) {
   await desktop({ options: { registryDouble: true } }, async ({ page, root, ipc, count }) => {
@@ -43,7 +43,7 @@ export async function chooseWorkspace({ check, block }) {
       await tab(form, '身份').click();
       assert.equal(await form.getByRole('textbox', { name: /职责/ }).inputValue(), duty);
       await tab(form, '运行').click();
-      assert.ok(await localRun(form).evaluate(showsWorkspace, { cwd }));
+      assert.ok(await readWorkspace(form, cwd));
       await local();
     };
     if (!await check('action', async () => {
@@ -52,8 +52,12 @@ export async function chooseWorkspace({ check, block }) {
       await create.getByRole('textbox', { name: '名字', exact: true }).fill(actor);
       await create.getByRole('textbox', { name: /职责/ }).fill(duty);
       await tab(create, '运行').click();
-      await localRun(create).getByRole('textbox', { name: '工作目录', exact: true }).fill(cwd);
-      assert.ok(await localRun(create).evaluate(showsWorkspace, { cwd }));
+      const run = localRun(create);
+      assert.equal(await run.count(), 1);
+      const path = run.getByRole('textbox', { name: '工作目录', exact: true });
+      assert.equal(await path.count(), 1);
+      await path.fill(cwd);
+      assert.ok(await readWorkspace(create, cwd));
       const [response, saved] = await Promise.all([
         page.waitForResponse(r => r.url().endsWith('/agent.create')),
         page.waitForResponse(r => r.url().endsWith('/agent.cell.update')),

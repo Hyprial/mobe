@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { openContacts, chatPage } from '../support/browser.mjs';
 import { button, product } from './journey.mjs';
 import { chooseWorkspace } from './workspace-choice.mjs';
-import { showsWorkspace } from './workspace-evidence.mjs';
+import { readWorkspace } from './workspace-evidence.mjs';
 import { agents, agentPanel, duty, edit, editor, name, tab, writeMethods } from './agent-setup.mjs';
 
 await product('F18.01', async ({ check, block }) => {
@@ -15,8 +15,7 @@ await product('F18.01', async ({ check, block }) => {
     const commit = async () => button(region, '检查并发布').click();
     const local = async () => {
       await tab(region, '运行').click();
-      const run = region.getByRole('region', { name: '本机运行', exact: true });
-      assert.ok(await run.evaluate(showsWorkspace, { cwd: agent.cwd }));
+      assert.ok(await readWorkspace(region, agent.cwd));
       assert.match(await region.innerText(), /只在这台机器上生效/);
     };
     await check('action', async () => {
@@ -43,7 +42,7 @@ await product('F18.01', async ({ check, block }) => {
       await page.locator('[data-contacts-group="agents"]').getByText(name, { exact: true }).click();
       const details = agentPanel(page);
       await details.getByText(duty, { exact: true }).waitFor();
-      assert.ok(await details.evaluate(showsWorkspace, { cwd: agent.cwd, details: true }));
+      assert.ok(await readWorkspace(details, agent.cwd, { details: true }));
       await button(details, '编辑资料').click();
       await tab(edit(page), '身份').click();
       assert.equal(await input.inputValue(), duty);

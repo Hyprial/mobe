@@ -89,13 +89,16 @@ function layout(root) {
     let parent;
     return {
       selectNodeContents(node) { parent = node.parentElement; },
-      getBoundingClientRect: () => parent.getBoundingClientRect(),
+      getBoundingClientRect() {
+        const rect = parent.getBoundingClientRect();
+        return parent.matches('.cropped') ? { ...rect, right: rect.right + 12, width: rect.width + 12 } : rect;
+      },
     };
   });
   Object.defineProperty(document, 'elementFromPoint', {
     configurable: true,
     value: x => [...boxes].find(([node, rect]) =>
-      !node.matches('.clipped') && rect.left <= x && x < rect.right)?.[0] ?? root,
+      !node.matches('.clipped') && rect.left <= x && x < rect.right - (node.matches('.edge') ? 6 : 0))?.[0] ?? root,
   });
 }
 
@@ -144,7 +147,7 @@ function editor({ local = field, outside = '', initial = cwd, result = 'restore'
     + '<button>放弃改动</button>';
   document.body.appendChild(form);
   const target = form.querySelector('input');
-  target.value = initial;
+  if (target) target.value = initial;
   function apply(when) {
     if (stage !== when) return;
     if (change === 'label') form.querySelector('label').classList.add('clipped');
@@ -179,10 +182,11 @@ function editor({ local = field, outside = '', initial = cwd, result = 'restore'
         isEditable: () => !node.readOnly && !node.disabled,
         elementHandle: () => fieldHandle,
         evaluate(fn, options) {
+          if (nodes.length !== 1) throw new Error('strict locator mismatch');
           return fn(node, { ...options, editor: options.editor?.node });
         },
         click() {
-          target.value = result === 'wrong' ? '/wrong' : cwd;
+          target.value = result === 'wrong' ? '/wrong' : initial;
           apply('restored');
           if (result === 'hidden') target.hidden = true;
           if (result === 'replace') {
@@ -237,4 +241,108 @@ test('a clipped label or input cannot stand in for the visible edit form', () =>
   assert.equal(shown(field.replace('<label', '<label class="clipped"')), false);
   assert.equal(shown(field.replace('<input', '<input class="clipped"')), false);
   assert.equal(shown(field.replace('<input', '<input aria-label="日志目录"')), false);
+});
+
+test.each([
+  [readout.replace('<dd>', '<dd class="cropped">'), false],
+  [split.replace('<span>/work', '<span class="edge">/work'), false],
+  [panel.replace('<span>/work', '<span class="cropped">/work'), true],
+  [panel.replace('<span>/work', '<span class="edge">/work'), true],
+  [panel.replace('<span>/local', '<span class="cropped">/local'), true],
+])('partial clipping cannot prove a complete path (%s)', (html, details) => {
+  assert.equal(shown(html, { details }), false);
+});
+
+test('only the designated panel head can be ellipsized', () => {
+  const shortened = panel.replace('<span>/local', '<span class="agent-panel__path-head cropped" style="overflow-x:hidden;text-overflow:ellipsis;white-space:nowrap">/local')
+    .replace('<span>/work', '<span class="agent-panel__path-tail">/work');
+  assert.equal(shown(shortened, { details: true }), true);
+  assert.equal(shown(shortened.replace('path-tail', 'path-tail cropped'), { details: true }), false);
+});
+
+const journey = vi.hoisted(() => ({}));
+vi.mock('./journey.mjs', () => ({
+  product: (_, exercise) => { journey.exercise = exercise; },
+  desktop: (_, visit) => journey.session && visit(journey.session),
+  button: () => ({ click: async () => {} }),
+}));
+vi.mock('./agent-setup.mjs', () => ({
+  name: 'local', duty: 'private duty', writeMethods: ['agent.start'],
+  editor: async () => journey.form,
+  tab: () => ({ click: async () => {} }),
+  agents: visit => visit({ fixture: { agent: { cwd: '/local/work' } }, ipc: async () => ({ cell: {} }) }),
+}));
+vi.mock('../support/browser.mjs', () => ({ openContacts: async () => {}, openFromPlus: async () => {} }));
+vi.mock('../support/home.mjs', () => ({ CONNECTED_READY: '.connected' }));
+vi.mock('node:fs/promises', () => ({ mkdir: async () => {} }));
+
+function steps(only) {
+  const results = {};
+  return {
+    results, block: key => { results[key] = 'BLOCKED'; },
+    check: async (key, exercise) => {
+      if (only && key !== only) return false;
+      try {
+        await exercise();
+        results[key] = 'PASS';
+        return true;
+      } catch (error) {
+        if (!only && key !== 'recovery') throw error;
+        results[key] = error instanceof assert.AssertionError ? 'FAIL' : 'BLOCKED';
+        return false;
+      }
+    },
+  };
+}
+
+test('duplicate local regions are a confirmed action failure before editing the duty', async () => {
+  await import('./agent-duty.mjs');
+  journey.session = null;
+  const { form, writes } = editor({ outside: '<section aria-label="本机运行"></section>' });
+  journey.form = { getByRole: (role, options) => role === 'region' ? form.getByRole(role, options) : {} };
+  const record = steps('action');
+  await journey.exercise(record);
+  assert.equal(record.results.action, 'FAIL');
+  assert.deepEqual(writes, []);
+});
+
+const titled = '<input title="工作目录">';
+const excluded = field.replace('<input', '<input aria-hidden="true"');
+test.each([
+  ['editable', field, 'PASS'],
+  ['read-only', readout, 'PASS'],
+  ['title duplicate', field + titled, 'FAIL'],
+  ['removed from accessibility tree', excluded, 'FAIL'],
+  ['borrowed textbox', excluded + titled, 'FAIL'],
+  ['read-only with title', readout + titled, 'FAIL'],
+])('the final reopen verifies the role and original label (%s)', async (_, last, expected) => {
+  const { chooseWorkspace } = await import('./workspace-choice.mjs');
+  const agent = { actor: 'workspace-helper', agentId: 'original', cwd: '/isolated/private-workspace' };
+  const duty = 'private duty';
+  let opens = 0;
+  const scope = current => {
+    document.body.replaceChildren();
+    const { form } = editor({ initial: agent.cwd, local: current.replace(cwd, agent.cwd) });
+    return { getByRole: (role, options) => role === 'region' || role === 'button'
+      ? form.getByRole(role, options) : { inputValue: () => duty, fill: async () => {} } };
+  };
+  let active = scope(field);
+  const proxy = { getByRole: (...args) => active.getByRole(...args) };
+  const link = { waitFor() {}, click() {} };
+  const contacts = { ...link, getByText: () => link };
+  journey.session = {
+    root: '/isolated',
+    page: {
+      locator: () => contacts,
+      getByRole: role => role === 'complementary' ? contacts : proxy,
+      reload: () => { active = scope(++opens === 2 ? last : field); },
+      waitForResponse: () => ({ status: () => 200, json: () => ({ ok: true, result: { created: true, agent } }) }),
+    },
+    ipc: method => method === 'agent.list' ? { agents: [agent] } : { cell: { params: { responsibility: duty } } },
+    count: method => Number(['agent.create', 'agent.cell.update'].includes(method)),
+  };
+  const record = steps();
+  await chooseWorkspace(record);
+  assert.equal(opens, 2);
+  assert.deepEqual(record.results, { action: 'PASS', outcome: 'PASS', recovery: expected });
 });
