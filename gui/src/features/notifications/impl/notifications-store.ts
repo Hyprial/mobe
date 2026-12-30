@@ -68,7 +68,11 @@ interface PendingNotification {
   readonly present: (id: string) => void;
 }
 
-let pending: PendingNotification | null = null;
+const pendingBySession = new Map<string, PendingNotification>();
+
+function pendingSessionKey(sessionIdentity: string, sessionGeneration?: string | null): string {
+  return `${sessionIdentity}\u0000${sessionGeneration ?? ''}`;
+}
 
 export function registerPendingNotification(
   sessionIdentity: string | null | undefined,
@@ -79,8 +83,12 @@ export function registerPendingNotification(
   target?: { readonly orgId: string; readonly spaceId: string | null },
   sessionGeneration?: string | null,
 ): void {
-  pending = sessionIdentity
-    ? {
+  if (!sessionIdentity) return;
+  const key = pendingSessionKey(sessionIdentity, sessionGeneration);
+  for (const existingKey of pendingBySession.keys()) {
+    if (existingKey !== key) pendingBySession.delete(existingKey);
+  }
+  pendingBySession.set(key, {
       sessionIdentity,
       sessionGeneration: sessionGeneration ?? '',
       navigationInstance,
@@ -89,8 +97,7 @@ export function registerPendingNotification(
       spaceId: target?.spaceId ?? undefined,
       id,
       present,
-    }
-    : null;
+  });
 }
 
 export interface MemberPresentationProof {
@@ -106,6 +113,8 @@ export function presentPendingNotification(
   proof?: MemberPresentationProof,
   sessionGeneration?: string | null,
 ): void {
+  const key = sessionIdentity ? pendingSessionKey(sessionIdentity, sessionGeneration) : null;
+  const pending = key ? pendingBySession.get(key) : undefined;
   if (
     !pending
     || !sessionIdentity
@@ -121,7 +130,7 @@ export function presentPendingNotification(
         || !proof.readable))
   ) return;
   const current = pending;
-  pending = null;
+  pendingBySession.delete(key!);
   current.present(current.id);
 }
 

@@ -210,6 +210,17 @@ describe('notifications adapter and store', () => {
     expect(consumed).toEqual(['event-a']);
   });
 
+  it('isolates a same-account replacement session from an older callback', () => {
+    const consumed: string[] = [];
+    const route = JSON.stringify({ page: 'org', orgId: 'org-a', tab: 'members' });
+    registerPendingNotification('account-a', 1, route, 'event-old', (id) => consumed.push(id), undefined, 'session-old');
+    registerPendingNotification('account-a', 1, route, 'event-new', (id) => consumed.push(id), undefined, 'session-new');
+    presentPendingNotification('account-a', 1, route, undefined, 'session-old');
+    expect(consumed).toEqual([]);
+    presentPendingNotification('account-a', 1, route, undefined, 'session-new');
+    expect(consumed).toEqual(['event-new']);
+  });
+
   it('refuses a method missing from the catalog without dispatch', async () => {
     const { connection, calls } = await connectFeedMock({ scenario: 'success' }, ['notifications.list']);
     const port = createNotificationsPortFromClient(connection.client, { access: connection.methodAccess });
