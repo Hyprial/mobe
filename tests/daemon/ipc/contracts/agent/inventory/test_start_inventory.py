@@ -120,6 +120,21 @@ def test_agent_start_rejects_failed_member_with_stopped_fence(app):
     assert response["error"]["code"] == "AGENT_VERSION_CONFLICT"
 
 
+def test_agent_create_rejects_missing_fenced_agent_before_mutation(app):
+    response = app.handle(
+        "agent.create",
+        {
+            "name": "missing-fenced-agent",
+            "existing": "reuse",
+            "expectedAgent": {"uri": "a.stale", "actor": "a.stale", "createdAtMs": 1},
+            "expectedCwd": "/stale/path",
+            "expectedStopped": True,
+        },
+    )
+    assert response["error"]["code"] == "AGENT_NOT_FOUND"
+    assert app.agents.get("missing-fenced-agent") is None
+
+
 @pytest.mark.parametrize('harness', ['pi', 'claude'])
 def test_member_start_creates_and_routes_the_agent_identity(app, pinned_binary, lifecycle_host, tmp_path, harness):
     from contextlib import ExitStack

@@ -511,6 +511,9 @@ class _AgentStartMixin:
             "cwd": str(cwd),
             "member": requested_member or name,
         }
+        for fence_key in ("expectedAgent", "expectedCwd", "expectedStopped"):
+            if fence_key in params:
+                create_params[fence_key] = params[fence_key]
         if binding is None and requested_vendor is not None:
             create_params["provider"] = requested_vendor
         if requested_model is not None:
