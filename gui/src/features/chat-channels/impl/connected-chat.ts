@@ -37,7 +37,7 @@ import { HistoryQueue, historyErrorCode, temporaryHistoryError, type HistoryRefr
 import { refreshHistory } from './history-read';
 import { appendReceipt, pendingMessage } from './pending-message';
 import { TemporaryHumanTargets } from './directory/people';
-import { documentKey, readDirectoryPages } from './directory/pages';
+import { documentKey, newestSessions, readDirectoryPages } from './directory/pages';
 import { DirectoryNotices } from './directory/notices';
 import { sendSessionsFromMessages } from './send-session-selection';
 import { DirectDrafts, clearAcceptedDraft, type RecapDraft } from './composer-draft';
@@ -288,11 +288,19 @@ export class ConnectedChatController {
     for (const session of dir.sessions) {
       this.documents.set(documentKey(session.peer, session.conversationId), session.documentId);
       this.tabDrafts.listed(session.peer, session.conversationId);
-      if (!partial && source !== 'lookup' && !selected.has(session.peer)) this.conversations.set(session.peer, session.conversationId);
+      if (source !== 'lookup' && !selected.has(session.peer) && (!partial || !this.conversations.has(session.peer))) {
+        this.conversations.set(session.peer, session.conversationId);
+      }
       selected.add(session.peer);
     }
     if (partial) {
-      this.update({ groupsUnknown: true });
+      this.update({
+        groupsUnknown: true,
+        ...(source === 'refresh' ? {
+          sessions: newestSessions([...this.snapshot.sessions, ...dir.sessions]),
+          conversationTargetIds: [...this.conversations.keys()],
+        } : {}),
+      });
       return;
     }
     this.update({

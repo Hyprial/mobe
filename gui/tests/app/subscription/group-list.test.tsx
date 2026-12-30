@@ -30,7 +30,7 @@ const direct: Row = {
 };
 
 function daemon(input: { readonly refuse?: (params: Row, count: number) => boolean; readonly refusal?: End; readonly methods?: readonly string[]; readonly supervised?: boolean } = {}) {
-  const world = { rows: [direct] as Row[], denied: '', fail: false, hold: undefined as Promise<void> | undefined };
+  const world = { rows: [direct] as Row[], denied: '', fail: false, available: true, hold: undefined as Promise<void> | undefined };
   const calls: string[] = [];
   const streams: { params: Row; signal: AbortSignal; emit(type: string, extra?: Row): void; end(reason?: End): void }[] = [];
   const connection = createBackendConnection({
@@ -41,7 +41,7 @@ function daemon(input: { readonly refuse?: (params: Row, count: number) => boole
         const rows = world.rows;
         if (world.hold) await world.hold;
         if (world.fail) throw new Error('daemon unavailable');
-        return { ok: true, participant: ALICE, conversations: rows, nextCursor: null, recordAvailable: true } as T;
+        return { ok: true, participant: ALICE, conversations: rows, nextCursor: null, recordAvailable: world.available } as T;
       }
       if (method === 'conversations.history') {
         if (conversationId === world.denied) throw Object.assign(new Error('refused'), { code: 'CONVERSATION_NOT_MEMBER' });
@@ -180,6 +180,42 @@ it('adds the first human DM to recents without leaving the group or replacing it
   expect(after.items).toEqual(before.items);
   expect(after.composer.draft).toBe(draft);
   expect(view.navigate).not.toHaveBeenCalled();
+});
+
+it('keeps old recents and adds a confirmed DM on one partial read without disturbing the open group', async () => {
+  const current = group(GROUP, 'Open');
+  const { d, view } = await open({}, GROUP, [current, direct]);
+  const peer = 'user:u.ou_' + 'b'.repeat(32);
+  const documentId = 'c.' + 'n'.repeat(26);
+  const added = { ...direct, peer, conversationId: documentId, legacyConversationId: 'new-dm', lastMessageAtMs: 4000 };
+  const recent = () => view.result.current.recent;
+  const ids = () => recent().rows.map(row => row.conversationId);
+  const draft = '未发送的群聊草稿';
+  await act(async () => { view.result.current.chat.actions.onDraftChange?.(draft); });
+  const before = view.result.current.chat.model;
+  expect(ids()).toEqual([DIRECT, GROUP]);
+  d.calls.length = 0;
+  d.world.available = false;
+  d.world.rows = [added];
+  d.last().emit('groups');
+  await pass(500);
+  expect(d.count()).toBe(1);
+  expect(ids()).toEqual([documentId, DIRECT, GROUP]);
+  expect(recent().error).toBe('会话列表可能不完整');
+  expect(view.result.current.chat.model.composer.draft).toBe(draft);
+  d.world.available = true;
+  d.world.rows = [current, direct, added];
+  d.last().emit('groups');
+  await pass(500);
+  expect(d.count()).toBe(2);
+  expect(ids()).toEqual([documentId, DIRECT, GROUP]);
+  expect(recent().error).toBeNull();
+  const after = view.result.current.chat.model;
+  expect(after.subject).toEqual(before.subject);
+  expect(after.items).toEqual(before.items);
+  expect(after.composer.draft).toBe(draft);
+  expect(view.navigate).not.toHaveBeenCalled();
+  expect(d.calls.filter(method => WRITES.includes(method))).toEqual([]);
 });
 
 it('merges a burst into one read and answers notices during a read with exactly one more', async () => {

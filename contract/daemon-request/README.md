@@ -125,6 +125,13 @@ waiting `groups` notice, which still follows. Reread the conversation list on ev
 use `conversations.list` as the local owner receives them: bootstrap and mobile streams never
 do, whatever they send. `: ping` comments have no sequence number. Read history
 again after reconnect. A notice never confirms a write. See the [wire and lifecycle rules](../../docs/design/gui-sse-2026-12-18.md).
+
+For `conversations.list`, `recordAvailable=false` means the list may be incomplete.
+It can contain heads from readable records, including conversations known only through
+replication, as well as local queue data. A refresh can add these heads but cannot
+infer removal from an absent row. For direct `conversations.history`, a false flag
+means the requested record could not be read and the local queue alone supplied that page.
+
  Error responses are a typed
 `oneOf` over the method's declared domain codes and their `data` schemas.
 Error declarations accept uppercase underscore codes and the shipped OrgFS
