@@ -43,6 +43,12 @@ await run({
       assert.equal(writes(view, 'agent.cell.update').length, 1);
     });
     await step('last-member', async () => {
+      await remove('附加 harness · backup');
+      const single = await publish(form, control, after);
+      assert.deepEqual(single.members.filter(m => m.role === 'harness').map(m => m.ref), ['review']);
+      await page.reload();
+      await edit(page);
+      await tab(form, '运行');
       await form.getByText(/^(默认 harness|附加 harness · .+)$/).first().click();
       const dialog = page.getByRole('dialog').last();
       await button(dialog, '完成').waitFor();
@@ -53,8 +59,8 @@ await run({
         await form.getByText(/至少.*(harness|工具|成员)/).first().waitFor();
         assert.ok(!await button(form, '发布').isVisible() || !await button(form, '发布').isEnabled());
       }
-      assert.deepEqual(await control('cell'), after);
-      assert.equal(writes(view, 'agent.cell.update').length, 1);
+      assert.deepEqual(await control('cell'), single);
+      assert.equal(writes(view, 'agent.cell.update').length, 2);
     });
   }),
 });

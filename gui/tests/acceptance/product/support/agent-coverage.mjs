@@ -9,6 +9,7 @@ export const { fixture, connect } = fixtureFor('3330', [
   'agent.create', 'agent.start', 'agent.cell.update', 'agent.destroy.preview', 'agent.destroy',
   'message.send', 'conversations.history', 'conversations.create', 'conversations.list',
   'user.provider.setEnabled', 'user.provider.models',
+  'agent.rename', 'agent.model.configure', 'conversations.post', 'agent.list',
 ]);
 export const field = (region, name) => region.getByRole('textbox', { name, exact: true });
 export const tab = (region, name) => region.getByRole('tab', { name, exact: true }).click();
@@ -47,13 +48,47 @@ export async function publish(form, control, before) {
   return after;
 }
 
+export function verifyChoice({ params, result }, status, cell, id, model) {
+  const members = cell.members.filter(m => m.role === 'harness').map(m => m.ref);
+  const entry = cell.params['cell.entry'] ?? (members.length === 1 ? members[0] : null);
+  assert.ok(id && entry && members.includes(entry));
+  assert.equal(params.name, id);
+  assert.equal(params.member, entry);
+  assert.equal(params.configuration.model, model);
+  assert.equal(cell.params['cell.members']?.[entry]?.model, model);
+  for (const read of [result, status]) {
+    assert.equal(read.agentId, id);
+    assert.equal(read.member, entry);
+    assert.equal(read.cell.revision, cell.revision);
+    assert.equal(read.cell.intentMatches, true);
+    assert.ok(read.binding?.bindingRef && read.binding.bindingRevision > 0);
+    assert.equal(read.binding.configuration.harness, 'pi');
+    assert.equal(read.binding.configuration.model, model);
+  }
+  assert.deepEqual(result.binding, status.binding);
+}
+
+export function verifyRename({ params, result }, saved, id, name) {
+  assert.ok(id && name);
+  assert.equal(params.name, id);
+  assert.equal(params.displayName, name);
+  for (const row of [result.agent, saved]) {
+    assert.equal(row.agentId, id);
+    assert.equal(row.displayName, name);
+  }
+}
+
+export function verifyNoResend(calls) {
+  assert.deepEqual(calls.filter(c => c.method === 'message.send' || c.method === 'conversations.post'), []);
+}
+
 export function verifyRemoval(before, after, lead) {
   const refs = cell => cell.members.filter(member => member.role === 'harness').map(member => member.ref);
-  assert.deepEqual(refs(before), [lead, 'review']);
+  assert.deepEqual(refs(before), [lead, 'review', 'backup']);
   assert.equal(before.params['cell.entry'], lead);
   assert.ok(before.params['cell.connections'].some(edge => edge.from === lead && edge.to === 'review'));
-  assert.deepEqual(refs(after), ['review']);
-  assert.ok([undefined, 'review'].includes(after.params['cell.entry']));
+  assert.deepEqual(refs(after), ['review', 'backup']);
+  assert.equal(after.params['cell.entry'], 'review');
   assert.equal(after.params['cell.members']?.[lead], undefined);
   assert.deepEqual(after.params['cell.connections'] ?? [], []);
 }

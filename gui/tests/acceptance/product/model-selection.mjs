@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { waitFor } from '../support/home.mjs';
-import { create, fixture, writes } from './support/agent-coverage.mjs';
+import { create, fixture, verifyChoice, writes } from './support/agent-coverage.mjs';
 import { state } from './support/agents.mjs';
 import { button } from './support/chat.mjs';
 import { receipt, run } from './support/runtime.mjs';
@@ -64,22 +64,22 @@ await run({
       await option(second).click();
       await selected(second).waitFor();
     });
+    const since = calls.length;
     const id = await step('recovery', async () => {
       await button(dialog, '完成').click();
       const start = form.getByRole('switch', { name: '创建后立即启动' });
       if (await start.isChecked()) await start.click();
       await button(form, '创建').click();
-      const { result } = await receipt(calls, 'agent.create');
+      const { result } = await receipt(calls, 'agent.create', since);
       assert.ok(result.created && result.agent.agentId);
       return result.agent.agentId;
     });
     await step('outcome', async () => {
+      const configured = await receipt(calls, 'agent.model.configure', since);
       const current = await state(control, 'Choice');
       assert.equal(current.agentId, id);
       const cell = await control('selected');
-      const models = cell.members.filter(m => m.role === 'harness')
-        .map(m => cell.params['cell.members']?.[m.ref]?.model).filter(Boolean);
-      assert.deepEqual(models, [second]);
+      verifyChoice(configured, await control('entry-binding'), cell, id, second);
       assert.equal(writes(view, 'agent.create').length, 1);
       assert.equal(writes(view, 'agent.start').length, 0);
     });

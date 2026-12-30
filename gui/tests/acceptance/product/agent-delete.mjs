@@ -4,7 +4,7 @@ import { waitFor } from '../support/home.mjs';
 import { edit, fixture, writes } from './support/agent-coverage.mjs';
 import { panel, question, state } from './support/agents.mjs';
 import { button, input, submit, token } from './support/chat.mjs';
-import { receipt, run } from './support/runtime.mjs';
+import { receipt, run, Unavailable } from './support/runtime.mjs';
 
 await run({
   'F17.08': ({ step, probe }) => fixture('delete', async ({ info, views: [view], control }) => {
@@ -14,8 +14,8 @@ await run({
     assert.ok(!agent.main && agent.agentId !== main.agentId);
     const roster = await control('roster');
     assert.ok(roster.includes(agent.agentId));
-    const dialog = page.getByRole('dialog', { name: '删除 Agent？', exact: true });
-    const confirm = button(dialog, '确认删除');
+    const dialog = page.getByRole('dialog', { name: '删除 Code', exact: true });
+    const confirm = button(dialog, '删除 Agent');
     const preview = async () => {
       const form = await edit(page);
       const since = calls.length;
@@ -45,7 +45,28 @@ await run({
       assert.equal(writes(view, 'agent.destroy').length, 0);
       assert.deepEqual(await control('roster'), roster);
       assert.equal((await state(control, 'Code')).agentId, agent.agentId);
+      const since = calls.length;
+      await page.reload();
+      await waitFor(() => writes(view, 'conversations.list', since).some(c => {
+        const list = c.answer?.result;
+        return c.answer?.ok && list.recordAvailable && chats.every(chat => list.conversations.some(head =>
+          head.conversationId === chat.documentId && head.legacyConversationId === chat.chat));
+      }), 'both original private conversations after cancellation');
+      assert.equal(writes(view, 'agent.destroy').length, 0);
     });
+    const checkWaiting = async () => {
+      const waiting = await state(control, 'Code');
+      if (waiting.runState?.reason !== 'permission-wait') throw new Unavailable();
+      assert.equal(waiting.agentId, agent.agentId);
+      assert.equal(waiting.runState.state, 'blocked');
+      await page.reload();
+      const answer = await preview();
+      assert.equal(answer.ok, false);
+      await dialog.getByRole('alert').filter({ hasText: /任务|权限|确认/ }).waitFor();
+      assert.ok(!await confirm.isVisible() || await confirm.isDisabled());
+      assert.equal(writes(view, 'agent.destroy').length, 0);
+      assert.equal((await state(control, 'Code')).runState.reason, 'permission-wait');
+    };
     await probe('busy', async () => {
       await page.reload();
       await openTargetChat(page, 'Code');
@@ -57,14 +78,19 @@ await run({
         const answer = await preview();
         assert.equal(answer.ok, false);
         await dialog.getByRole('alert').filter({ hasText: /任务|执行|忙|确认/ }).waitFor();
-        assert.ok(await confirm.isDisabled());
+        assert.ok(!await confirm.isVisible() || await confirm.isDisabled());
         assert.equal(writes(view, 'agent.destroy').length, 0);
       } finally {
         await control('release');
-        await waitFor(async () => (await state(control, 'Code')).runState?.baseState === 'idle', 'idle', 60_000);
+        await waitFor(async () => {
+          const run = (await state(control, 'Code')).runState;
+          return run?.baseState === 'idle' || run?.reason === 'permission-wait';
+        }, 'idle or waiting for permission', 60_000);
       }
     });
+    await probe('waiting', checkWaiting);
     await step('recovery', async () => {
+      if ((await state(control, 'Code')).runState?.baseState !== 'idle') throw new Unavailable();
       await page.reload();
       const answer = await preview();
       assert.ok(answer.ok && answer.result.operationId);

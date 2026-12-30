@@ -53,7 +53,9 @@ def test_handoff_uses_original_revision_and_existing_member(suite, monkeypatch):
     assert suite.handoff("local") == "worker"
     update, = writes
     assert update["expectedRevision"] == 12
-    assert update["members"] == [*before["members"], {"role": "harness", "ref": "review"}]
+    assert update["members"] == [
+        *before["members"], {"role": "harness", "ref": "review"}, {"role": "harness", "ref": "backup"},
+    ]
     assert update["params"] == {
         "keep": 1, "cell.entry": "worker",
         "cell.connections": [{"from": "worker", "to": "review", "on": "done"}],

@@ -26,7 +26,8 @@ def handoff(peer):
     lead, = [m["ref"] for m in cell["members"] if m["role"] == "harness"]
     daemon_request(peer, "agent.cell.update", {
         "name": "Code", "expectedRevision": cell["revision"],
-        "members": [*cell["members"], {"ref": "review", "role": "harness"}],
+        "members": [*cell["members"], {"ref": "review", "role": "harness"},
+                    {"ref": "backup", "role": "harness"}],
         "params": {**cell["params"], "cell.entry": lead,
                    "cell.connections": [{"from": lead, "to": "review", "on": "done"}]},
     })
@@ -51,11 +52,15 @@ def setup(mode, root, stack):
         return current, text
 
     model.turn = turn
-    if mode in {"manual", "delete"}:
+    if mode in {"manual", "delete", "isolation"}:
         peers, info = pair(binary, root, stack, model, tools / "mobe-tailcat-labrelay")
         peer = peers[0]
         info["main"] = next(row["actor"] for row in agents(peer) if row.get("main"))
-        if mode == "manual":
+        if mode == "isolation":
+            for member in peers:
+                daemon_request(member, "org.create", {"spaceId": str(uuid4()), "name": "本机对照组织"})
+                start_worker(member, "Code")
+        elif mode == "manual":
             start_worker(peer, info["main"], create=False)
         else:
             info["workspace"] = start_worker(peer, "Code")
@@ -74,11 +79,21 @@ def setup(mode, root, stack):
             info["workspace"], target = start_profile(peer, "Code")
         elif mode in {"edit", "conflict", "validation", "handoff"}:
             create_worker(peer, "Code")
+            if mode in {"validation", "conflict"}:
+                create_worker(peer, "Other")
             if mode == "handoff":
                 info["lead"] = handoff(peer)
             if mode in {"edit", "conflict"}:
+                spaces = []
                 for label in ("测试一组", "测试二组"):
-                    daemon_request(peer, "org.create", {"spaceId": str(uuid4()), "name": label})
+                    spaces.append(str(uuid4()))
+                    daemon_request(peer, "org.create", {"spaceId": spaces[-1], "name": label})
+                if mode == "conflict":
+                    info["spaces"] = spaces
+                    for owner, space in zip(("Code", "Other"), spaces, strict=True):
+                        for candidate in spaces:
+                            action = "add" if space == candidate else "remove"
+                            daemon_request(peer, f"agent.org.{action}", {"name": owner, "org": candidate})
             if mode == "edit":
                 start_worker(peer, "Code", create=False)
         else:
@@ -86,15 +101,23 @@ def setup(mode, root, stack):
         folder = root / "materials"
         folder.mkdir()
         info.update(folder=str(folder), missing=str(root / "missing" / "unavailable"))
-    info["urls"] = [serve_gui(peer, stack)]
+    info["urls"] = [serve_gui(member, stack) for member in (peers if mode == "isolation" else [peer])]
 
     def control(op):
         if op == "state":
             return agents(peer)
+        if op == "other-state" and mode == "isolation":
+            return agents(peers[1])
+        if op == "other-cell" and mode == "conflict":
+            return daemon_request(peer, "agent.cell.get", {"name": "Other"})["cell"]
+        if op == "listings" and mode == "conflict":
+            return [daemon_request(peer, "agent.org.list", {"name": name}) for name in ("Code", "Other")]
         if op == "requests":
             return len(model.requests)
         if op == "cell":
             return daemon_request(peer, "agent.cell.get", {"name": "Code"})["cell"]
+        if op == "binding" and mode == "validation":
+            return daemon_request(peer, "agent.model.status", {"name": "Code"})
         if op == "second" and mode == "conflict":
             return serve_gui(peer, stack)
         if mode == "delete":
@@ -124,6 +147,12 @@ def setup(mode, root, stack):
                 return True
             if op == "selected":
                 return daemon_request(peer, "agent.cell.get", {"name": "Choice"})["cell"]
+            if op == "entry-binding":
+                cell = daemon_request(peer, "agent.cell.get", {"name": "Choice"})["cell"]
+                entry = cell["params"].get("cell.entry")
+                if not entry:
+                    entry, = [m["ref"] for m in cell["members"] if m["role"] == "harness"]
+                return daemon_request(peer, "agent.model.status", {"name": "Choice", "member": entry})
         raise ValueError("unknown fixture command")
 
     return info, control

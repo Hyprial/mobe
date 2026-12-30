@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chatPage } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import { create, field, fixture, tab, verifyRetry, writes } from './support/agent-coverage.mjs';
-import { addHarness, question, running, state, verifyStart } from './support/agents.mjs';
+import { addHarness, question, reconciled, running, state, verifyStart } from './support/agents.mjs';
 import { button } from './support/chat.mjs';
 import { receipt, run } from './support/runtime.mjs';
 
@@ -22,6 +22,35 @@ async function prepare(page, name) {
 
 await run({
   'F17.02': async ({ step, probe }) => {
+    await probe('unknown', () => fixture('create', async ({ info, views: [view], control }) => {
+      const { page, calls } = view;
+      const form = await prepare(page, 'Uncertain');
+      await field(form, '工作目录').fill(info.folder);
+      await button(form, '创建').click();
+      const { result } = await receipt(calls, 'agent.create');
+      const id = result.agent.agentId;
+      assert.ok(result.created && id);
+      let failedAt;
+      const route = '**/daemon/request/agent.start';
+      const lost = async request => {
+        await request.fetch({ maxRetries: 0 });
+        failedAt = calls.length;
+        await request.abort();
+      };
+      await page.route(route, lost, { times: 1 });
+      try {
+        await approve(page, info.folder);
+        await page.getByText(/启动结果未知，请核对运行状态/).first().waitFor();
+        assert.equal(await page.getByText(/启动成功|已成功启动/).count(), 0);
+        await waitFor(() => reconciled(calls, failedAt, row => row.agentId === id && running(row)),
+          'fresh running state of original Agent', 60_000);
+        assert.equal((await state(control, 'Uncertain')).agentId, id);
+        assert.deepEqual(writes(view, 'agent.start').map(c => c.params.name), [id]);
+        assert.equal(writes(view, 'agent.create').length, 1);
+      } finally {
+        await page.unroute(route, lost);
+      }
+    }));
     await fixture('create', async ({ info, views: [view], control }) => {
       const { page, calls } = view;
       const form = await prepare(page, 'Auto');

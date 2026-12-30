@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { openContacts, openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
-import { available, connect, edit, field, fixture, publish, tab, writes } from './support/agent-coverage.mjs';
+import { available, connect, edit, field, fixture, publish, tab, verifyRename, writes } from './support/agent-coverage.mjs';
 import { question, state } from './support/agents.mjs';
 import { bubble, button, token } from './support/chat.mjs';
-import { run, Unavailable } from './support/runtime.mjs';
+import { receipt, run, Unavailable } from './support/runtime.mjs';
 
 async function switchTo(page, label) {
   await button(page, '当前组织，点击切换').click();
@@ -22,6 +22,32 @@ async function scope(page, form) {
   await page.getByRole('option', { name: '测试一组' }).click();
   await form.getByText(/权限|可见范围/).first().waitFor();
   return org;
+}
+
+async function isolatedChats({ views, control, info }) {
+  assert.equal(views.length, 2);
+  assert.ok(info.uidA && info.uidB && info.uidA !== info.uidB);
+  const agents = [await state(control, 'Code'), await state(() => control('other-state'), 'Code')];
+  assert.notEqual(agents[0].agentId, agents[1].agentId);
+  const chats = [];
+  for (const [i, view] of views.entries()) chats.push(await question(view, agents[i]));
+  assert.notEqual(chats[0].documentId, chats[1].documentId);
+  for (const [i, { page, calls }] of views.entries()) {
+    const own = chats[i];
+    const other = chats[1 - i];
+    for (const label of ['首轮验收组织', '本机对照组织']) {
+      await switchTo(page, label);
+      await openTargetChat(page, 'Code');
+      await bubble(page, own.sent).waitFor();
+      assert.equal((await bubble(page, own.id).innerText()).trim(), own.expected);
+      for (const id of [other.id, other.sent]) assert.equal(await bubble(page, id).count(), 0);
+      const pages = calls.filter(c => c.method === 'conversations.history' && c.answer?.ok);
+      assert.ok(pages.some(c => c.params.conversationId === own.documentId &&
+        c.answer.result.conversationId === own.documentId && c.answer.result.legacyConversationId === own.chat));
+      assert.ok(!pages.some(c => c.answer.result.conversationId === other.documentId ||
+        c.answer.result.entries.some(e => [other.id, other.sent].includes(e.messageId))));
+    }
+  }
 }
 
 async function profile({ step, probe }, { views: [view], control }) {
@@ -102,7 +128,8 @@ async function profile({ step, probe }, { views: [view], control }) {
 
 async function reject(form, pattern) {
   await button(form, '检查并发布').click();
-  const error = form.getByRole('alert').filter({ hasText: pattern });
+  const error = form.page().locator('.toast-host').getByText(pattern).or(
+    form.getByRole('alert').filter({ hasText: pattern })).first();
   const confirm = button(form, '发布');
   await error.or(confirm).first().waitFor();
   if (!await error.isVisible() && await confirm.isEnabled()) await confirm.click();
@@ -115,6 +142,8 @@ async function validation({ step, probe }, { info, views: [view], control }) {
   const form = await edit(view.page);
   const before = await control('cell');
   const initial = await control('requests');
+  const binding = await control('binding');
+  const originalAgent = await state(control, 'Code');
   const name = field(form, '名字');
   const duty = field(form, '职责');
   const text = token();
@@ -122,13 +151,33 @@ async function validation({ step, probe }, { info, views: [view], control }) {
   const unchanged = async () => {
     assert.equal(await duty.inputValue(), text);
     assert.deepEqual(await control('cell'), before);
+    const current = await state(control, 'Code');
+    assert.equal(current.agentId, originalAgent.agentId);
+    assert.equal(current.displayName, originalAgent.displayName);
+    assert.equal(writes(view, 'agent.cell.update').length, 0);
+    assert.equal(writes(view, 'agent.rename').length, 0);
+    assert.equal(writes(view, 'agent.model.configure').length, 0);
+    assert.deepEqual((await control('binding')).binding, binding.binding);
   };
   await step('action', async () => {
     await duty.fill(text);
     await name.fill('');
-    await reject(form, /名字|名称|必填/);
+    await reject(form, /^名字不能为空，未发布改动。$/);
+    assert.equal(await name.inputValue(), '');
     await unchanged();
     await name.fill(original);
+  });
+  await probe('duplicate', async () => {
+    const other = await state(control, 'Other');
+    const duplicate = other.displayName || other.actor;
+    await name.fill(duplicate);
+    try {
+      await reject(form, /名字.*(重复|使用|已存在)|同名|名称.*(重复|使用|已存在)/);
+      assert.equal(await name.inputValue(), duplicate);
+      await unchanged();
+    } finally {
+      await name.fill(original);
+    }
   });
   await probe('connections', async () => {
     await tab(form, '平台接入');
@@ -167,9 +216,11 @@ async function validation({ step, probe }, { info, views: [view], control }) {
 async function concurrent({ step, probe }, { info, views: [view], browser, control }) {
   const { page } = view;
   const other = await connect(browser, await control('second'));
+  await switchTo(other.page, '测试一组');
   const form = await edit(page);
   const stale = await edit(other.page);
   const before = await control('cell');
+  const original = await state(control, 'Code');
   const text = token();
   const draft = token();
   await step('action', async () => {
@@ -191,10 +242,12 @@ async function concurrent({ step, probe }, { info, views: [view], browser, contr
     advanced = true;
   });
   await step('outcome', async () => {
+    const since = view.calls.length;
     const after = await publish(form, control, before);
     assert.equal(after.params.responsibility, text);
+    const renamed = await receipt(view.calls, 'agent.rename', since);
     const saved = await state(control, 'Code');
-    assert.equal(saved.displayName, 'CodeEdited');
+    verifyRename(renamed, saved, original.agentId, 'CodeEdited');
     if (advanced) assert.equal(saved.cwd, info.folder);
   });
   await step('conflict', async () => {
@@ -213,14 +266,34 @@ async function concurrent({ step, probe }, { info, views: [view], browser, contr
     assert.equal((await control('cell')).revision, before.revision + 1);
   });
   await step('scope', async () => {
-    await scope(other.page, stale);
-    await button(stale, '放弃改动').click();
-    assert.equal((await control('cell')).revision, before.revision + 1);
+    const first = await control('cell');
+    const second = await control('other-cell');
+    const listings = await control('listings');
+    assert.notEqual(first.cellId, second.cellId);
+    assert.equal(listings[0].agentId, original.agentId);
+    assert.equal(listings[1].agentId, (await state(control, 'Other')).agentId);
+    for (const [index, listing] of listings.entries()) {
+      assert.deepEqual(listing.orgs.filter(o => o.listed && info.spaces.includes(o.spaceId))
+        .map(o => o.spaceId), [info.spaces[index]]);
+    }
+    const start = other.calls.length;
+    await field(stale, '职责').fill(token());
+    await switchTo(other.page, '测试二组');
+    await other.page.locator('.toast-host, [role="alert"], [role="dialog"]')
+      .filter({ hasText: /切换组织|组织已变更|未保存的改动/ }).first().waitFor();
+    assert.equal(writes(other, 'agent.cell.update', start).length, 0);
+    assert.equal(writes(other, 'agent.rename', start).length, 0);
+    assert.deepEqual(await control('cell'), first);
+    assert.deepEqual(await control('other-cell'), second);
+    assert.deepEqual(await control('listings'), listings);
   });
 }
 
 await run({
-  'F17.03': evidence => fixture('edit', context => profile(evidence, context)),
+  'F17.03': async evidence => {
+    await evidence.probe('identities', () => fixture('isolation', isolatedChats));
+    await fixture('edit', context => profile(evidence, context));
+  },
   'F17.09': evidence => fixture('validation', context => validation(evidence, context)),
   'F17.13': evidence => fixture('conflict', context => concurrent(evidence, context)),
 });
