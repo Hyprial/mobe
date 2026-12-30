@@ -548,7 +548,7 @@ class _AgentStartMixin:
             or params.get("expectedStopped") is True
         )
         holder = pi_session_holder(self, final, session_ref)
-        if holder is not None and fenced_resume:
+        if holder is not None and (fenced_resume or still is not None or session_ref is not None):
             refuse_session_in_use(self, final, session_ref, holder)
 
         def refuse_unusable_saved_session(refused: DaemonRequestError) -> bool:
