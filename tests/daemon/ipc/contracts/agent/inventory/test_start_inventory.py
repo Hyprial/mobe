@@ -135,23 +135,34 @@ def test_agent_create_rejects_missing_fenced_agent_before_mutation(app):
     assert app.agents.get("missing-fenced-agent") is None
 
 
-def test_agent_create_rejects_expected_identity_and_cwd_drift(app):
+def test_agent_create_rejects_expected_identity_drift(app):
     agent = app.agents.create("fenced-create-drift")
-    for expected in (
-        {"uri": "agent:stale", "actor": agent.actor, "createdAtMs": agent.created_at_ms},
-        {"uri": agent.uri, "actor": agent.actor, "createdAtMs": agent.created_at_ms},
-    ):
-        response = app.handle(
-            "agent.create",
-            {
-                "name": agent.actor,
-                "existing": "reuse",
-                "harness": "claude",
-                "expectedAgent": expected,
-                "expectedCwd": "/stale/path" if expected["uri"] == agent.uri else agent.cwd,
-            },
-        )
-        assert response["error"]["code"] == "AGENT_VERSION_CONFLICT"
+    response = app.handle(
+        "agent.create",
+        {
+            "name": agent.actor,
+            "existing": "reuse",
+            "harness": "claude",
+            "expectedAgent": {"uri": "agent:stale", "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+            "expectedCwd": agent.cwd,
+        },
+    )
+    assert response["error"]["code"] == "AGENT_VERSION_CONFLICT"
+
+
+def test_agent_create_rejects_expected_cwd_drift(app):
+    agent = app.agents.create("fenced-create-cwd")
+    response = app.handle(
+        "agent.create",
+        {
+            "name": agent.actor,
+            "existing": "reuse",
+            "harness": "claude",
+            "expectedAgent": {"uri": agent.uri, "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+            "expectedCwd": "/stale/path",
+        },
+    )
+    assert response["error"]["code"] == "AGENT_VERSION_CONFLICT"
 
 
 def test_agent_create_rejects_expected_stopped_drift(app):
