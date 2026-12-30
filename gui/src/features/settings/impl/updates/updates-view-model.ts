@@ -34,10 +34,16 @@ export type Loaded<T> =
   | { readonly kind: 'not-ready' }
   | { readonly kind: 'ready'; readonly value: T };
 
-export type WriteState = 'idle' | 'saving' | 'unknown' | 'failed';
+export type WriteState = 'idle' | 'saving' | 'unknown' | 'failed' | 'recovery';
+export type CheckState =
+  | { readonly kind: 'idle' | 'checking' | 'failed' | 'reopen' | 'current' | 'downgrade' }
+  | { readonly kind: 'upgrade'; readonly version: string };
 
 export interface UpdatesInput {
   readonly write?: WriteState;
+  readonly version?: string;
+  readonly versionUnavailable?: boolean;
+  readonly check?: CheckState;
   readonly autoupdate: Loaded<AutoupdateStatusResult> | null;
   readonly steps: Loaded<UpgradeStepsView> | null;
   readonly history: Loaded<readonly HistoryEntry[]> | null;
@@ -94,12 +100,16 @@ export type HistoryModel =
   | { readonly kind: 'problem'; readonly problem: Problem };
 
 export interface UpdatesViewModel {
+  readonly version?: string;
+  readonly versionUnavailable?: boolean;
+  readonly check?: CheckState;
   readonly autoupdate: AutoupdateModel | null;
   readonly steps: StepsModel | null;
   readonly history: HistoryModel | null;
 }
 
 export interface UpdatesActions {
+  readonly onCheck?: () => void;
   readonly onConfigure?: (change: UpdateChange) => void;
   readonly onRefreshAutoupdate: () => void;
   readonly onRefreshSteps: () => void;
@@ -215,6 +225,9 @@ export function toUpdatesViewModel(input: UpdatesInput): UpdatesViewModel {
   const history = input.history?.kind === 'ready' ? input.history.value : [];
   const stepKeys = new Set(input.steps?.kind === 'ready' ? input.steps.value.steps.map((step) => step.key) : []);
   return {
+    version: input.version,
+    versionUnavailable: input.versionUnavailable,
+    check: input.check,
     autoupdate: input.autoupdate === null ? null : autoupdateModel(input.autoupdate, input.write),
     steps: input.steps === null ? null : stepsModel(input.steps, history),
     history: input.history === null ? null : historyModel(input.history, stepKeys),

@@ -1,6 +1,5 @@
 /**
  * Decision record (GUI rework P4 layer B, 2026-12-09; P4-plan §1.8, owner ruling 25):
- * - Runs diagnostics from the existing reads only: the top.snapshot readout and the paged log.page summary.
  *   The labels come from DiagnosticSection and LogsSection; 「日志目录不可用」 is reworded 「找不到日志目录」 so it
  *   reads without the unavailable-copy vocabulary.
  * - Each block is null when its port is absent. A cursor the daemon no longer accepts (LOG_CURSOR_INVALID) is
@@ -8,6 +7,7 @@
  */
 import type { LogPageResult } from '../../../../client/generated/types';
 import type { DiagnosticSnapshot } from '../api/read-validators';
+import { daemonLabel, type DaemonState } from '../device-page/device-page-view-model';
 import { formatTimestamp } from '../shared/format';
 
 const EVENTS: Record<string, string> = {
@@ -67,12 +67,19 @@ export type LogsModel =
   }
   | { readonly kind: 'failed' | 'unknown' | 'expired'; readonly title: string; readonly text: string };
 
+type ServiceModel =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'ready'; readonly label: string }
+  | { readonly kind: 'warning'; readonly title: string; readonly hint: string };
+
 export interface DiagnosticsViewModel {
+  readonly service: ServiceModel | null;
   readonly snapshot: SnapshotModel | null;
   readonly logs: LogsModel | null;
 }
 
 export interface DiagnosticsActions {
+  readonly onRefreshService: () => void;
   readonly onRefreshSnapshot: () => void;
   readonly onRefreshLogs: () => void;
   readonly onPreviousPage: () => void;
@@ -125,8 +132,33 @@ function logsModel(state: LogsState): LogsModel {
   };
 }
 
-export function toDiagnosticsViewModel(snapshot: SnapshotState | null, logs: LogsState | null): DiagnosticsViewModel {
+function serviceModel(state: DaemonState): ServiceModel {
+  if (state.kind === 'loading') return state;
+  if (state.kind === 'not-ready') return { kind: 'warning', title: '服务状态待确认', hint: state.message };
+  if (state.kind !== 'ready') {
+    return {
+      kind: 'warning',
+      title: state.kind === 'unknown' ? '查询结果未知' : '未能读取服务状态',
+      hint: '请刷新本机服务状态。若仍无法确认，请重新打开 mobe。',
+    };
+  }
+  const label = daemonLabel(state.status);
+  if (state.status.network === 'waiting') {
+    return { kind: 'warning', title: label, hint: '请检查网络，重新连接后刷新。若仍在等待，请重新打开 mobe。' };
+  }
+  if (state.status.network === 'untrusted') {
+    return { kind: 'warning', title: label, hint: '请登录当前网络或校准时间，然后刷新。若仍无法连接，请重新打开 mobe。' };
+  }
+  return { kind: 'ready', label };
+}
+
+export function toDiagnosticsViewModel(
+  snapshot: SnapshotState | null,
+  logs: LogsState | null,
+  service: DaemonState | null = null,
+): DiagnosticsViewModel {
   return {
+    service: service === null ? null : serviceModel(service),
     snapshot: snapshot === null ? null : snapshotModel(snapshot),
     logs: logs === null ? null : logsModel(logs),
   };

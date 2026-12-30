@@ -32693,6 +32693,320 @@
         "x-mobe-retry": "never"
       }
     },
+    "/daemon/request/autoupdate.check": {
+      "post": {
+        "operationId": "autoupdate.check",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "current": {
+                  "description": "The offered wheel is already installed.",
+                  "summary": "current",
+                  "value": {}
+                },
+                "downgrade": {
+                  "description": "Keep the newer installed version.",
+                  "summary": "downgrade",
+                  "value": {}
+                },
+                "unavailable": {
+                  "description": "The check could not be completed.",
+                  "summary": "unavailable",
+                  "value": {}
+                },
+                "upgrade": {
+                  "description": "A newer version is available.",
+                  "summary": "upgrade",
+                  "value": {}
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {},
+                  {},
+                  {},
+                  {}
+                ],
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "availableDecision": "upgrade",
+                      "availableVersion": "0.5.8",
+                      "currentVersion": "0.5.5.3",
+                      "track": "nightly"
+                    },
+                    {
+                      "availableDecision": "current",
+                      "availableVersion": "0.5.5.3",
+                      "currentVersion": "0.5.5.3",
+                      "track": "nightly"
+                    },
+                    {
+                      "availableDecision": "downgrade",
+                      "availableVersion": "0.5.5.2",
+                      "currentVersion": "0.5.5.3",
+                      "track": "nightly"
+                    }
+                  ],
+                  "properties": {
+                    "availableDecision": {
+                      "enum": [
+                        "current",
+                        "upgrade",
+                        "downgrade"
+                      ],
+                      "type": "string"
+                    },
+                    "availableVersion": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "currentVersion": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "track": {
+                      "enum": [
+                        "stable",
+                        "nightly",
+                        "internal"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "currentVersion",
+                    "availableVersion",
+                    "availableDecision",
+                    "track"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "autoupdate.check result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "LOCAL_OPERATOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_RESTORING"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "UNSUPPORTED_CAPABILITY"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_NOT_READY"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.autoupdate: autoupdate.check",
+        "tags": [
+          "daemon.autoupdate"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "A matching installation and manifest always yield a version decision."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "A newer version is available.",
+            "kind": "success",
+            "name": "upgrade",
+            "params": {},
+            "result": {
+              "availableDecision": "upgrade",
+              "availableVersion": "0.5.8",
+              "currentVersion": "0.5.5.3",
+              "track": "nightly"
+            }
+          },
+          {
+            "description": "The offered wheel is already installed.",
+            "kind": "success",
+            "name": "current",
+            "params": {},
+            "result": {
+              "availableDecision": "current",
+              "availableVersion": "0.5.5.3",
+              "currentVersion": "0.5.5.3",
+              "track": "nightly"
+            }
+          },
+          {
+            "description": "Keep the newer installed version.",
+            "kind": "success",
+            "name": "downgrade",
+            "params": {},
+            "result": {
+              "availableDecision": "downgrade",
+              "availableVersion": "0.5.5.2",
+              "currentVersion": "0.5.5.3",
+              "track": "nightly"
+            }
+          },
+          {
+            "description": "Only the installed track may be checked.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "Expected empty parameters."
+            },
+            "kind": "invalid-params",
+            "name": "override",
+            "params": {
+              "track": "stable"
+            }
+          },
+          {
+            "description": "The check could not be completed.",
+            "error": {
+              "code": "SERVICE_UNAVAILABLE",
+              "message": "Could not check for updates."
+            },
+            "kind": "domain-error",
+            "name": "unavailable",
+            "params": {}
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
     "/daemon/request/autoupdate.configure": {
       "post": {
         "operationId": "autoupdate.configure",
@@ -152365,6 +152679,171 @@
           "params": {
             "operationKey": "opkey-0123456789abcdef"
           }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "UNSUPPORTED_CAPABILITY",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_NOT_READY",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "autoupdate.check"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "autoupdate.check",
+      "owner": "daemon.autoupdate",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "availableDecision": {
+            "enum": [
+              "current",
+              "upgrade",
+              "downgrade"
+            ],
+            "type": "string"
+          },
+          "availableVersion": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "currentVersion": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "track": {
+            "enum": [
+              "stable",
+              "nightly",
+              "internal"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "currentVersion",
+          "availableVersion",
+          "availableDecision",
+          "track"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-example-gaps": {
+        "empty": "A matching installation and manifest always yield a version decision."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "A newer version is available.",
+          "kind": "success",
+          "name": "upgrade",
+          "params": {},
+          "result": {
+            "availableDecision": "upgrade",
+            "availableVersion": "0.5.8",
+            "currentVersion": "0.5.5.3",
+            "track": "nightly"
+          }
+        },
+        {
+          "description": "The offered wheel is already installed.",
+          "kind": "success",
+          "name": "current",
+          "params": {},
+          "result": {
+            "availableDecision": "current",
+            "availableVersion": "0.5.5.3",
+            "currentVersion": "0.5.5.3",
+            "track": "nightly"
+          }
+        },
+        {
+          "description": "Keep the newer installed version.",
+          "kind": "success",
+          "name": "downgrade",
+          "params": {},
+          "result": {
+            "availableDecision": "downgrade",
+            "availableVersion": "0.5.5.2",
+            "currentVersion": "0.5.5.3",
+            "track": "nightly"
+          }
+        },
+        {
+          "description": "Only the installed track may be checked.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Expected empty parameters."
+          },
+          "kind": "invalid-params",
+          "name": "override",
+          "params": {
+            "track": "stable"
+          }
+        },
+        {
+          "description": "The check could not be completed.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Could not check for updates."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
         }
       ]
     },

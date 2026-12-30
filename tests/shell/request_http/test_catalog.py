@@ -140,6 +140,7 @@ def test_only_eligible_operator_routes_become_routes() -> None:
         "routine.status",
         "workflow.list",
         "hosts",
+        "autoupdate.check",
         "autoupdate.configure",
         "autoupdate.status",
         "daemon.status",
