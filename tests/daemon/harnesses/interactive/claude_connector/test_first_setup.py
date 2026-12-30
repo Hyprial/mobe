@@ -2,7 +2,9 @@
 
 Every case goes through ``prepare_launch``.  The agent home and its workspace come from
 the real provisioner, so the workspace holds what mobe itself puts there (a new Git
-repository) and a change of that content shows here.
+repository) and a change of that content shows here.  ``member.questions`` holds, for
+each start, whether mobe expects Claude to ask about the folder.  An Agent of an older
+version may have no configuration of its own; its launch has no context and the same rules.
 """
 
 import json
@@ -16,7 +18,7 @@ from uuid import uuid4
 import pytest
 
 from mobe.core.app.terminals.connector.prepare import prepare_launch
-from mobe.core.edge.adapters.harness.claude import gateway
+from mobe.core.edge.adapters.harness.claude import gateway, terminal
 from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, CompleteChildEnvironment
 from mobe.core.runtime.agent.home.provisioner import AgentHomeProvisioner
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
@@ -27,8 +29,8 @@ ONBOARDED = {'hasCompletedOnboarding': True}
 TRUSTED = {'hasTrustDialogAccepted': True}
 
 
-@pytest.fixture
-def member(tmp_path, monkeypatch):
+@pytest.fixture(params=['configured', 'without-configuration'])
+def member(tmp_path, monkeypatch, request):
     user = tmp_path / 'user'
     (user / '.claude').mkdir(parents=True)
     (user / '.claude' / 'settings.json').write_text('{"theme": "dark"}')
@@ -44,6 +46,9 @@ def member(tmp_path, monkeypatch):
                                    mobe_home=provisioner.mobe_home, state_dir=tmp_path / 'state')
     environment = {'MOBE_AGENT_DIR': receipt.path, 'HOME': str(user), 'PATH': os.defpath}
 
+    context = SimpleNamespace(roots=SimpleNamespace(
+        agent_home=Path(receipt.path), workspace_root=workspace)) if request.param == 'configured' else None
+    questions = []
     def launch_of(spec):
         return ChildEnvironmentLaunch(CompleteChildEnvironment(tuple(environment.items())), channel.actor,
                                       model_execution=ModelExecution(spec.model, 'http://127.0.0.1:9876'))
@@ -51,17 +56,17 @@ def member(tmp_path, monkeypatch):
     def start(cwd=workspace, spec=spec, bound=True):
         launch_id = uuid4()
         prepared = prepare_launch(
-            spec, key=MemberTerminalKey('agent-a', spec.member, 'tui'), channel=channel, context=None,
+            spec, key=MemberTerminalKey('agent-a', spec.member, 'tui'), channel=channel, context=context,
             environment=dict(environment), cwd=cwd, session_ref=str(uuid4()), mode='fresh', digest='digest',
-            endpoint=tmp_path / 'relay', launch_id=launch_id,
-            directory=channel.state_dir / f'claude-member-{launch_id.hex}',
+            launch_id=launch_id, directory=channel.state_dir / f'claude-member-{launch_id.hex}',
             gateway_launch=launch_of(spec) if bound else None,
         )
+        questions.append(prepared.trust_question_expected)
         folder = prepared.environment.get('CLAUDE_CONFIG_DIR')
         return folder and Path(folder) / '.claude.json'
 
     return SimpleNamespace(start=start, spec=spec, workspace=workspace, home=Path(receipt.path), user=user,
-                           environment=environment, launch_of=launch_of)
+                           environment=environment, launch_of=launch_of, questions=questions)
 
 
 def saved(path):
@@ -92,13 +97,38 @@ def test_a_changed_model_gets_the_answers_in_its_new_directory(member):
     second = member.start(spec=another_model(member.spec))
     assert first != second
     assert saved(second) == trusting(member.workspace)
+    assert member.questions == [False, False]
 
 
 def test_a_changed_model_leaves_trust_to_the_user_once_the_folder_is_in_use(member):
     first = member.start()
     (member.workspace / 'notes.txt').write_text('mine')
-    assert saved(member.start(spec=another_model(member.spec))) == ONBOARDED
+    second = member.start(spec=another_model(member.spec))
+    assert saved(second) == ONBOARDED
     assert saved(first) == trusting(member.workspace)
+    assert member.questions == [False, True]
+    assert sorted(path.name for path in second.parent.iterdir()) == ['.claude.json', 'settings.json']
+
+
+@pytest.mark.parametrize('name', ['notes.txt', '.claude/settings.json'])
+def test_the_same_directory_is_not_asked_again_when_files_appear(member, name):
+    path = member.start()
+    (member.workspace / name).parent.mkdir(exist_ok=True)
+    (member.workspace / name).write_text('{}')
+    for _ in range(2):
+        assert member.start() == path
+        assert saved(path) == trusting(member.workspace)
+    assert member.questions == [False, False, False]
+
+
+def test_the_users_own_yes_for_one_model_is_not_carried_to_another(member):
+    (member.workspace / 'notes.txt').write_text('mine')
+    first = member.start()
+    first.write_text(json.dumps(trusting(member.workspace)))
+    member.start()
+    second = member.start(spec=another_model(member.spec))
+    assert saved(second) == ONBOARDED and saved(first) == trusting(member.workspace)
+    assert member.questions == [True, False, True]
 
 
 def test_an_existing_file_only_gains_what_is_missing(member, tmp_path):
@@ -161,16 +191,19 @@ def test_a_folder_in_place_of_the_file_does_not_stop_the_start(member):
 
 
 def test_a_failed_write_does_not_stop_the_start(member, monkeypatch):
-    attempts = []
+    attempts, write = [], terminal.write_private_file_atomic
 
     def fail(path, data, **kwargs):
+        if path.name != '.claude.json':
+            return write(path, data, **kwargs)
         attempts.append(path.name)
         raise OSError('disk full')
 
-    monkeypatch.setattr(gateway, 'write_private_file_atomic', fail, raising=False)
+    for module in (gateway, terminal):
+        monkeypatch.setattr(module, 'write_private_file_atomic', fail)
     path = member.start()
-    assert attempts == ['.claude.json']
-    assert not path.exists()
+    assert attempts == ['.claude.json', '.claude.json']
+    assert not path.exists() and member.questions == [True]
 
 
 def test_a_folder_the_user_named_is_left_to_the_user(member, tmp_path):

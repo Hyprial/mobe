@@ -21,11 +21,12 @@ from tests.daemon.application.actors.main_agent.test_reset import (
     call,
     reset,
 )
-from tests.daemon.application.actors.model_binding.test_destroy import prepare as prepare_binding
+from tests.support.members.model_binding import configure_cells, save_agent_model
 from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
     application,
 )
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 ALLOW, DENY = (list(rules) for rules in load_worker_channel_template("managed-worker").member_rules())
 STRICTER = [*DENY, "Bash(rm:*)"]
@@ -36,9 +37,11 @@ LATE_STALE = (
 
 
 @pytest.fixture
-def app(tmp_path, monkeypatch):
+def app(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    yield application(tmp_path)
+    app = application(tmp_path_factory.mktemp("hc"))
+    assert configure_cells(app, monkeypatch) is not None
+    yield app
 
 
 def effective(app, name="worker"):
@@ -47,6 +50,7 @@ def effective(app, name="worker"):
 
 
 def start_claude(app, name="worker"):
+    save_agent_model(app, name, "claude")
     assert call(app, "agent.start", {"name": name, "harness": "claude"})["ok"] is True
 
 
@@ -55,11 +59,14 @@ def arrange(app, rules, *, extra=()):
 
     ref = app.agents.require("worker").uri
     cell = call(app, "agent.cell.get", {"name": "worker"})["cell"]
+    model = cell["params"].get("cell.members", {}).get(ref, {}).get("model")
+    intent = {"kind": "claude", **({"model": model} if model is not None else {})}
     call(app, "agent.cell.update", {
         "name": "worker", "expectedRevision": cell["revision"],
         "members": [{"ref": ref, "role": "harness"}, *({"ref": name, "role": "harness"} for name in extra)],
         "params": {**cell["params"], "cell.entry": ref, "cell.members": {
-            ref: {"kind": "claude", **rules}, **{name: {"kind": "codex"} for name in extra},
+            ref: {**intent, **rules},
+            **{name: {"kind": "codex"} for name in extra},
         }},
     })
 
@@ -166,8 +173,6 @@ def test_a_removal_added_during_stop_needs_a_new_preview(app, monkeypatch, rules
     arrange(app, {"allow": ALLOW, "deny": DENY})
     agent = app.agents.require("worker")
     store = app.desired_state.model_binding_store
-    pending = prepare_binding(app, agent)
-    store.finalize(agent.agent_id, agent.uri, "op-1", pending.request_digest, 0)
     binding = store.status(agent.agent_id, agent.uri).binding
     assert binding is not None
     preview = call(app, "agent.reset.preview", {"name": "worker"})

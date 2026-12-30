@@ -17,6 +17,7 @@ from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.core.app.terminals import members
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from tests.daemon.ipc.contracts.agent.inventory.enumeration import _application
+from tests.support.members.model_binding import configure_cells, save_agent_model
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="needs a script with an interpreter line")
 
@@ -42,8 +43,9 @@ def codex(tmp_path):
 def start(tmp_path_factory, monkeypatch, codex):
     real_which = shutil.which
     app = _application(tmp_path_factory.mktemp("hc"))
+    assert configure_cells(app, monkeypatch) is not None
 
-    def run(answer, *, mode="interactive", error=None, warnings=()):
+    def run(answer, *, error=None, warnings=()):
         program = codex(answer)
         monkeypatch.setattr(shutil, "which", lambda name, *args, **kwargs: (
             str(program) if name == "codex" else real_which(name, *args, **kwargs)))
@@ -56,8 +58,10 @@ def start(tmp_path_factory, monkeypatch, codex):
 
         if app.agents.get("worker") is None:
             app.agents.create("worker")
+        app._agent_cell_registrar.settle("worker")
+        save_agent_model(app, "worker", "codex")
         monkeypatch.setattr(app, "_ipc_lifecycle_start", launch)
-        return METHOD_REGISTRY.invoke(app, "agent.start", {"name": "worker", "harness": "codex", "mode": mode})
+        return METHOD_REGISTRY.invoke(app, "agent.start", {"name": "worker", "harness": "codex"})
 
     run.app, run.launches = app, []
     try:
@@ -167,8 +171,3 @@ def test_a_start_that_brings_a_member_back_names_the_old_codex(start, codex, mon
 
 def test_a_new_enough_codex_adds_nothing(start):
     assert "warnings" not in start("echo codex-cli 0.164.0")
-
-
-def test_a_background_start_does_not_ask(start, codex):
-    assert "warnings" not in start("echo codex-cli 0.159.0", mode="headless")
-    assert codex.asked() == []

@@ -8,12 +8,9 @@ Decision record:
   and one dynamic loopback Zenoh endpoint: the source listens, the target
   connects.  ``HOME`` is also redirected into the temp root so no product
   fallback can read the operator's real ``~/.claude``.
-- The worker is a ``claude`` headless agent with an agent home.  The model
-  protocol is the repository's double ``tests/fixtures/harnesses/
-  fake_claude_sdk.py``, injected through the daemon-side SDK bootstrap seam
-  ``MOBE_BUNDLED_SDK_BOOTSTRAP`` exactly like the P2 two-daemon chain; the
-  auth gate is satisfied by an operator env grant (``ANTHROPIC_AUTH_TOKEN``,
-  a dummy value) used only by the source worker.
+- No test here starts a worker while teleport is refused.  ``seed_worker`` and
+  its helpers were written for the removed Claude worker and need a terminal
+  member before they are used again.
 - The real ``claude`` CLI writes the session transcript; the double does not.
   The test therefore writes the transcript the vendor binary would own at
   ``<home>/state/sessions/claude/<encoded cwd>/<session>.jsonl`` and starts
@@ -76,7 +73,6 @@ from _daemon_runner import (  # noqa: E402
 
 SOURCE_NODE = "tp-source"
 TARGET_NODE = "tp-target"
-FAKE_CLAUDE = REPO / "tests/fixtures/harnesses/fake_claude_sdk.py"
 CHUNK = TELEPORT_CHUNK_BYTES
 STUBBED = ("ssh", "rsync", "scp", "claude")
 TELEPORT_WAIT_SECONDS = 400.0
@@ -132,8 +128,6 @@ def _daemon(
     user_home.mkdir(parents=True)
     daemon.env["HOME"] = str(user_home)
     daemon.env["PATH"] = f"{stubs}{os.pathsep}{daemon.env['PATH']}"
-    daemon.env["MOBE_BUNDLED_SDK_BOOTSTRAP"] = str(FAKE_CLAUDE)
-    daemon.env["FAKE_CLAUDE_MODE"] = "settled"
     return daemon
 
 

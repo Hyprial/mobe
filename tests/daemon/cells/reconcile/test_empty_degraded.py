@@ -8,11 +8,13 @@ from mobe.core.domain.cells.model import Cell, CellBinding, CellMember, CellScop
 from mobe.core.domain.cells.reconcile import (
     CellReconcileCoordinator,
     CellReconcileState,
+    DesiredMemberSpec,
     DictLocalMemberFacts,
     LocalMemberLaunchFacts,
     MemberEffectAction,
     MemberEffectCompletion,
     MemberEffectIntent,
+    MemberTurnSet,
     ReconcileMemberPhase,
 )
 from mobe.kernel import subject_cell_id
@@ -418,6 +420,9 @@ def test_missing_facts_stop_failure_keeps_degraded_stopping_and_retries_fenced_s
     class _MutableFacts:
         def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None:
             return backing.get((agent_id, member))
+
+        def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet:
+            return MemberTurnSet(complete=True)
 
     effects = _RecordingEffects()
     coordinator = CellReconcileCoordinator(facts_port=_MutableFacts(), effects_port=effects)

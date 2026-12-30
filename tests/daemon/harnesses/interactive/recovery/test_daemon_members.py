@@ -15,19 +15,20 @@ from tests.daemon.application.restore.test_daemon_harness_recovery import _appli
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 
 
-@pytest.fixture(autouse=True)
-def terminal_agents(monkeypatch):
-    """These cases start or save terminal Agents, which Windows refuses first (#2772)."""
-
-    monkeypatch.setattr("mobe.core.app.terminals.members.terminal_agents_supported", lambda: True)
-
-
-@pytest.fixture(params=("claude", "pi"))
+@pytest.fixture(params=("claude", "pi", "codex", "agy"))
 def member(request, tmp_path_factory, own_daemon_application, monkeypatch):
+    from mobe.core.runtime.agent.interface import logical_configuration
+
     app = own_daemon_application(_application(tmp_path_factory.mktemp("hc")))
     row = HarnessLaunchSpec(request.param, "writer", False, member="editor", session_ref=uuid4().hex)
     app.desired_state.upsert_harness(row)
-    agent = SimpleNamespace(agent_id="local-agent", actor="writer")
+    agent = SimpleNamespace(agent_id="local-agent", actor="writer", uri="agent:owner:node:writer")
+    if request.param != "agy":
+        store = app.desired_state.model_binding_store
+        config = logical_configuration(row.member, {"harness": request.param, "model": "group/work"})
+        operation = f"seed-{request.param}"
+        prepared = store.prepare(agent.agent_id, row.member, operation, 0, config.to_json())
+        store.finalize(agent.agent_id, row.member, operation, prepared.request_digest, 0)
     monkeypatch.setattr(app.agents, "get", lambda name: agent if name == "writer" else None)
     monkeypatch.setattr(app, "_classify_restore_specs", lambda specs: specs)
     app._harnesses = _RecordingHarnesses()
@@ -79,7 +80,7 @@ def test_cell_compares_the_configuration_used_by_the_live_terminal(member):
     intent = SimpleNamespace(agent_id="local-agent", fence=SimpleNamespace(member=row.member))
     desired = SimpleNamespace(env_ref=None, launch_member_name=row.member)
     effect = SimpleNamespace(_app=app)
-    assert AppMemberEffectPort._digest_of(effect, intent, desired, row, None) == "config"
+    assert AppMemberEffectPort._digest_of(effect, intent, desired, row) == "config"
 
 
 def test_member_process_cannot_query_or_open_an_operator_viewer(member):

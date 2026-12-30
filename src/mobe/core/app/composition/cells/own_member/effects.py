@@ -7,11 +7,11 @@ Decision notes:
   ``lifecycle.start`` launches, ``<harness>:<actor>``, from the desired-state
   spec (the document's ``model`` applied).  Effects for it never launch a
   second harness under the URI: ENSURE adopts the running harness when its
-  live configuration digest matches and, for a policy, its recorded ready
-  frame acknowledged the desired policy digest (``action=adopt``);
+  live configuration digest, which covers the policy, matches
+  (``action=adopt``);
   otherwise ENSURE and POLICY_APPLY restart that same harness through
   ``lifecycle_down`` + ``_ipc_lifecycle_start`` (the restart recipe of the
-  deleted authority service) and verify the acknowledgement.  A failed
+  deleted authority service).  A failed
   apply relaunches the previous spec; a raise after the stop takes the same
   rollback branch.  STOP downs it; the captured spec lets a following
   ENSURE relaunch it after ``down`` removed the desired-state row.  Policy
@@ -49,9 +49,8 @@ Decision notes:
   restore relaunches.  A real STOP and an operator stop still remove it.
 - I6-5 merged onto dev's I6-2 (2026-11-24): the own member joins the
   reconcile actor's one restart chain instead of restarting on its own.
-  Its ENSURE adopts a running harness whose live digest (normalised args,
-  and the policy digest the process acknowledged in its ready frame)
-  equals the desired one; a running harness that differs is reported as
+  Its ENSURE adopts a running harness whose live digest (normalised args
+  and policy) equals the desired one; a running harness that differs is reported as
   an adoption with that live digest, so the actor's bounded
   ``adopted-spec-drift`` restart (or a planned drain-and-restart) issues a
   restart STOP and then an ENSURE.  The restart STOP stops nothing and arms
@@ -246,8 +245,8 @@ class OwnMemberEffects:
                 "switch harnesses with 'mobe agent start --harness'",
             )
         if intent.action is MemberEffectAction.ENSURE:
-            live = self._own_live(intent, spec, harnesses, own)
-            if live is not None and live[0] == spec.config_digest:
+            live = self._live_digest(intent, spec, harnesses, own.harness_id)
+            if live == spec.config_digest:
                 with self._lock:
                     self._drift_exhausted.pop(restart_key, None)
                 return self._own_adopt(intent, spec, own, policies, live)
@@ -257,7 +256,7 @@ class OwnMemberEffects:
                     attempt_id=intent.attempt_id,
                     action=intent.action,
                     succeeded=True,
-                    reported_digest=live[0],
+                    reported_digest=live,
                     adopted=exhausted != spec.config_digest,
                 )
         else:
@@ -270,54 +269,19 @@ class OwnMemberEffects:
                 self._drift_exhausted[restart_key] = spec.config_digest
         return completion
 
-    def _own_live(
-        self,
-        intent: MemberEffectIntent,
-        spec: DesiredMemberSpec,
-        harnesses: Any,
-        own: _OwnHarness,
-    ) -> tuple[str, int] | None:
-        """The live digest over the policy the process acknowledged, and its version."""
-
-        version = intent.fence.revision
-        acknowledged_digest = None
-        if spec.policy is not None:
-            acknowledged_digest, acknowledged = self._ready_ack(own.key)
-            version = acknowledged or version
-        digest = self._live_digest(
-            intent, replace(spec, policy_digest=acknowledged_digest), harnesses, own.harness_id
-        )
-        return None if digest is None else (digest, version)
-
-    def _ready_ack(self, key: PolicyKey) -> tuple[str | None, int | None]:
-        """The policy digest and version a process under *key* acknowledged, if any."""
-
-        policies = self._policies()
-        ready = policies.ready_frame(key) if policies is not None else None
-        authority = ready.get("authority") if isinstance(ready, Mapping) else None
-        if not isinstance(authority, Mapping):
-            return None, None
-        found = authority.get("policyDigest")
-        acknowledged = authority.get("version")
-        return (
-            found if isinstance(found, str) else None,
-            acknowledged if type(acknowledged) is int and acknowledged >= 1 else None,
-        )
-
     def _own_adopt(
         self,
         intent: MemberEffectIntent,
         spec: DesiredMemberSpec,
         own: _OwnHarness,
         policies: MemberLaunchPolicies,
-        live: tuple[str, int],
+        live: str,
     ) -> MemberEffectCompletion:
-        digest, version = live
-        policies.publish(own.key, spec.policy, version=version)
+        policies.publish(own.key, spec.policy, version=intent.fence.revision)
         policies.mark_verified(own.key)
         if spec.policy is not None:
             self._policy_event("info", POLICY_APPLIED_EVENT, intent, spec, action="adopt")
-        return self._completion(intent, digest, None, None)
+        return self._completion(intent, live, None, None)
 
     def _own_cycle(
         self,
@@ -427,14 +391,7 @@ class OwnMemberEffects:
             started = self._own_start(own, own.running_spec if restore else own.spec)
         except Exception as error:  # noqa: BLE001 - a raise after the stop still takes the rollback branch
             return _error_code(error), str(error)[:300]
-        code, detail = self._own_started(harnesses, own, started)
-        if code is not None:
-            return code, detail
-        if spec.policy is not None:
-            refusal = self._verify_policy_ack(own.key, spec)
-            if refusal is not None:
-                return "POLICY_NOT_ACKNOWLEDGED", refusal
-        return None, None
+        return self._own_started(harnesses, own, started)
 
     def _own_relaunch(
         self,

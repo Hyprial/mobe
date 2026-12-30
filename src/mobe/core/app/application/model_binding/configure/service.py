@@ -1,20 +1,19 @@
-"""Public model operations select an owned incarnation before reading credentials.
+"""Public model operations select an owned incarnation.
 
 Saving a Jev binding verifies the selected model with one gateway request. Runtime
 authorization is rechecked by the common launch authority on every launch.
 """
 
+from dataclasses import dataclass
+
 from mobe.error import codes
-from mobe.identity import AgentError, SecretResolutionError, resolve_agent_secrets
+from mobe.identity import AgentError
 from mobe.kernel import DaemonRequestError, user_service_manager
 from mobe.core.app.application.actors.cell_admin.service import _resolve_agent
-from mobe.core.runtime.agent.desired_state.bindings.models import Configuration, ModelBindingError, text
-from mobe.core.runtime.agent.model_routes.connection import select_secret
-from mobe.core.edge.adapters.harness.pi.bindings.errors import PiModelBindingError
-from mobe.core.edge.adapters.provider.provider_key_management.launch import launch_resolver
-from ..admission import intent_digest, require_terminal_support
+from mobe.core.runtime.agent.desired_state.bindings.models import ModelBindingError, text
+from ..admission import intent_digest
 from .cell import refuse
-from .coordinator import Coordinator
+from .choice import end_before_saving
 from .settings import operation_limit
 
 
@@ -26,8 +25,16 @@ def integer(value):
     return value
 
 
-def target(app, params):
-    agent = _resolve_agent(app, params["name"])
+def target(app, params, *, expected_entity_token=None):
+    if expected_entity_token is not None:
+        agent = app.agents.get(params["name"])
+        if agent is None or agent.entity_token != expected_entity_token:
+            raise DaemonRequestError(
+                codes.AGENT_INCARNATION_MISMATCH,
+                "Agent changed before fenced start",
+            )
+    else:
+        agent = _resolve_agent(app, params["name"])
     if agent.owner != app.owner:
         raise DaemonRequestError(codes.TARGET_NOT_AUTHORIZED,
                                  "Model configuration requires an owned local agent.")
@@ -37,24 +44,41 @@ def target(app, params):
     return agent, text(member)
 
 
-def launchable(harness, mode):
-    return harness in ("pi", "claude", "codex") or (harness, mode) == ("jev", "headless")
+def launchable(harness):
+    return harness in ("pi", "claude", "codex", "jev")
 
 
-def gateway_binding(app, params, *, supports):
+def _require_live_incarnation(app, actor, expected_entity_token):
+    current = app.agents.get(actor)
+    if current is None or current.entity_token != expected_entity_token:
+        raise DaemonRequestError(
+            codes.AGENT_INCARNATION_MISMATCH,
+            "Agent changed before fenced start",
+        )
+
+
+def gateway_binding(app, params, *, supports, expected_entity_token=None):
     """Open the S1 runtime for an owned incarnation using daemon-provided capabilities."""
-    from mobe.core.runtime.agent.interface import LogicalConfiguration
-    from mobe.core.runtime.agent.interface import Coordinator as RuntimeCoordinator, GatewayModels
+    from mobe.core.runtime.agent.interface import Coordinator, GatewayModels
     from .cell import CellIntent
 
-    agent, member = target(app, params)
+    agent, member = target(app, params, expected_entity_token=expected_entity_token)
     gateway = GatewayModels(app.model_provider, supports)
-    coordinator = RuntimeCoordinator(
+    fence = {} if expected_entity_token is None else {"expected_entity_token": expected_entity_token}
+    coordinator = Coordinator(
         app, agent.agent_id, member, store=app.desired_state.model_binding_store,
-        cell=CellIntent(app, agent, member), authorize=gateway.authorize,
-        configuration_type=LogicalConfiguration,
+        cell=CellIntent(app, agent, member, expected_entity_token=expected_entity_token),
+        authorize=gateway.authorize, **fence,
     )
     return coordinator, gateway
+
+
+def authorize_launch_configuration(app, config):
+    from mobe.core.runtime.agent.interface import GatewayModels
+
+    supports = launchable
+    gateway = GatewayModels(app.model_provider, supports)
+    gateway.authorize(config)
 
 
 def require_models(app):
@@ -73,32 +97,6 @@ def require_models(app):
         if error.data["problem"] != "not-running" or user_service_manager() is None:
             raise
 
-
-def authorize(app, agent, config):
-    try:
-        secrets = resolve_agent_secrets(
-            registry=app._agent_registry, mobe_home=app.mobe_home,
-            agent_name=agent.actor,
-            owner_secrets=launch_resolver(app, registry=app._agent_registry),
-        )
-        select_secret(config, secrets)
-    except PiModelBindingError as error:
-        refuse(error.code, error.data["reason"], error.data["phase"])
-    except SecretResolutionError as error:
-        reason = "revoked" if error.category in {"revoked", "grant-revoked"} else "unreadable"
-        refuse(codes.MODEL_AUTH_UNAVAILABLE, reason, "authorize")
-
-
-def configuration(raw, member):
-    data = dict(raw)
-    data["configRevision"] = integer(data["configRevision"])
-    data["intentDigest"] = intent_digest(member, data["harness"], data["model"])
-    config = Configuration.from_json(data)
-    if config.auth_kind != "connection" or config.harness != "pi":
-        refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "runtime-option", "admission")
-    if config.mode != "headless":
-        refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "mode", "admission")
-    return config
 
 
 def operation_json(operation):
@@ -148,41 +146,93 @@ def report(coordinator, operation_id=None, result=None):
     }
 
 
-def handle(app, method, params):
-    from mobe.core.runtime.agent.interface import LogicalConfiguration
+@dataclass(frozen=True, slots=True)
+class DetachedStartAuthorization:
+    agent_id: str
+    entity_token: str
+    member: str
+    configuration: object
 
-    if method == "configure":
-        require_terminal_support(params.get("configuration", {}).get("mode"))
+
+def _bind_detached_authorization(app, coordinator, proof):
+    base_authorize = coordinator.authorize
+    used = False
+
+    def authorized(configuration):
+        nonlocal used
+        current = app.agents.get(coordinator.cell.agent.actor)
+        if (
+            not used
+            and isinstance(proof, DetachedStartAuthorization)
+            and current is not None
+            and current.agent_id == proof.agent_id
+            and current.entity_token == proof.entity_token
+            and coordinator.agent_id == proof.agent_id
+            and coordinator.cell.agent.entity_token == proof.entity_token
+            and coordinator.member == proof.member
+            and configuration == proof.configuration
+        ):
+            used = True
+            return
+        base_authorize(configuration)
+
+    coordinator.authorize = authorized
+
+
+def handle(
+    app,
+    method,
+    params,
+    *,
+    expected_entity_token=None,
+    _detached_authorization=None,
+):
+    from mobe.core.app.composition.cells.reconcile import nudge_member_reconcile
+    from mobe.core.app.terminals.members import announce_unread
+
     try:
-        agent, member = target(app, params)
-        coordinator = Coordinator(app, agent, member, authorize=lambda c: authorize(app, agent, c))
+        coordinator, _ = gateway_binding(
+            app, params, supports=launchable, expected_entity_token=expected_entity_token
+        )
         operation_id = params.get("operationId")
         if operation_id is not None:
             text(operation_id)
-        selection = params.get("configuration", {})
-        logical = method == "configure" and "authKind" not in selection
-        if method in ("status", "cancel"):
-            state = coordinator.read_status()
-            logical = (state.binding is not None and isinstance(state.binding.configuration, LogicalConfiguration)
-                       or any(isinstance(op.candidate, LogicalConfiguration) for op in state.operations))
-        if logical:
-            coordinator, _ = gateway_binding(app, params, supports=launchable)
         if method == "status":
             return report(coordinator, operation_id)
         expected = integer(params["expectedBindingRevision"])
         if method == "cancel":
             result = coordinator.cancel(operation_id, expected)
-        elif logical:
-            result = coordinator.configure_selection(
-                operation_id, expected, integer(params["expectedCellRevision"]), selection,
-                operation_limit=operation_limit(app.mobe_home),
-            )
         else:
-            config = configuration(params["configuration"], member)
-            result = coordinator.configure(
-                operation_id, expected, integer(params["expectedCellRevision"]), config,
+            if _detached_authorization is not None:
+                _bind_detached_authorization(app, coordinator, _detached_authorization)
+            if expected_entity_token is not None:
+                base_authorize = coordinator.authorize
+
+                def pre_retire_authorize(configuration):
+                    base_authorize(configuration)
+                    _require_live_incarnation(
+                        app, coordinator.cell.agent.actor, expected_entity_token
+                    )
+
+                coordinator.authorize = pre_retire_authorize
+            waited = end_before_saving(app, coordinator.cell.agent, coordinator)
+            if expected_entity_token is not None:
+                after_retire_authorize = coordinator.authorize
+
+                def post_retire_authorize(configuration):
+                    after_retire_authorize(configuration)
+                    _require_live_incarnation(
+                        app, coordinator.cell.agent.actor, expected_entity_token
+                    )
+
+                coordinator.authorize = post_retire_authorize
+            result = coordinator.configure_selection(
+                operation_id, expected, integer(params["expectedCellRevision"]), params["configuration"],
                 operation_limit=operation_limit(app.mobe_home),
             )
+            if waited:
+                announce_unread(app, waited)
+        nudge_member_reconcile(app, coordinator.cell.agent.actor)
         return report(coordinator, result=result)
     except ModelBindingError as error:
         refuse(error.code, error.reason, error.phase)

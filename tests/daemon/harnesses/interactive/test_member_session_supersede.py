@@ -51,6 +51,7 @@ from mobe.core.app.composition import (
 )
 from mobe.core.edge.adapters.harness.pi.session import pi_session_id
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
+from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.dispatch.without.test_dispatch_without_pac import (
     DRIVER,
     PI_NAME,
@@ -62,6 +63,14 @@ from tests.daemon.lifecycle.restart.test_lifecycle_restart_compensation import (
     _LocalDelivery,
     _Transport,
 )
+from tests.support.members.model_binding import (
+    MODEL,
+    bind_launch,
+    bound_session_root,
+    configure_cells,
+    write_bound_session,
+)
+from tests.support.runtime.environment import UNIT_USER_ID
 
 
 class _ChannelLauncher:
@@ -80,13 +89,6 @@ class _ChannelLauncher:
         return process
 
 
-@pytest.fixture(autouse=True)
-def terminal_agents(monkeypatch):
-    """These cases start or save terminal Agents, which Windows refuses first (#2772)."""
-
-    monkeypatch.setattr("mobe.core.app.application.model_binding.admission.terminal_agents_supported", lambda: True)
-
-
 @pytest.fixture
 def launcher() -> _ChannelLauncher:
     return _ChannelLauncher()
@@ -95,6 +97,8 @@ def launcher() -> _ChannelLauncher:
 @pytest.fixture
 def interactive_address(harness, launcher, monkeypatch, tmp_path) -> str:
     app, *_ = harness
+    app.user_id = UNIT_USER_ID
+    assert configure_cells(app, monkeypatch) is not None
     binary = tmp_path / ("pi.exe" if os.name == "nt" else "pi")
     binary.touch(mode=0o700)
     monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
@@ -114,8 +118,8 @@ def interactive_address(harness, launcher, monkeypatch, tmp_path) -> str:
 
 def _start_member(app: DaemonApplication, tmp_path, **extra: str) -> str:
     started = app.handle("agent.start", {
-        "name": PI_NAME, "harness": "pi", "mode": "interactive",
-        "cwd": str(tmp_path / "workspace"), "provider": "kimi-coding", "model": "k3",
+        "name": PI_NAME, "harness": "pi",
+        "cwd": str(tmp_path / "workspace"), "model": MODEL,
         **extra,
     })
     assert started["running"]
@@ -223,13 +227,15 @@ def test_a_relaunched_members_old_ref_is_superseded(
     assert _refused(app, relaunched, "never-issued-ref").code == "STALE_SESSION"
 
 
-def _write_pi_transcript(app: DaemonApplication, session_ref: str) -> None:
+def _write_pi_transcript(app: DaemonApplication, session_ref: str, cwd: Path) -> None:
+    """Pi records the folder of a session and continues it only there."""
+
     root = Path(app.mobe_home) / "agents" / PI_NAME / "state" / "pi"
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     root.chmod(0o700)
     session_id = pi_session_id(session_ref)
     (root / f"2026-12-08_{session_id}.jsonl").write_text(
-        json.dumps({"type": "session", "id": session_id}) + "\n", encoding="utf-8"
+        json.dumps({"type": "session", "id": session_id, "cwd": str(cwd.resolve())}) + "\n", encoding="utf-8"
     )
 
 
@@ -242,7 +248,19 @@ def test_resuming_an_older_launch_supersedes_the_newer_one(
     _start_member(app, tmp_path)
     ref_b = _member_ref(app, interactive_address)
     app.handle("agent.stop", {"name": PI_NAME})
-    _write_pi_transcript(app, ref_a)
+    with pytest.raises(DaemonRequestError) as cleared:
+        _start_member(app, tmp_path, sessionRef=ref_a)
+    assert cleared.value.code == "MODEL_RESUME_MISMATCH"
+    assert not app.desired_state.load().harnesses
+    row = bind_launch(
+        app,
+        HarnessLaunchSpec(
+            "pi", PI_NAME, False, cwd=str(tmp_path / "workspace"),
+            session_ref=ref_a, status="stopped",
+        ),
+    )
+    app.desired_state.upsert_harness(row)
+    write_bound_session(bound_session_root(app, row), "pi", ref_a, tmp_path / "workspace")
     retired_at_launch: list[bool] = []
     launcher.on_start = lambda spec: retired_at_launch.append(
         app.agents.is_session_ref_retired(interactive_address, spec.session_ref)

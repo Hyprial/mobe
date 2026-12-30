@@ -2,6 +2,8 @@
 from .model import BaseRunState, ObservationHealth, RunCertainty, RunFacts, RunState
 from .policy import RunPolicy
 
+_WITHOUT_STATE = {"trust": "trust-wait", "starting": "program-starting", "silent": "no-input-yet"}
+
 
 def derive_run_state(facts: RunFacts, policy: RunPolicy, *, now_ms: int, monotonic_ms: int) -> dict:
     state: RunState = "unknown"
@@ -25,7 +27,8 @@ def derive_run_state(facts: RunFacts, policy: RunPolicy, *, now_ms: int, monoton
         reason, health = "observation-gap", "resync-required"
     elif facts.terminal_observed and facts.terminal_status == "blocked":
         state, certainty = "blocked", "observed"
-        reason = {"permission": "permission-wait", "question": "question-wait", "auth": "auth-wait"}.get(
+        reason = {"permission": "permission-wait", "question": "question-wait", "auth": "auth-wait",
+                  "trust": "trust-wait"}.get(
             facts.terminal_status_kind, "terminal-blocked"
         )
         if not facts.open_count and (not facts.known or facts.scope != "whole-session"):
@@ -34,6 +37,8 @@ def derive_run_state(facts: RunFacts, policy: RunPolicy, *, now_ms: int, monoton
             age = max(0, monotonic_ms - facts.since_monotonic_ms)
     elif not facts.known or not facts.running:
         health = "unavailable"
+        if facts.terminal_observed and facts.terminal_status is None:
+            reason = _WITHOUT_STATE.get(facts.terminal_status_kind, reason)
     elif facts.scope != "whole-session":
         reason, health = "partial-turn-coverage", "partial"
     else:

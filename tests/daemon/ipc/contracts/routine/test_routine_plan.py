@@ -61,7 +61,7 @@ def test_plan_real_socket_cli_matches_old_output(plan_socket, monkeypatch, tmp_p
     assert plan["ok"] is True
     assert plan["plan"]["name"] == "cli-routine"
     assert plan["plan"]["launch"] == load_routine(file, tier_launches=TIER_LAUNCHES).launch
-    assert plan["plan"]["launch"] is not None
+    assert plan["plan"]["launch"] is None
     assert plan["plan"]["source"] == {"kind": "taskwarrior", "filter": "+selfdrive -blocked"}
     text = CliRunner().invoke(cli_app, ["routine", "plan", str(file)])
     assert text.exit_code == 0, text.output

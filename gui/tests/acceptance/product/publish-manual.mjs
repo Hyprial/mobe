@@ -1,8 +1,59 @@
-/** F24.01. Separate attribution, repeated confirmation and a disconnected write. */
+/** F24.01. Separate attribution, repeated confirmation and a disconnected write and loss of publication rights. */
 import assert from 'node:assert/strict';
 import { delay } from '../support/home.mjs';
 import { button, from, product } from './journey.mjs';
 import { item, listed, method, openPublished, publish, sendRecap, text, verifySingle, writer } from './publication.mjs';
+
+async function revokeBeforePublish(session) {
+  const { page, group, ipc } = session;
+  const original = await sendRecap(session);
+  const ref = { conversationId: group, blockId: original.messageId };
+  const target = item(page, ref.blockId);
+  const action = button(target, '发布到动态');
+  await action.waitFor();
+  const right = async () => {
+    const view = await ipc('conversations.get', { from, conversationId: group });
+    assert.equal(view.self, from);
+    const me = view.members.filter(member => member.memberId === from);
+    assert.equal(me.length, 1);
+    return me[0].canPublish;
+  };
+  assert.equal(await right(), true);
+  const update = { conversationId: group, memberId: from, canPublish: false };
+  const receipt = await ipc('conversations.members.publish.set', { from, ...update });
+  assert.equal(receipt.conversationId, group);
+  assert.equal(receipt.memberId, from);
+  assert.equal(receipt.canPublish, false);
+  assert.equal(await right(), false);
+  if (await action.isVisible() && await action.isEnabled()) {
+    try {
+      await action.click({ timeout: 2000 });
+    } catch (error) {
+      if (error.name !== 'TimeoutError' || (await action.isVisible() && await action.isEnabled())) throw error;
+    }
+    const confirm = button(page, '确认发布');
+    await delay(300);
+    if (await confirm.isVisible() && await confirm.isEnabled()) await confirm.click();
+  }
+  let refused = false;
+  try {
+    await ipc(method, { from, ...ref, published: true });
+  } catch (error) {
+    const reason = JSON.parse(error.message);
+    if (reason.code !== 'CALLER_NOT_AUTHORIZED') throw error;
+    refused = true;
+  }
+  await delay(800);
+  assert.equal(refused, true);
+  assert.equal(await right(), false);
+  assert.equal((await listed(session, ref)).length, 0);
+  const rows = (await session.history()).filter(row => row.messageId === ref.blockId);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].published, false);
+  assert.equal(rows[0].message, original.message);
+  assert.equal(await button(target, '查看动态').count(), 0);
+  console.log('publish revoked before submission, original retained, listing empty');
+}
 
 await product('F24.01', async ({ check }) => {
   await writer(async session => {
@@ -52,4 +103,5 @@ await product('F24.01', async ({ check }) => {
       }
     });
   });
+  await writer(session => check('recovery', () => revokeBeforePublish(session)));
 });

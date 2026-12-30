@@ -166,8 +166,8 @@ def load_routine_text(
     from mobe.core.domain.pac.contracts.workflow import launch as validate_launch
     try:
         validate_name(name, f"{label}.name")
-        launch = validate_launch(
-            root.get("launch", {"tier": "fast"}), f"{label}.launch", tier_launches=tier_launches,
+        launch = None if "launch" not in root else validate_launch(
+            root["launch"], f"{label}.launch", tier_launches=tier_launches,
         )
     except WorkflowSchemaError as error:
         raise RoutineSchemaError(str(error)) from error
