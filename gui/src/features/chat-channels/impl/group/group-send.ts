@@ -101,21 +101,21 @@ interface ReplyMention {
 }
 
 function moveMentions(mention: ReplyMention, before: string, after: string, caret = after.length): void {
-  let left = 0;
-  while (left < caret && left < before.length && before[left] === after[left]) left++;
-  let right = before.length;
   const delta = after.length - before.length;
+  const prefixLimit = Math.max(0, caret - Math.max(0, delta));
+  let left = 0;
+  while (left < prefixLimit && left < before.length && before[left] === after[left]) left++;
+  let right = before.length;
   while (right > left && right + delta > left && before[right - 1] === after[right + delta - 1]) right--;
   const move = (start: number, size: number) => start + size <= left ? start : start >= right ? start + delta : null;
   const size = mention.token.length;
   if (mention.start !== null) {
     const space = move(mention.start + size, 1);
-    const start = move(mention.start, size);
-    mention.start = start !== null && endsMention(after, start + size) ? start : null;
+    mention.start = move(mention.start, size);
     mention.space = mention.space && mention.start !== null && space === mention.start + size;
   }
   mention.manual = mention.manual.map(start => move(start, size))
-    .filter((start): start is number => start !== null && endsMention(after, start + size));
+    .filter((start): start is number => start !== null);
 }
 
 export class GroupSendController {
@@ -228,12 +228,14 @@ export class GroupSendController {
     });
   }
 
-  removeMention(groupId: string, memberId: string): void {
+  removeMention(groupId: string, memberId: string, source: 'edit' | 'selection' = 'selection'): void {
     if (!groupId || !memberId) return;
     const current = this.snapshot.mentions[groupId] ?? [];
     if (!current.includes(memberId)) return;
     const target = this.snapshot.replyTargets[groupId];
-    if (target && this.automaticMentions.get(target)?.id === memberId) this.automaticMentions.delete(target);
+    if (source === 'selection' && target && this.automaticMentions.get(target)?.id === memberId) {
+      this.automaticMentions.delete(target);
+    }
     this.update({
       mentions: { ...this.snapshot.mentions, [groupId]: current.filter(id => id !== memberId) },
     });
@@ -257,10 +259,11 @@ export class GroupSendController {
       const draft = this.snapshot.drafts[groupId] ?? '';
       const { token, start, id, manual, space } = automatic;
       this.automaticMentions.delete(target);
-      if (start !== null && draft.startsWith(token, start)) {
+      const intact = (offset: number) => draft.startsWith(token, offset) && endsMention(draft, offset + token.length);
+      if (start !== null && intact(start)) {
         this.setDraft(groupId, draft.slice(0, start) + draft.slice(start + token.length + Number(space)));
       }
-      if (!manual.some(offset => draft.startsWith(token, offset))) this.removeMention(groupId, id);
+      if (!manual.some(intact)) this.removeMention(groupId, id);
     }
     this.update({
       replyTargets: { ...this.snapshot.replyTargets, [groupId]: undefined },
