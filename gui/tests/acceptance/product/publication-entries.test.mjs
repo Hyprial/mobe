@@ -108,3 +108,14 @@ test('empty, malformed and unsettled responses cannot confirm an entry', () => {
     assert.equal(confirmsEntry(original, 'list', reads, local), false);
   }
 });
+
+test('the ordinary list can contain another post with the same text or a matching id in another group', () => {
+  const sameText = { ...post, blockId: 'second' };
+  const otherGroup = { ...post, conversationId: 'other' };
+  assert.ok(confirmsEntry(original, 'list', [page([sameText, otherGroup, post])], local));
+});
+
+test('the receipt item in a targeted read must be the original post', () => {
+  const wrong = { ...detail, body: { ok: true, result: { item: { ...post, blockId: 'different' } } } };
+  assert.ok(!confirmsEntry(original, 'chat', [page([post]), wrong], local));
+});
