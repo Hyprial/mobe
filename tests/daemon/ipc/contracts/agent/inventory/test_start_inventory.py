@@ -53,6 +53,56 @@ _NEUTRAL_HARNESS_CODES = frozenset(
 )
 
 
+def test_agent_start_rejects_stale_directory_fence_before_launch(app):
+    agent = app.agents.create("fenced")
+    response = app.handle(
+        "agent.start",
+        {
+            "name": agent.actor,
+            "harness": "claude",
+            "expectedAgent": {"uri": agent.uri, "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+            "expectedCwd": "/stale/path",
+            "expectedStopped": True,
+        },
+    )
+    assert response["error"]["code"] == "AGENT_VERSION_CONFLICT"
+    assert not app.desired_state.load().harnesses
+
+
+def test_agent_start_rejects_incarnation_and_running_fences_before_launch(app):
+    from mobe.kernel import HarnessLaunchSpec
+
+    agent = app.agents.create("fenced-running")
+    app.desired_state.upsert_harness(HarnessLaunchSpec("claude", agent.actor, True, status="running"))
+    response = app.handle(
+        "agent.start",
+        {
+            "name": agent.actor,
+            "harness": "claude",
+            "expectedAgent": {"uri": "stale-uri", "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+            "expectedStopped": True,
+        },
+    )
+    assert response["error"]["code"] == "AGENT_VERSION_CONFLICT"
+
+
+def test_agent_start_rejects_running_member_with_stopped_fence(app):
+    from mobe.kernel import HarnessLaunchSpec
+
+    agent = app.agents.create("fenced-running-member")
+    app.desired_state.upsert_harness(HarnessLaunchSpec("claude", agent.actor, True, status="running"))
+    response = app.handle(
+        "agent.start",
+        {
+            "name": agent.actor,
+            "harness": "claude",
+            "expectedAgent": {"uri": agent.uri, "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+            "expectedStopped": True,
+        },
+    )
+    assert response["error"]["code"] == "AGENT_ALREADY_RUNNING"
+
+
 @pytest.mark.parametrize('harness', ['pi', 'claude'])
 def test_member_start_creates_and_routes_the_agent_identity(app, pinned_binary, lifecycle_host, tmp_path, harness):
     from contextlib import ExitStack

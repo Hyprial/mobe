@@ -787,6 +787,9 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
           ...(options?.cwd ? { cwd: options.cwd } : {}),
           ...(options?.approve !== undefined ? { approve: options.approve } : {}),
           ...(options?.sessionRef ? { sessionRef: options.sessionRef } : {}),
+          ...(options?.expectedAgent ? { expectedAgent: options.expectedAgent } : {}),
+          ...(options?.expectedCwd !== undefined ? { expectedCwd: options.expectedCwd } : {}),
+          ...(options?.expectedStopped !== undefined ? { expectedStopped: options.expectedStopped } : {}),
         }, access);
         return {
           accepted: result.accepted === true,

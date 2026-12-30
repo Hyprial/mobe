@@ -675,10 +675,16 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         return;
       }
       const sessionRef = confirmed.sessionRef ?? before.sessionRef;
+      const expectedAgent = typeof confirmed.createdAtMs === 'number'
+        ? { uri: confirmed.uri, actor: confirmed.actor, createdAtMs: confirmed.createdAtMs }
+        : undefined;
       const options: AgentStartOptions = {
         ...launch.options,
         cwd: selected,
         ...(sessionRef ? { sessionRef } : {}),
+        ...(expectedAgent ? { expectedAgent } : {}),
+        expectedCwd: confirmed.cwd ?? null,
+        expectedStopped: true,
       };
       const readback = async () => {
         try {

@@ -1179,7 +1179,9 @@ it('lets the owner edit a stopped local Agent directory and only saves it when s
   expect(result.current.actions.onPublish).toBeUndefined();
 
   await act(async () => { result.current.actions.onPublishAndStart?.(); });
-  expect(start).toHaveBeenCalledWith('a.lead', { cwd: '/work/new', member: 'lead', harness: 'claude' });
+  expect(start).toHaveBeenCalledWith('a.lead', {
+    cwd: '/work/new', member: 'lead', harness: 'claude', expectedCwd: '/work/old', expectedStopped: true,
+  });
   expect(cellUpdate).not.toHaveBeenCalled();
 });
 
@@ -1203,7 +1205,9 @@ it('uses the daemon Pi binding and explicit approval instead of row harness hint
   await waitFor(() => expect(result.current.directoryDialog?.open).toBe(true));
   await act(async () => { result.current.directoryDialog?.onConfirm?.(); });
   await waitFor(() => expect(start).toHaveBeenCalled());
-  expect(start).toHaveBeenCalledWith('a.lead', { cwd: '/work/new', member: 'lead', harness: 'pi', approve: true });
+  expect(start).toHaveBeenCalledWith('a.lead', {
+    cwd: '/work/new', member: 'lead', harness: 'pi', approve: true, expectedCwd: '/work/old', expectedStopped: true,
+  });
 });
 
 it('keeps the cwd draft when Pi approval is cancelled', async () => {
@@ -1274,6 +1278,8 @@ it('keeps the draft and readback state when session restoration fails', async ()
   await waitFor(() => expect(result.current.model.status).toBe('ready'));
   act(() => result.current.actions.onCwd?.('/work/new'));
   act(() => result.current.actions.onReview?.());
+  expect(result.current.model.review?.kind === 'diff'
+    && result.current.model.review.groups.flatMap((group) => group.lines)).toContainEqual({ label: '启动方式', value: '恢复现有会话 · session-1' });
   await act(async () => { result.current.actions.onPublishAndStart?.(); });
   await waitFor(() => expect(result.current.model.publish.state).toBe('unknown'));
   expect(result.current.model.publish.message).toContain('会话恢复失败：session unavailable');
@@ -1323,7 +1329,9 @@ it('does not claim a preserved session when daemon readback reports a replacemen
   act(() => result.current.actions.onReview?.());
   await act(async () => { result.current.actions.onPublishAndStart?.(); });
   await waitFor(() => expect(result.current.model.publish.state).toBe('unknown'));
-  expect(start).toHaveBeenCalledWith('a.lead', { cwd: '/work/new', member: 'lead', harness: 'claude', sessionRef: 'session-1' });
+  expect(start).toHaveBeenCalledWith('a.lead', {
+    cwd: '/work/new', member: 'lead', harness: 'claude', sessionRef: 'session-1', expectedCwd: '/work/old', expectedStopped: true,
+  });
   expect(result.current.model.publish.message).toContain('已有会话未能保留');
   expect(result.current.model.review).toMatchObject({ kind: 'diff' });
 });
