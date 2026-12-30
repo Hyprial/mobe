@@ -620,7 +620,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       const harness = before.preferredHarness ?? before.harness;
       let options: AgentStartOptions = { cwd: selected };
       if (harness === 'pi') {
-        if (!await approve(before.actor, selected)) {
+        const approved = await approve(before.actor, selected);
+        if (!active.current || !approved) {
           patch({ publish: IDLE });
           return;
         }
