@@ -2,6 +2,8 @@
 
 当前状态：部分实现（#2641 先登记，#2802 不等恢复就服务，2026-12-25 合入 dev。配置变更不等整批未实现，见 #2524）
 
+后续提案见 [D1](../reference/decisions.md#d-agent-cell-actor) 和 [D2](../reference/decisions.md#d-agent-cell-lifecycle)。两项分别拟取代下文「已定的取舍」第 1、3 条，保留先登记再服务和第 2 条的有限并发原则。本文记录原设计，当前终端边界以 [A11](../reference/decisions.md#d-harness-model-a11) 为准。
+
 议题：#2516（设计 #2517，实现 #2518）。
 
 负责人 2026-12-24 原话（t1rd 转达）：「daemon的启动与agent的启动应该解耦，agent启动/恢复 应该是一个（或者多个）后台的actor或者进程，请检查如何修改并通过CI保证不再出现此类问题」。
