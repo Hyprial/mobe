@@ -27,6 +27,7 @@ import {
   RESPONSIBILITY_TOO_LONG_TEXT,
   cellUpdateFailureMessage,
   methodFailureMessage,
+  startFailureMessage,
   toAgentRequestError,
   type AgentRequestError,
   type AgentStartOptions,
@@ -158,6 +159,8 @@ interface EditState {
   readonly modelStatus: Readonly<Partial<Record<string, AgentModelStatus>>>;
   readonly actor: string | null;
   readonly cwd: string;
+  readonly baseCwd: string;
+  readonly cwdEditable: boolean;
   readonly startAfterCreate: boolean;
   readonly runState: string | null;
   readonly adapters: readonly AdapterInfo[] | null;
@@ -203,6 +206,8 @@ function initialState(mode: AgentEditMode, drafts: AgentDraftStore | undefined, 
     modelStatus: {},
     actor: null,
     cwd: stored?.cwd ?? '',
+    baseCwd: '',
+    cwdEditable: mode.kind === 'create',
     startAfterCreate: stored?.startAfterCreate ?? true,
     runState: null,
     adapters: null,
@@ -226,7 +231,7 @@ function retainedDraft(state: EditState): AgentEditDraft {
     ...(Object.keys(state.modelEdits).length === 0 ? {} : { modelEdits: state.modelEdits }),
     ...(state.overlaps.length > 0 ? { overlaps: state.overlaps } : {}),
     ...(state.base === null && state.publish.state === 'unknown' ? { createUnknown: true } : {}),
-    cwd: state.cwd, startAfterCreate: state.startAfterCreate, tab: state.tab,
+    cwd: state.cwd, baseCwd: state.baseCwd, startAfterCreate: state.startAfterCreate, tab: state.tab,
   };
 }
 
@@ -298,6 +303,22 @@ function runStateOf(row: AgentDirectoryRow | null): string | null {
   return row.runState.noProcess ? '未运行' : '已停止';
 }
 
+function principalOf(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  return trimmed.startsWith('user:') ? trimmed.slice(5) : trimmed;
+}
+
+function cwdEditableOf(row: AgentDirectoryRow | null, sessionIdentity: string | null | undefined): boolean {
+  if (!row || !row.agentId || !row.owner || !principalOf(sessionIdentity)) return false;
+  if (principalOf(row.owner) !== principalOf(sessionIdentity)) return false;
+  return row.runState.runtime === 'offline' && row.runState.noProcess === true;
+}
+
+function validSelectedCwd(value: string): boolean {
+  return value.startsWith('/') && !value.includes('\u0000');
+}
+
 function adapterOf(draft: CellDraft, ref: string): string | null {
   const value = draft.members.find((member) => member.ref === ref)?.data?.adapter;
   return typeof value === 'string' && value !== '' ? value : null;
@@ -360,6 +381,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     const draft = rebased?.draft ?? stored?.draft ?? draftFromCell(got.cell);
     const overlaps = [...new Set([...(stored?.overlaps ?? []), ...(rebased?.overlaps ?? [])])];
     const baseDisplayName = row ? row.displayName : null;
+    const baseCwd = stored?.baseCwd ?? row?.cwd ?? '';
+    const cwd = stored?.cwd ?? row?.cwd ?? '';
+    const cwdEditable = cwdEditableOf(row, inputRef.current.sessionIdentity);
     patch((s) => ({
       status: 'ready',
       error: null,
@@ -377,7 +401,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       ...(stored?.pendingModel ? { review: true, publish: { state: 'unknown', message: MODEL_READBACK_REQUIRED } } : {}),
       actor: row?.actor ?? null,
       agentDirectory: rows,
-      cwd: row?.cwd ?? '',
+      cwd,
+      baseCwd,
+      cwdEditable,
       runState: runStateOf(row), ...(s.base === null ? modelChoiceEditor(inputRef.current.mode, row) : {}),
       tab: s.base === null ? modeTab ?? stored?.tab ?? s.tab : s.tab,
     }));
@@ -561,6 +587,68 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       publishing.current = false;
     }
   }, [agentId, key, load, modelInputsValid, patch, publishFailed, rejectTooLong]);
+
+  const startEdited = useCallback(async () => {
+    const current = inputRef.current;
+    const write = current.ports;
+    const s = stateRef.current;
+    const shell = current.shell;
+    const selected = s.cwd.trim();
+    if (!active.current || agentId === null || !s.cwdEditable || !write?.start || !write.list
+        || publishing.current || s.publish.state !== 'idle') return;
+    if (s.base === null || !draftUnchanged(s.base, s.draft) || Object.keys(s.modelEdits).length > 0 || pendingName(s) !== null) {
+      shell.notify({ tone: 'warning', text: '工作目录需单独保存并启动，请先处理其他草稿改动。' });
+      return;
+    }
+    if (!validSelectedCwd(selected)) {
+      shell.notify({ tone: 'warning', text: '工作目录必须是非空的绝对路径。' });
+      return;
+    }
+    publishing.current = true;
+    patch({ publish: { state: 'busy' } });
+    try {
+      const before = directoryRow(await write.list(), agentId);
+      if (!before || before.actor !== s.actor || !cwdEditableOf(before, current.sessionIdentity)
+          || (before.cwd ?? '').trim() !== s.baseCwd.trim()) {
+        current.drafts?.clear(key);
+        patch({ publish: IDLE, review: false });
+        shell.notify({ tone: 'warning', text: 'Agent 状态或工作目录已变化，草稿已作废，请重新打开后再试。' });
+        await load();
+        return;
+      }
+      let outcome: AgentStartOutcome;
+      try {
+        outcome = await write.start(agentId, { cwd: selected });
+      } catch (error) {
+        const failure = toAgentRequestError(error);
+        if (failure.dispatch === 'unknown') {
+          patch({ publish: { state: 'unknown', message: startFailureMessage(failure).text } });
+        } else {
+          patch({ publish: IDLE });
+          shell.notify({ tone: 'error', text: startFailureMessage(failure).text });
+        }
+        return;
+      }
+      if (!outcome.accepted) {
+        patch({ publish: IDLE });
+        shell.notify({ tone: 'warning', text: '启动请求未受理，工作目录草稿仍保留。' });
+        return;
+      }
+      const after = directoryRow(await write.list(), agentId);
+      if (!after || after.actor !== before.actor || (after.cwd ?? '').trim() !== selected) {
+        patch({ publish: { state: 'unknown', message: '启动已受理，但工作目录回读未确认，请刷新核对。' } });
+        return;
+      }
+      current.drafts?.clear(key);
+      patch({ publish: IDLE, review: false, editor: null, responsibilityError: null });
+      shell.toast('工作目录已保存，Agent 已受理启动。');
+      shell.navigate(current.chatAfterStart?.(after.uri) ?? { page: 'chat', targetUri: after.uri });
+    } catch {
+      patch({ publish: { state: 'unknown', message: '启动结果未知，请刷新核对工作目录和运行状态。' } });
+    } finally {
+      publishing.current = false;
+    }
+  }, [agentId, key, load, patch]);
 
   const refresh = useCallback(async () => {
     const read = inputRef.current.ports;
@@ -884,6 +972,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     agentDirectory: state.agentDirectory,
     routes: state.routes,
     cwd: state.cwd,
+    baseCwd: state.baseCwd,
+    cwdEditable: state.cwdEditable,
     startAfterCreate: state.startAfterCreate,
     runState: state.runState,
     editor: state.editor,
@@ -900,6 +990,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
   };
 
   const canRename = creating || Boolean(ports?.rename && ports.cellUpdate && state.baseDisplayName !== null && !state.readOnlyStructure);
+  const cwdPending = !creating && state.cwdEditable && state.cwd.trim() !== state.baseCwd.trim();
   const firstStart = useFirstStart(input, state, approve, load);
   const actions: AgentEditActions = {
     ...firstStart.actions,
@@ -955,11 +1046,14 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       onCwd: (value: string) => patch({ cwd: value }),
       onStartAfterCreate: (on: boolean) => patch({ startAfterCreate: on }),
     } : {}),
+    ...(!creating && state.cwdEditable ? { onCwd: (value: string) => patch({ cwd: value }) } : {}),
     ...(!creating && ports?.cellUpdate ? {
       ...(!state.readOnlyStructure ? {
         onReview: () => patch({ review: true, editor: null }),
-        onPublish: () => { void publish(); },
-        ...(state.review && firstStart.offer ? {
+        ...(!cwdPending ? { onPublish: () => { void publish(); } } : {}),
+        ...(state.review && cwdPending ? {
+          onPublishAndStart: () => { if (stateRef.current === state) void startEdited(); },
+        } : state.review && firstStart.offer ? {
           onPublishAndStart: () => { if (stateRef.current === state) void publish(firstStart.offer); },
         } : {}),
       } : {}),

@@ -91,7 +91,9 @@ export function ReviewSheet({ review, publish, modelSaveBlocked, actions }: Revi
         {actions.onPublishAndStart && !blocked ? (
           <>
             <Button variant="primary" loading={busy} disabled={modelSaveBlocked !== null} onClick={actions.onPublishAndStart}>保存并启动</Button>
-            <Button variant="secondary" disabled={busy || modelSaveBlocked !== null} onClick={actions.onPublish}>仅保存</Button>
+            {actions.onPublish ? (
+              <Button variant="secondary" disabled={busy || modelSaveBlocked !== null} onClick={actions.onPublish}>仅保存</Button>
+            ) : null}
           </>
         ) : actions.onPublish && !blocked ? (
           <Button variant="primary" loading={busy} disabled={modelSaveBlocked !== null} onClick={actions.onPublish}>发布</Button>

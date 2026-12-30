@@ -4,8 +4,8 @@
  *   a group without lines is left out. The line wording follows the prototype: 「＋ 成员 x」「－ 成员 x」
  *   「成员 x」 with 「A → B」, 「入口成员」, 「＋ 连接」「－ 连接」, 「名字」「职责」「头像 mobé」「头像图片」.
  * - Show an explicit cell.entry selection even when another member is removed before publishing.
- * - Values the cell does not hold (name, avatar, working directory) come in as `extra`; the working directory is
- *   read-only after creation, so in the edit page it never appears.
+ * - Values the cell does not hold (name, avatar, working directory) come in as `extra`; an eligible stopped local
+ *   Agent may include its working-directory draft in the explicit save-and-start review.
  * - An unreadable connection is never listed; it is carried untouched by the draft.
  */
 import { MOBE_HUES, MOBE_SHAPES, type MobeLook } from '../../../../components/avatar';
