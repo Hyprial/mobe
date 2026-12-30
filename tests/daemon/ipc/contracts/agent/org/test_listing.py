@@ -627,7 +627,51 @@ def test_directory_sync_failure_after_replacement_still_refreshes_once(directory
     assert not store.is_excluded(worker.agent_id, ALPHA)
     assert store.is_excluded(worker.agent_id, BETA)
     assert refreshes == [worker.agent_id, "inventory"]
+    assert failure.value.data == {"retryable": True, "outcomeUnknown": True}
     assert not managed_add(app, agent_id=worker.agent_id)["changed"]
+    assert refreshes == [worker.agent_id, "inventory"]
+
+
+@pytest.mark.parametrize("action", ["add", "remove"])
+def test_personal_listing_sync_failure_refreshes_only_the_changed_directory(directory_commit, monkeypatch, action):
+    app, store, worker, _, refreshes = directory_commit
+    params = {"name": worker.uri, "org": ALPHA}
+
+    def change(method):
+        return METHOD_REGISTRY.invoke(app, f"agent.org.{method}", params, trusted_message_origin="ipc")
+
+    if action == "remove":
+        assert change("add")["changed"]
+        refreshes.clear()
+
+    def fail_sync(_directory):
+        raise OSError("directory sync failed")
+
+    before = store.path.read_bytes()
+    replace = os.replace
+
+    def fail_publication(src, dst):
+        if Path(dst) == store.path:
+            raise OSError("publication failed")
+        replace(src, dst)
+
+    with monkeypatch.context() as failed:
+        failed.setattr(os, "replace", fail_publication)
+        with pytest.raises(DaemonRequestError) as refused:
+            change(action)
+    assert (refused.value.code, refused.value.data) == ("SERVICE_UNAVAILABLE", {"retryable": True})
+    assert store.path.read_bytes() == before
+    assert refreshes == []
+
+    monkeypatch.setattr(exclusions, "fsync_directory", fail_sync)
+    with pytest.raises(DaemonRequestError) as failure:
+        change(action)
+    assert failure.value.code == "SERVICE_UNAVAILABLE"
+    assert store.is_excluded(worker.agent_id, ALPHA) == (action == "remove")
+    assert store.is_excluded(worker.agent_id, BETA)
+    assert refreshes == [worker.agent_id, "inventory"]
+    assert failure.value.data == {"retryable": True, "outcomeUnknown": True}
+    assert not change(action)["changed"]
     assert refreshes == [worker.agent_id, "inventory"]
 
 

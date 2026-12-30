@@ -833,22 +833,22 @@ class OrgCellActor:
             assert snapshot.space_id is not None
             if actor is not None and store.carried(actor):
                 raise OrgNetworkError(ipc_errors.SERVICE_UNAVAILABLE, "Carried Agent settings are awaiting adoption.")
-            if excluded:
-                changed = store.exclude(agent_id, snapshot.space_id)
-            elif management_check is not None:
-                def authorize() -> AbstractContextManager[None]:
-                    current = org_ownership(self._app, self._org)
-                    if self._retired or not current.writable or current.space_id != expected_space_id:
-                        raise OrgNetworkError(ipc_errors.CALLER_NOT_AUTHORIZED, "Organization ownership changed.")
-                    return management_check()
+            try:
+                if excluded:
+                    changed = store.exclude(agent_id, snapshot.space_id)
+                elif management_check is None:
+                    changed = store.include(agent_id, snapshot.space_id)
+                else:
+                    def authorize() -> AbstractContextManager[None]:
+                        current = org_ownership(self._app, self._org)
+                        if self._retired or not current.writable or current.space_id != expected_space_id:
+                            raise OrgNetworkError(ipc_errors.CALLER_NOT_AUTHORIZED, "Organization ownership changed.")
+                        return management_check()
 
-                try:
                     changed = store.include(agent_id, snapshot.space_id, authorize=authorize)
-                except OrgAgentExclusionSyncError:
-                    notify()
-                    raise
-            else:
-                changed = store.include(agent_id, snapshot.space_id)
+            except OrgAgentExclusionSyncError:
+                notify()
+                raise
             if changed:
                 notify()
             return {

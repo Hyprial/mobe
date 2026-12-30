@@ -163,10 +163,11 @@ requires `orgId`, `agentId` and the original `selectionRevision`. The daemon
 checks the revision, target organization, owner, account, device and live
 Agent registration through the file replacement. A stale revision, changed
 target or lost authority returns `CALLER_NOT_AUTHORIZED`. If directory sync
-fails after replacement, the daemon still schedules a refresh and reports
-`SERVICE_UNAVAILABLE`. Read the original listing to check the result.
+fails after replacement on either add or remove, the daemon still schedules
+a refresh and reports `SERVICE_UNAVAILABLE` with `retryable: true` and
+`outcomeUnknown: true`. Read the original listing to check the result.
 Never automatically repeat the write. Personal listing settings omit the
-condition and retain the existing membership rules.
+management condition and retain the existing membership rules.
 
 These requests act only on an Agent in this device's registry and require a
 local operator: any local process of the same system user, including an Agent

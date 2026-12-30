@@ -182,7 +182,7 @@ def agent_org_listing(
             on_changed()
         raise DaemonRequestError(
             ipc_errors.SERVICE_UNAVAILABLE, "Could not confirm the listing change. Check the original directory.",
-            {"retryable": True},
+            {"retryable": True, "outcomeUnknown": True},
         ) from error
     except (OSError, ValueError) as error:
         raise DaemonRequestError(

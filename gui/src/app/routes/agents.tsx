@@ -404,7 +404,10 @@ function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
       },
     } : {}),
     ...(avatarShown ? {
-      onChangeAvatar: () => ref.current.navigate({ page: 'avatar', subject: { kind: 'agent', agentId: null } }),
+      onChangeAvatar: () => ref.current.navigate({
+        page: 'avatar',
+        subject: { kind: 'agent', agentId: null, ...(directory ? { directory } : {}) },
+      }),
     } : {}),
     ...(contactsShown ? { onOpenContacts: () => ref.current.navigate({ page: 'contacts' }) } : {}),
   });

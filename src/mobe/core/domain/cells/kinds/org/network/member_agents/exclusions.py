@@ -819,8 +819,6 @@ class OrgAgentExclusionStore:
             try:
                 fsync_directory(self._path.parent)
             except (PrivateAccessUnsupported, OSError) as error:
-                if authorize is None:
-                    raise
                 raise OrgAgentExclusionSyncError("cannot confirm the saved exclusion settings") from error
         except (PrivateAccessUnsupported, OSError) as error:
             if isinstance(error, OrgAgentExclusionStorageError):

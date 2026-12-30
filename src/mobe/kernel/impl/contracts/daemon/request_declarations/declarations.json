@@ -31731,6 +31731,10 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "outcomeUnknown": {
+        "const": true,
+        "type": "boolean"
+       },
        "retryable": {
         "const": true,
         "type": "boolean"
@@ -31741,7 +31745,7 @@
       ],
       "type": "object"
      },
-     "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+     "description": "Read the original listing if outcomeUnknown is true. Otherwise retry when settings are available."
     },
     {
      "code": "ORG_ACTOR_TIMEOUT",
@@ -32046,6 +32050,10 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "outcomeUnknown": {
+        "const": true,
+        "type": "boolean"
+       },
        "retryable": {
         "const": true,
         "type": "boolean"
@@ -32056,7 +32064,7 @@
       ],
       "type": "object"
      },
-     "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+     "description": "Read the original listing if outcomeUnknown is true. Otherwise retry when settings are available."
     },
     {
      "code": "ORG_ACTOR_TIMEOUT",
