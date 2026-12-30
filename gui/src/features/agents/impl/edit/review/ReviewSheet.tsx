@@ -13,25 +13,30 @@ import type { AgentEditActions, AgentEditPublish, AgentEditReview } from '../age
 export interface ReviewSheetProps {
   readonly review: NonNullable<AgentEditReview>;
   readonly publish: AgentEditPublish;
-  readonly modelSaveBlocked: string | null;
   readonly observedCwd: string | null;
   readonly observedCellRevision: number | null;
+  readonly modelSaveBlocked: string | null;
   readonly actions: Pick<AgentEditActions, 'onPublish' | 'onPublishAndStart' | 'onBackToEdit' | 'onRefresh' | 'onRetryModel' | 'onAbandonModel'>;
 }
 
-function PublishState({ publish, onRefresh, observedCwd, observedCellRevision }: { readonly publish: AgentEditPublish; readonly onRefresh: () => void; readonly observedCwd: string | null; readonly observedCellRevision: number | null }) {
+function PublishState({ publish, onRefresh, observedCwd, observedCellRevision }: {
+  readonly publish: AgentEditPublish;
+  readonly onRefresh: () => void;
+  readonly observedCwd: string | null;
+  readonly observedCellRevision: number | null;
+}) {
+  const readback = observedCwd !== null || observedCellRevision !== null
+    ? `已回读目录：${observedCwd ?? '未知'}，cell 版本：${observedCellRevision === null ? '未知' : `r${observedCellRevision}`}。`
+    : null;
   if (publish.state === 'conflict') {
     const text = publish.message ?? `发布失败：cell 已是 r${publish.current ?? '?'}。刷新后草稿还在，请重新确认。`;
-    return <Notice tone="warning" role="alert" title="版本冲突" action={{ label: '刷新', onClick: onRefresh }}>{text}</Notice>;
+    return <Notice tone="warning" role="alert" title="版本冲突" action={{ label: '刷新', onClick: onRefresh }}>{text}{readback ? <div>{readback}</div> : null}</Notice>;
   }
   if (publish.state === 'unknown') {
     return (
       <Notice tone="warning" role="alert" title="发布结果未知" action={{ label: '刷新', onClick: onRefresh }}>
-        <>
-          <div>{publish.message ?? '请求已发出但没有收到结果，不会自动重发。刷新后核对 cell 当前版本。'}</div>
-          <div>实际目录：{observedCwd ?? '未知'}</div>
-          {observedCellRevision !== null ? <div>回读 cell 版本：r{observedCellRevision}</div> : null}
-        </>
+        {publish.message ?? '请求已发出但没有收到结果，不会自动重发。刷新后核对 cell 当前版本。'}
+        {readback ? <div>{readback}</div> : null}
       </Notice>
     );
   }
@@ -45,7 +50,7 @@ function ModelRecoveryActions({ onRetryModel, onAbandonModel }: ReviewSheetProps
   </>;
 }
 
-export function ReviewSheet({ review, publish, modelSaveBlocked, observedCwd, observedCellRevision, actions }: ReviewSheetProps) {
+export function ReviewSheet({ review, publish, observedCwd, observedCellRevision, modelSaveBlocked, actions }: ReviewSheetProps) {
   if (review.kind === 'no-change') {
     return (
       <div className="agent-edit__review">

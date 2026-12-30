@@ -137,7 +137,7 @@ function Body({ model, actions, unconfirmed }: AgentEditViewProps) {
       </>
     );
   }
-  if (model.review !== null) return <ReviewSheet review={model.review} publish={model.publish} modelSaveBlocked={model.modelSaveBlocked} observedCwd={model.run.observedCwd} observedCellRevision={model.run.observedCellRevision} actions={actions} />;
+  if (model.review !== null) return <ReviewSheet review={model.review} publish={model.publish} observedCwd={model.run.observedCwd} observedCellRevision={model.run.observedCellRevision} modelSaveBlocked={model.modelSaveBlocked} actions={actions} />;
   const visibleTab = model.tab === 'run' ? 'members' : model.tab;
   return (
     <>

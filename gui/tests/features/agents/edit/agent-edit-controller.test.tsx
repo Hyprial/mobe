@@ -1411,6 +1411,33 @@ it('stops before start when the preserved session disappears during approval', a
   expect(result.current.model.run.observedCwd).toBe('/work/old');
 });
 
+it('stops before start when the preserved-session marker changes during confirmation', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: true, sessionRef: 'session-1', lastActiveAtMs: null,
+  };
+  let listCalls = 0;
+  const list = vi.fn(async () => {
+    listCalls += 1;
+    return listCalls >= 3 ? [{ ...row, hasLastSessionId: null }] : [row];
+  });
+  const start = vi.fn(async () => ({ accepted: true, running: false, warnings: [] }));
+  const { result } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list, start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  await act(async () => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(result.current.model.publish.state).toBe('idle'));
+  expect(start).not.toHaveBeenCalled();
+  expect(result.current.model.run.sessionRef).toBe('session-1');
+  expect(result.current.model.run.observedCwd).toBe('/work/old');
+});
+
 it('keeps a stopped Agent directory read-only for another account', async () => {
   const row = {
     actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
