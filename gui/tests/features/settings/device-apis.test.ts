@@ -164,3 +164,17 @@ it('admits the configure port independently of the status port', () => {
   expect(ports.autoupdate).toBeUndefined();
   expect(ports.configureUpdate).toBeTypeOf('function');
 });
+
+it('requires the check capability and sends no supplied track or version', async () => {
+  const { client, invoke } = clientFor({});
+  const denied = createDeviceApis({
+    client,
+    methodAccess: (method) => method === 'autoupdate.check'
+      ? { available: false, code: 'METHOD_NOT_FOUND' } : { available: true },
+  });
+  expect(denied.checkUpdate).toBeUndefined();
+  const signal = new AbortController().signal;
+  await createDeviceApis({ client, methodAccess: open }).checkUpdate!(signal);
+  expect(invoke.mock.calls[0]?.slice(0, 2)).toEqual(['autoupdate.check', {}]);
+  expect(invoke.mock.calls[0]?.[2]).toMatchObject({ signal });
+});

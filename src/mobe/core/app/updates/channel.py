@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import io
 import os
 import platform
 import re
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -238,6 +240,35 @@ def _download_error_detail(error: Exception, *, managed: bool) -> str:
     if isinstance(error, ValueError) and str(error) in _REDIRECT_ERROR_MESSAGES:
         return str(error)
     return "download transport failed"
+
+
+_MAX_CHECK_MANIFEST_BYTES = 1024 * 1024
+
+
+def manifest_opener(home: Path, deadline: float) -> Opener:
+    """Pin one daemon proxy policy and one budget across the platform manifests."""
+    from mobe.core.app.configuration.daemon_proxy import DaemonProxy
+
+    opener = urllib.request.build_opener(_SameOriginRedirects(), DaemonProxy.for_home(home).handler())
+
+    def read(url: str, timeout: float) -> io.BytesIO:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Update check expired.")
+        with opener.open(url, timeout=min(remaining, timeout)) as response:
+            headers = response.headers
+            media_type = headers.get("Content-Type", "").partition(";")[0].strip().lower()
+            if response.status == 206 or "Content-Range" in headers or media_type == "multipart/byteranges":
+                raise UpdateProbeError("Partial update manifest.")
+            declared = headers.get("Content-Length")
+            body = response.read(_MAX_CHECK_MANIFEST_BYTES + 1)
+        if len(body) > _MAX_CHECK_MANIFEST_BYTES:
+            raise UpdateProbeError("Update manifest is too large.")
+        if declared is not None and len(body) != int(declared):
+            raise UpdateProbeError("Update manifest length mismatch.")
+        return io.BytesIO(body)
+
+    return read
 
 
 def manifest_names(pattern: str) -> tuple[str, ...]:
