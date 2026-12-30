@@ -85,6 +85,16 @@ describe('notifications adapter and store', () => {
     expect(consumed).toEqual(['event-a']);
   });
 
+  it('does not let a remounted session consume an older navigation binding', () => {
+    const consumed: string[] = [];
+    const route = JSON.stringify({ page: 'org', orgId: 'org-a', tab: 'members' });
+    registerPendingNotification('account-a', 1, route, 'event-a', (id) => consumed.push(id), undefined, 'session-old');
+    presentPendingNotification('account-a', 1, route, undefined, 'session-new');
+    expect(consumed).toEqual([]);
+    presentPendingNotification('account-a', 1, route, undefined, 'session-old');
+    expect(consumed).toEqual(['event-a']);
+  });
+
   it('refuses a method missing from the catalog without dispatch', async () => {
     const { connection, calls } = await connectFeedMock({ scenario: 'success' }, ['notifications.list']);
     const port = createNotificationsPortFromClient(connection.client, { access: connection.methodAccess });

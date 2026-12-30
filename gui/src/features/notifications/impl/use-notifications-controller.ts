@@ -1,7 +1,7 @@
 /**
  * Decision record (GUI rework P5, 2026-12-09; P5-plan §1.1, §1.2, §2):
- * - The popover and the page read the same per-port store. Opening the popover loads the first page and then marks
- *   everything loaded as seen; the page only loads.
+ * - The popover and the page read the same per-port store. Opening the popover loads the first page. A row is marked
+ *   seen only after its target presentation validates the one-shot navigation binding; the page only loads.
  * - A row opens its target's route and closes the popover; 「全部」 opens the page and closes the popover. A row whose
  *   target the GUI does not know has no action.
  * - A refused list is reported once through the unavailable notice; the view then shows the unavailable state.
@@ -29,6 +29,7 @@ export interface NotificationsControllerInput {
   readonly notifyUnavailable: (subject: string, detail: { readonly source?: string; readonly code?: string }) => void;
   readonly toast: (message: string) => void;
   readonly sessionIdentity?: string | null;
+  readonly sessionGeneration?: string | null;
   readonly navigationInstance?: number;
   readonly resolveOrgTarget?: (orgId: string) => { readonly spaceId: string | null } | undefined;
   readonly now?: () => number;
@@ -95,11 +96,11 @@ export function useNotificationsController(input: NotificationsControllerInput):
         route.page === 'org' && route.orgId
           ? { orgId: route.orgId, spaceId: input.resolveOrgTarget?.(route.orgId)?.spaceId ?? null }
           : undefined,
+        input.sessionGeneration,
       );
       navigate(route);
       if (mode === 'popover') closePopover();
     },
-    onTargetPresented: (id) => { void store.markSeen(id); },
     onShowAll: mode === 'popover'
       ? () => {
         navigate({ page: 'notifications' });

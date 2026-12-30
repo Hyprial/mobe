@@ -158,6 +158,7 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
       && currentOrg.id === expectedOrgId
       && currentOrg.spaceId
       && model.people !== null
+      && model.membersReadStatus === 'ready'
       && readable
       && controller.identityIssue === undefined
       && expectedOrgId
@@ -169,7 +170,7 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
       };
       onMembersPresented?.(proof);
     }
-  }, [expectedOrgId, model.org, model.people, model.tab, onMembersPresented]);
+  }, [expectedOrgId, model.membersReadStatus, model.org, model.people, model.tab, onMembersPresented]);
   return (
     <ShellPage
       title={org ? <Title org={org} /> : '组织'}

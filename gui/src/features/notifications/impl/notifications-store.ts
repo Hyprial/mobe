@@ -4,9 +4,9 @@
  *   the page show the same list and the same count.
  * - The badge is `notifications.status.unseenCount`. It polls every 15 s while the document is visible and a badge
  *   is subscribed, and reads at once when the document becomes visible again; hidden, it stops.
- * - Opening the popover loads the first page and marks everything loaded as seen with
- *   `notifications.seen { throughSeq: <highest seq> }`; the answer's `unseenCount` becomes the badge. After a
- *   failed or unknown `seen` the status is read again; nothing is resent.
+ * - Opening the popover loads the first page. A row is marked seen only after its target has been presented through
+ *   a validated one-shot binding. The answer's `unseenCount` becomes the badge. After a failed or unknown `seen`
+ *   the status is read again; nothing is resent.
  * - A refused method or a failure leaves the badge at 0; the list shows its error with 「重试」.
  * - `load` answers whether it produced the current list, so the popover marks seen only what a successful load
  *   showed; `markSeen` also needs a ready list, never stale rows behind an error.
@@ -54,6 +54,7 @@ const INITIAL: NotificationsState = {
 const stores = new WeakMap<NotificationsPort, NotificationsStore>();
 interface PendingNotification {
   readonly sessionIdentity: string;
+  readonly sessionGeneration?: string;
   readonly navigationInstance: number;
   readonly route: string;
   readonly orgId?: string;
@@ -71,11 +72,12 @@ export function registerPendingNotification(
   id: string,
   present: (id: string) => void,
   target?: { readonly orgId: string; readonly spaceId: string | null },
+  sessionGeneration?: string | null,
 ): void {
-  console.log('register-target', JSON.stringify(target));
   pending = sessionIdentity
     ? {
       sessionIdentity,
+      ...(sessionGeneration ? { sessionGeneration } : {}),
       navigationInstance,
       route,
       orgId: target?.orgId,
@@ -97,11 +99,13 @@ export function presentPendingNotification(
   navigationInstance: number,
   route: string,
   proof?: MemberPresentationProof,
+  sessionGeneration?: string | null,
 ): void {
   if (
     !pending
     || !sessionIdentity
     || pending.sessionIdentity !== sessionIdentity
+    || (pending.sessionGeneration !== undefined && pending.sessionGeneration !== sessionGeneration)
     || pending.navigationInstance !== navigationInstance
     || pending.route !== route
     || (pending.orgId !== undefined

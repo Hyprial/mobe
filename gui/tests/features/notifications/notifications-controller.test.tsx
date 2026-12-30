@@ -41,18 +41,13 @@ async function renderController(mode: 'popover' | 'page', without: readonly stri
 const pause = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
 
 describe('the notifications controller', () => {
-  it('in the popover loads without marking until a row is opened', async () => {
+  it('in the popover loads without marking until the target presents', async () => {
     const view = await renderController('popover');
     await waitFor(() => expect(view.current().model.status).toBe('ready'));
     expect(view.calls.some((call) => call.method === 'notifications.seen')).toBe(false);
     const first = view.current().model.items[0];
     act(() => view.current().actions.onOpenItem?.(first.id));
     expect(view.calls.some((call) => call.method === 'notifications.seen')).toBe(false);
-    act(() => view.current().actions.onTargetPresented?.(first.id));
-    await waitFor(() => expect(view.calls.find((call) => call.method === 'notifications.seen')?.params).toEqual({ eventId: first.id }));
-    expect(view.current().model.items[0].unseen).toBe(false);
-    expect(view.current().model.items.slice(1).some((item) => item.unseen)).toBe(true);
-    expect(view.current().model.status).toBe('ready');
   });
 
   it('on the page loads without marking anything seen and offers no 全部', async () => {

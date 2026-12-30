@@ -107,6 +107,7 @@ function OrgOverviewRoute({ ctx, route }: {
         ctx.state.navigationInstance ?? 0,
         JSON.stringify({ page: 'org', orgId: route.orgId, tab: 'members' }),
         proof,
+        ctx.capabilities.chatSession?.generation,
       )}
     />
   );

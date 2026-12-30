@@ -90,6 +90,7 @@ function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode
     notifyUnavailable,
     toast: ctx.shell.toast,
     sessionIdentity: ctx.state.sessionIdentity,
+    sessionGeneration: ctx.capabilities.chatSession?.generation,
     navigationInstance: ctx.state.navigationInstance,
     resolveOrgTarget: (orgId) => {
       const org = orgSnapshot.orgs?.find((row) => row.id === orgId);

@@ -90,6 +90,7 @@ export interface OrgOverviewModel {
   readonly tab: OrgTab;
   readonly stats: readonly StatCard[];
   readonly people: readonly PersonRow[] | null;
+  readonly membersReadStatus: 'loading' | 'ready' | 'error' | null;
   readonly agents: readonly AgentRow[] | null;
   readonly subOrgs: readonly SubOrgRow[];
   readonly machines: MachinesModel | null;
@@ -216,6 +217,7 @@ function emptyModel(status: OrgOverviewStatus, error: string | null, org: Overvi
     tab: 'overview',
     stats: [],
     people: null,
+    membersReadStatus: null,
     agents: null,
     subOrgs: [],
     machines: null,
@@ -287,6 +289,7 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
     tab,
     stats,
     people: detail.people?.map(person => ({ ...personRow(person), chatPending: snapshot.status === 'loading' })) ?? null,
+    membersReadStatus: detail.membersStatus ?? (detail.people !== null && detail.identityIssue === undefined ? 'ready' : 'error'),
     agents: directory?.map(agentRow) ?? null,
     subOrgs: subOrgRows(snapshot, children),
     machines,

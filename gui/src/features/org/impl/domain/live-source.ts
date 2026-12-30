@@ -371,6 +371,7 @@ function detailFor(
   filesStatus: 'ready' | 'error',
   healthy: boolean,
   acceptRequests: boolean | null,
+  membersStatus: OrgDetail['membersStatus'],
 ): OrgDetail {
   const hostStatus = new Map(hosts.map((host) => [host.nodeId, host.status]));
   const rows = network?.directory?.[org] ?? [];
@@ -415,6 +416,7 @@ function detailFor(
     agents,
   });
   return {
+    membersStatus,
     people,
     pendingRoster: members?.identityError === 'ROSTER_ROLLBACK' && spaceId && spaceOwner && selfOwner
       ? { spaceId, spaceOwner, selfOwner } : undefined,
@@ -493,18 +495,24 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         const healthy = statusR.status === 'fulfilled' && statusR.value !== null &&
           spacesR.status === 'fulfilled' && nodesR.status === 'fulfilled';
         const network = networkR.status === 'fulfilled' ? networkR.value : null;
+        const membersValue = membersR.status === 'fulfilled' ? membersR.value : null;
+        const membersStatus: OrgDetail['membersStatus'] = membersValue !== null
+          && membersValue.rows !== null
+          && membersValue.identityError === undefined
+          ? 'ready' : 'error';
         const detail = detailFor(
           org,
           spaceId,
           network,
           hostsR.status === 'fulfilled' ? hostsR.value.hosts : [],
           spacesR.status === 'fulfilled' ? spacesR.value : [],
-          membersR.status === 'fulfilled' ? membersR.value : null,
+          membersValue,
           agents,
           nodesR.status === 'fulfilled' ? nodesR.value : [],
           nodesR.status === 'fulfilled' ? 'ready' : 'error',
           healthy,
           readAcceptRequests(org, network),
+          membersStatus,
         );
         const code = membersR.status === 'fulfilled' ? membersR.value?.identityError : undefined;
         const identityIssue = membersR.status === 'rejected' ? identityFailure(membersR.reason)
@@ -576,7 +584,20 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         const stale: OrgResult = { kind: 'skipped', message: '' };
         const generation = Symbol();
         listReadGeneration = generation;
-        if (!checkEmpty) store.update((state) => ({ ...state, status: 'loading', readError: null }));
+        if (!checkEmpty) {
+          const targetBefore = orgId ?? before.currentOrgId;
+          store.update((state) => {
+            const detail = targetBefore === null ? undefined : state.details[targetBefore];
+            return {
+              ...state,
+              status: 'loading',
+              readError: null,
+              ...(detail && targetBefore !== null
+                ? { details: { ...state.details, [targetBefore]: { ...detail, membersStatus: 'loading' } } }
+                : {}),
+            };
+          });
+        }
         try {
           const { orgs: rows } = await api.listOrgs();
           if (listReadGeneration !== generation) return stale;
@@ -762,6 +783,10 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           const stale: OrgResult = recheck?.requireApplied
             ? { kind: 'skipped', message: '' } : { kind: 'ok', value: undefined };
           const generation = beginDetailRead(orgId);
+          store.update((state) => {
+            const detail = state.details[orgId];
+            return detail ? { ...state, details: { ...state.details, [orgId]: { ...detail, membersStatus: 'loading' } } } : state;
+          });
           try {
             const read = await loadDetail(orgId, agentsByOrg.get(orgId) ?? null);
             if (detailLoadGeneration.get(orgId) !== generation) {
@@ -774,6 +799,12 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             return { kind: 'ok', value: undefined };
           } catch (error) {
             if (detailLoadGeneration.get(orgId) !== generation) return stale;
+            store.update((state) => {
+              const detail = state.details[orgId];
+              return detail
+                ? { ...state, details: { ...state.details, [orgId]: { ...detail, membersStatus: 'error', identityIssue: identityFailure(error) } } }
+                : state;
+            });
             return withMessage(failed(error), ORG_COPY.refreshFailed(reasonFor(error)));
           }
         },

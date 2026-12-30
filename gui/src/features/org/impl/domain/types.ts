@@ -361,6 +361,8 @@ export interface PendingRoster {
 export interface OrgDetail {
   readonly identityIssue?: string;
   readonly pendingRoster?: PendingRoster;
+  /** Members data from the current detail read. Cached rows are not proof of a successful current read. */
+  readonly membersStatus?: 'loading' | 'ready' | 'error';
   readonly people: readonly OrgPerson[] | null;
   readonly agents: readonly OrgAgentRecord[] | null;
   readonly machines: readonly OrgMachineRecord[] | null;
