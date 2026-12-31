@@ -1,6 +1,6 @@
 /**
  * Decision record (#1478 phone pairing on the PC GUI, 2026-12-20):
- * - Single GUI adapter for mobile.pair.create/status/confirm/revoke, built from the admitted connection outside
+ * - Single GUI adapter for mobile.pair.create/status/confirm/reject/revoke, built from the admitted connection outside
  *   views and guarded by methodAccess. Absent when status or create is refused; confirm and revoke are optional
  *   so a read-only catalog still lists phones.
  * - The daemon owns the pairing session and the QR payload (`pairingLink`); this adapter only forwards and
@@ -8,9 +8,11 @@
  */
 import { ClientError, accessRefusal, type MethodAccess } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
+import { noticesFor } from '../mobile-pairing/pairing-notice';
 import type {
   MobilePairConfirmResult,
   MobilePairCreateResult,
+  MobilePairRejectResult,
   MobilePairRevokeResult,
   MobilePairStatusResult,
 } from '../../../../client/generated/types';
@@ -33,9 +35,11 @@ export class MobilePairingError extends Error {
 }
 
 export interface MobilePairingApi {
+  readonly notices?: ReturnType<typeof noticesFor>;
   readonly create: () => Promise<MobilePairingSession>;
   readonly status: (signal?: AbortSignal) => Promise<MobilePairingStatus>;
-  readonly confirm?: (clientPublic: string) => Promise<Readonly<MobilePairConfirmResult>>;
+  readonly confirm?: (clientPublic: string, pairingId?: string) => Promise<Readonly<MobilePairConfirmResult>>;
+  readonly reject?: (clientPublic: string, pairingId: string) => Promise<Readonly<MobilePairRejectResult>>;
   readonly revoke?: (bindingId: string) => Promise<Readonly<MobilePairRevokeResult>>;
 }
 
@@ -67,11 +71,22 @@ export function createMobilePairingApi(input: MobilePairingApiInput): MobilePair
   const pair = input.client.mobile?.pair;
   const open = (method: string, fn: unknown) => typeof fn === 'function' && accessRefusal(input.methodAccess, method) === null;
   if (!pair || !open('mobile.pair.status', pair.status) || !open('mobile.pair.create', pair.create)) return undefined;
+  const notices = noticesFor(input.client);
   return {
-    create: () => call('mobile.pair.create', () => pair.create({}), (r) => isObject(r) && typeof r.pairingLink === 'string' && typeof r.shortCode === 'string'),
-    status: (signal) => call('mobile.pair.status', () => pair.status({}, signal ? { signal } : undefined), (r) => isObject(r) && Array.isArray(r.bindings)),
+    notices,
+    create: () => notices.created(call('mobile.pair.create', () => pair.create({}),
+      (r) => isObject(r) && typeof r.pairingLink === 'string' && typeof r.shortCode === 'string')),
+    status: (signal) => notices.observe(call('mobile.pair.status', () => pair.status({}, signal ? { signal } : undefined),
+      (r) => isObject(r) && Array.isArray(r.bindings))),
     ...(open('mobile.pair.confirm', pair.confirm) ? {
-      confirm: (clientPublic: string) => call('mobile.pair.confirm', () => pair.confirm({ clientPublic }), (r) => isObject(r) && r.status === 'confirmed'),
+      confirm: (clientPublic: string, pairingId?: string) => notices.decided(pairingId, call('mobile.pair.confirm',
+        () => pair.confirm(pairingId === undefined ? { clientPublic } : { clientPublic, pairingId }),
+        (r) => isObject(r) && r.status === 'confirmed' && r.clientPublic === clientPublic)),
+    } : {}),
+    ...(open('mobile.pair.reject', pair.reject) ? {
+      reject: (clientPublic: string, pairingId: string) => notices.decided(pairingId, call('mobile.pair.reject',
+        () => pair.reject({ clientPublic, pairingId }),
+        (r) => isObject(r) && r.rejected === true && r.pairingId === pairingId)),
     } : {}),
     ...(open('mobile.pair.revoke', pair.revoke) ? {
       revoke: (bindingId: string) => call('mobile.pair.revoke', () => pair.revoke({ bindingId }), (r) => isObject(r) && r.revoked === true),

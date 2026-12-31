@@ -8,7 +8,7 @@ import { assertMethodAvailable, ClientError, DomainError, methodRefusal } from '
 import type { GeneratedClient } from '../../../../client/generated';
 import type { ConversationsMembersLeaveResult } from '../../../../client/generated/types';
 import { useNotifyUnavailable } from '../../../../components/notifications';
-import { clearGroupTransient } from '../controller/use-chat-controller';
+import { currentGroupSender } from '../controller/shared-connected-chat';
 
 export type Admission = ConversationsMembersLeaveResult['item'];
 type Api = GeneratedClient['conversations']['members']['leave'];
@@ -121,9 +121,9 @@ class Departures {
       const old = this.snapshot.rows.get(id);
       if (old === next) continue;
       const admission = active(next.item) && !next.uncertain ? admissionKey(next.item) : undefined;
-      drafts?.groupAccess(id, admission, !restricted(next));
+      drafts?.groupAccess(id, admission && JSON.stringify([next.item.organization, admission]), !restricted(next), next.item.account);
       if ((restricted(next) && !restricted(old)) || (old && old.item.joinId !== next.item.joinId)) {
-        clearGroupTransient(this.capabilities, id);
+        currentGroupSender(this.capabilities)?.clearTransient(id);
       }
     }
     this.snapshot = { rows, stale };
@@ -151,6 +151,13 @@ class Departures {
       after = page.next;
     } while (after);
     return items;
+  }
+
+  invalidateRead() {
+    if (!this.read) return;
+    this.read.abort();
+    this.read = undefined;
+    this.refresh();
   }
 
   refresh = () => {
@@ -251,6 +258,11 @@ class Departures {
 }
 
 const stores = new WeakMap<GuiCapabilities, Departures>();
+
+export function invalidateMembershipRead(capabilities: GuiCapabilities) {
+  stores.get(capabilities)?.invalidateRead();
+}
+
 const subscribeNone = () => () => {};
 const empty: Progress = { rows: new Map(), stale: false };
 const noProgress = () => empty;

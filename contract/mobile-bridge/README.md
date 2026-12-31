@@ -14,11 +14,17 @@ The native mobile bridge serializes `BridgeError` for the bundled WebView. An er
 
 The GUI returns the original error code to the caller and issues the invocation once. The local transport recovery rule matches `HOST_BRIDGE_TRANSPORT_ERROR` with `not-dispatched`. An unrecognized code follows the normal error path for its dispatch state. A missing or unrecognized `dispatch` normalizes to `not-dispatched`. The `unknown` dispatch state independently triggers recovery so the caller can reconcile the result.
 
-## Single-host draft scope (`bindingScope`)
+## Pairing and draft scope (`bindingScope`)
 
-The native single-host controller adds a nonempty `bindingScope` string to the top level of each `connected` snapshot. All other states and the default phone controller omit the key. The value is independent of the credential and the connection generation. It stays in memory across a short reconnect to the same binding. Pairing confirmation, loss or replacement of the binding, and reopening the controller require a fresh scope. A window may restore in-memory drafts only when the target, owner and scope all match. The scope grants no authority and never goes on the daemon wire.
+After a successful handshake with a verified pairing, both the default phone controller and the single-host controller include a nonempty, opaque `bindingScope` string at the top level of the `connected` snapshot. All other states omit the key. Older bridges and snapshots without a verified binding can omit it even when connected.
 
-The single-host controller checks that a subscription belongs to the active binding before dialing and before registration. A missing or replaced credential retires the old connection and streams with `PAIRING_REQUIRED` and `not-dispatched`. A late stream response for a retired generation cannot register a stream or remove the new credential.
+The phone keeps separate scopes in memory for each target. Reconnecting to the same target with the same owner and pairing reuses the scope even when `descriptor.generation` changes. A confirmed re-pairing, revocation, missing or replaced credential, owner change or controller restart invalidates the previous scope.
+
+Use the scope only for equality checks. It contains no credential material, grants no authority and never goes on the daemon wire. Keep it in memory. Before restoring an unsent draft, match the target, owner and scope and revalidate the organization, conversation and membership. Skip restoration if any required identity is missing, including on older bridges that omit `bindingScope`.
+
+Both controllers check the active binding before dialing a subscription, registering the stream or deleting a credential after revocation. Before dialing, the default phone checks the introduction first. A temporary vault read failure during subscription setup on the phone returns `VAULT_ERROR` and preserves the scope. If the daemon has already revoked the current binding and the vault read fails, the phone reports the revocation, retires the connection and streams and invalidates the scope. It leaves the unverified credential untouched. A missing or replaced credential retires the old connection and streams with `PAIRING_REQUIRED` and `not-dispatched`. The previous scope stays invalid even if the original credential is restored before reconnection. A late stream response for a retired generation cannot register a stream or remove the new credential.
+
+When `pair-status` returns `PREVIEW_EXPIRED`, the bridge exits the wait and exposes the wire error in `unpaired.lastError`. Only `data.reason = pairing-rejected` identifies an explicit rejection. A transport timeout keeps the request in `pairing_pending`. The user can leave the wait through `disconnectHost`, which returns `disconnected` and stops local polling.
 
 ## Account name (`ownerName`)
 
@@ -56,6 +62,16 @@ Foreground mobile clients may negotiate the optional `"server-stream"` capabilit
 - A mobile stream carries `agents` or `groups` notices only when the session negotiated `method-metadata-v1` and the request asks for them with `agents: true` or `groups: true`. For every other phone the daemon ignores both parameters and the sequence stays contiguous.
 - The native bridge exposes pull-based `mobile_stream_open`, `mobile_stream_read`, `mobile_stream_close`, and `mobile_suspend` commands so SSE reads never block serial write RPCs and at most one chunk is in flight.
 - Switching PC, disconnecting, suspending/backgrounding, or revoking authorization immediately cancels active streams and closes their underlying connections. Background APNs/FCM wakes may only trigger foreground revalidation, resubscription, and history catch-up; payloads never carry message bodies or conversation IDs.
+
+## Pairing rejection
+
+During the original code's lifetime, only a `pair-status` request matching the rejected code,
+target computer and authenticated phone receives `PREVIEW_EXPIRED` with
+`data.reason = pairing-rejected`. The bridge returns to the unpaired screen. The phone may
+then scan a new code. Other invalidated codes retain `pairing-expired`. A transport failure
+leaves the decision unknown. A rejected code cannot obtain a bearer or consume attempts
+against the next request. The daemon keeps the forwarding entry available until the last
+live receipt expires, unless another request or active pairing still needs it.
 
 ## Methods of a paired phone (daemon side)
 

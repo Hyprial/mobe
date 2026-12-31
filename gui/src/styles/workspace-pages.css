@@ -195,6 +195,15 @@
   margin: 0 auto;
 }
 
+.app.bootstrap-page.mobile-shell__offline {
+  padding-block: max(var(--ui-space-4), env(safe-area-inset-top, 0px), env(safe-area-inset-bottom, 0px));
+}
+
+.mobile-shell__offline .mobile-shell__card {
+  margin-block: auto;
+  overflow-wrap: anywhere;
+}
+
 .mobile-shell__section-title {
   margin: var(--ui-space-4) 0 var(--ui-space-2);
   color: var(--ui-ink-1);
