@@ -134,7 +134,9 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   const now = input.now ?? Date.now;
   const [loaded, setLoaded] = useState<Loaded>(ports?.list ? LOADING : { ...LOADING, status: 'unavailable' });
   const [tab, setTab] = useState<AgentPanelTab>('settings');
-  const [library, setLibrary] = useState<LibraryState | null>(() => initialLibraryState(ports?.library));
+  const librarySource = useMemo(() => ({ agentId, sessionIdentity, port: ports?.library }), [agentId, sessionIdentity, ports?.library]);
+  const [libraryRead, setLibraryRead] = useState<{ source: typeof librarySource; state: LibraryState } | null>(null);
+  const library = libraryRead?.source === librarySource ? libraryRead.state : initialLibraryState(librarySource.port);
   const [toggling, setToggling] = useState<boolean | null>(null);
   const [launchReason, setLaunchReason] = useState<string | null>(null);
   const [rename, setRename] = useState<{ value: string; busy: boolean } | null>(null);
@@ -212,20 +214,15 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   }, [agentId, sessionIdentity]);
 
   useEffect(() => {
-    const port = ports?.library;
-    if (!port) {
-      setLibrary(null);
+    const { port, agentId: target } = librarySource;
+    setLibraryRead(null);
+    if (!port || port.refusal) {
       setTab((current) => (current === 'library' ? 'settings' : current));
       return undefined;
     }
-    if (port.refusal) {
-      setLibrary({ status: 'refused', items: [], message: null, refusal: port.refusal });
-      setTab((current) => (current === 'library' ? 'settings' : current));
-      return undefined;
-    }
-    setLibrary({ status: 'loading', items: [], message: null });
+    const setLibrary = (state: LibraryState) => setLibraryRead({ source: librarySource, state });
     let active = true;
-    void port(agentId).then(
+    void port(target).then(
       (page) => { if (active) setLibrary({ status: 'ready', items: page.items, message: null }); },
       (error) => {
         if (!active) return;
@@ -238,11 +235,14 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
           }
           return;
         }
-        setLibrary({ status: 'error', items: [], message: methodFailureMessage(LIBRARY_DECLARED_ERROR_TEXT, toAgentRequestError(error)).text });
+        const request = toAgentRequestError(error);
+        const message = request.code === 'AGENT_RESPONSE_INVALID'
+          ? '资料库返回的信息不完整，请稍后重试。' : methodFailureMessage(LIBRARY_DECLARED_ERROR_TEXT, request).text;
+        setLibrary({ status: 'error', items: [], message });
       },
     );
     return () => { active = false; };
-  }, [ports, agentId, reportUnavailable]);
+  }, [librarySource, reportUnavailable]);
 
   useEffect(() => {
     if (loaded.status !== 'gone') return;

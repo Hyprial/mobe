@@ -6,7 +6,7 @@
  * - An action the controller cannot back is left out of `AgentEditActions`, and the view then does not render its
  *   control. A view model never carries a pretend success.
  * - Harness runtime words come from the snapshot phase: missing → 未创建, starting → 启动中, ready / in-turn → 就绪,
- *   stopping / stopped → 已停止, failed → 失败 with the daemon's last error. A missing snapshot can show 在线 only with a matching published target.
+ *   stopping / stopped → 已停止, failed → 失败 with a numeric exit status only. A missing snapshot can show 在线 only with a matching published target.
  * - The entry picker appears only with two or more harness members; the flow empty hint names the adapter default
  *   route only when an adapter member exists.
  * - Adapter candidates are the free adapters plus the one this member already holds; occupied rows name the agent that
@@ -553,7 +553,8 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
         isDefault,
         isEntry: member.ref === entry,
         runtime,
-        lastError: runtime === 'failed' ? live?.lastError ?? null : null,
+        lastError: runtime === 'failed' && typeof live?.lastError === 'string' && /^exit [0-9]{1,3}$/.test(live.lastError)
+          ? live.lastError : null,
         waiting: waitingOf(snapshot, member.ref, runtime),
       };
     });

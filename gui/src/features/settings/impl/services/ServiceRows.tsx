@@ -17,6 +17,7 @@ function expiry(row: GrantRow) {
 interface Confirmation {
   action: '撤销' | '断开';
   title: string;
+  grant?: GrantRow;
   submit: () => Promise<boolean>;
 }
 
@@ -31,14 +32,27 @@ export function ServiceRows({ received, model, actions }: {
   const busy = running || model?.busy || model?.loading;
   const complete = model && !model.partial && !model.error && !model.loading;
   const orgName = (id: string) => snapshot.orgs?.find(org => org.id === id)?.name ?? '组织名称待确认';
-  const { onConnect, onDisconnect, onRevoke, onGuide } = actions;
+  const { onConnect, onDisconnect, onReviewRevoke, onRevoke, onGuide } = actions;
+  const original = confirmation?.grant;
+  const changed = !!original && !model?.granted?.some(row => row.org === original.org && row.grantor === original.grantor
+    && row.grantId === original.grantId && row.expiresAtMs === original.expiresAtMs && row.effective);
   const close = () => {
     if (inFlight.current) return;
     confirm(undefined);
     setUnknown(false);
   };
+  async function review(row: GrantRow, title: string) {
+    if (!onRevoke || busy || inFlight.current) return;
+    inFlight.current = true;
+    try {
+      const submit = onReviewRevoke ? await onReviewRevoke(row.org, row.grantId) : () => onRevoke(row.org, row.grantId);
+      if (submit) confirm({ action: '撤销', grant: row, title, submit });
+    } finally {
+      inFlight.current = false;
+    }
+  }
   async function submit() {
-    if (!confirmation || inFlight.current || busy || unknown) return;
+    if (!confirmation || inFlight.current || busy || unknown || changed) return;
     inFlight.current = true;
     setRunning(true);
     try {
@@ -50,11 +64,11 @@ export function ServiceRows({ received, model, actions }: {
       inFlight.current = false;
     }
   }
-  const buttons = (name: string | null, connected: boolean) => <div className="services-actions">
+  const buttons = (name: string | null, connected: boolean, effective: boolean, guide?: ServiceActions['onGuide']) => <div className="services-actions">
     {connected ? <ServiceAction label="断开" busy={busy} onClick={name && onDisconnect ? () =>
       confirm({ action: '断开', title: name, submit: () => onDisconnect(name) }) : undefined} />
       : <ServiceAction label="连接" busy={busy} onClick={name && onConnect ? () => onConnect(name) : undefined} />}
-    <ServiceAction label="使用说明" busy={busy} onClick={name && onGuide ? () => onGuide(name) : undefined} />
+    {effective && <ServiceAction label="使用说明" busy={busy} onClick={name && guide ? () => guide(name) : undefined} />}
   </div>;
   const mappings = model?.mappings?.filter(row => !model.received?.some(grant => grant.serviceName === row.name));
   return <>
@@ -80,7 +94,7 @@ export function ServiceRows({ received, model, actions }: {
             <p>{orgName(row.org)} · 来自 {row.grantor} · {expiry(row)}</p>
             <p>{row.connected ? '已连接' : '未连接'}{row.service?.kind === 'model-gateway' && ' · 模型网关'}</p>
           </div>
-          {(row.effective || row.connected) && buttons(row.serviceName, row.connected)}
+          {(row.effective || row.connected) && buttons(row.serviceName, row.connected, row.effective, onGuide)}
         </div>)}
       </> : <>
         {complete && model.granted?.length === 0 && <EmptyState title="还没有发出授权" />}
@@ -91,9 +105,8 @@ export function ServiceRows({ received, model, actions }: {
           return <div className="services-row" key={row.org + '/' + row.grantId}>
             <Icon name="users" size="lg" />
             <div><strong>{name} → {target}</strong><p>{orgName(row.org)} · {expiry(row)}</p></div>
-            {row.effective && <ServiceAction label="撤销" busy={busy} onClick={onRevoke ? () => confirm({
-              action: '撤销', title: `${orgName(row.org)} · ${name} → ${target}`, submit: () => onRevoke(row.org, row.grantId),
-            }) : undefined} />}
+            {row.effective && <ServiceAction label="撤销" busy={busy} onClick={onRevoke ? () =>
+              void review(row, `${orgName(row.org)} · ${name} → ${target}`) : undefined} />}
           </div>;
         })}
       </>}
@@ -104,15 +117,16 @@ export function ServiceRows({ received, model, actions }: {
         <Icon name="plugs-connected" size="lg" />
         <div><strong>{row.name}</strong><p>{row.state === 'listening' && row.localPort
           ? `本机端口 ${row.localPort} · 正在监听` : row.errorCode ?? '映射状态待确认'}</p></div>
-        {buttons(row.name, true)}
+        {buttons(row.name, true, true, model?.receivedNames?.has(row.name) ? undefined : onGuide)}
       </div>)}
     </section>}
     {confirmation && <Dialog open title={confirmation.action + '服务' + (confirmation.action === '撤销' ? '授权' : '')}
       onClose={close} closeOnBackdrop actions={[
         { label: '取消', disabled: running, onClick: close },
-        { label: '确认' + confirmation.action, variant: 'danger', onClick: submit, disabled: busy || unknown, loading: running },
+        { label: '确认' + confirmation.action, variant: 'danger', onClick: submit, disabled: busy || unknown || changed, loading: running },
       ]}>
       <strong>{confirmation.title}</strong>
+      {changed && <p role="alert">原授权已失效或变更，请取消后刷新核对。</p>}
       <p>{confirmation.action === '撤销' ? '只撤销这份授权，其他授权仍有效。' : '停止本机映射，保留原有授权。'}</p>
       {unknown ? <p role="alert">结果未确认，请刷新核对。</p> : model?.error && <p role="alert">{model.error}</p>}
     </Dialog>}

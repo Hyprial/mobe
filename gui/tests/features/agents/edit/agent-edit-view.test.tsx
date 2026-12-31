@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { DomainError, HttpTransport, TransportError } from '../../../../src/client';
@@ -165,6 +165,40 @@ describe('AgentEditView', () => {
     expect(screen.queryByRole('button', { name: '放弃改动' })).toBeNull();
     expect(screen.getByText('各页的改动一起检查、一起发布（cell 当前版本 r4）。')).toBeInTheDocument();
   });
+
+  it.each(['Authorization: Bearer private-canary', 'exit 1\nlogin=private-canary', 'private-canary'])(
+    'keeps the same binding across the platform and model tabs without rendering raw runtime errors (%#)',
+    (lastError) => {
+      const base = cell();
+      const draft = draftFromCell(base);
+      const onReview = vi.fn();
+      function Settings() {
+        const [tab, onTab] = useState<AgentEditSource['tab']>('flow');
+        const [editor, setEditor] = useState<AgentEditSource['editor']>(null);
+        const data = model({
+          base, draft, tab, editor,
+          snapshot: { members: [{ name: 'lead', role: 'harness', phase: 'failed', running: false, lastError }] } as never,
+        });
+        return <AgentEditView model={data} actions={actions({
+          onTab, onReview, onOpenMember: ref => setEditor({ kind: 'member', ref }),
+        })} />;
+      }
+      inShell(<Settings />);
+      expect(screen.getByText('Research 机器人 · 默认路由')).toBeVisible();
+      expect(screen.queryByText(/Claude Code · opus/)).toBeNull();
+      expect(document.body.innerHTML).not.toContain('private-canary');
+      fireEvent.click(screen.getByRole('tab', { name: '运行' }));
+      expect(screen.getByText(/Claude Code · opus/)).toBeVisible();
+      expect(screen.getByText('网关账号（所有 Agent 共用）')).toBeVisible();
+      expect(screen.getByText('失败')).toBeVisible();
+      expect(document.body.innerHTML).not.toContain('private-canary');
+      fireEvent.click(screen.getByRole('button', { name: /附加 harness · lead/ }));
+      const dialog = screen.getByRole('dialog', { name: 'lead · harness' });
+      expect(within(dialog).getByText(/失败/)).toBeVisible();
+      expect(document.body.innerHTML).not.toContain('private-canary');
+      expect(onReview).not.toHaveBeenCalled();
+    },
+  );
 
   it('leaves out every control whose action is missing', () => {
     inShell(<AgentEditView model={model({ tab: 'members' })} actions={actions()} />);
