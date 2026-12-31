@@ -1,9 +1,11 @@
 """Registry snapshots, live reads and the first pass over a reopened Agent directory.
 
-``HOLDER`` and ``DIRECT`` are the whole list of what the cell thread may ask the Agent
+``HOLDER`` and ``DIRECT`` are the whole list of what the registrar may ask the Agent
 directory and which of those answers come straight from the registry, without an
 Agent command. Exactly one of them writes. A new pass-through, or another registry
 method behind an old one, must be added here by hand and reviewed as an exception.
+``ORG_DIRECTORY`` covers the read guard acquired by the organization actor on
+inclusion. It does not give the registrar access to the guard.
 
 The two list tests read the source of ``_RegistryHolder`` and ``AgentDirectoryFacade``
 and nothing else. Inside them they also refuse a ``getattr`` that could hide a name,
@@ -51,6 +53,7 @@ DIRECT = {
     "now_ms": ("now_ms", "reads"),
     "forget_cleanup": ("forget_cleanup", "writes"),
 }
+ORG_DIRECTORY = {"directory_registration": {"directory_registration"}}
 OTHER_THREADS = {
     "__init__": {"owner", "machine"},
     "native_actor": {"native_actor"},
@@ -206,8 +209,11 @@ def test_agent_directory_reaches_the_registry_directly_for_the_listed_methods_on
     assert loose == KEPT
     assert (
         reached
-        == {name: {method} for name, (method, _) in DIRECT.items()} | OTHER_THREADS
+        == {name: {method} for name, (method, _) in DIRECT.items()}
+        | ORG_DIRECTORY
+        | OTHER_THREADS
     )
+    assert HOLDER.isdisjoint(ORG_DIRECTORY)
     assert DIRECT.keys() == HOLDER - {"list", "by_agent_id"}
     assert [name for name, (_, kind) in DIRECT.items() if kind == "writes"] == [
         "forget_cleanup"

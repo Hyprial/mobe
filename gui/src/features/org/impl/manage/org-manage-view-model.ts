@@ -30,6 +30,7 @@ import {
 export const ORG_MANAGE_TAB_LABELS: Readonly<Record<OrgManageTab, string>> = {
   basics: '基础信息',
   roster: '成员名册',
+  agents: 'Agent',
   'sub-orgs': '子组织',
 };
 
@@ -54,6 +55,7 @@ export interface SubOrgSheetModel {
 }
 
 export interface OrgManageOffers {
+  readonly agents?: boolean;
   readonly invite: boolean;
   readonly rename: boolean;
   readonly remove: boolean;
@@ -144,6 +146,8 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
   const children = childOrgs(orgs, summary.id);
   const tabs: OrgManageTab[] = ['basics'];
   if (people !== null) tabs.push('roster');
+  if (owner && offers.agents && summary.spaceId && summary.lifecycle === 'active' && !summary.legacyActive
+    && !summary.namePending && listError === null) tabs.push('agents');
   tabs.push('sub-orgs');
   const tab = input.requestedTab !== undefined && tabs.includes(input.requestedTab) ? input.requestedTab : 'basics';
 
