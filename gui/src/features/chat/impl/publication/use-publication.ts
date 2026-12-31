@@ -152,14 +152,12 @@ export function usePublication(input: PublicationInput) {
         draft.retryKey = undefined;
         input.refresh();
         if (!active()) return;
-        if (result.duplicate) {
-          const status = await inspect(input, choice);
-          if (!active()) return;
-          if (status === 'published') return finish();
-          if (status !== 'retry') {
-            draft.notice = VERIFY;
-            return;
-          }
+        const status = await inspect(input, choice);
+        if (!active()) return;
+        if (status === 'published') return finish();
+        if (status !== 'retry') {
+          draft.notice = VERIFY;
+          return;
         }
       }
       const result = await publish({ conversationId: group, blockId: draft.block, published: true });

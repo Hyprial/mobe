@@ -12,7 +12,7 @@ const accepted = { status: 'accepted' as const, operationKey: key, conversationI
 const published = { status: 'accepted' as const, value: { conversationId: group, blockId: 'block',
   published: true, publishedAtMs: 3, publishedBy: { kind: 'user' as const, id: person, displayName: '本人' } } };
 const entry = { conversationId: group, createdAtMs: 2, from: person, to: group, messageId: 'block',
-  intent: 'request' as const, kind: 'recap' as const, message: '草稿', tags: ['进度'], origin: {}, published: true };
+  intent: 'request' as const, kind: 'recap' as const, message: '草稿', tags: ['进度'], origin: {}, published: false };
 
 function setup() {
   const store = new TabDrafts(sessionStorage, person, false);
