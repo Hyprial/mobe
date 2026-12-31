@@ -44,7 +44,16 @@ async function scenario(role, faults) {
       const main = faulty('main increased') ? 1 : 0;
       const others = faults.includes('extra') ? [[faulty('renamed') ? 'replacement' : 'other', 1]] : [];
       const total = counts()[1] + 1 + main + others.length + (faulty('surplus') ? 2 : 0);
-      return { counts: counts(), selected: writes ? ['second'] : [], total, others, main };
+      if (faulty('sidebar unavailable') || (views === 2 && faulty('sidebar lost'))) return null;
+      const view = { counts: counts(), selected: writes ? ['second'] : [], total, others, main };
+      if (faulty('sidebar transient') && views === 1) view.total++;
+      if (faulty('sidebar unreadable')) view.total = null;
+      if (faulty('sidebar zero total')) view.total = 0;
+      if (faulty('sidebar missing first')) view.counts[0] = null;
+      if (faulty('sidebar missing second')) view.counts[1] = null;
+      if (faulty('sidebar wrong first')) view.counts[0] = 0;
+      if (faulty('sidebar wrong second')) view.counts[1] = 2;
+      return view;
     },
     open(id) {
       assert.equal(id, 'second');
@@ -117,7 +126,8 @@ async function scenario(role, faults) {
   }));
   if (faults.includes('before interrupted')) {
     assert.equal(samples, 2);
-    assert.equal(views, faults.includes('before surplus') ? 2 : 1);
+    const retried = faults.some(fault => fault === 'before surplus' || fault.startsWith('before sidebar '));
+    assert.equal(views, retried ? 2 : 1);
     assert.equal(writes, 0);
     assert.equal(stage, 'before');
   } else {
@@ -181,6 +191,20 @@ for (const role of ['A', 'B']) {
     ['FBF', 'before second missing', 'reloaded miss'],
     ['FFB', 'before missing', 'synced miss'],
     ['BBB', 'before interrupted'],
+    ['BBB', 'before sidebar unavailable', 'before interrupted'],
+    ['BBB', 'before sidebar missing first', 'before interrupted'],
+    ['BBB', 'before sidebar missing second', 'before interrupted'],
+    ['BBB', 'before sidebar unreadable', 'before interrupted'],
+    ['BBB', 'before sidebar transient', 'before interrupted'],
+    ['BBB', 'before sidebar transient', 'before sidebar lost', 'before interrupted'],
+    ['FBB', 'before sidebar missing second', 'before surplus', 'before interrupted'],
+    ['FBB', 'before sidebar zero total', 'before interrupted'],
+    ['FBB', 'before sidebar wrong first', 'before sidebar unreadable', 'before interrupted'],
+    ['FBB', 'before sidebar wrong second', 'before sidebar missing first', 'before interrupted'],
+    ['FBB', 'before initial overcount', 'before sidebar unavailable', 'before interrupted'],
+    ['FBB', 'before first malformed', 'before sidebar unreadable', 'before interrupted'],
+    ['FBB', 'before sidebar unavailable'],
+    ['FBB', 'before sidebar unreadable'],
     ['FBB', 'before surplus', 'before interrupted'],
     ['FBB', 'before surplus', 'before initial overcount', 'before interrupted'],
     ['BBB', 'existing', 'extra', 'before interrupted'],

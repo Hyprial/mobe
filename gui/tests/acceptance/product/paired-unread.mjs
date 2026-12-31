@@ -99,6 +99,14 @@ function checkPositions(items, ids, before) {
   if (before?.[0] !== undefined) assert.equal(first, before[0]);
 }
 
+function observedMismatch(view, expected) {
+  if (!view) return false;
+  if (view.counts.some((count, i) => Number.isSafeInteger(count) && count !== expected[i])) return true;
+  if (!Number.isSafeInteger(view.total)) return false;
+  const extra = view.others.reduce((sum, [, count]) => sum + count, view.main ?? 0);
+  return view.total !== extra + expected[0] + expected[1];
+}
+
 async function totals(lab, expected, { before, active, baseline }) {
   const { session: { page }, groups } = lab;
   const matches = view => before ? pairedCounts(view, expected, before, active) : exactCounts(view, expected, active);
@@ -106,7 +114,7 @@ async function totals(lab, expected, { before, active, baseline }) {
   const valid = matches(view);
   if (baseline) {
     if (valid) baseline.view = view;
-    else baseline.sidebarMismatch = true;
+    else baseline.sidebarMismatch = observedMismatch(view, expected);
   }
   const rows = await read(lab, baseline?.positions);
   const backend = rows.map(row => row.unreadCount);
