@@ -13,6 +13,7 @@ from ..accounts import (
     _chat_choices,
     _decision_choices,
     _directory_provider,
+    _edit_target,
     _is_reserved,
     _selection_rows,
     _valid_id,
@@ -48,7 +49,10 @@ def _switch(target, entry, raw):
     rows = raw["keyList"] if scope == "key" else raw["account"]["logins"]
     known = all(type(row.get("on")) is bool for row in rows)
     last = selected["enabled"] and sum(item["enabled"] for item in items) == 1
-    return selected["enabled"], ("yes" if last else "no") if known else "unknown", known
+    supported = scope != "key" or any(
+        row["id"] == target["keyId"] and type(row.get("on")) is bool for row in rows
+    )
+    return selected["enabled"], ("yes" if last else "no") if known else "unknown", supported
 
 
 def _classify(target, members, state, visible, raw, accounts):
@@ -104,6 +108,10 @@ def preview(accounts, read_members, *, provider, action, scope, keyId=None, acco
     return snapshot(accounts, target, sorted(read_members()), state, session.visible_models)
 
 
+def _managed(accounts, raw, provider):
+    return accounts._policy.protected(provider) or _is_reserved(raw.get(provider, {}).get("name"))
+
+
 def snapshot(accounts, target, members, state, visible):
     provider = target["provider"]
     action = target["action"]
@@ -113,7 +121,8 @@ def snapshot(accounts, target, members, state, visible):
     enabled, last, supported = _switch(target, entries[provider], raw[provider])
     change = "none" if action == "disable" and supported and not enabled else "write"
     result = {**target, "change": change, "lastEnabled": last}
-    if accounts._policy.protected(provider) or _is_reserved(raw[provider].get("name")):
+    managed = _managed(accounts, raw, provider)
+    if managed or (target["scope"] == "account" and _managed(accounts, raw, logins[provider])):
         result["refusal"] = "managed-account"
     elif action == "disable" and not supported:
         result["refusal"] = "change-unsupported"
@@ -123,6 +132,7 @@ def snapshot(accounts, target, members, state, visible):
             target, members, state, visible, raw, logins,
         )
     result.update(affected=affected, possible=possible, complete=complete)
-    binding = [result, entries[provider], logins.get(provider), _directory_provider(provider, raw[provider])]
+    directory = _directory_provider(provider, raw[provider]) if managed else _edit_target(entries[provider], raw[provider])
+    binding = [result, entries[provider], logins.get(provider), directory]
     encoded = json.dumps(binding, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     return {**result, "impactVersion": hashlib.sha256(encoded).hexdigest()}

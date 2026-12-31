@@ -138,6 +138,9 @@ class MutableGateway(Gateway):
         row = self.state["providers"][0]
         if path == "provider/off":
             row["off"] = True
+        elif path == "keys/off":
+            key = next(item for item in row["keyList"] if item["id"] == body["ref"])
+            key["on"] = False
         elif path == "keys/remove":
             row["keyList"] = [key for key in row["keyList"] if key["id"] != body["ref"]]
         else:
@@ -223,3 +226,64 @@ def test_f16_05_lost_write_reply_is_never_retried(tmp_path, monkeypatch):
         accounts.apply_impact(read, "setEnabled", provider="vendor", scope="provider",
                               enabled=False, impactVersion=version)
     assert len(gateway.writes) == 1
+
+
+def test_f16_05_chosen_models_alone_invalidate_an_empty_preview(tmp_path):
+    accounts, gateway, _ = _actor(tmp_path)
+    provider = gateway.state["providers"][0]
+    provider.update(chat=True, unlisted=False, chosen=["test"], fallback=[])
+    provider["models"].append({"id": "other", "on": True})
+    target = {"provider": "vendor", "scope": "provider"}
+    before = accounts.impact(lambda: [], action="disable", **target)
+    assert before["affected"] == before["possible"] == []
+    provider["chosen"] = ["other"]
+    with pytest.raises(ModelProviderError, match="preview_stale"):
+        accounts.apply_impact(lambda: [], "setEnabled", **target, enabled=False, impactVersion=before["impactVersion"])
+    assert not gateway.writes
+
+
+@pytest.mark.parametrize("enabled", [True, False, None])
+def test_f16_05_switch_support_belongs_to_the_selected_key(tmp_path, enabled):
+    accounts, gateway, _ = _actor(tmp_path)
+    selected, other = gateway.state["providers"][0]["keyList"]
+    other.pop("on")
+    if enabled is None:
+        selected.pop("on")
+    else:
+        selected["on"] = enabled
+    target = {"provider": "vendor", "scope": "key", "keyId": "first"}
+    result = accounts.impact(lambda: [], action="disable", **target)
+    assert result["lastEnabled"] == "unknown"
+    params = {**target, "enabled": False, "impactVersion": result["impactVersion"]}
+    if enabled is None:
+        assert result["refusal"] == "change-unsupported"
+        with pytest.raises(ModelProviderError, match="change_unsupported"):
+            accounts.apply_impact(lambda: [], "setEnabled", **params)
+        assert not gateway.writes
+        return
+    assert "refusal" not in result
+    assert result["change"] == ("write" if enabled else "none")
+    changed = accounts.apply_impact(lambda: [], "setEnabled", **params)
+    assert changed["keyId"] == "first" and not changed["enabled"]
+    expected = [("keys/off", {"id": "vendor", "ref": "first", "hours": 0})] if enabled else []
+    assert gateway.writes == expected
+    assert "on" not in other
+
+
+@pytest.mark.parametrize("managed", ["policy", "name"])
+def test_f16_05_managed_login_service_blocks_only_subscription_logout(tmp_path, managed):
+    accounts, gateway, _ = _actor(tmp_path)
+    provider, login = gateway.state["providers"]
+    if managed == "policy":
+        login["id"] = "mobe-grant-protected"
+    else:
+        login["name"] = "mobe-grant-protected"
+    provider["account"] = {"agent": login["id"], "logins": [{"user": "one", "on": True}]}
+    request = {"provider": "vendor", "accountId": "one"}
+    result = accounts.impact(lambda: [], action="logout", scope="account", **request)
+    assert result["refusal"] == "managed-account"
+    with pytest.raises(ModelProviderError, match="managed_provider"):
+        accounts.apply_impact(lambda: [], "logout", **request, impactVersion=result["impactVersion"])
+    assert not gateway.writes
+    key = accounts.impact(lambda: [], provider="vendor", action="logout", scope="key", keyId="first")
+    assert "refusal" not in key
