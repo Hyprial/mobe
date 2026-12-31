@@ -346,7 +346,8 @@ def run(root, stack, results):
         )
         assert status["username"] == account.username
         if not slot and metrics:
-            record(results, "F02.02", action=metrics.get("signedIn", False), recovery=metrics["codeChanged"],
+            record(results, "F02.02", action=metrics.get("welcomeReady", False) and metrics.get("signedIn", False),
+                   recovery=metrics["codeChanged"],
                    outcome=metrics.get("sameAgent", False) and metrics.get("uniqueAgent", False))
         daemon.use_committed_tailcat_identity(status["owner"], account.uid, issuer.origin)
         daemon.require_no_external_triggers()

@@ -53,7 +53,7 @@ import {
   type BrowserBackendBootstrap,
   type BackendTransition,
 } from './app/backend';
-import { landingRoute, type GuiRoute } from './state/routes';
+import { DEFAULT_ROUTE, landingRoute, type GuiRoute } from './state/routes';
 
 /** Declared by the build (vite define, dev tooling group); module-local on purpose. */
 declare const __MOBE_PARITY__: boolean;
@@ -132,21 +132,29 @@ async function renderApp(): Promise<void> {
   const drafts = browserDrafts();
   const loginLanding = { current: null };
   const inviteLogin = createInviteLogin();
+  let route: GuiRoute | undefined;
+  let authenticated = false;
+  const resetAfterLogout = () => {
+    loginLanding.current = null;
+    inviteLogin.set(null);
+    route = DEFAULT_ROUTE;
+  };
   const changing = (reason: BackendTransition, clearInputs = false) => {
-    if (reason === 'logout') loginLanding.current = null;
-    if (reason === 'logout' || inviteLogin.get()?.kind === 'joining') inviteLogin.set(null);
+    if (reason === 'logout') resetAfterLogout();
+    else if (inviteLogin.get()?.kind === 'joining') inviteLogin.set(null);
     if (clearInputs) drafts?.clear();
     else drafts?.change(reason);
     application.render(<BootstrapTransition reason={reason} />);
   };
   changing('reconnect');
-  let route: GuiRoute | undefined;
   const rememberRoute = (next: GuiRoute) => {
     route = next.page === 'chat' && !next.draftId
       ? { page: 'chat', conversationId: next.conversationId, targetUri: next.targetUri, orgId: next.orgId }
       : landingRoute(next.page);
   };
   const connected = (bootstrap: BrowserBackendBootstrap, restoreNavigation = false) => {
+    if (authenticated && bootstrap.session.phase === 'bootstrap') resetAfterLogout();
+    authenticated = bootstrap.session.phase === 'ready';
     if (route && !restoreNavigation) route = landingRoute(route.page);
     application.render(
       <StrictMode>

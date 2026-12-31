@@ -1,4 +1,4 @@
-"""The managed lane is opt-in. Neither the clock nor untrusted inputs can select hosts."""
+"""Manual diagnostics and the reserved daily pair must never take arbitrary hosts."""
 
 import sys
 
@@ -31,7 +31,7 @@ def test_workflow_can_pass_required_name_and_permission_checks():
     assert not architecture_review_workflows.problems(path, path, None, text)
 
 
-def test_manual_lane_does_not_reroute_the_daily_matrix():
+def test_only_a_reserved_daily_run_or_a_manual_diagnostic_can_change_hosts():
     flow = workflow()
     request = flow["on"]["workflow_dispatch"]["inputs"]["managed_pair"]
     assert request["type"] == "boolean" and request["default"] == "false"
@@ -42,8 +42,13 @@ def test_manual_lane_does_not_reroute_the_daily_matrix():
     for role, osname in [("A", "macos"), ("B", "linux")]:
         job = jobs[f"managed-{osname}"]
         assert job["name"] == f"managed ({role})"
-        assert job["runs-on"] == f"product-pair-{osname}"
+        assert job["runs-on"] == {
+            "group": "product-pair",
+            "labels": f"product-pair-{osname}",
+        }
         assert job["env"]["PAIR_ROLE"] == role
+        assert job["env"]["PAIR_MANAGED"] == "true"
+        assert "needs.acceptance.outputs.managed == 'true'" in job["if"]
         assert "vars.MOBE_PRODUCT_MANAGED_PAIR == 'enabled'" in job["if"]
         assert job["steps"] == jobs["devices"]["steps"]
         assert job["needs"] == "acceptance"
@@ -56,6 +61,10 @@ def test_manual_lane_does_not_reroute_the_daily_matrix():
         condition = jobs[name]["if"]
         assert "github.event_name == 'workflow_dispatch'" in condition
         assert "inputs.managed_pair" in condition
+        assert (
+            "github.event_name == 'schedule' && vars.MOBE_PRODUCT_DAILY_PAIR == 'enabled'"
+            in condition
+        )
         assert "github.ref == 'refs/heads/dev'" in condition
         assert "github.repository == 'Hyprial/mobe'" in condition
     assert "needs.devices.result" in jobs["aggregate"]["env"]["PAIR_JOBS_RESULT"]
@@ -70,10 +79,12 @@ def test_manual_lane_does_not_reroute_the_daily_matrix():
     assert "!inputs.managed_pair" in jobs["acceptance"]["if"]
     assert "needs.pair-admission.result == 'success'" in jobs["acceptance"]["if"]
     assert "needs.pair-build.result == 'success'" in jobs["acceptance"]["if"]
+    group = flow["concurrency"]["group"]
     assert (
-        "inputs.managed_pair && 'managed' || github.run_id"
-        in flow["concurrency"]["group"]
+        "inputs.managed_pair || (github.event_name == 'schedule' && vars.MOBE_PRODUCT_DAILY_PAIR == 'enabled')"
+        in group
     )
+    assert "&& 'managed' || github.run_id" in group
     assert flow["concurrency"]["cancel-in-progress"] == "false"
 
 
@@ -94,6 +105,20 @@ def test_reserved_labels_only_on_the_opt_in_job():
         ("project-release.yml", "managed-macos"): {"product-pair-macos"},
         ("project-release.yml", "managed-linux"): {"product-pair-linux"},
     }
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        {"group": "unrestricted", "labels": "product-pair-macos"},
+        {"group": "product-pair", "labels": "ubuntu-24.04"},
+        {"group": "product-pair", "labels": "product-pair-linux", "other": "label"},
+        {"group": "product-pair", "labels": "${{ inputs.role }}"},
+    ],
+)
+def test_unknown_host_selectors_remain_invalid(selector):
+    with pytest.raises(ValueError):
+        job_runner_labels({"runs-on": selector})
 
 
 @pytest.mark.parametrize("step", ["fetch", "install", "register", "wait", "run"])

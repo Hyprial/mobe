@@ -85,8 +85,7 @@ export function createOrgRequestActions(deps: {
   readonly failed: (error: unknown) => OrgFailure;
   readonly unknownOutcome: (error: unknown) => boolean;
   readonly unknownFailure: (error: unknown, message: string) => OrgResult<never>;
-  readonly refresh: (orgId: string | null) => Promise<OrgResult>;
-  readonly listedOrg: (fallback: OrgSummary) => OrgSummary;
+  readonly requestOrg: (receipt: OrgSummary) => Promise<OrgSummary | null>;
 }): Pick<Required<OrgGateway>, 'getOrgAddress' | 'requestJoin' | 'setRequestPolicy'> {
   const {
     api,
@@ -94,8 +93,7 @@ export function createOrgRequestActions(deps: {
     failed,
     unknownOutcome,
     unknownFailure,
-    refresh,
-    listedOrg,
+    requestOrg,
   } = deps;
 
   function policyFailure(error: unknown): OrgFailure {
@@ -137,8 +135,8 @@ export function createOrgRequestActions(deps: {
         return failed(error);
       }
       for (const step of outcome.steps) onStep(step);
-      await refresh(null);
-      return { kind: 'ok', value: listedOrg(outcome.org) };
+      const target = await requestOrg(outcome.org);
+      return target ? { kind: 'ok', value: target } : { kind: 'skipped', message: ORG_COPY.requestUnconfirmed };
     },
     async setRequestPolicy(orgId, accept) {
       const version = deps.policyVersion(orgId);

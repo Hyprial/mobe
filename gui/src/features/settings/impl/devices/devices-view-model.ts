@@ -92,8 +92,9 @@ export function toDevicesViewModel(source: DevicesSource, nowMs: number): Device
   };
 }
 
-export function deviceLabelFrom(source: DevicesSource): string | null {
+export function deviceLabelFrom(source: DevicesSource, localDeviceId?: string | null): string | null {
   if (source.kind !== 'list') return null;
   const current = source.devices.find((device) => device.current);
+  if (localDeviceId !== undefined && current?.deviceId !== localDeviceId) return null;
   return current && current.name ? current.name : null;
 }

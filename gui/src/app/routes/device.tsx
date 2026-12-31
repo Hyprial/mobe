@@ -83,6 +83,8 @@ import {
   type DeviceSectionLink,
 } from '../../features/settings';
 import type { GuiRoute, DeviceSection } from '../../state/routes';
+import { useBackend } from '../backend';
+import { useGuiCapabilities } from '../capabilities';
 import { DeviceSettings } from '../first-use/DeviceSettings';
 import { FirstUseSetupCard } from '../first-use';
 import { usePageAvailable } from '../page-availability';
@@ -215,6 +217,17 @@ function DevicePageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: De
   );
 }
 
+function useLocalDeviceId(ctx: Ctx, session: ReturnType<typeof useAccountSettings>): string | null {
+  const backend = useBackend();
+  const { account, device } = session.snapshot;
+  if (backend.status !== 'connected' || ctx.capabilities.hostLink || ctx.capabilities.pairedAccount
+    || !session.statusLoaded || session.busy || session.logoutState?.status === 'unknown'
+    || session.logoutState?.nextAction === 'inspect' || device.status !== 'ready'
+    || account.status !== 'authenticated' || account.loginExpired || !account.owner?.trim()) return null;
+  const { phase, principalActor, principalNode } = backend.connection.descriptor;
+  return phase === 'ready' && principalActor === `user:${account.owner}` ? principalNode ?? null : null;
+}
+
 function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: SettingsRoute }) {
   const theme = useTheme();
   const avatarShown = usePageAvailable('avatar');
@@ -222,7 +235,8 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
   const account = session.snapshot.account;
   const owner = account.status === 'authenticated' ? account.owner ?? account.username ?? '' : '';
   const avatar = useAvatar(ctx.ports?.avatar, avatarKey({ kind: 'user', owner }));
-  const deviceName = useDeviceLabel(ctx.ports?.device);
+  const localDeviceId = useLocalDeviceId(ctx, session);
+  const deviceName = useDeviceLabel(ctx.ports?.device, localDeviceId);
   const { model, actions } = useUserSettingsController({
     section: route.section === 'updates' ? undefined : route.section,
     accountActions: ctx.capabilities.account,
@@ -231,6 +245,7 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
     theme: theme.preference,
     onChooseTheme: theme.setPreference,
     deviceName,
+    localDeviceId,
     onOpenSection: (section: UserSettingsSection) => ctx.shell.navigate({ page: 'settings', section }),
     ...(avatarShown && ctx.authenticated ? {
       onOpenAvatar: () => ctx.shell.navigate({ page: 'avatar', subject: { kind: 'user' } }),
@@ -314,6 +329,8 @@ function MobilePairingRoute({ ctx }: { readonly ctx: Ctx }) {
 
 function DevicesPopoverRoute({ ctx, ports }: { readonly ctx: Ctx; readonly ports: DevicePorts }) {
   const unavailable = useNotifyUnavailable();
+  const session = useAccountSettings(useGuiCapabilities().account);
+  const localDeviceId = useLocalDeviceId(ctx, session);
   const { model, actions } = useDevicesController(ports.device, (deviceId) => {
     ctx.shell.closePopover();
     ctx.shell.navigate(deviceRoute(deviceId));
@@ -326,6 +343,7 @@ function DevicesPopoverRoute({ ctx, ports }: { readonly ctx: Ctx; readonly ports
     disconnect: () => { ctx.shell.closePopover(); port.disconnect(); },
   } } : null;
   return <DevicesPopoverView model={hasDeviceRead(ports.device) ? model : null} actions={actions} hostLink={hostLink}
+    localDeviceId={localDeviceId}
     onConnectPhone={phonePairing(ctx) ? () => ctx.shell.openPopover('mobile-pairing') : undefined}
     onReadOthers={ports.device.devices ? undefined : () => unavailable('查看其他设备')} />;
 }
