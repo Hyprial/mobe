@@ -13,6 +13,38 @@ export function offlineReceipt({ events: [a, b], failed, visible, offline, offli
   assert.deepEqual(offlineWrites, []);
 }
 
+export async function recoverVisit({ events: [a, b], opening }, { sample, writes, reveal, retry, wait }) {
+  let applied = false;
+  const requested = () => {
+    const attempts = writes();
+    if (attempts.length) assert.deepEqual(attempts, [{ eventId: b.id }]);
+    if (opening.status !== undefined) assert.equal(opening.status, 200);
+    return attempts.length === 1 || Number.isFinite(opening.sent);
+  };
+  const inspect = async () => {
+    const { items, count } = await sample();
+    const seen = items?.[0]?.[1] === false;
+    assert.deepEqual(items, [[b.id, !seen], [a.id, true]]);
+    assert.ok(count === 1 || count === 2);
+    if (seen || applied) assert.equal(count, 1);
+    if (applied) assert.ok(seen);
+    applied = seen;
+    const issued = requested();
+    if (seen && writes().length === 1 && Number.isFinite(opening.sent) && opening.status === 200) return 'complete';
+    return issued || seen || count === 1 ? 'pending' : 'unread';
+  };
+  if (await inspect() === 'unread' && !requested()) {
+    try {
+      await reveal();
+      if (await inspect() === 'unread' && !requested()) await retry();
+    } catch (error) {
+      if (error.name !== 'TimeoutError' || !requested()) throw error;
+    }
+  }
+  await wait(async () => await inspect() === 'complete', 'one confirmed member notification after reconnect', 8500);
+  return opening.retried === undefined || opening.sent < opening.retried;
+}
+
 export function openReceipt(receipt) {
   offlineReceipt(receipt);
   const { clicked, online } = receipt.opening;
@@ -28,6 +60,9 @@ export function onlineReceipt(receipt) {
   assert.ok(last && last[1] === true && last[0] > Math.max(clicked, online ?? clicked) && last[0] < sent,
     'Expected the target member to be presented before confirming the notification');
   assert.equal(status, 200);
+  const { reply } = receipt;
+  assert.ok(reply?.method === 'notifications.seen' && reply.schemaVersion === 1 &&
+    reply.ok === true && reply.dispatch === 'dispatched' && reply.result?.unseenCount === 1);
   const { events: [a, b], first, reopened, repeated, dots, aUnread, bUnread, original, firstWrites, finalWrites } = receipt;
   assert.equal(original, true);
   assert.deepEqual(firstWrites, [{ eventId: b.id }]);
@@ -48,3 +83,62 @@ export function visitorIdentity(members, space, peer) {
 }
 
 export const visitorRefusal = /(?:成员|组织)读取失败|(?:成员身份|名册).{0,15}(?:无法核验|未核验|未能确认|未通过|尚未通过)|请确认双方选中了同一组织，?再重新读取名册/u;
+
+export function watchMember(button, { prefix, target }) {
+  const presented = () => {
+    if (!navigator.onLine || document.visibilityState !== 'visible') return false;
+    for (const container of document.querySelectorAll('[data-org-section="members"]')) {
+      const nodes = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+      for (let node; (node = nodes.nextNode());) {
+        if (node.textContent.trim() !== target) continue;
+        const label = node.parentElement;
+        if (!label?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+        const box = label.getBoundingClientRect();
+        if (box.width && box.height && label.contains(document.elementFromPoint(
+          box.left + box.width / 2, box.top + box.height / 2))) return true;
+      }
+    }
+    return false;
+  };
+  let shown = false;
+  const record = () => {
+    const next = presented();
+    if (next !== shown) console.timeStamp(prefix + (next ? 'shown' : 'hidden'));
+    shown = next;
+  };
+  let frame;
+  const sample = () => {
+    record();
+    frame = requestAnimationFrame(sample);
+  };
+  const id = button.closest('[data-notification-id]').dataset.notificationId;
+  let clicked = false;
+  const click = event => {
+    if (!event.isTrusted) return;
+    const control = event.target.closest('button');
+    if (control?.closest('[data-notification-id]')?.dataset.notificationId !== id) return;
+    if (!clicked && control !== button) return;
+    console.timeStamp(prefix + (clicked ? 'retry' : 'click'));
+    clicked = true;
+  };
+  const online = () => { console.timeStamp(prefix + 'online'); record(); };
+  const observer = new MutationObserver(record);
+  observer.observe(document.documentElement, { attributes: true, characterData: true, childList: true, subtree: true });
+  window.addEventListener('click', click, true);
+  window.addEventListener('scroll', record, true);
+  window.addEventListener('resize', record);
+  window.addEventListener('online', online);
+  window.addEventListener('offline', record);
+  document.addEventListener('visibilitychange', record);
+  sample();
+  return { stop() {
+    cancelAnimationFrame(frame);
+    observer.disconnect();
+    window.removeEventListener('click', click, true);
+    window.removeEventListener('scroll', record, true);
+    window.removeEventListener('resize', record);
+    window.removeEventListener('online', online);
+    window.removeEventListener('offline', record);
+    document.removeEventListener('visibilitychange', record);
+  } };
+}

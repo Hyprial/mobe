@@ -20,17 +20,27 @@ export async function close(card) {
 }
 
 export async function history({ call, posts }) {
-  const { entries } = await call('conversations.history', {
+  const result = await call('conversations.history', {
     conversationId: posts[0].conversationId, mode: 'tail',
   });
-  return entries;
+  assert.ok(Array.isArray(result?.entries));
+  return result.entries;
+}
+
+export function uniqueMessage(rows, id) {
+  assert.ok(id);
+  const matches = rows.filter(row => row?.messageId === id);
+  assert.equal(matches.length, 1);
+  return matches[0];
 }
 
 export async function posted(session, text, replyTo) {
-  const rows = (await history(session)).filter(row => row.message === text);
+  const entries = await history(session);
+  const rows = entries.filter(row => row?.message === text);
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].replyTo.messageId, replyTo);
-  return rows[0].messageId;
+  const message = uniqueMessage(entries, rows[0].messageId);
+  assert.equal(message.replyTo?.messageId, replyTo);
+  return message.messageId;
 }
 
 export async function commentScope(target, note, visit) {

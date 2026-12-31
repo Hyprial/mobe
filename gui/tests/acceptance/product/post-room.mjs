@@ -4,7 +4,7 @@ import { recentConversation } from '../support/browser.mjs';
 import { cardMenu, confirmWithdrawal } from './publication-actions.mjs';
 import { bar, button, desktop, from, postCard } from './journey.mjs';
 import { item, readyGroups } from './publication.mjs';
-import { history, input, open, posted, submit } from './feed-comments.mjs';
+import { history, input, open, posted, submit, uniqueMessage } from './feed-comments.mjs';
 
 export const authorText = '请核对原始周报';
 export const followUp = '原始周报的进度已确认';
@@ -75,11 +75,15 @@ export async function quoted(page, message, parent, body, source) {
 export async function preserved(session, { parent, child }) {
   const { page, posts: [ref] } = session;
   const rows = await history(session);
-  const original = rows.find(r => r.messageId === ref.blockId);
+  const original = uniqueMessage(rows, ref.blockId);
+  const comment = uniqueMessage(rows, parent);
+  const reply = uniqueMessage(rows, child);
   assert.equal(original.message, authorText);
   assert.equal(original.published, false);
-  assert.equal(rows.find(r => r.messageId === parent).replyTo.messageId, ref.blockId);
-  assert.equal(rows.find(r => r.messageId === child).replyTo.messageId, parent);
+  assert.equal(comment.message, followUp);
+  assert.equal(reply.message, answer);
+  assert.equal(comment.replyTo?.messageId, ref.blockId);
+  assert.equal(reply.replyTo?.messageId, parent);
   await session.chat();
   const source = item(page, ref.blockId);
   await source.getByRole('article').waitFor();
@@ -88,7 +92,7 @@ export async function preserved(session, { parent, child }) {
   await quoted(page, child, parent, answer, followUp);
 }
 
-export async function withdraw(session) {
+export async function withdraw(session, armConfirmation) {
   const { page, call, posts: [ref, second], cards: [card, other] } = session;
   const visible = async () => (await call('feed.blocks.list', { list: 'all' })).items.map(row => row.blockId);
   assert.equal((await visible()).length, 2);
@@ -96,14 +100,13 @@ export async function withdraw(session) {
   const count = () => session.count(method);
   const start = count();
   const { item: post } = await call('feed.blocks.get', ref);
-  const initial = (await history(session)).find(row => row.messageId === ref.blockId);
+  const initial = uniqueMessage(await history(session), ref.blockId);
   assert.ok(initial?.published);
   const result = await confirmWithdrawal(session, ref, () => cardMenu(page, card, ref, post, true), async () => {
-    const rows = (await history(session)).filter(row => row.messageId === ref.blockId);
-    assert.deepEqual(rows, [initial]);
+    assert.deepEqual(uniqueMessage(await history(session), ref.blockId), initial);
     assert.ok(await card.isVisible() && await other.isVisible());
     assert.deepEqual((await visible()).sort(), [ref.blockId, second.blockId].sort());
-  });
+  }, armConfirmation);
   await card.waitFor({ state: 'detached' });
   assert.ok(await other.isVisible());
   assert.deepEqual(await visible(), [second.blockId]);

@@ -6,12 +6,12 @@ import { canWithdraw, cardMenu, confirmWithdrawal, editOffered } from './publica
 import { whileRefreshing } from './pending-publication.mjs';
 import { seedUnread } from './unread-state.mjs';
 import { item, method, select } from './publication.mjs';
-import { history } from './feed-comments.mjs';
+import { history, uniqueMessage } from './feed-comments.mjs';
 import { authorText, openList, preserved, room, thread, withdraw } from './post-room.mjs';
 
 async function locked(session, ref, changes) {
   const { page, call } = session;
-  const read = async () => (await history(session)).find(entry => entry.messageId === ref.blockId);
+  const read = async () => uniqueMessage(await history(session), ref.blockId);
   const before = await read();
   assert.equal(before.published, true);
   const offered = await editOffered(item(page, ref.blockId));
@@ -65,7 +65,7 @@ async function otherAuthor(check) {
 
 async function fromChat(session) {
   const { page, call, posts: [ref, other], cards } = session;
-  const read = async () => (await history(session)).find(row => row.messageId === ref.blockId);
+  const read = async () => uniqueMessage(await history(session), ref.blockId);
   const visible = async () => (await call('feed.blocks.list', { list: 'all' })).items.map(row => row.blockId);
   const ids = await thread(session);
   await session.chat();
@@ -103,8 +103,14 @@ await observedProduct('F24.04', async ({ check, block }) => {
   }, { startInChat: true });
   await room(async session => {
     await check('action', () => menuLocked(session, session.posts[0], session.cards[0]));
-    const ids = await thread(session);
-    const before = (await history(session)).find(entry => entry.messageId === session.posts[0].blockId);
+    let ids, before;
+    if (!await check('outcome', async () => {
+      ids = await thread(session);
+      before = uniqueMessage(await history(session), session.posts[0].blockId);
+    })) {
+      block('recovery', 'Original thread unavailable before withdrawal');
+      return;
+    }
     let result;
     await check('recovery', async () => {
       const attempt = await whileRefreshing(session, withdraw, block);
@@ -120,7 +126,7 @@ await observedProduct('F24.04', async ({ check, block }) => {
       assert.equal(before.message, authorText);
       assert.deepEqual(before.tags, ['进度']);
       await preserved(session, ids);
-      const after = (await history(session)).find(entry => entry.messageId === session.posts[0].blockId);
+      const after = uniqueMessage(await history(session), session.posts[0].blockId);
       assert.deepEqual(after.tags, before.tags);
     });
   });

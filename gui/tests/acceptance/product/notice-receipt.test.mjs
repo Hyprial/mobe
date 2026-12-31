@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
-import { onlineReceipt, openReceipt, visitorIdentity, visitorRefusal } from './notice-receipt.mjs';
+import { test, vi } from 'vitest';
+import { watchMember, recoverVisit, onlineReceipt, openReceipt, visitorIdentity, visitorRefusal } from './notice-receipt.mjs';
 
 const events = [{ id: 'a', seq: 4, unseen: true }, { id: 'b', seq: 7, unseen: true }];
 const before = [['b', true], ['a', true]];
 const after = [['b', false], ['a', true]];
 const one = [{ eventId: 'b' }];
 const opening = { clicked: 1, online: 2, changes: [[3, true]], sent: 4, status: 200 };
+const reply = { schemaVersion: 1, method: 'notifications.seen', ok: true, dispatch: 'dispatched', result: { unseenCount: 1 } };
 const good = {
-  opening,
+  opening, reply,
   events, preview: before, offline: before, failed: true, visible: false, original: true,
   first: after, reopened: after, repeated: after, dots: 1, aUnread: 1, bUnread: 0,
   previewWrites: [], offlineWrites: [], firstWrites: one, finalWrites: one,
@@ -99,3 +100,124 @@ for (const text of [
 for (const text of [
   '重新读取成员身份', '重新读取名册', '正在核对组织名册，请稍候。', '成员身份已核验', '重新读取', '创建失败', '重试', '无法私聊', '其他消息读取失败',
 ]) test('unrelated or pending feedback cannot confirm refusal: ' + text, () => assert.doesNotMatch(text, visitorRefusal));
+
+const waiting = { items: before, count: 2, writes: [] };
+const sent = { ...waiting, writes: one, sent: 4 };
+const done = { items: after, count: 1, writes: one, sent: 4, status: 200 };
+
+async function reconnect(readings, duringRetry) {
+  const steps = [];
+  const clock = { clicked: 1, online: 2, changes: [[3, true]] };
+  const states = readings.slice();
+  let value;
+  const sample = async () => {
+    value = states.shift() ?? value;
+    Object.assign(clock, { sent: value.sent, status: value.status });
+    return value;
+  };
+  const receipt = { events, opening: clock };
+  const resumed = await recoverVisit(receipt, {
+    sample,
+    writes: () => value.writes,
+    reveal: async () => { steps.push('open'); },
+    retry: async () => {
+      steps.push('retry');
+      clock.retried = duringRetry ? 4.1 : 3.5;
+    },
+    wait: async fn => {
+      for (let i = 0; i < 5; i++) if (await fn()) return;
+      assert.fail('Never confirmed');
+    },
+  });
+  openReceipt({ ...good, opening: clock, first: value.items, firstWrites: value.writes });
+  return { resumed, steps };
+}
+
+for (const [why, readings, steps, automatic] of [
+  ['already opened', [done], [], true],
+  ['first sample in flight', [sent, done], [], true],
+  ['completion between list and count', [{ ...sent, count: 1 }, done], [], true],
+  ['response before status', [{ ...done, status: undefined }, done], [], true],
+  ['header before snapshot', [{ ...sent, status: 200 }, done], [], true],
+  ['late automatic reply', [waiting, done], ['open'], true],
+  ['in flight just before retry', [waiting, sent, sent, done], ['open'], true],
+  ['manual retry', [waiting, waiting, sent, done], ['open', 'retry'], false],
+  ['automatic during click', [waiting, waiting, done], ['open', 'retry'], true],
+]) test('same window read timing: ' + why, async () => {
+  assert.deepEqual(await reconnect(readings, why === 'automatic during click'), { steps, resumed: automatic });
+});
+
+for (const [why, readings] of [
+  ['target missing', [waiting, { ...done, items: [['a', true]] }, done]],
+  ['read all', [waiting, { ...done, items: [['b', false], ['a', false]], count: 0 }, done]],
+  ['wrong target', [{ ...sent, writes: [{ eventId: 'a' }] }, done]],
+  ['duplicate', [waiting, sent, { ...done, writes: [...one, ...one] }]],
+  ['no reply', [sent]],
+  ['refusal', [{ ...sent, status: 403 }, done]],
+  ['lost write', [{ ...done, writes: [] }]],
+  ['never applied', [{ ...sent, status: 200 }]],
+  ['stale count', [{ ...done, count: 2 }]],
+  ['missing second click', [waiting, waiting, { ...done, sent: undefined }]],
+]) test('invalid same window transition: ' + why, async () => {
+  await assert.rejects(reconnect(readings), assert.AssertionError);
+});
+
+for (const change of ['scroll', 'resize', 'transition']) {
+  test('member visibility changes with no DOM mutation on ' + change, () => {
+    const view = document.createElement('div');
+    view.innerHTML = '<div data-notification-id="b"><button>open</button></div>' +
+      '<section data-org-section="members"><span>乙</span></section>';
+    document.body.append(view);
+    const member = view.querySelector('span');
+    let onScreen = true;
+    let frame;
+    const changes = [];
+    vi.stubGlobal('requestAnimationFrame', fn => { frame = fn; return 42; });
+    vi.stubGlobal('cancelAnimationFrame', id => { assert.equal(id, 42); frame = undefined; });
+    vi.stubGlobal('console', Object.assign(Object.create(console), { timeStamp: label => changes.push(label) }));
+    const hit = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => onScreen ? member : null });
+    const refresh = () => {
+      if (change === 'transition') frame?.();
+      else if (change === 'resize') window.dispatchEvent(new Event('resize'));
+      else view.dispatchEvent(new Event('scroll'));
+    };
+    member.checkVisibility = () => true;
+    member.getBoundingClientRect = () => ({ width: 12, height: 12, left: 5, top: onScreen ? 5 : -80 });
+    let tracker;
+    try {
+      tracker = watchMember(view.querySelector('button'), { target: '乙', prefix: 'test-' });
+      assert.deepEqual(changes, ['test-shown']);
+      onScreen = false;
+      refresh();
+      refresh();
+      assert.deepEqual(changes, ['test-shown', 'test-hidden']);
+      onScreen = true;
+      refresh();
+      assert.deepEqual(changes, ['test-shown', 'test-hidden', 'test-shown']);
+      const timing = { ...opening, changes: changes.map((name, i) => [3 + i, name === 'test-shown']) };
+      assert.throws(() => openReceipt({ ...good, opening: { ...timing, sent: 4.5 } }), assert.AssertionError);
+      openReceipt({ ...good, opening: { ...timing, sent: 5.5 } });
+      tracker.stop();
+      tracker = undefined;
+      assert.equal(frame, undefined);
+      onScreen = false;
+      window.dispatchEvent(new Event('scroll'));
+      assert.equal(changes.length, 3);
+    } finally {
+      tracker?.stop();
+      if (hit) Object.defineProperty(document, 'elementFromPoint', hit);
+      else delete document.elementFromPoint;
+      vi.unstubAllGlobals();
+      view.remove();
+    }
+  });
+}
+
+test('the single seen response confirms exactly one remaining item', () => {
+  for (const patch of [null, { ok: false }, { dispatch: 'not-dispatched' }, { method: 'notifications.status' },
+    { schemaVersion: 2 }, { result: null }, { result: { unseenCount: 2 } }, { result: { unseenCount: 0 } }]) {
+    const changed = { ...good, reply: patch && { ...reply, ...patch } };
+    assert.throws(() => openReceipt(changed), assert.AssertionError);
+  }
+});
