@@ -311,6 +311,11 @@ jobs:
 
   pytest:
     runs-on: ubuntu-latest
+    outputs:
+      schedule_1: ${{ steps.run_tests.outputs.schedule_1 }}
+      schedule_2: ${{ steps.run_tests.outputs.schedule_2 }}
+      schedule_3: ${{ steps.run_tests.outputs.schedule_3 }}
+      schedule_4: ${{ steps.run_tests.outputs.schedule_4 }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -332,7 +337,8 @@ jobs:
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/pytest_impact.py \
             --emit-shard "${{ matrix.shard }}/4" \
             --out "${RUNNER_TEMP}/shard-files.txt" \
-            --meta "${RUNNER_TEMP}/pytest-plan.env"
+            --meta "${RUNNER_TEMP}/pytest-plan.env" \
+            --gate-record "${RUNNER_TEMP}/pytest-schedule.txt" --balance-full
           validate_metadata() {
             local metadata=$1 key value
             local seen_mode=0 seen_kind=0 seen_total=0 seen_index=0 seen_count=0 seen_digest=0
@@ -368,6 +374,8 @@ jobs:
             fi
           fi
           if test -n "${GITHUB_OUTPUT:-}"; then
+            schedule_hash="$(cat "${RUNNER_TEMP}/pytest-plan.env" "${RUNNER_TEMP}/pytest-schedule.txt" | sha256sum)"
+            echo "schedule_hash=${schedule_hash%% *}" >> "${GITHUB_OUTPUT}"
             echo "run_shard=${run_shard}" >> "${GITHUB_OUTPUT}"
             echo "needs_native=${needs_native}" >> "${GITHUB_OUTPUT}"
           fi
@@ -408,7 +416,9 @@ jobs:
           bash scripts/build/build_native_engine.sh
           uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)'
       - name: Run the shard
+        id: run_tests
         env:
+          SCHEDULE_HASH: ${{ steps.select_tests.outputs.schedule_hash }}
           MOBE_CI_PROFILE: "1"
         run: |
           set -euo pipefail
@@ -436,6 +446,21 @@ jobs:
               *) echo "invalid pytest metadata key" >&2; exit 1 ;;
             esac
           done < "${RUNNER_TEMP}/pytest-plan.env"
+          test "${SHARD_INDEX}" = "${{ matrix.shard }}"
+          record="${RUNNER_TEMP}/pytest-schedule.txt"
+          actual_hash="$(cat "${RUNNER_TEMP}/pytest-plan.env" "${record}" | sha256sum)"
+          test "${actual_hash%% *}" = "${SCHEDULE_HASH}"
+          read -r schedule _ < "${record}"
+          [[ "${schedule}" =~ ^(weighted:v1\.[0-9a-f]{64}|roundrobin:none):[0-9a-f]{64}$ ]]
+          actual_digest="$(sha256sum < "${RUNNER_TEMP}/shard-files.txt")"
+          printf '%s %s\n' "${schedule}" "${actual_digest%% *}" | cmp - "${record}"
+          order_args=()
+          if [[ "${schedule}" == weighted:* ]]; then
+            test "${PLAN_MODE}" = full
+            order_args=(--no-loadscope-reorder)
+          fi
+          echo "schedule_${SHARD_INDEX}=${schedule}" >> "${GITHUB_OUTPUT}"
+          echo "PYTEST_EXECUTION shard=${SHARD_INDEX} schedule=${schedule}"
           if test "${GITHUB_EVENT_NAME}" != pull_request; then
             test "${PLAN_MODE}" = full
           fi
@@ -478,7 +503,7 @@ jobs:
           uv run --locked --no-sync --with libcst==1.9.0 python scripts/ci/gate_shard.py \
             "${remaining}" "${RUNNER_TEMP}/pytest-results/shard-${{ matrix.shard }}.xml" -q \
             -m "not gui_acceptance" \
-            -n 4 --dist=loadfile --max-worker-restart=0 \
+            -n 4 --dist=loadfile --max-worker-restart=0 "${order_args[@]}" \
             --continue-on-collection-errors \
             -p no:cacheprovider \
             --basetemp="${RUNNER_TEMP}/pytest-tmp" \
@@ -703,6 +728,10 @@ jobs:
           AUDIT: ${{ needs.actor-turn-audit.result }}
           GUI_UNIT: ${{ needs.gui-unit.result }}
           NATIVE_CONFORMANCE: ${{ needs.native-conformance.result }}
+          SCHEDULE_1: ${{ needs.pytest.outputs.schedule_1 }}
+          SCHEDULE_2: ${{ needs.pytest.outputs.schedule_2 }}
+          SCHEDULE_3: ${{ needs.pytest.outputs.schedule_3 }}
+          SCHEDULE_4: ${{ needs.pytest.outputs.schedule_4 }}
         run: |
           set -euo pipefail
           echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT} gui-unit=${GUI_UNIT} native-conformance=${NATIVE_CONFORMANCE}"
@@ -711,3 +740,11 @@ jobs:
           test "${AUDIT}" = success
           test "${GUI_UNIT}" = success
           test "${NATIVE_CONFORMANCE}" = success
+          [[ "${SCHEDULE_1}" =~ ^(weighted:v1\.[0-9a-f]{64}|roundrobin:none):[0-9a-f]{64}$ ]]
+          for schedule in "${SCHEDULE_2}" "${SCHEDULE_3}" "${SCHEDULE_4}"; do
+            if test "${schedule}" != "${SCHEDULE_1}"; then
+              echo "Inconsistent pytest schedules across shards" >&2
+              exit 1
+            fi
+          done
+          echo "Verified pytest schedule ${SCHEDULE_1}"

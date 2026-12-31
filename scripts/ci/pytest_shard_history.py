@@ -23,7 +23,7 @@ def require(ok: bool, message: str) -> None:
         raise ValueError(message)
 
 
-def timings(xml: bytes, modules: dict[str, str]) -> tuple[dict[str, Decimal], set[str]]:
+def timings(xml: bytes, modules: dict[str, str], counts=None) -> tuple[dict[str, Decimal], set[str]]:
     require(b"<!" not in xml and b"\0" not in xml, "unsupported XML declaration")
     root = ET.fromstring(xml)
     require(root.tag == "testsuites" and len(root) == 1, "expected one suite")
@@ -32,16 +32,21 @@ def timings(xml: bytes, modules: dict[str, str]) -> tuple[dict[str, Decimal], se
     require(suite.get("errors") == suite.get("failures") == "0", "failed tests")
     require(int(suite.attrib["tests"]) >= len(suite), "invalid count including subtests")
     require(int(suite.attrib["skipped"]) == len(suite.findall("testcase/skipped")), "skip count mismatch")
-    seen = set()
+    seen, cases = set(), set()
     total = defaultdict(Decimal)
     for case in suite:
         require(case.tag == "testcase" and case.find("failure") is None and case.find("error") is None, "bad case")
+        identity = case.get("classname"), case.attrib["name"]
+        require(identity not in cases, "duplicate case")
+        cases.add(identity)
         module = case.get("classname") or case.attrib["name"]
         while module and module not in modules:
             module = module.rpartition(".")[0]
         require(bool(module), "unmapped test")
         path = modules[module]
         seen.add(path)
+        if counts is not None:
+            counts[path] += 1
         seconds = case.attrib["time"]
         require(bool(re.fullmatch(r"(?:\d{1,5}(?:\.\d+)?|\.\d+)", seconds)), "invalid case time")
         if case.find("skipped") is None:
@@ -49,7 +54,7 @@ def timings(xml: bytes, modules: dict[str, str]) -> tuple[dict[str, Decimal], se
     return dict(total), seen
 
 
-def read_sample(root: Path) -> tuple[dict, dict[str, Decimal]]:
+def read_sample(root: Path, *, replay_counts=None) -> tuple[dict, dict[str, Decimal]]:
     def load(key: str) -> dict:
         return json.loads((root / f"{key}.json").read_bytes())
 
@@ -99,7 +104,9 @@ def read_sample(root: Path) -> tuple[dict, dict[str, Decimal]]:
         with ZipFile(io.BytesIO(blob)) as archive:
             (info,) = [f for f in archive.infolist() if f.filename == f"shard-{i}.xml"]
             require(info.file_size <= 64 * 1024 * 1024, "report too large")
-            weights, seen = timings(archive.read(info), modules)
+            weights, seen = timings(archive.read(info), modules, replay_counts)
+        if replay_counts is not None:
+            require(seen <= set(files[i - 1::4]), "expected round robin for replay")
         require(covered.isdisjoint(seen) and 0 < len(seen) <= count, "duplicate or excess files")
         covered.update(seen)
         totals.update(weights)
