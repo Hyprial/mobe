@@ -122,7 +122,8 @@ export function ServiceRows({ received, model, actions }: {
       {mappings.map(row => <div key={row.name} className="services-row">
         <Icon name="plugs-connected" size="lg" />
         <div><strong>{row.name}</strong><p>{row.state === 'listening' && row.localPort
-          ? `本机端口 ${row.localPort} · 正在监听` : row.errorCode ?? '映射状态待确认'}</p></div>
+          ? `本机端口 ${row.localPort} · 正在监听` : row.errorCode ?? '映射状态待确认'}</p>
+          {model?.grantsUnavailable && <p role="note">授权列表未完整核实，不能查看说明。</p>}</div>
         {buttons(row.name, true, true, model?.grantsUnavailable || model?.receivedNames?.has(row.name) ? undefined : onGuide)}
       </div>)}
     </section>}

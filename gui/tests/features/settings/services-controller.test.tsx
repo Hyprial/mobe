@@ -391,6 +391,19 @@ describe('shared service grant boundaries', () => {
     expect(within(manual).getByRole('button', { name: /使用说明/ })).toBeEnabled();
   });
 
+  it('explains why a manual mapping is unavailable when grants are incomplete', () => {
+    const guide = vi.fn();
+    render(<ServiceRows received model={{
+      grantsUnavailable: true,
+      mappings: [{ name: 'manual-local', state: 'listening', localPort: 1235, errorCode: null }],
+      receivedNames: new Set(),
+    }} actions={{ onGuide: guide }} />);
+    const row = screen.getByText('manual-local').closest('.services-row') as HTMLElement;
+    expect(within(row).getByRole('button', { name: /使用说明/ })).toBeDisabled();
+    expect(within(row).getByRole('note')).toHaveTextContent('授权列表未完整核实');
+    expect(guide).not.toHaveBeenCalled();
+  });
+
   it('keeps an unavailable received mapping identified after a failed grant reread', async () => {
     const { result, client } = await setup();
     const name = result.current.model!.received![0].serviceName!;
