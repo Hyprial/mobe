@@ -592,9 +592,10 @@ class FeedService:
     ) -> dict[str, Any]:
         viewer = self._authenticate(method, params, trusted_origin).viewer
 
-        def collect_eligible() -> list[tuple[str, str, int]]:
+        def collect_eligible() -> tuple[list[tuple[str, str, int]], dict[str, dict[str, int]], set[tuple[str, str]]]:
             reader = self._authenticate(method, params, trusted_origin)
             eligible: list[tuple[str, str, int]] = []
+            related: set[tuple[str, str]] = set()
             visible: dict[str, dict[str, int]] = {}
             for cid, bid in dict.fromkeys((r["conversationId"], r["blockId"]) for r in params["items"]):
                 if cid not in visible:
@@ -610,15 +611,16 @@ class FeedService:
                         visible[cid] = {k: int(e["createdAtMs"]) for k, e in view.published_recaps.items()}
                         for event in self._collect_related_events([(view, False)], viewer=viewer):
                             visible[cid][event["messageId"]] = event["atMs"]
+                            related.add((cid, event["messageId"]))
                 if bid not in visible[cid]:
                     raise DaemonRequestError(
                         ipc_errors.INVALID_ARGUMENT, "invalid feed read reference",
                         {"field": "items", "reason": "expected a visible recap or related event"},
                     )
                 eligible.append((cid, bid, visible[cid][bid]))
-            return eligible
+            return eligible, visible, related
 
-        cleared = self._personal.mark_read(viewer, collect_eligible)
+        cleared = self._personal.mark_feed_read(viewer, collect_eligible)
         return {"cleared": [{"conversationId": cid, "blockId": bid} for cid, bid in cleared]}
 
     def _collect_related_events(
