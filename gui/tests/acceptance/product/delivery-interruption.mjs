@@ -3,7 +3,7 @@ import { openOrganisation } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import { bubble, button, input, messages, submit, token } from './support/chat.mjs';
 import { fixtureFor, receipt, Unavailable } from './support/runtime.mjs';
-import { checkQueries, sameOperation, verifyAttempts } from './delivery-proof.mjs';
+import { checkQueries, sameOperation, verifyAttempts, verifyMissingSend } from './delivery-proof.mjs';
 
 const send = 'message.send';
 const read = 'message.send.key_lookup';
@@ -44,8 +44,7 @@ export const interrupt = key => ({ step, probe }) => fixture('direct', async ({ 
     const since = calls.length;
     await lookup.click();
     const { result } = await receipt(calls, read, since, true);
-    checkQueries(writes()[0], queries(start), expected);
-    assert.equal(result.status, 'unknown');
+    verifyMissingSend(writes()[0], queries(start), result, expected);
     assert.equal(await messages(reader.page).filter({ hasText: text }).count(), 0);
     await button(page, '放弃该操作键').click();
     await lookup.waitFor({ state: 'hidden' });

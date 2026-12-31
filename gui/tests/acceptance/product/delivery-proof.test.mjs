@@ -1,11 +1,26 @@
 // @vitest-environment node
 import { expect, it } from 'vitest';
-import { sameOperation, verifyAttempts } from './delivery-proof.mjs';
+import { sameOperation, verifyAttempts, verifyMissingSend } from './delivery-proof.mjs';
 
 const original = { message: 'draft', to: ['user:b'], conversationId: 'c', idempotencyKey: 'op' };
 const query = { operationKey: 'op' };
 const accepted = { status: 'accepted', commandId: 'op', conversationId: 'c', messageId: 'm' };
 const expected = { target: 'user:b', text: 'draft', conversationId: 'c', messageId: 'm' };
+
+it('F12.02 allows abandoning only the first operation with a confirmed missing record', () => {
+  const missing = { status: 'unknown', reason: 'not-found' };
+  verifyMissingSend(original, [query], missing, expected);
+  expect(() => verifyMissingSend(original, [{ operationKey: 'other' }], missing, expected)).toThrow();
+});
+
+it.each([
+  { status: 'unknown', reason: 'unavailable' },
+  { status: 'unknown', reason: 'invalid-record' },
+  { status: 'unknown' },
+  { status: 'accepted', reason: 'not-found' },
+])('F12.02 refuses to abandon the operation after %o', result => {
+  expect(() => verifyMissingSend(original, [query], result, expected)).toThrow();
+});
 
 it('checks each key-only lookup against the actual send and its receipt', () => {
   sameOperation(original, [query, query], accepted, expected);

@@ -20,6 +20,12 @@ export function checkQueries(original, lookups, expected) {
   for (const lookup of lookups) assert.deepEqual(lookup, { operationKey: original.idempotencyKey });
 }
 
+export function verifyMissingSend(original, lookups, result, expected) {
+  checkQueries(original, lookups, expected);
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.reason, 'not-found');
+}
+
 export function sameOperation(original, lookups, accepted, expected) {
   checkQueries(original, lookups, expected);
   assert.equal(accepted.status, 'accepted');
