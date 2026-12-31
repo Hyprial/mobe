@@ -1,5 +1,14 @@
 # scripts/ops — operational instruments
 
+## `product_pair.py`
+
+Run from the trusted site provisioner after both disposable workers and their
+private loopback mapping pass local checks. The default checks the restricted
+group and two idle ephemeral runners without writing anything. `publish` records
+readiness or withdraws a stale reservation on failure. `withdraw` clears it.
+Keep management access outside Actions and the workers. See the
+[deployment and cleanup guide](../../docs/guides/project-release.md#双机日测).
+
 ## `dev_upgrade_smoke.py`
 
 A small, host-neutral instrument for the five-step test-host upgrade flow:

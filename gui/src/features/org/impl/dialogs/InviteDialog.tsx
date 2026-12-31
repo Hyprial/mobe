@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Card, Dialog, Notice } from '../../../../components/primitives';
 import { useOrgDomain } from '../domain/context';
+import { canConfirmRosterChange } from '../domain/roster/confirmation';
 import { ORG_COPY } from '../domain/copy';
 import type { InviteResult } from '../domain/types';
 
@@ -73,14 +74,24 @@ function useInviteIssuer(orgId: string) {
     return () => clearTimeout(timer);
   }, [result, expire]);
 
+  const ready = domain.snapshot.status === 'ready';
+
   const submit = async () => {
+    if (!ready || domain.currentSnapshot().status !== 'ready') return;
     if (inFlight.current || result || outcome?.tone === 'warning') return;
     const current = generation.current;
     inFlight.current = true;
     setBusy(true);
     setOutcome(null);
     try {
-      const reply = await domain.labelled('生成邀请链接').createInvite(orgId, true);
+      const gateway = domain.labelled('生成邀请链接');
+      const read = await gateway.refresh(orgId);
+      if (current !== generation.current) return;
+      if (read.kind !== 'ok' || !canConfirmRosterChange(domain.snapshot, domain.currentSnapshot(), orgId)) {
+        setOutcome({ tone: 'danger', text: '未能确认当前组织的邀请权限。请重新读取名册后再试。' });
+        return;
+      }
+      const reply = await gateway.createInvite(orgId, true);
       if (current !== generation.current) return;
       if (reply.kind === 'ok') {
         if (reply.value.expiresAtMs <= Date.now()) expire();
@@ -108,7 +119,7 @@ function useInviteIssuer(orgId: string) {
     if (current === generation.current) setCopied(ok ? `${ORG_COPY.copied}邀请链接` : ORG_COPY.copyFailed);
   };
 
-  return { busy, result, outcome, copied, submit, copy, clear };
+  return { ready, busy, result, outcome, copied, submit, copy, clear };
 }
 
 function InviteFacts({ result, copied }: { result: InviteResult; copied: string | null }) {
@@ -140,7 +151,7 @@ function InviteInfo({ outcome }: { outcome: InviteOutcome | null }) {
 }
 
 export function InviteCard({ orgId, orgName }: Omit<InviteDialogProps, 'onClose'>) {
-  const { busy, result, outcome, copied, submit, copy, clear } = useInviteIssuer(orgId);
+  const { ready, busy, result, outcome, copied, submit, copy, clear } = useInviteIssuer(orgId);
   const title = `邀请成员加入 ${orgName}`;
   return (
     <Card as="section" className="org-invite-card" aria-label={title}>
@@ -161,7 +172,7 @@ export function InviteCard({ orgId, orgName }: Omit<InviteDialogProps, 'onClose'
             {outcome?.tone === 'warning' ? (
               <Button variant="secondary" onClick={clear}>关闭</Button>
             ) : (
-              <Button variant="primary" loading={busy} disabled={busy} onClick={() => void submit()}>生成邀请链接</Button>
+              <Button variant="primary" loading={busy} disabled={!ready || busy} onClick={() => void submit()}>生成邀请链接</Button>
             )}
           </div>
         </>
@@ -170,8 +181,9 @@ export function InviteCard({ orgId, orgName }: Omit<InviteDialogProps, 'onClose'
   );
 }
 
-export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
-  const { busy, result, outcome, copied, submit, copy } = useInviteIssuer(orgId);
+export function InviteDialog({ orgId, orgName, onClose, paused }: InviteDialogProps & { readonly paused: boolean }) {
+  const { ready, busy, result, outcome, copied, submit, copy } = useInviteIssuer(orgId);
+  if (paused) return null;
   const close = () => {
     if (!busy) onClose();
   };
@@ -202,7 +214,7 @@ export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
       className="org-invite-dialog"
       actions={outcome?.tone === 'warning' ? [{ label: '关闭', onClick: close }] : [
         { label: '取消', disabled: busy, onClick: close },
-        { label: '生成邀请链接', variant: 'primary', loading: busy, disabled: busy, onClick: () => void submit() },
+        { label: '生成邀请链接', variant: 'primary', loading: busy, disabled: !ready || busy, onClick: () => void submit() },
       ]}
     >
       <InviteInfo outcome={outcome} />

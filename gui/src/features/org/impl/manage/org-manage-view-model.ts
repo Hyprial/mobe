@@ -13,7 +13,9 @@
  *   Agents; 删除子组织 needs the owner of that sub-organisation.
  */
 import { MACHINE_STATUS_LABELS, ORG_COPY } from '../domain/copy';
+import { rosterAuthority } from '../domain/roster/confirmation';
 import { childOrgs, orgPermissions } from '../domain/selectors';
+import { canDeleteSubOrg, membershipRevoked } from '../domain/roster/access';
 import type { OrgDomainSnapshot, OrgMachineRecord, OrgPerson } from '../domain/types';
 import type { OrgManageTab } from '../../../../state/routes';
 import {
@@ -30,6 +32,7 @@ import {
 export const ORG_MANAGE_TAB_LABELS: Readonly<Record<OrgManageTab, string>> = {
   basics: '基础信息',
   roster: '成员名册',
+  agents: 'Agent',
   'sub-orgs': '子组织',
 };
 
@@ -54,6 +57,7 @@ export interface SubOrgSheetModel {
 }
 
 export interface OrgManageOffers {
+  readonly agents?: boolean;
   readonly invite: boolean;
   readonly rename: boolean;
   readonly remove: boolean;
@@ -70,6 +74,7 @@ export interface OrgManageModel {
   readonly tabs: readonly OrgManageTab[];
   readonly tab: OrgManageTab;
   readonly roster: readonly PersonRow[] | null;
+  readonly rosterIssue?: string;
   readonly subOrgs: readonly SubOrgRow[];
   readonly canInvite: boolean;
   readonly canRename: boolean;
@@ -80,6 +85,7 @@ export interface OrgManageModel {
 }
 
 export interface OrgManageInput {
+  readonly checking?: boolean;
   readonly snapshot: OrgDomainSnapshot;
   readonly viewedId: string | null;
   readonly requestedTab: OrgManageTab | undefined;
@@ -128,6 +134,8 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
   const chain = ancestry(orgs, summary);
   const owner = summary.role === 'owner';
   const detail = snapshot.details[summary.id];
+  if (membershipRevoked(detail)) return emptyModel('error', detail.identityIssue ?? ORG_COPY.unknown, null);
+  if (input.checking) return emptyModel('loading', null, null);
   const org: OverviewOrg = {
     id: summary.id,
     name: summary.name,
@@ -140,10 +148,14 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
   }
 
   const isSub = chain.length > 1;
-  const people = detail.people;
+  const rosterIssue = input.detailError ?? detail.identityIssue;
+  const people = rosterIssue ? detail.previousRoster ?? null : detail.people;
+  const rosterWritable = !rosterIssue && !listError && !!rosterAuthority(snapshot, summary.id);
   const children = childOrgs(orgs, summary.id);
   const tabs: OrgManageTab[] = ['basics'];
-  if (people !== null) tabs.push('roster');
+  if (people !== null || rosterIssue) tabs.push('roster');
+  if (owner && offers.agents && summary.spaceId && summary.lifecycle === 'active' && !summary.legacyActive
+    && !summary.namePending && listError === null) tabs.push('agents');
   tabs.push('sub-orgs');
   const tab = input.requestedTab !== undefined && tabs.includes(input.requestedTab) ? input.requestedTab : 'basics';
 
@@ -154,7 +166,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
         person: personRow(person),
         role: person.role === 'owner' ? '所有者' : '成员',
         devices: deviceRows(person, detail.machines),
-        removable: owner && offers.remove && !person.isMe,
+        removable: rosterWritable && offers.remove && !!rosterAuthority(snapshot, summary.id, person.id),
         subSeat: isSub,
       }
     : null;
@@ -165,7 +177,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
         name: child.name,
         lead: subOrgLead(child),
         agents: snapshot.orgAgentDirectory?.[child.id]?.map((agent) => agent.name) ?? null,
-        deletable: child.role === 'owner' && offers.deleteOrg,
+        deletable: offers.deleteOrg && canDeleteSubOrg(snapshot, child.id, child.name),
       }
     : null;
 
@@ -178,8 +190,9 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
     tabs,
     tab,
     roster: people?.map(personRow) ?? null,
+    rosterIssue,
     subOrgs: subOrgRows(snapshot, children),
-    canInvite: owner && offers.invite,
+    canInvite: rosterWritable && offers.invite,
     canRename: owner && offers.rename && !!summary.spaceId && !summary.namePending && summary.lifecycle === 'active',
     canCreateSubOrg: owner && offers.createSubOrg,
     canDeleteOrg: summary.parentId === null && orgPermissions(summary, snapshot).deleteOrg && offers.deleteOrg,

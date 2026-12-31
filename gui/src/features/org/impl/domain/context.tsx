@@ -9,8 +9,10 @@ import {
   type ReactNode,
 } from 'react';
 import { needsMembershipCheck } from './membership';
+import type { ManagedAgents } from '../api/managed-agents';
 import type { AgentOrgListingApi } from '../api/agent-org-listing';
 import type { MethodRefusal } from '../../../../client';
+import type { MembershipTarget } from './membership';
 import { useNotifyUnavailable } from '../../../../components/notifications';
 import {
   UNWIRED_SNAPSHOT,
@@ -34,13 +36,14 @@ export interface OrgStore {
 
 /** 组合入口提供的数据源：初始快照与动作实现。 */
 export interface OrgDomainSource {
+  readonly managedAgents?: ManagedAgents;
   readonly initial: OrgDomainSnapshot;
   readonly createGateway: (store: OrgStore) => OrgGateway;
   readonly agentListing?: AgentOrgListingApi | undefined;
   /** 真实数据源在挂载后读取一次主列表；org.fetch 永不自动调用。 */
   readonly autoload?: boolean;
   /** 动作在发出前就会被拒绝时的分类；没有目录信息的数据源不提供。 */
-  readonly refusal?: (method: OrgGuardKey) => MethodRefusal | null;
+  readonly refusal?: (method: OrgGuardKey, target?: MembershipTarget) => MethodRefusal | null;
   /** 子页签依赖的读取被目录拒绝时的分类；被拒绝的页签不渲染。没有目录信息的数据源不提供。 */
   readonly tabRefusal?: (tab: OrgTab) => MethodRefusal | null;
   /** 该数据源能提供子页签的数据；不提供此字段的数据源（开发数据、预览）提供全部页签。 */
@@ -49,15 +52,17 @@ export interface OrgDomainSource {
 
 export interface OrgDomainValue {
   readonly orgTrigger?: React.RefObject<HTMLButtonElement | null>;
+  readonly membershipReview?: { current: string | null };
   readonly autoload?: boolean;
   readonly currentSnapshot: () => OrgDomainSnapshot;
   /** 没有 provider 时为 false：各 tab 保持基线视图，组织相关的新入口都不渲染。 */
   readonly provided: boolean;
+  readonly managedAgents?: ManagedAgents;
   readonly snapshot: OrgDomainSnapshot;
   readonly gateway: OrgGateway;
   readonly agentListing?: AgentOrgListingApi | undefined;
   /** 动作发出前的同步判断：被拒绝时返回分类，用于在打开对话框或表单之前就通知。 */
-  refusal(method: OrgGuardKey): MethodRefusal | null;
+  refusal(method: OrgGuardKey, target?: MembershipTarget): MethodRefusal | null;
   /** 子页签的读取被目录拒绝：返回分类，该页签不渲染，也没有指向它的入口。 */
   tabRefusal(tab: OrgTab): MethodRefusal | null;
   /** 页签渲染且可被链接：数据源提供它的数据，且读取没有被目录拒绝。 */
@@ -193,7 +198,7 @@ export function OrgDomainProvider({
   const markPostLoginHandled = useCallback(() => setPostLoginHandled(true), []);
 
   const refusal = useCallback(
-    (method: OrgGuardKey) => source.refusal?.(method) ?? null,
+    (method: OrgGuardKey, target?: MembershipTarget) => source.refusal?.(method, target) ?? null,
     [source],
   );
   const tabRefusal = useCallback(
@@ -204,15 +209,18 @@ export function OrgDomainProvider({
     (tab: OrgTab) => (source.provides?.(tab) ?? true) && (source.tabRefusal?.(tab) ?? null) === null,
     [source],
   );
+  const membershipReview = useMemo(() => ({ current: null as string | null }), [gateway]);
   const currentSnapshot = useCallback(() => snapshotRef.current, []);
   const value = useMemo<OrgDomainValue>(
     () => ({
       provided: true,
       orgTrigger,
+      membershipReview,
       autoload: Boolean(source.autoload),
       currentSnapshot,
       snapshot,
       gateway,
+      managedAgents: source.managedAgents,
       agentListing: source.agentListing,
       refusal,
       tabRefusal,
@@ -231,7 +239,9 @@ export function OrgDomainProvider({
     }),
     [
       currentSnapshot,
+      membershipReview,
       source.autoload,
+      source.managedAgents,
       source.agentListing,
       snapshot,
       gateway,

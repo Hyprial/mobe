@@ -68,6 +68,15 @@
   grid-template-columns: var(--ui-space-6) minmax(0, 1fr) auto var(--ui-control-height-md);
 }
 
+.org-switcher__review {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  flex-wrap: wrap;
+  padding: var(--ui-space-1) var(--ui-space-2);
+}
+
 .org-switcher__row[hidden] {
   display: none;
 }

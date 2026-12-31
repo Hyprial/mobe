@@ -67,17 +67,21 @@ def start_profile(peer, name):
     return str(work), target
 
 
-def local_daemon(binary, root, stack, model, tools, mode):
-    ready = prepare_ready_home(root / "home", state_dir=root / "state", owner=E2E_TEST_OWNER,
-                               user_id=paired_user_id(E2E_TEST_OWNER), issuer=E2E_TEST_ISSUER)
-    peer = IsolatedDaemon(binary, root, ready.node_id, committed_test_identity=True)
+def local_daemon(binary, root, stack, model, tools, mode, owner=E2E_TEST_OWNER, *, configure=None):
+    ready = prepare_ready_home(root / "home", state_dir=root / "state", owner=owner,
+                               user_id=paired_user_id(owner), issuer=E2E_TEST_ISSUER)
+    peer = IsolatedDaemon(binary, root, ready.node_id, committed_test_identity=owner == E2E_TEST_OWNER)
+    if owner != E2E_TEST_OWNER:
+        peer.env.update(MOBE_OWNER=owner, MOBE_USER_ID=paired_user_id(owner))
     peer.env.update(build_browser_child_env(root / "os"))
     peer.env.update(MOBE_OPENAI_BASE_URL=model.openai_base_url, MOBE_DAEMON_AUTOSTART="0")
+    if mode == "missing":
+        peer.env["PATH"] = str(root / "empty-tools")
     if mode == "platform":
         worker = E2E / "run-four-lark-adapters.py"
         peer.env["MOBE_LARK_WORKER_COMMAND"] = json.dumps([sys.executable, str(worker), "--fake-worker"])
         runpy.run_path(str(worker))["add_adapter"](peer, root, "e2e007-fake-lark-1", 1)
-    if mode in {"main", "create", "draft", "profile"}:
+    if mode in {"main", "create", "draft", "profile", "access", "fresh", "editor"}:
         gateway = str(tools / "magpie")
         guard_role(peer.env, root, gateway, int(free_tcp_endpoint().rsplit(":", 1)[1]))
         magpie = IsolatedMagpie(gateway, peer.env, root / "magpie.log")
@@ -86,6 +90,8 @@ def local_daemon(binary, root, stack, model, tools, mode):
         if mode != "draft":
             add_local_provider(magpie, model.openai_base_url, "local-product-test-only")
             magpie.require_safe()
+            if configure:
+                configure(magpie, model)
     if mode == "create":
         enable_proposals(model)
         peer.use_test_org_registry()
@@ -115,6 +121,22 @@ def setup(mode, root, stack):
                 "members": [*cell["members"], {"ref": adapter, "role": "adapter"}],
                 "params": {**cell["params"], "cell.members": members},
             })
+        if mode == "access":
+            info["url"] = model.openai_base_url
+            info["model"] = MODEL
+            info["provider"] = UPSTREAM
+        if mode == "fresh":
+            info["main"] = next(row["actor"] for row in agents(peer) if row.get("main"))
+        if mode == "editor":
+            peer.command("agent", "create", "--name", "Code", "--preferred-harness", "pi", "--json")
+        if mode == "edges":
+            create_worker(peer, "Code")
+            cell = daemon_request(peer, "agent.cell.get", {"name": "Code"})["cell"]
+            daemon_request(peer, "agent.cell.update", {
+                "name": "Code", "expectedRevision": cell["revision"],
+                "members": [*cell["members"], {"ref": "review", "role": "harness"}],
+                "params": cell["params"],
+            })
         if mode in {"worker", "lifecycle"}:
             name = "Code"
             create_worker(peer, name)
@@ -126,11 +148,16 @@ def setup(mode, root, stack):
             marker.write_bytes(content)
         if mode == "lifecycle":
             start_worker(peer, "Review")
-        if mode in {"main", "create"}:
+        if mode in {"main", "create", "main-toggle"}:
             assistant = next(row for row in agents(peer) if row.get("main"))
             info["main"] = assistant["actor"]
             info["defaultWorkspace"] = assistant["cwd"]
             info["workspace"] = start_worker(peer, info["main"], create=False)
+        if mode == "main-toggle":
+            other = local_daemon(binary, root / "other", stack, model, tools, mode, owner="e2e-other")
+            peers.append(other)
+            assistant = next(row for row in agents(other) if row.get("main"))
+            start_worker(other, assistant["actor"], create=False)
         if mode in {"draft", "create"}:
             info["url"] = model.openai_base_url
             info["folder"] = str(root / "materials")
@@ -166,6 +193,14 @@ def setup(mode, root, stack):
             elif unavailable.exists():
                 unavailable.rename(folder)
             return folder.is_dir()
+        if mode == "editor" and op == "advance-revision":
+            cell = daemon_request(peer, "agent.cell.get", {"name": "Code"})["cell"]
+            return daemon_request(peer, "agent.cell.update", {
+                "name": "Code", "expectedRevision": cell["revision"], "members": cell["members"],
+                "params": {**cell["params"], "responsibility": "独立修订"},
+            })["revision"]
+        if mode == "editor" and op == "model":
+            return daemon_request(peer, "agent.model.status", {"name": "Code"})
         if op == "access":
             return daemon_request(peer, "user.provider.list", {}, timeout=45)["providers"]
         if mode == "profile" and op == "files":
@@ -176,6 +211,8 @@ def setup(mode, root, stack):
             return agents(peers[1])
         if mode == "scope" and op == "org":
             return daemon_request(peer, "agent.org.list", {"name": info["agent"]})["orgs"]
+        if mode == "main-toggle" and op == "other-main":
+            return next(row for row in agents(peers[1]) if row.get("main"))
         if op == "state":
             return agents(peer)
         if op == "cell":

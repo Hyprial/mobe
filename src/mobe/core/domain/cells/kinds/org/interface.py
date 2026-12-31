@@ -21,7 +21,7 @@ Decisions recorded here instead of inline:
   face. They depend on organization actor and application composition.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from . import signed_roster
@@ -187,11 +187,13 @@ __all__ = [
 ]
 
 
-def agent_org_listing(app: Any, params: Mapping[str, Any], *, listed: bool | None) -> dict[str, Any]:
+def agent_org_listing(
+    app: Any, params: Mapping[str, Any], *, listed: bool | None, on_changed: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     """Read or update this device's listing preference for an Agent."""
     from .network.member_agents.listing import agent_org_listing as listing
 
-    return listing(app, params, listed=listed)
+    return listing(app, params, listed=listed, on_changed=on_changed)
 
 
 def owner_devices(app, org):
