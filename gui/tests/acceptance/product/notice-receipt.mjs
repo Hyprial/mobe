@@ -45,6 +45,14 @@ export async function recoverVisit({ events: [a, b], opening }, { sample, writes
   return opening.retried === undefined || opening.sent < opening.retried;
 }
 
+export async function finalAttempts(expected, { writes, count, badge }) {
+  await badge();
+  const attempts = writes();
+  assert.equal(count(), expected.length);
+  assert.deepEqual(attempts, expected);
+  return attempts;
+}
+
 export function openReceipt(receipt) {
   offlineReceipt(receipt);
   const { clicked, online } = receipt.opening;
@@ -54,11 +62,13 @@ export function openReceipt(receipt) {
 
 export function onlineReceipt(receipt) {
   previewReceipt(receipt);
-  const { clicked, online, changes, sent, status } = receipt.opening;
+  const { clicked, online, changes, dispatch, sent, status } = receipt.opening;
   assert.ok(Number.isFinite(clicked) && Number.isFinite(sent) && clicked > 0 && sent > clicked);
   const last = changes.filter(([at]) => at <= sent).at(-1);
   assert.ok(last && last[1] === true && last[0] > Math.max(clicked, online ?? clicked) && last[0] < sent,
     'Expected the target member to be presented before confirming the notification');
+  assert.ok(dispatch?.length === 1 && dispatch[0][1] === true &&
+    dispatch[0][0] >= last[0] && dispatch[0][0] < sent, 'Member not visible at confirmation dispatch');
   assert.equal(status, 200);
   const { reply } = receipt;
   assert.ok(reply?.method === 'notifications.seen' && reply.schemaVersion === 1 &&
@@ -84,7 +94,7 @@ export function visitorIdentity(members, space, peer) {
 
 export const visitorRefusal = /(?:成员|组织)读取失败|(?:成员身份|名册).{0,15}(?:无法核验|未核验|未能确认|未通过|尚未通过)|请确认双方选中了同一组织，?再重新读取名册/u;
 
-export function watchMember(button, { prefix, target }) {
+export function watchMember(button, { prefix, target, endpoint }) {
   const presented = () => {
     if (!navigator.onLine || document.visibilityState !== 'visible') return false;
     for (const container of document.querySelectorAll('[data-org-section="members"]')) {
@@ -106,6 +116,15 @@ export function watchMember(button, { prefix, target }) {
     if (next !== shown) console.timeStamp(prefix + (next ? 'shown' : 'hidden'));
     shown = next;
   };
+  const original = window.fetch;
+  function observe(input, init) {
+    const method = init?.method ?? input?.method;
+    if (method === 'POST' && new URL(input?.url ?? input, location.href).href === endpoint) {
+      record();
+      console.timeStamp(prefix + (shown ? 'dispatch-shown' : 'dispatch-hidden'));
+    }
+    return Reflect.apply(original, this, arguments);
+  }
   let frame;
   const sample = () => {
     record();
@@ -131,7 +150,9 @@ export function watchMember(button, { prefix, target }) {
   window.addEventListener('offline', record);
   document.addEventListener('visibilitychange', record);
   sample();
+  window.fetch = observe;
   return { stop() {
+    if (window.fetch === observe) window.fetch = original;
     cancelAnimationFrame(frame);
     observer.disconnect();
     window.removeEventListener('click', click, true);

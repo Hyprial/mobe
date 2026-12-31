@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test, vi } from 'vitest';
-import { watchMember, recoverVisit, onlineReceipt, openReceipt, visitorIdentity, visitorRefusal } from './notice-receipt.mjs';
+import { finalAttempts, watchMember, recoverVisit, onlineReceipt, openReceipt, visitorIdentity, visitorRefusal } from './notice-receipt.mjs';
 
 const events = [{ id: 'a', seq: 4, unseen: true }, { id: 'b', seq: 7, unseen: true }];
 const before = [['b', true], ['a', true]];
 const after = [['b', false], ['a', true]];
 const one = [{ eventId: 'b' }];
-const opening = { clicked: 1, online: 2, changes: [[3, true]], sent: 4, status: 200 };
+const opening = { clicked: 1, online: 2, changes: [[3, true]], dispatch: [[3.5, true]], sent: 4, status: 200 };
 const reply = { schemaVersion: 1, method: 'notifications.seen', ok: true, dispatch: 'dispatched', result: { unseenCount: 1 } };
 const good = {
   opening, reply,
@@ -107,7 +107,7 @@ const done = { items: after, count: 1, writes: one, sent: 4, status: 200 };
 
 async function reconnect(readings, duringRetry) {
   const steps = [];
-  const clock = { clicked: 1, online: 2, changes: [[3, true]] };
+  const clock = { clicked: 1, online: 2, changes: [[3, true]], dispatch: [[3.9, true]] };
   const states = readings.slice();
   let value;
   const sample = async () => {
@@ -195,7 +195,7 @@ for (const change of ['scroll', 'resize', 'transition']) {
       onScreen = true;
       refresh();
       assert.deepEqual(changes, ['test-shown', 'test-hidden', 'test-shown']);
-      const timing = { ...opening, changes: changes.map((name, i) => [3 + i, name === 'test-shown']) };
+      const timing = { ...opening, dispatch: [[5.2, true]], changes: changes.map((name, i) => [3 + i, name === 'test-shown']) };
       assert.throws(() => openReceipt({ ...good, opening: { ...timing, sent: 4.5 } }), assert.AssertionError);
       openReceipt({ ...good, opening: { ...timing, sent: 5.5 } });
       tracker.stop();
@@ -219,5 +219,69 @@ test('the single seen response confirms exactly one remaining item', () => {
     { schemaVersion: 2 }, { result: null }, { result: { unseenCount: 2 } }, { result: { unseenCount: 0 } }]) {
     const changed = { ...good, reply: patch && { ...reply, ...patch } };
     assert.throws(() => openReceipt(changed), assert.AssertionError);
+  }
+});
+
+test('the dispatch samples the target before a pending scroll event or animation frame', () => {
+  const view = document.createElement('div');
+  view.innerHTML = '<div data-notification-id="b"><button>open</button></div>' +
+    '<section data-org-section="members"><span>乙</span></section>';
+  document.body.append(view);
+  const member = view.querySelector('span');
+  let onScreen = true;
+  const calls = [];
+  const endpoint = new URL('/daemon/request/notifications.seen', location.href).href;
+  const original = vi.fn(() => { calls.push('network'); });
+  const init = { method: 'POST', body: JSON.stringify({ eventId: 'b' }) };
+  vi.stubGlobal('fetch', original);
+  vi.stubGlobal('console', Object.assign(Object.create(console), { timeStamp: label => calls.push(label) }));
+  const hit = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => onScreen ? member : null });
+  member.checkVisibility = () => true;
+  member.getBoundingClientRect = () => ({ width: 12, height: 12, left: 5, top: onScreen ? 5 : -80 });
+  let tracker;
+  try {
+    tracker = watchMember(view.querySelector('button'), { target: '乙', prefix: 'test-', endpoint });
+    onScreen = false;
+    window.fetch(endpoint, init);
+    assert.deepEqual(calls, ['test-shown', 'test-hidden', 'test-dispatch-hidden', 'network']);
+    onScreen = true;
+    window.fetch(endpoint, init);
+    assert.deepEqual(calls.slice(4), ['test-shown', 'test-dispatch-shown', 'network']);
+    assert.deepEqual(original.mock.calls, [[endpoint, init], [endpoint, init]]);
+    tracker.stop();
+    tracker = undefined;
+    assert.equal(window.fetch, original);
+  } finally {
+    tracker?.stop();
+    if (hit) Object.defineProperty(document, 'elementFromPoint', hit);
+    else delete document.elementFromPoint;
+    vi.unstubAllGlobals();
+    view.remove();
+  }
+});
+
+test('a stale visible sample cannot validate a hidden or unobserved dispatch', () => {
+  for (const dispatch of [[], [[3.5, false]], [[2.9, true]], [[4.1, true]], [[3.6, true], [3.9, true]], undefined]) {
+    assert.throws(() => onlineReceipt({ ...good, opening: { ...opening, dispatch } }), assert.AssertionError);
+  }
+});
+
+test('count every seen attempt until the last badge observation has completed', async () => {
+  for (const expected of [[], one]) {
+    for (const late of ['same', 'extra-frame', 'total-only', 'none']) {
+      let writes = expected.slice();
+      let total = writes.length;
+      const finish = () => finalAttempts(expected, {
+        writes: () => writes.slice(), count: () => total, badge: async () => {
+          await Promise.resolve();
+          if (late !== 'none') total += 1;
+          if (late === 'same') writes.push(one[0]);
+          if (late === 'extra-frame') writes.push(null);
+        },
+      });
+      if (late === 'none') assert.deepEqual(await finish(), expected);
+      else await assert.rejects(finish, assert.AssertionError);
+    }
   }
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { delay, waitFor } from '../support/home.mjs';
 import { observedProduct } from './daily-result.mjs';
-import { offlineReceipt, onlineReceipt, openReceipt, previewReceipt, recoverVisit, visitorIdentity, visitorRefusal, watchMember } from './notice-receipt.mjs';
+import { finalAttempts, offlineReceipt, onlineReceipt, openReceipt, previewReceipt, recoverVisit, visitorIdentity, visitorRefusal, watchMember } from './notice-receipt.mjs';
 import { badge, dismiss, joinedNotices, list, noticeDesk, popup, row, settle, show, status, visitMember } from './notices.mjs';
 
 function observe(page, space) {
@@ -37,7 +37,7 @@ async function presentation(page, item, target) {
   const session = await page.context().newCDPSession(page);
   const endpoint = new URL(page.url()).origin + '/daemon/request/notifications.seen';
   const prefix = 'notice-' + randomUUID() + '-';
-  const opening = { changes: [] };
+  const opening = { changes: [], dispatch: [] };
   let sentId;
   let tracker;
   const stop = async () => {
@@ -68,12 +68,13 @@ async function presentation(page, item, target) {
       const time = metrics.find(entry => entry.name === 'Timestamp')?.value;
       if (!Number.isFinite(time)) return;
       const name = title.slice(prefix.length);
+      if (name === 'dispatch-shown' || name === 'dispatch-hidden') opening.dispatch.push([time, name === 'dispatch-shown']);
       if (name === 'click') opening.clicked ??= time;
       if (name === 'retry') opening.retried ??= time;
       if (name === 'online') opening.online = time;
       if (name === 'shown' || name === 'hidden') opening.changes.push([time, name === 'shown']);
     });
-    tracker = await row(page, item).getByRole('button').evaluateHandle(watchMember, { prefix, target });
+    tracker = await row(page, item).getByRole('button').evaluateHandle(watchMember, { prefix, target, endpoint });
     return { opening, stop };
   } catch (error) {
     await stop();
@@ -127,8 +128,8 @@ async function unavailableTarget(session, { check }) {
     assert.ok(await refusal.isVisible());
     assert.equal(await view.getByText(peer, { exact: true }).count(), 0);
     visitorIdentity((await ipc('orgfs.members', { spaceId: space })).members, space, peer);
-    assert.equal(session.count('notifications.seen'), 0);
     await badge(page, 2);
+    assert.equal(session.count('notifications.seen'), 0);
     console.log('unverified membership refused, both notifications retained');
   });
 }
@@ -148,10 +149,10 @@ async function sameWindow(session, expectedMember, steps, reconnect) {
     await show(page, b);
     await check('action', async () => {
       receipt.preview = await settle(session);
+      await badge(page, 2);
       receipt.previewWrites = trace.writes();
       previewReceipt(receipt);
       assert.equal(session.count('notifications.seen'), 0);
-      await badge(page, 2);
     });
     timing = await presentation(page, b, expectedMember);
     receipt.opening = timing.opening;
@@ -219,14 +220,14 @@ async function sameWindow(session, expectedMember, steps, reconnect) {
       await member(page, expectedMember).first().waitFor();
       receipt.repeated = await settle(session);
       receipt.reply = await trace.reply();
-      receipt.finalWrites = trace.writes();
       receipt.original = await same();
       assert.deepEqual(await membership(ipc, org, peers), original);
-      assert.equal(session.count('notifications.seen'), 1);
+      receipt.finalWrites = await finalAttempts([{ eventId: b.id }], {
+        writes: trace.writes, count: () => session.count('notifications.seen'), badge: () => badge(page, 1),
+      });
       console.log('same window notifications', { reconnect, resumed, original: receipt.original, writes: receipt.finalWrites.length });
       if (reconnect) openReceipt(receipt);
       else onlineReceipt(receipt);
-      await badge(page, 1);
     });
   } finally {
     trace.stop();

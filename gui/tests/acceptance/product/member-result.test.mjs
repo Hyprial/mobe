@@ -123,3 +123,53 @@ for (const index of [0, 1, 2]) test('missing or ambiguous withdrawal history fai
     assert.equal(await run(({ check }) => check('outcome', () => preserved(session, ids))), 'PFP');
   }
 });
+
+for (const depth of [0, 1]) {
+  test('the installed quote journey records an invalid initial link at depth ' + depth, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'quote-link-'));
+    const code = 'F26.02';
+    const rows = [
+      { message: followUp, messageId: 'p', replyTo: { messageId: 'source' } },
+      { message: answer, messageId: 'c', replyTo: { messageId: 'p' } },
+    ];
+    const original = rows[depth];
+    const peer = vi.fn();
+    const card = {
+      click: async () => {}, waitFor: async () => {}, fill: async value => { card.value = value; },
+      inputValue: async () => card.value, getByLabel: () => card, filter: () => card, locator: () => card,
+      getByRole: (_, options) => options.name === '续写' ? { click: async () => { card.value = ''; } } : card,
+    };
+    let entries;
+    const chat = vi.fn();
+    const session = {
+      posts: [{ conversationId: 'g.thread', blockId: 'source' }], cards: [card], chat, call: async () => ({ entries }),
+    };
+    vi.stubEnv('MOBE_BIN', MOBE);
+    vi.stubEnv('MOBE_PRODUCT_REQUEST', JSON.stringify({ token: 'local', batch: 'local', sha: 'a'.repeat(40), cases: { [code]: steps } }));
+    vi.doMock('./post-room.mjs', async original => ({ ...await original(), room: visit => visit(session) }));
+    vi.doMock('./shared-post.mjs', () => ({ sharedPost: peer }));
+    try {
+      const others = rows.filter(row => row !== original);
+      for (const [n, sample] of [
+        others, rows.concat({ ...original, message: 'unrelated' }), rows.concat(original),
+        others.concat({ ...original, replyTo: undefined }), others.concat({ ...original, replyTo: { messageId: 'other' } }),
+      ].entries()) {
+        entries = sample;
+        const path = join(dir, n + '.json');
+        vi.stubEnv('MOBE_PRODUCT_RESULTS', path);
+        vi.resetModules();
+        await import('./feed-quote.mjs');
+        const report = JSON.parse(await readFile(path, 'utf8'));
+        assert.deepEqual(report.results[code], { action: 'FAIL', outcome: 'BLOCKED', recovery: 'BLOCKED' });
+        assert.equal(chat.mock.calls.length, 0);
+        assert.equal(peer.mock.calls.length, 0);
+      }
+    } finally {
+      vi.doUnmock('./post-room.mjs');
+      vi.doUnmock('./shared-post.mjs');
+      vi.unstubAllEnvs();
+      vi.resetModules();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
