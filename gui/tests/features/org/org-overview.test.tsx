@@ -487,6 +487,7 @@ describe('organisation overview page', () => {
     const uidRef = 'u.00000000-0000-4000-8000-000000000002';
     const port = backend({ 'orgfs.members': async (_, params) => ({
       members: [
+        selfSeat(params.spaceId),
         { space_id: params.spaceId, user: 'user:bob', uidRef, mode: 'ro', added_by: 'user:me', added_at: '2' },
         { space_id: params.spaceId, user: 'user:ann', mode: 'ro', added_by: 'user:me', added_at: '3' },
       ],
