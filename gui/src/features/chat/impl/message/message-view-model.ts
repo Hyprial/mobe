@@ -37,6 +37,7 @@ export type DeliveryModel = 'pending' | 'failed' | 'unknown' | null;
 
 export interface MessageItemModel {
   readonly kind: 'message';
+  readonly atMs?: number;
   readonly id: string;
   readonly author: 'me' | 'other';
   readonly authorId: string | null;
@@ -269,6 +270,7 @@ export function chatItems(messages: readonly ConversationMessage[], context: Cha
     const text = overlay?.text ?? message.text;
     items.push({
       kind: 'message',
+      ...(atMs === null ? {} : { atMs }),
       id: message.id,
       author: mine ? 'me' : 'other',
       authorId: mine ? null : message.authorId ?? null,
