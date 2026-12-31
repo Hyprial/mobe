@@ -3,7 +3,7 @@ import { openContacts, recentConversation } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import { bubble, group, submit, token } from './support/chat.mjs';
 import { fixture } from './support/fixture-3178.mjs';
-import { beforeOpen, finishRead, readConfirmed, watchRead } from './support/conversation-checks.mjs';
+import { beforeOpen, finishRead, readConfirmed, unreadCount, watchRead } from './support/conversation-checks.mjs';
 import { run } from './support/runtime.mjs';
 
 await run({
@@ -17,7 +17,7 @@ await run({
       await group(member, info);
       await openContacts(page);
       const { result } = await submit(owner, token(), 'conversations.post');
-      await waitFor(async () => await count.isVisible() && (await count.innerText()).trim() === '1', 'one unread');
+      await waitFor(async () => await count.isVisible() && await count.evaluate(unreadCount) === '1', 'one unread');
       return result.messageId;
     });
     await step('visible', async () => {
@@ -43,7 +43,7 @@ await run({
       await group(member, info);
       await bubble(page, result.messageId).waitFor();
       await count.waitFor({ state: 'hidden' });
-      assert.equal((await badge.innerText()).trim(), '1');
+      assert.equal(await badge.evaluate(unreadCount), '1');
       assert.equal(await count.count(), 0);
     });
     const written = writes().length;

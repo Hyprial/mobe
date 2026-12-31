@@ -76,6 +76,10 @@ export function receivedPage(info, side, calls, receipt) {
 const marks = (calls, group, id) => calls.filter(c => c.method === 'conversations.read.mark' &&
   c.params.conversationId === group && c.params.throughMessageId === id);
 
+export function unreadCount(badge) {
+  return badge.querySelector(':scope > [aria-hidden="true"]')?.textContent.trim();
+}
+
 export function beforeOpen(calls, group, id) {
   assert.equal(marks(calls, group, id).length, 0);
   return calls.length;

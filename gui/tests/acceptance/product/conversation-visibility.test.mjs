@@ -39,6 +39,16 @@ afterEach(() => {
 });
 
 describe('F10.08 read observation', () => {
+  it('reads just the badge number while retaining the accessible unread label', () => {
+    const badge = document.createElement('span');
+    badge.innerHTML = '<span aria-hidden="true">1</span><span class="ui-visually-hidden">，1 条未读</span>';
+    expect(checks.unreadCount(badge)).toBe('1');
+    badge.firstElementChild.textContent = '2';
+    expect(checks.unreadCount(badge)).toBe('2');
+    badge.firstElementChild.remove();
+    expect(checks.unreadCount(badge)).toBeUndefined();
+  });
+
   function observe(change) {
     const view = chat();
     const trace = checks.watchRead(view.button, { group, id });
