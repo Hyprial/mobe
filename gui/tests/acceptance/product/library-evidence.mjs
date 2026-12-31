@@ -27,14 +27,34 @@ export function libraryRequest(agent, params) {
     Object.keys(params).every(key => key === 'name' || key === 'limit');
 }
 
-function emptyPage(read) {
+function successful(read, expectedMethod) {
   const { body, requestIdHeader, expectedDigest, digest } = read;
-  const data = body?.result;
   const requestId = typeof body?.requestId === 'string' && body.requestId.length ? body.requestId : requestIdHeader;
-  return read.status === 200 && body?.schemaVersion === 1 && body.ok === true && body.method === method &&
+  return read.status === 200 && body?.schemaVersion === 1 && body.ok === true && body.method === expectedMethod &&
     body.dispatch === 'dispatched' && typeof requestId === 'string' && requestId.length > 0 &&
-    (!expectedDigest || expectedDigest === digest) &&
-    Array.isArray(data?.items) && data.items.length === 0 && data.nextCursor === null;
+    (!expectedDigest || expectedDigest === digest);
+}
+
+function emptyPage(read) {
+  const data = read.body?.result;
+  return successful(read, method) && Array.isArray(data?.items) && data.items.length === 0 && data.nextCursor === null;
+}
+
+export function originalAccess({ agent, reference }, { platform, model }, cell) {
+  const uri = agent?.uri;
+  if (!uri || !reference?.cellId || cell?.cellId !== reference.cellId ||
+      !Number.isSafeInteger(reference.revision) || cell.revision !== reference.revision ||
+      !Array.isArray(cell.members)) return false;
+  const only = (role, ref) => cell.members.filter(row => row?.role === role).length === 1 &&
+    cell.members.some(row => row?.role === role && row.ref === ref);
+  const params = cell.params?.['cell.members'];
+  return only('harness', uri) && only('adapter', platform) &&
+    params?.[uri]?.model === model && params?.[platform]?.adapter === platform;
+}
+
+export function accessReceipt(fixture, expected, read) {
+  return successful(read, 'agent.cell.get') && read.body.result?.ok === true &&
+    originalAccess(fixture, expected, read.body.result.cell);
 }
 
 const pending = read => read === null || read.pending === true;

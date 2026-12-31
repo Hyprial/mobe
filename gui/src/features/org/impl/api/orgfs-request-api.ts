@@ -36,7 +36,7 @@ export interface OrgfsMemberView {
 export interface OrgfsRequestApi {
   listSpaces(): Promise<readonly OrgfsSpace[]>;
   listNodes(spaceId: string, path?: string): Promise<readonly OrgfsNode[]>;
-  members(spaceId: string): Promise<{
+  members(spaceId: string, options?: { readonly verifySpace: true; readonly isCurrent?: () => boolean }): Promise<{
     readonly rows: readonly OrgfsMemberView[];
     readonly identityError: OrgfsMembersResult['identityError'];
   }>;
@@ -102,13 +102,20 @@ export function createOrgfsRequestApi(client: OrgfsRequestClient): OrgfsRequestA
         }),
       );
     },
-    async members(spaceId) {
+    async members(spaceId, options) {
       const result = await client.orgfs.members({ spaceId });
+      if (options?.isCurrent?.() === false) return { rows: [], identityError: undefined };
       const identityError = result?.identityError;
+      if (options?.verifySpace && identityError !== undefined) return { rows: [], identityError };
       if (!isRecord(result) || !Array.isArray(result.members)) throw bad('members');
+        if (result.members.some(value => !isRecord(value) || value.space_id !== spaceId)) {
+          if (identityError) return { rows: [], identityError };
+          throw bad('member');
+        }
       const rows = result.members.map((value): OrgfsMemberView => {
         if (
           !isRecord(value) ||
+          (options?.verifySpace && value.space_id !== spaceId) ||
           typeof value.user !== 'string' ||
           (value.mode !== 'ro' && value.mode !== 'rw') ||
           typeof value.added_by !== 'string' ||
@@ -118,7 +125,7 @@ export function createOrgfsRequestApi(client: OrgfsRequestClient): OrgfsRequestA
         }
         return {
           user: value.user,
-          ...(identityError === undefined && value.space_id === spaceId && 'uidRef' in value && typeof value.uidRef === 'string'
+            ...(identityError === undefined && 'uidRef' in value && typeof value.uidRef === 'string'
             ? { uidRef: value.uidRef } : {}),
           mode: value.mode,
           addedBy: value.added_by,
