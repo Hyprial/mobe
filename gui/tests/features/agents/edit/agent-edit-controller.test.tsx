@@ -1270,6 +1270,33 @@ it('invalidates the start when the confirmed Agent incarnation changes', async (
   expect(result.current.model.run.observedCwd).toBe('/work/old');
 });
 
+it('drops an asynchronous start result after the edit page unmounts', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  let resolveStart: ((value: { accepted: boolean; running: boolean; warnings: readonly string[] }) => void) | undefined;
+  const start = vi.fn(() => new Promise<{ accepted: boolean; running: boolean; warnings: readonly string[] }>((resolve) => {
+    resolveStart = resolve;
+  }));
+  const { result, shell, unmount } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row], start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  act(() => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(start).toHaveBeenCalled());
+  unmount();
+  resolveStart?.({ accepted: true, running: false, warnings: [] });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(shell.navigate).not.toHaveBeenCalled();
+  expect(shell.toast).not.toHaveBeenCalledWith('工作目录已保存，Agent 已受理启动。');
+});
+
 it('uses the daemon Pi binding and explicit approval instead of row harness hints', async () => {
   const cell = cellAt(1, { 'cell.members': { lead: { kind: 'pi' } } });
   const row: AgentDirectoryRow = {
@@ -1683,6 +1710,26 @@ it('restores the saved directory when the edit draft is discarded', async () => 
   act(() => result.current.actions.onDiscard?.());
   expect(result.current.model.run.cwd).toBe('/work/old');
   expect(shell.toast).toHaveBeenCalledWith('已放弃改动');
+});
+
+it('uses the latest directory as the abandon baseline after an external update', async () => {
+  let row = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: null, model: null, harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const, noProcess: true as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  const list = vi.fn(async () => [row]);
+  const { result } = harness({
+    sessionIdentity: 'alice',
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  row = { ...row, cwd: '/work/latest' };
+  act(() => result.current.actions.onDiscard?.());
+  await waitFor(() => expect(result.current.model.run.cwd).toBe('/work/latest'));
+  expect(result.current.model.run.observedCwd).toBe('/work/latest');
 });
 
 it('drops a stored directory draft when the Agent is running again', async () => {

@@ -374,7 +374,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     setState((s) => ({ ...s, draft: change(s.draft) }));
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (ignoreDraft = false) => {
     const read = inputRef.current.ports;
     if (agentId === null || !active.current) return;
     if (!read?.cellGet) {
@@ -396,7 +396,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     }
     if (seq !== loadSeq.current) return;
     const row = directoryRow(rows, agentId);
-    const stored = inputRef.current.drafts?.get(draftKey(agentId, inputRef.current.sessionIdentity));
+    const stored = ignoreDraft ? undefined : inputRef.current.drafts?.get(draftKey(agentId, inputRef.current.sessionIdentity));
     const rebased = stored && stored.base?.revision !== got.cell.revision
       ? rebaseDraft(stored.base ?? EMPTY_CELL, stored.draft, got.cell)
       : null;
@@ -633,11 +633,16 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     }
     publishing.current = true;
     patch({ publish: { state: 'busy' } });
+    const liveStart = () => active.current
+      && inputRef.current.ports === write
+      && inputRef.current.sessionIdentity === current.sessionIdentity
+      && stateRef.current.actor === s.actor;
     try {
       const before = directoryRow(await write.list(), agentId);
       const original = directoryRow(s.agentDirectory, agentId);
       if (!before || !original || before.uri !== original.uri || before.actor !== s.actor || !cwdEditableOf(before, current.sessionIdentity)
-          || (before.cwd ?? '').trim() !== s.baseCwd.trim() || (before.sessionRef ?? null) !== s.sessionRef
+          || (before.cwd ?? '').trim() !== s.baseCwd.trim() || (before.cwd ?? null) !== (original.cwd ?? null)
+          || (before.sessionRef ?? null) !== s.sessionRef || (before.sessionRef ?? null) !== (original.sessionRef ?? null)
           || before.hasLastSessionId !== original.hasLastSessionId
           || before.createdAtMs !== original.createdAtMs || before.host !== original.host) {
         current.drafts?.clear(key);
@@ -667,7 +672,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         approve,
         active: () => active.current,
       });
-      if (!active.current) return;
+      if (!liveStart()) return;
       if ('reason' in launch) {
         patch({ publish: IDLE });
         shell.notify({ tone: 'warning', text: launch.reason });
@@ -676,7 +681,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       const confirmed = directoryRow(await write.list(), agentId);
       if (!confirmed || confirmed.uri !== before.uri || confirmed.actor !== before.actor
           || !cwdEditableOf(confirmed, current.sessionIdentity)
-          || (confirmed.cwd ?? '').trim() !== s.baseCwd.trim() || (confirmed.sessionRef ?? null) !== (before.sessionRef ?? null)
+          || (confirmed.cwd ?? '').trim() !== s.baseCwd.trim() || (confirmed.cwd ?? null) !== (before.cwd ?? null)
+          || (confirmed.sessionRef ?? null) !== (before.sessionRef ?? null)
           || confirmed.hasLastSessionId !== before.hasLastSessionId
           || confirmed.createdAtMs !== before.createdAtMs || confirmed.host !== before.host) {
         current.drafts?.clear(key);
@@ -694,7 +700,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         cwd: selected,
         ...(sessionRef ? { sessionRef } : {}),
         ...(expectedAgent ? { expectedAgent } : {}),
-        expectedCwd: confirmed.cwd ?? null,
+        expectedCwd: before.cwd ?? null,
         expectedStopped: true,
       };
       const readback = async (): Promise<{ readonly row: AgentDirectoryRow; readonly cell: CellDocument | null } | null> => {
@@ -711,9 +717,11 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       try {
         outcome = await write.start(agentId, options);
       } catch (error) {
+        if (!liveStart()) return;
         const failure = toAgentRequestError(error);
         const restoreError = restoreErrorOf(failure);
         const result = await readback();
+        if (!liveStart()) return;
         const observed = result?.row ?? null;
         const runtime = observed ? runStateOf(observed) ?? '状态未确认' : '状态未确认';
         const stopped = runtime === '未运行' || runtime === '已停止';
@@ -733,8 +741,10 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         shell.notify({ tone: restoredOriginal || savedNewDirectory ? 'error' : 'warning', text });
         return;
       }
+      if (!liveStart()) return;
       if (!outcome.accepted) {
         const result = await readback();
+        if (!liveStart()) return;
         patch({
           observedCwd: result?.row.cwd ?? null,
           observedCell: result?.cell ?? null,
@@ -744,6 +754,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         return;
       }
       const afterResult = await readback();
+      if (!liveStart()) return;
       const after = afterResult?.row ?? null;
       const sessionLost = before.hasLastSessionId === true && (!after || after.hasLastSessionId !== true || after.newSession === true
         || (sessionRef !== undefined && after.sessionRef !== sessionRef));
@@ -1060,8 +1071,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       responsibilityError: null,
       publish: IDLE,
     });
+    void load(true);
     inputRef.current.shell.toast('已放弃改动');
-  }, [key, patch]);
+  }, [key, load, patch]);
 
   const addAdapter = useCallback(() => {
     const s = stateRef.current;
