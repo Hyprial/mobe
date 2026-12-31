@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { useFeedReply, type FeedReplyPort } from '../../../../../src/features/feed/impl/blocks/use-feed-blocks-reply';
+import { useFeedReply, type FeedReplyOutcome, type FeedReplyPort } from '../../../../../src/features/feed/impl/blocks/use-feed-blocks-reply';
 import type { FeedBlocksApi } from '../../../../../src/features/feed/impl/blocks/feed-blocks-api';
 import type { FeedItem } from '../../../../../src/features/feed/impl/blocks/feed-blocks-view-model';
 
@@ -54,6 +54,34 @@ function renderReply(port: FeedReplyPort) {
 }
 
 describe('feed reply retry identity', () => {
+  it('keeps an in-flight draft locked across remount and ignores a late answer after retargeting', async () => {
+    let resolve!: (outcome: FeedReplyOutcome) => void;
+    const post = vi.fn<FeedReplyPort['post']>(() => new Promise<FeedReplyOutcome>(res => { resolve = res; }));
+    const first = renderReply({ post });
+    act(() => first.result.current.open(BLOCK, { messageId: 'parent-a', author: 'A' }));
+    await waitFor(() => expect(first.result.current.threads.get('g.reply-test/recap-1')?.status).toBe('ready'));
+    act(() => first.result.current.setDraft('g.reply-test/recap-1', '原稿 A'));
+    act(() => first.result.current.submit(ITEM));
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    first.unmount();
+
+    const second = renderReply({ post });
+    act(() => second.result.current.open(BLOCK, { messageId: 'parent-a', author: 'A' }));
+    await waitFor(() => expect(second.result.current.threads.get('g.reply-test/recap-1')?.status).toBe('ready'));
+    expect(second.result.current.threads.get('g.reply-test/recap-1')?.composer.busy).toBe(true);
+
+    act(() => second.result.current.open(BLOCK, { messageId: 'parent-b', author: 'B' }));
+    expect(second.result.current.threads.get('g.reply-test/recap-1')?.composer).toMatchObject({
+      replyTo: { messageId: 'parent-b', author: 'B' }, busy: false, notice: null,
+    });
+    resolve({ status: 'unknown', operationKey: 'z'.repeat(43), reason: 'dispatch-unknown', notice: 'unknown' });
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    act(() => second.result.current.open(BLOCK, { messageId: 'parent-b', author: 'B' }));
+    expect(second.result.current.threads.get('g.reply-test/recap-1')?.composer).toMatchObject({
+      replyTo: { messageId: 'parent-b', author: 'B' }, busy: false, notice: null, operationKey: null,
+    });
+  });
+
   it('reuses the operation key after an unknown answer when the draft is unchanged', async () => {
     const operationKey = 'k'.repeat(43);
     const post = vi.fn<FeedReplyPort['post']>()

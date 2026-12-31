@@ -84,6 +84,15 @@ const EMPTY_COMPOSER: ComposerState = { replyTo: null, draft: '', busy: false, n
 const REPLIES_LIMIT = 50;
 const REPLY_OPERATION_KEYS = new Map<string, string>();
 
+interface ReplyInFlight {
+  readonly token: symbol;
+  readonly message: string;
+  readonly replyTo: ReplyTarget | null;
+  operationKey: string | null;
+}
+
+const REPLY_IN_FLIGHT = new Map<string, ReplyInFlight>();
+
 function sameReplyTarget(left: ReplyTarget | null, right: ReplyTarget | null): boolean {
   return left?.messageId === right?.messageId && left?.author === right?.author;
 }
@@ -103,6 +112,28 @@ function replyDrafts(scope?: string) {
   const key = (id: string) => JSON.stringify(['feed-reply', scope, id]);
   const operationKey = (id: string) => JSON.stringify([scope, id]);
   return {
+    begin(id: string, message: string, replyTo: ReplyTarget | null, operationKeyValue: string | null): symbol {
+      const token = Symbol();
+      REPLY_IN_FLIGHT.set(operationKey(id), { token, message, replyTo, operationKey: operationKeyValue });
+      return token;
+    },
+    isCurrent(id: string, token: symbol, message: string, replyTo: ReplyTarget | null): boolean {
+      const flight = REPLY_IN_FLIGHT.get(operationKey(id));
+      return flight?.token === token && flight.message === message && sameReplyTarget(flight.replyTo, replyTo);
+    },
+    setOperation(id: string, token: symbol, value: string | null): boolean {
+      const flight = REPLY_IN_FLIGHT.get(operationKey(id));
+      if (!flight || flight.token !== token) return false;
+      flight.operationKey = value;
+      return true;
+    },
+    clearInFlight(id: string, token: symbol): void {
+      const key = operationKey(id);
+      if (REPLY_IN_FLIGHT.get(key)?.token === token) REPLY_IN_FLIGHT.delete(key);
+    },
+    invalidate(id: string): void {
+      REPLY_IN_FLIGHT.delete(operationKey(id));
+    },
     save(id: string, value: ComposerState) {
       const keep = value.draft.length > 0 && !value.busy;
       if (keep) memory.set(id, value);
@@ -115,6 +146,16 @@ function replyDrafts(scope?: string) {
       writeNavigationValue(key(id), keep ? [value.draft, value.replyTo, value.notice !== null] : undefined);
     },
     load(id: string): ComposerState {
+      const flight = REPLY_IN_FLIGHT.get(operationKey(id));
+      if (flight) {
+        return {
+          draft: flight.message,
+          replyTo: flight.replyTo,
+          busy: true,
+          notice: null,
+          operationKey: flight.operationKey,
+        };
+      }
       const saved = memory.get(id);
       if (saved) return saved;
       const pendingOperationKey = scope ? REPLY_OPERATION_KEYS.get(operationKey(id)) ?? null : null;
@@ -176,6 +217,8 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
         ...existing.composer,
         replyTo,
         operationKey: sameReplyTarget(existing.composer.replyTo, replyTo) ? existing.composer.operationKey : null,
+        busy: sameReplyTarget(existing.composer.replyTo, replyTo) ? existing.composer.busy : false,
+        notice: sameReplyTarget(existing.composer.replyTo, replyTo) ? existing.composer.notice : null,
       }
       : (() => {
         const nextReplyTo = replyTo ?? saved.replyTo;
@@ -183,8 +226,11 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
           ...saved,
           replyTo: nextReplyTo,
           operationKey: sameReplyTarget(saved.replyTo, nextReplyTo) ? saved.operationKey : null,
+          busy: sameReplyTarget(saved.replyTo, nextReplyTo) ? saved.busy : false,
+          notice: sameReplyTarget(saved.replyTo, nextReplyTo) ? saved.notice : null,
         };
       })();
+    if (!sameReplyTarget(saved.replyTo, nextComposer.replyTo)) drafts.invalidate(blockKey);
     drafts.save(blockKey, nextComposer);
     setThreads((current) => {
       const next = new Map(current);
@@ -240,6 +286,7 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     if (message.trim() === '') return;
     const replyToId = thread.composer.replyTo?.messageId ?? target.blockId;
     const operationKey = thread.composer.operationKey ?? undefined;
+    const flight = drafts.begin(blockKey, message, thread.composer.replyTo, operationKey ?? null);
     update(blockKey, (current) => ({ ...current, composer: { ...current.composer, busy: true, notice: null } }));
     drafts.save(blockKey, { ...thread.composer, notice: FEED_COPY.replyUnknown });
     void port.post({
@@ -249,13 +296,16 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
       feedBlockId: target.blockId,
       ...(operationKey === undefined ? {} : { operationKey }),
     }).then((outcome) => {
+      if (!drafts.isCurrent(blockKey, flight, message, thread.composer.replyTo)) return;
       const nextOperationKey = outcome.status === 'unknown' ? (outcome.operationKey ?? operationKey ?? null) : null;
+      drafts.setOperation(blockKey, flight, nextOperationKey);
       if (drafts.load(blockKey).draft === message) {
         drafts.save(blockKey, outcome.status === 'accepted' ? EMPTY_COMPOSER : {
           ...thread.composer, notice: outcome.status === 'unknown' ? FEED_COPY.replyUnknown : null,
           operationKey: nextOperationKey,
         });
       }
+      drafts.clearInFlight(blockKey, flight);
       if (!mounted.current) return;
       if (outcome.status === 'accepted') {
         update(blockKey, (current) => ({ ...current, composer: EMPTY_COMPOSER }));
