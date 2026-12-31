@@ -39,21 +39,30 @@ export function savedWorkspace(agent, cwd, rows, running) {
     : row.status === 'offline' && row.harness === null;
 }
 
-const stopInstruction = /先\s*停止|停止\s*(?:运行\s*)?(?:Agent\s*)?后/u;
+const stopInstruction = /先\s*停止|停止\s*(?:运行\s*)?(?:Agent\s*)?[之以]?后/u;
 
 export function stoppedGuide(text) {
   const value = text?.replace(/\s+/gu, '');
   if (!value || !/(?:目录|路径)/u.test(value)) return false;
-  if (/(?:无需|不必|不用|无须|无法|未能|不可|不需|不能|请勿|勿|不要|禁止|不得)(?:先)?停止|停止失败/u.test(value)) return false;
   const stop = stopInstruction.exec(value);
   if (!stop) return false;
   const before = value.slice(0, stop.index);
-  if (/(?<![不未]|无法|禁止)(?:可(?:以)?|能(?:够)?|允许|支持)(?:直接)?(?:修改|更改|编辑|调整|切换|选择)/u.test(before)) return false;
+  if (/(?<![不未]|无法|禁止)(?:可(?:以)?|能(?:够)?|允许|支持)(?:直接|立即|马上)?(?:修改|更改|编辑|调整|切换|选择)/u.test(before)) return false;
+  if (/(?:无需|不必|不用|无须|无法|未能|不可|不需|不能|勿|不要|禁止|不得)[^，,。；;！!]*停止/u.test(before)) return false;
+  const context = before.split(/[，,。；;！!]/u).at(-1);
+  const request = /^(?:若要|若需|如需|如果要|如果需要|要|想要)(?:修改|更改|编辑|调整|切换|选择)(?:当前)?(?:工作)?(?:目录|路径)$/u;
+  if (!/^(?:请您?|需(?:要)?|必须|只有|仅在|在|应当?|须|Agent|工作目录只读)?$/u.test(context) && !request.test(context)) return false;
   const next = value.slice(stop.index + stop[0].length);
-  const ending = /^(?:运行)?(?:Agent)?[。！!]?$/.test(next);
-  if (ending) return /(?:^|[，,。！!])(?:若要|若需|如需|要|想要)(?:修改|更改|编辑|调整|切换|选择)(?:当前)?(?:工作)?(?:目录|路径)[，,]?(?:请|需|必须)?$/u.test(before);
-  const instruction = next.replace(/^(?:运行)?(?:Agent)?(?:后)?[，,]?(?:请)?(?:再|才可(?:以)?|方可|即可|就可(?:以)?|就能|可(?:以)?|允许|能够)?(?:直接)?/u, '');
-  const action = /^(?:修改|更改|编辑|调整|切换|选择)((?:当前|新的?|此|原有)?(?:工作)?(?:目录|路径))?[。！!]?$/u.exec(instruction);
+  if (/^(?:运行)?(?:Agent)?[。！!]?$/u.test(next)) {
+    const clause = before.replace(/(?:请您?|需要?|必须)?$/u, '').replace(/[，,；;]$/u, '').split(/[，,。；;！!]/u).at(-1);
+    return request.test(clause);
+  }
+  const [step, ...rest] = next.split(/[。！!]/u);
+  if (rest.some(part => /(?:目录|路径|修改|更改|编辑|调整|切换|选择)/u.test(part))) return false;
+  const instruction = step
+    .replace(/^(?:运行)?(?:Agent)?(?:[之以]?后)?[，,；;]?(?:然后)?(?:请)?/u, '')
+    .replace(/^(?:才|就|仍|方|即)?(?:能(?:够)?|可(?:以)?|允许)?(?:再)?(?:直接)?/u, '');
+  const action = /^(?:修改|更改|编辑|调整|切换|选择)((?:当前|新的?|此|原有)?(?:工作)?(?:目录|路径))?$/u.exec(instruction);
   return !!action && (!!action[1] || /(?:目录|路径)/u.test(before));
 }
 

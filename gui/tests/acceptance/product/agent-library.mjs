@@ -104,6 +104,18 @@ async function observeEditor(page, endpoint, original) {
   };
 }
 
+async function releaseObservers(guard, editor) {
+  try {
+    await guard.evaluate(watch => watch.stop());
+  } finally {
+    try {
+      await editor?.close();
+    } finally {
+      await guard.dispose();
+    }
+  }
+}
+
 async function inspect({ page, fixture, count, initialSession, ipc }, { check, block }) {
   const catalog = (await initialSession)?.catalog;
   const mode = libraryMode(await ipc('daemon.catalog'), catalog);
@@ -158,7 +170,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
     }
   };
   let view, atView;
-  let followed = false;
+  let following = false, followed = false;
   let editor;
   try {
     editor = await observeEditor(page, endpoint, original);
@@ -192,12 +204,13 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       for (let attempt = 0; ; attempt += 1) {
         atView = reads.slice();
         view = { ...await info.evaluate(libraryView), stale };
-        const settled = atView.length > 0 && atView.every(read => !read.pending);
+        await safe();
+        const settled = atView.length > 0 && reads.length === atView.length &&
+          atView.every((read, i) => read === reads[i] && !read.pending);
         if (mode !== 'available' || view.error || view.ready || view.empty && (view.loading || settled)) break;
         if (attempt >= 85 || performance.now() >= deadline) break;
         await delay(100);
       }
-      await safe();
       assert.equal(count(method), reads.length);
       const result = libraryResult(mode, fixture.agent, reads, view, atView);
       const state = view.error ? 'error' : view.refused ? 'restricted' : view.unconfigured ? 'unconfigured' :
@@ -208,9 +221,9 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       empty = mode === 'available' && result === 'PASS';
       if (mode === 'available' && !empty) block('recovery', 'Library refresh not confirmed on the empty page');
     });
-    const follow = observed && empty;
+    following = observed && empty;
     const region = edit(page);
-    if (follow) {
+    if (following) {
       const arrived = await check('recovery', async () => {
         const link = await info.evaluateHandle(libraryView, 'settings');
         try {
@@ -245,7 +258,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       console.log('F18.02 library settings navigation BLOCKED without a verified empty library');
     }
     await check('outcome', async () => {
-      if (!follow) {
+      if (!following) {
         await tab(info, '设置').click();
         await editor.open(button(info, '编辑资料'));
         await tab(region, '运行').click();
@@ -302,12 +315,13 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       });
     } finally {
       try {
-        await guard.evaluate(watch => watch.stop());
+        await releaseObservers(guard, editor);
       } finally {
-        try {
-          await editor?.close();
-        } finally {
-          await guard.dispose();
+        if (receipts.includes(null)) await confirmed();
+        if (receipts.includes(false)) {
+          const reject = () => assert.fail('Original binding receipt rejected');
+          await check('outcome', reject);
+          if (following) await check('recovery', reject);
         }
       }
     }

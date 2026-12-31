@@ -19,7 +19,7 @@ vi.mock('../support/home.mjs', () => ({ delay: async () => run.tick?.() }));
 
 async function inspect(available, first, later, {
   missing, unknownDaemon, loading, transition, combined, hidden, disabled, link, navigation, message,
-  emptyTitle = '暂无资料，请在运行设置中选择资料库。', split, outside, displaced,
+  emptyTitle = '暂无资料，请在运行设置中选择资料库。', split, outside, displaced, duringView,
 } = {}) {
   const name = 'agent.library.list';
   const agent = { agentId: 'original', uri: 'agent:owner:device:original' };
@@ -39,9 +39,13 @@ async function inspect(available, first, later, {
   const frame = {};
   let count = 0, clicked = false, left = false, stopped = false;
   const onLeave = [];
-  let finishRead, finishCell, finishDuringFinal;
+  let finishRead, finishCell, finishDuringFinal, afterStop;
   let ticks = 0;
-  run.tick = () => { if (++ticks === 2) finishRead?.(); finishCell?.(); };
+  run.tick = () => {
+    if (++ticks >= 2) finishRead?.();
+    finishCell?.();
+    if (stopped) afterStop?.();
+  };
   const emptyPage = { schemaVersion: 1, method: name, requestId: 'first-read', dispatch: 'dispatched', ok: true, result: { items: [], nextCursor: null } };
   const emit = target => {
     count += 1;
@@ -105,6 +109,7 @@ async function inspect(available, first, later, {
         status: () => 200, headers: () => digest,
         json: async () => {
           if (link?.pending === scope) return new Promise(() => {});
+          if (link?.lateCell === scope) await new Promise(done => { afterStop = done; });
           if (link?.slow === scope) await new Promise(done => { finishCell = done; });
           if (link?.afterPanel === scope) await new Promise(done => onLeave.push(done));
           if (link?.duringFinal === scope) await new Promise(done => { finishDuringFinal = done; });
@@ -211,6 +216,10 @@ async function inspect(available, first, later, {
         add('div', '资料库暂不可用。', { class: 'toast-text' }, host);
       }
       const frame = fn(info, input);
+      if (duringView) {
+        emit(duringView);
+        duringView = null;
+      }
       if (transition) loading = false;
       return frame;
     },
@@ -597,3 +606,36 @@ for (const stage of ['panel', 'edit']) test('F18.02 records a ' + stage + ' bind
   assert.equal(result.recovery, 'FAIL');
   assert.equal(finalRead.mock.calls.length, 0);
 });
+
+for (const split of [undefined, {}]) {
+  const title = split ? 'split' : 'combined';
+  for (const [name, duringView, expected] of [
+    ['converges', { status: 200, slow: true }, 'PASS'],
+    ['fails', { status: 503 }, 'FAIL'],
+    ['never settles', pending, 'BLOCKED'],
+    ['completes only on exit', delayed, 'BLOCKED'],
+  ]) test('F18.02 refresh starts during ' + title + ' view evaluation and ' + name, async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, ['original'], [], { navigation, split, duringView });
+    assert.equal(result.recovery, expected);
+    assert.equal(navigation.clicks.includes('运行设置'), expected === 'PASS');
+    assert.equal(navigation.clicks.includes('编辑资料'), expected !== 'PASS');
+  });
+}
+
+for (const [scope, displaced] of [['panel', true], ['edit', false]]) {
+  for (const conflict of [true, false]) {
+    test('F18.02 a late ' + scope + ' receipt during cleanup, conflict=' + conflict, async () => {
+      const finalRead = vi.fn();
+      const navigation = { clicks: [] };
+      const change = vi.fn((stage, cell) => { if (conflict && stage === scope) cell.revision++; });
+      const link = { lateCell: scope, change, finalRead };
+      const result = await inspect(true, ['original'], [], { link, displaced, navigation });
+      assert.equal(result.outcome, conflict ? 'FAIL' : 'BLOCKED');
+      assert.equal(result.recovery, conflict ? 'FAIL' : 'BLOCKED');
+      assert.ok(change.mock.calls.some(([stage]) => stage === scope));
+      assert.equal(finalRead.mock.calls.length, 0);
+      assert.equal(navigation.clicks.includes('运行设置'), !displaced);
+    });
+  }
+}

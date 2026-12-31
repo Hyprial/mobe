@@ -157,3 +157,21 @@ for (const text of [
   '工作目录只读，请先停止 Agent。此时请修改。', '停止后请先联系管理员，再修改工作目录。',
 ]) test('a prohibition or an unrelated sentence does not offer a workspace change: ' + text,
   () => assert.equal(stoppedGuide(text), false));
+
+for (const text of [
+  '不需要先停止即可修改工作目录。', '无需等待停止后即可修改工作目录。',
+  '不必等到停止后即可修改工作目录。', '不需要先停止 Agent 即可修改工作目录。',
+  '工作目录只读。无需等待 Agent 停止后修改工作目录。', '没有必要先停止 Agent 就能修改工作目录。',
+  '未停止 Agent 之后即可修改工作目录。', '不建议先停止 Agent 再修改工作目录。',
+  '运行时可立即更改当前路径，停止后可编辑工作目录。', '无需停止。请先停止 Agent 后再修改工作目录。',
+  '停止后才不能修改工作目录。', '停止后仍不允许修改工作目录。', '停止后并非可以修改工作目录。',
+  '如果不想修改工作目录，请先停止 Agent。', '不需等到停止之后才能修改工作目录。',
+]) test('the stop requirement cannot be negated: ' + text, () => assert.equal(stoppedGuide(text), false));
+
+for (const text of [
+  '停止后才能修改工作目录。', '停止后能修改工作目录。', '停止后仍可修改工作目录。',
+  '停止后可再修改工作目录。', '如果要修改工作目录，请先停止 Agent。',
+  '请先停止 Agent，然后修改工作目录。', '停止 Agent 之后修改工作目录。',
+  '请先停止 Agent；然后再调整当前目录。', '停止后可修改工作目录。无需停止其他服务。',
+  'Agent 运行中，工作目录只读。请先停止 Agent 后再修改。', '只有停止 Agent 之后才可以修改路径。',
+]) test('a workspace change explicitly requires stopping: ' + text, () => assert.equal(stoppedGuide(text), true));
