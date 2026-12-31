@@ -41,6 +41,10 @@ export interface MessageListProps {
   readonly recapActions: RecapActions;
 }
 
+function bottomDistance(node: HTMLElement): number {
+  return node.scrollHeight - node.scrollTop - node.clientHeight;
+}
+
 function rowOf(root: HTMLElement | null, messageId: string): HTMLElement | undefined {
   if (!root) return undefined;
   return Array.from(root.querySelectorAll<HTMLElement>('[data-message-id]'))
@@ -92,7 +96,8 @@ export function MessageList({
     if (focusMessageId ? latestVisible(node, latestReadableId) : pinned.current) onLatestVisible();
   }
 
-  const onResize = useEffectEvent(() => {
+  const onResize = useEffectEvent((node: HTMLElement) => {
+    if (!pendingFocus.current && !locating && node.clientHeight > 0 && bottomDistance(node) <= 1) pinned.current = true;
     if (focusMessageId) reportVisible();
   });
 
@@ -102,9 +107,8 @@ export function MessageList({
     if (!node || !rows || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       if (pinned.current) node.scrollTop = node.scrollHeight;
-      else if (node.clientHeight > 0 && node.scrollHeight <= node.clientHeight) pinned.current = true;
       lastViewport.current = { height: node.clientHeight, top: node.scrollTop };
-      onResize();
+      onResize(node);
     });
     observer.observe(node);
     observer.observe(rows);
@@ -130,7 +134,7 @@ export function MessageList({
     if (items.some(item => item.kind === 'message' && item.id === locating)) {
       const node = scroller.current;
       rowOf(node, locating)?.scrollIntoView?.({ block: 'center' });
-      pinned.current = !!node && node.scrollHeight - node.scrollTop - node.clientHeight <= 1;
+      pinned.current = !!node && bottomDistance(node) <= 1;
       setHighlight(locating);
       setLocating(null);
       return;
@@ -175,8 +179,7 @@ export function MessageList({
             node.scrollTop = node.scrollHeight;
           }
           lastViewport.current = { height: node.clientHeight, top: node.scrollTop };
-          const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
-          pinned.current = distance <= (focusMessageId ? 1 : NEAR_BOTTOM_PX);
+          pinned.current = bottomDistance(node) <= (focusMessageId ? 1 : NEAR_BOTTOM_PX);
           reportVisible();
           if (node.scrollTop <= NEAR_TOP_PX && loadOlder && !loadingOlder) loadOlder();
         }}
