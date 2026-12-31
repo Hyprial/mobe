@@ -186,7 +186,7 @@ export function AgentOrgListing({ api, agentId, agentName, membership, fallback,
       ) : null}
       {status.kind === 'refused' ? <Notice tone="warning" role="alert">未能保存，已重新读取清单。</Notice> : null}
       {status.kind === 'checking' ? <Notice tone="warning">保存结果未确认，正在重新读取清单。</Notice> : null}
-      {status.kind === 'checked' ? <Notice tone="warning">未收到保存结果，已重新读取清单。</Notice> : null}
+      {status.kind === 'checked' ? <Notice tone="warning">保存结果待核实，已重新读取清单。</Notice> : null}
       {status.kind === 'check-error' ? (
         <Notice tone="warning" action={retryRead}>保存结果未确认，未能重新读取清单。</Notice>
       ) : null}

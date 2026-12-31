@@ -165,9 +165,9 @@ describe('organisation manage page', () => {
     expect(port.calls.filter((call) => call.method === 'org.list')).toHaveLength(3);
   });
 
-  it('has three tabs, no publish footer, and goes back to the organisation', async () => {
+  it('has an Agent tab for owners, no publish footer, and goes back to the organisation', async () => {
     const page = await openManage(backend());
-    expect(within(page).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['基础信息', '成员名册', '子组织']);
+    expect(within(page).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['基础信息', '成员名册', 'Agent', '子组织']);
     const basics = page.querySelector<HTMLElement>('[data-org-section="basics"]')!;
     expect(within(basics).getByText('acme')).toBeTruthy();
     expect(within(basics).getByText('我')).toBeTruthy();

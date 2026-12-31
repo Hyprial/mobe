@@ -9,7 +9,7 @@ from typing import Any
 from mobe.identity import OrgMembership, is_canonical_uuid4
 from mobe.kernel import DaemonRequestError, ipc_errors
 
-from .settings import read_current, write_current
+from .settings import SelectionSnapshot, read_current, write_current
 
 
 def _stable_row(row: Mapping[str, Any]) -> bool:
@@ -30,6 +30,7 @@ class OrgContext:
         log: Callable[..., None],
         *,
         repair_current: bool = True,
+        selection: SelectionSnapshot | None = None,
     ) -> None:
         self.home = Path(home)
         self.log = log
@@ -43,7 +44,8 @@ class OrgContext:
             and row.get("state") == "active"
             and row["org"] not in self.left
         }
-        self.current = read_current(self.home)
+        self._selection = selection
+        self.current = read_current(self.home) if selection is None else selection.value
         if self.current is not None and self.current not in self.active:
             previous = self.current
             if repair_current:
@@ -196,6 +198,7 @@ class OrgContext:
     def listing(self) -> dict[str, Any]:
         return {
             "ok": True,
+            **({"selectionRevision": self._selection.revision} if self._selection is not None else {}),
             "orgs": [
                 {
                     "authorityDevice": None,
@@ -210,13 +213,12 @@ class OrgContext:
         }
 
 
-def for_app(app: Any, *, repair_current: bool = True) -> OrgContext:
+def for_app(app: Any, *, repair_current: bool = True, capture_selection: bool = False) -> OrgContext:
     from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_list
 
+    selection = SelectionSnapshot(Path(app.mobe_home)) if capture_selection else None
     listing = ipc_org_list(app, {})
-    return OrgContext(
-        Path(app.mobe_home), listing, app._log, repair_current=repair_current
-    )
+    return OrgContext(Path(app.mobe_home), listing, app._log, repair_current=repair_current, selection=selection)
 
 
 __all__ = ["OrgContext", "for_app"]

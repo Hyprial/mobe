@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from mobe.core.runtime.agent.home.provisioner import AgentHomeError
 from mobe.core.runtime.agent.home.provisioner import AgentHomeProvisioner
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 import json
 from mobe.core.runtime.agent.home.config import normalize_agent_config
@@ -287,6 +288,23 @@ class AgentRegistry(CleanupRecords, _RegistryMainMarkerMixin, DefaultCredentialM
             if row is None:
                 return None
             return self._row_agent(row)
+
+    @contextmanager
+    def directory_registration(self, agent_id: str) -> Iterator[Agent | None]:
+        """Keep the durable local record live through the directory file replacement."""
+        if not self._lock.acquire(blocking=False):
+            raise AgentError("Cannot verify a busy local Agent registration.")
+        try:
+            try:
+                agent = self.get_by_agent_id(agent_id)
+                deleting = self._db.execute(
+                    "SELECT 1 FROM agent_destroy_plans WHERE agent_id = ?", (agent_id,)
+                ).fetchone()
+            except sqlite3.Error as error:
+                raise AgentError("Cannot verify local Agent registration.") from error
+            yield agent if deleting is None else None
+        finally:
+            self._lock.release()
 
     def registered_agent_id(self, agent_id: str, *, wait: bool = True) -> bool | None:
         """Whether a live record has exactly this id.
