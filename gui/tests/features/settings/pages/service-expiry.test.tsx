@@ -31,7 +31,7 @@ async function openServices(duration: number, connected = false) {
   await act(async () => { render(<Page />); });
   expect(screen.getByRole('button', { name: '撤销' })).toBeEnabled();
   const incoming = () => fireEvent.click(screen.getByRole('tab', { name: '共享给我' }));
-  return { actions, name, deadline, reads, guide, connect, revoke, incoming, grantId: original.grantId };
+  return { actions, name, deadline, reads, page, guide, connect, revoke, incoming, grantId: original.grantId };
 }
 
 afterEach(() => {
@@ -83,12 +83,39 @@ describe('an open service window at the grant deadline', () => {
 
   it('invalidates an open revoke confirmation on returning to an expired window', async () => {
     const { deadline, revoke } = await openServices(3000);
-    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '撤销' })); });
     expect(screen.getByRole('button', { name: '确认撤销' })).toBeEnabled();
     vi.setSystemTime(deadline);
     fireEvent.focus(window);
     expect(screen.getByRole('button', { name: '确认撤销' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '取消' })).toBeEnabled();
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it('reviews before confirmation and makes one unsuccessful revoke attempt when the window goes offline', async () => {
+    const { reads, revoke } = await openServices(3000);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '撤销' })); });
+    const dialog = within(screen.getByRole('dialog', { name: '撤销服务授权' }));
+    expect(revoke).not.toHaveBeenCalled();
+    reads.mockRejectedValue(new Error('offline'));
+    revoke.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => { fireEvent.click(dialog.getByRole('button', { name: '确认撤销' })); });
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(reads.mock.invocationCallOrder[1]).toBeLessThan(revoke.mock.invocationCallOrder[0]);
+    expect(reads.mock.invocationCallOrder[2]).toBeGreaterThan(revoke.mock.invocationCallOrder[0]);
+    expect(screen.queryByText('已撤销共享。')).toBeNull();
+    expect(dialog.getByRole('alert').textContent).toContain('未知');
+    expect(dialog.getByRole('button', { name: '取消' })).toBeEnabled();
+  });
+
+  it('does not open a confirmation for a changed grant', async () => {
+    const { reads, page, revoke } = await openServices(3000);
+    const replacement = structuredClone(page);
+    replacement.granted[0].expiresAtMs = null;
+    reads.mockResolvedValue(replacement);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '撤销' })); });
+    expect(screen.queryByRole('dialog', { name: '撤销服务授权' })).toBeNull();
+    expect(screen.getByRole('alert').textContent).toContain('刷新');
     expect(revoke).not.toHaveBeenCalled();
   });
 });
