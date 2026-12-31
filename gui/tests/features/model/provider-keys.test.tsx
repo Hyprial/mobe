@@ -547,11 +547,20 @@ describe('F16.04 检查指定模型账号', () => {
     } else if (reason === 'switch') cap.keys[0].canSetEnabled = false;
     else cap.accounts[0].canRemove = false;
     const catalog = vi.fn().mockResolvedValueOnce(await writable()).mockResolvedValue(next);
-    await expand(fakeApi([openai], { catalog, setEnabled: vi.fn() }));
-    const row = within(screen.getByRole('button', { name: label + ' 操作菜单' }).closest('li')!);
-    if (label.startsWith('Key')) expect(row.getByRole('switch')).toBeEnabled();
-    fireEvent.click(row.getByRole('button'));
+    const api = fakeApi([openai], { catalog, setEnabled: vi.fn() });
+    await expand(api);
+    const currentRow = () => within(screen.getByRole('button', { name: label + ' 操作菜单' }).closest('li')!);
+    if (label.startsWith('Key')) expect(currentRow().getByRole('switch')).toBeEnabled();
+    fireEvent.click(currentRow().getByRole('button'));
     expect(screen.getByRole('menuitem', { name: action })).toBeEnabled();
+    if (action === '退出账号') {
+      fireEvent.click(screen.getByRole('menuitem', { name: action }));
+      const confirm = await screen.findByRole('dialog', { name: action });
+      fireEvent.click(within(confirm).getByRole('button', { name: '取消' }));
+      expect(api.removeCredential).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: label + ' 操作菜单' }));
+    }
+    const row = currentRow();
     fireEvent.click(screen.getByRole('menuitem', { name: '检查账号连接' }));
     expect(await row.findByText('列表已失效')).toBeVisible();
     expect(row.queryByRole('switch')).toBeNull();
@@ -595,6 +604,23 @@ describe('F16.04 检查指定模型账号', () => {
     fireEvent.click(row.getByRole('button', { name: 'Key key-1 操作菜单' }));
     expect(screen.queryByRole('menuitem', { name: '删除 Key' })).toBeNull();
     expect(setEnabled).not.toHaveBeenCalled();
+  });
+
+  it('F16.04 目录失败时保留刚读到的订阅停用状态和具体恢复提示', async () => {
+    const disabled = { ...openai, accounts: [{ accountId: 'acct-1', enabled: false }] };
+    const list = vi.fn().mockResolvedValueOnce([openai]).mockResolvedValue([disabled]);
+    const catalog = vi.fn().mockResolvedValueOnce(await writable()).mockRejectedValueOnce(
+      new ProviderRequestError('SERVICE_UNAVAILABLE', 'catalog', 'dispatched', 'user.provider.catalog', 'gateway-timeout'),
+    );
+    await expand(fakeApi([openai], { list, catalog }));
+    const account = () => within(screen.getByRole('button', { name: '账号登录 acct-1 操作菜单' }).closest('li')!);
+    expect(account().getByText('已启用')).toBeVisible();
+    check('账号登录 acct-1');
+    await screen.findByText(/服务商目录读取失败/);
+    expect(account().getByText('已停用')).toBeVisible();
+    expect(account().queryByText('已启用')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('读取 Magpie 超时');
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
   });
 
   it('F16.04 单行目录失败保留列表，暂停详情及全局添加，刷新恢复', async () => {

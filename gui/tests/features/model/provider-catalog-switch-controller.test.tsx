@@ -305,7 +305,9 @@ describe('catalog reads, fail-closed null state, legacy fallback and generation 
     const pending = deferred<UserProviderCatalogResult>();
     const catalog = vi.fn().mockResolvedValueOnce(directory).mockReturnValueOnce(pending.promise).mockResolvedValue(directory);
     const update = vi.fn();
-    const api = makeApi({ catalog, update });
+    const list = vi.fn().mockResolvedValueOnce([EXAMPLE_ENTRY])
+      .mockResolvedValueOnce([{ ...EXAMPLE_ENTRY, enabled: false }]).mockResolvedValue([EXAMPLE_ENTRY]);
+    const api = makeApi({ catalog, list, update });
     const { get } = mountController(api);
     await waitFor(() => expect(get().model.catalog).toEqual(directory));
     act(() => { void get().actions.credentialCheck!.check!(row.provider, { kind: 'key', id: 'sample-key-id' }); });
@@ -316,6 +318,7 @@ describe('catalog reads, fail-closed null state, legacy fallback and generation 
       await waitFor(() => expect(get().model.refreshing).toBe(false));
     }
     await act(async () => pending.reject(new ProviderRequestError('SERVICE_UNAVAILABLE', 'catalog', 'dispatched')));
+    expect(get().model.providers[0].enabled).toBe(late);
     expect(get().model.writable).toBe(late);
     expect(get().model.catalog).toEqual(late ? directory : null);
     if (late) return;

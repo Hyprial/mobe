@@ -765,10 +765,14 @@ export function useProviderKeysController(
   }, [api, currentCatalog, dialog, entries, expanded, gateway, isSwitchBusy, outcomeUnknown, recovery, refreshing, subscription.login]);
 
   const credentialCheck = useCredentialCheck(api, entries, currentCatalog, expanded,
-    refreshing || gateway !== 'running' || isSwitchBusy || outcomeUnknown || dialog !== null, () => {
+    refreshing || gateway !== 'running' || isSwitchBusy || outcomeUnknown || dialog !== null, (next, error) => {
       if (refreshingRef.current) return;
-      setCatalogState(previous => previous.api === api && previous.value === currentCatalog
-        ? { api, value: null, recovery: catalogReadFailure() } : previous);
+      const failed = { api, value: null, recovery: catalogReadFailure() };
+      setEntries(next);
+      setCatalogState(failed);
+      void directoryRecovery(api, false, asFailure(error, 'catalog')).then(recovery => {
+        setCatalogState(current => current === failed && recovery ? { ...failed, recovery } : current);
+      });
     });
   const actions = useMemo<ProviderKeysActions>(() => ({
     credentialCheck,

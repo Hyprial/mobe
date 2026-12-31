@@ -9,6 +9,7 @@ interface Check extends ProviderCredential {
 }
 
 type Catalog = UserProviderCatalogResult | null | undefined;
+type CatalogFailure = (entries: readonly ProviderEntry[], error: unknown) => void;
 
 function capabilityFor(catalog: Catalog, provider: string) {
   const rows = catalog?.capabilities.filter(row => row.provider === provider);
@@ -25,7 +26,7 @@ function permissions(capability: ReturnType<typeof capabilityFor>, target: Provi
 async function describeCredential(
   entries: readonly ProviderEntry[], provider: string, target: ProviderCredential,
   api: ProviderAccountsApi, signal: AbortSignal, invalidate: (parent?: boolean) => void,
-  previous: readonly ProviderEntry[], currentCatalog: Catalog, catalogFailed: () => void,
+  previous: readonly ProviderEntry[], currentCatalog: Catalog, catalogFailed: CatalogFailure,
 ) {
   const providers = entries.filter(row => row.provider === provider);
   const missing = '找不到此账号，请刷新列表。';
@@ -51,7 +52,7 @@ async function describeCredential(
   try {
     catalog = await api.catalog?.(signal);
   } catch (error) {
-    if (!signal.aborted) catalogFailed();
+    if (!signal.aborted) catalogFailed(entries, error);
     throw error;
   }
   const before = capabilityFor(currentCatalog, provider);
@@ -97,7 +98,7 @@ function identity(provider: string, target: ProviderCredential) {
 
 export function useCredentialCheck(
   api: ProviderAccountsApi, entries: readonly ProviderEntry[], currentCatalog: Catalog,
-  expanded: ReadonlySet<string>, blocked: boolean, catalogFailed: () => void,
+  expanded: ReadonlySet<string>, blocked: boolean, catalogFailed: CatalogFailure,
 ) {
   const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
   const [invalidProviders, setInvalidProviders] = useState<ReadonlySet<string>>(new Set());
