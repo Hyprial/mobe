@@ -1,8 +1,9 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ServiceGrantsResult } from '../../../src/client/generated/types';
 import { connectContractMock, contractExamples } from '../../../src/dev/contract-mock/index.ts';
 import { useServicesController } from '../../../src/features/settings/impl/services/controller';
+import { ServiceRows } from '../../../src/features/settings/impl/services/ServiceRows';
 
 const { org, device } = contractExamples('service.grant').find(row => row.kind === 'success')!.params as {
   org: string;
@@ -299,6 +300,26 @@ describe('shared service grant boundaries', () => {
     expect(call).toHaveBeenCalledTimes(1);
   });
 
+  it('invalidates a revoke closure after failed confirmation and a successful reread', async () => {
+    const { result, client } = await setup();
+    const row = result.current.model!.granted![0];
+    const changed = grantPage();
+    changed.granted[0].updatedAtMs = Date.now();
+    const grants = vi.spyOn(client.service, 'grants');
+    grants.mockResolvedValueOnce(grantPage()).mockResolvedValueOnce(changed).mockResolvedValue(grantPage());
+    const oldSubmit = await result.current.actions!.onReviewRevoke!(org, row.grantId);
+    expect(oldSubmit).toBeTypeOf('function');
+    const failed = await result.current.actions!.onReviewRevoke!(org, row.grantId);
+    expect(failed).toBeUndefined();
+    await waitFor(() => expect(result.current.model?.error).toContain('无法核实原授权'));
+    await act(async () => { result.current.actions!.onRefresh!(); });
+    await waitFor(() => expect(result.current.model?.loading).toBe(false));
+    const revoke = vi.spyOn(client.service, 'revoke');
+    expect(await oldSubmit!()).toBe(false);
+    expect(revoke).not.toHaveBeenCalled();
+    expect(await result.current.actions!.onReviewRevoke!(org, row.grantId)).toBeTypeOf('function');
+  });
+
   it('does not report connection success from an unbound same-name listening port', async () => {
     const { result, client } = await setup();
     const connect = vi.spyOn(client.service, 'connect');
@@ -353,6 +374,21 @@ describe('shared service grant boundaries', () => {
     await act(async () => { result.current.actions!.onGuide!(name); });
     await waitFor(() => expect(result.current.model?.busy).toBe(false));
     expect(guide).toHaveBeenCalledWith({ name }, expect.anything());
+  });
+
+  it('does not make a known received mapping clickable when grants are unavailable', () => {
+    const guide = vi.fn();
+    render(<ServiceRows received model={{
+      mappings: [
+        { name: 'received-local', state: 'listening', localPort: 1234, errorCode: null },
+        { name: 'manual-local', state: 'listening', localPort: 1235, errorCode: null },
+      ],
+      receivedNames: new Set(['received-local']),
+    }} actions={{ onGuide: guide }} />);
+    const received = screen.getByText('received-local').closest('.services-row') as HTMLElement;
+    const manual = screen.getByText('manual-local').closest('.services-row') as HTMLElement;
+    expect(within(received).getByRole('button', { name: /使用说明/ })).toBeDisabled();
+    expect(within(manual).getByRole('button', { name: /使用说明/ })).toBeEnabled();
   });
 });
 

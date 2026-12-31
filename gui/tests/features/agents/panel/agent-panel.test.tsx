@@ -17,6 +17,7 @@ import { AgentRequestError } from '../../../../src/features/agents/impl/api/agen
 import type { RuntimeActionHandler, RuntimeActionOutcome } from '../../../../src/features/agents/impl/api/contract-gateway';
 import { AgentPanelView } from '../../../../src/features/agents/impl/panel/AgentPanelView';
 import { PREVIEW_EXPIRED_TEXT } from '../../../../src/features/agents/impl/panel/DeleteAgentDialog';
+import { createLibraryPort } from '../../../../src/features/agents/impl/panel/library-api';
 import { relativeTime } from '../../../../src/features/agents/impl/panel/agent-panel-view-model';
 import {
   EMPTY_NAME_TEXT,
@@ -176,6 +177,20 @@ describe('Agent panel against the Contract Mock', () => {
     expect(screen.queryByText('untrusted-title')).toBeNull();
     expect(screen.queryByRole('button', { name: '运行设置' })).toBeNull();
     expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('validates library title and locator limits by Unicode code points', async () => {
+    const { connection } = await connectContractMock({ scenario: 'success' });
+    const read = vi.spyOn(connection.client.agent.library, 'list');
+    const port = createLibraryPort(connection.client, connection.methodAccess)!;
+    for (const [field, limit] of [['title', 200], ['locator', 2048] ] as const) {
+      const accepted = { ...validLibraryItem, [field]: '😀'.repeat(limit) };
+      read.mockResolvedValueOnce({ items: [accepted], nextCursor: null } as never);
+      await expect(port('worker')).resolves.toEqual({ items: [accepted], nextCursor: null });
+      const rejected = { ...validLibraryItem, [field]: '😀'.repeat(limit + 1) };
+      read.mockResolvedValueOnce({ items: [rejected], nextCursor: null } as never);
+      await expect(port('worker')).rejects.toMatchObject({ code: 'AGENT_RESPONSE_INVALID' });
+    }
   });
 
   it('rechecks the same Agent on session switch without retaining the previous library', async () => {

@@ -64,11 +64,11 @@ export function ServiceRows({ received, model, actions }: {
       inFlight.current = false;
     }
   }
-  const buttons = (name: string | null, connected: boolean, effective: boolean) => <div className="services-actions">
+  const buttons = (name: string | null, connected: boolean, effective: boolean, guide?: ServiceActions['onGuide']) => <div className="services-actions">
     {connected ? <ServiceAction label="断开" busy={busy} onClick={name && onDisconnect ? () =>
       confirm({ action: '断开', title: name, submit: () => onDisconnect(name) }) : undefined} />
       : <ServiceAction label="连接" busy={busy} onClick={name && onConnect ? () => onConnect(name) : undefined} />}
-    {effective && <ServiceAction label="使用说明" busy={busy} onClick={name && onGuide ? () => onGuide(name) : undefined} />}
+    {effective && <ServiceAction label="使用说明" busy={busy} onClick={name && guide ? () => guide(name) : undefined} />}
   </div>;
   const mappings = model?.mappings?.filter(row => !model.received?.some(grant => grant.serviceName === row.name));
   return <>
@@ -94,7 +94,7 @@ export function ServiceRows({ received, model, actions }: {
             <p>{orgName(row.org)} · 来自 {row.grantor} · {expiry(row)}</p>
             <p>{row.connected ? '已连接' : '未连接'}{row.service?.kind === 'model-gateway' && ' · 模型网关'}</p>
           </div>
-          {(row.effective || row.connected) && buttons(row.serviceName, row.connected, row.effective)}
+          {(row.effective || row.connected) && buttons(row.serviceName, row.connected, row.effective, onGuide)}
         </div>)}
       </> : <>
         {complete && model.granted?.length === 0 && <EmptyState title="还没有发出授权" />}
@@ -117,7 +117,7 @@ export function ServiceRows({ received, model, actions }: {
         <Icon name="plugs-connected" size="lg" />
         <div><strong>{row.name}</strong><p>{row.state === 'listening' && row.localPort
           ? `本机端口 ${row.localPort} · 正在监听` : row.errorCode ?? '映射状态待确认'}</p></div>
-        {buttons(row.name, true, true)}
+        {buttons(row.name, true, true, model?.receivedNames?.has(row.name) ? undefined : onGuide)}
       </div>)}
     </section>}
     {confirmation && <Dialog open title={confirmation.action + '服务' + (confirmation.action === '撤销' ? '授权' : '')}

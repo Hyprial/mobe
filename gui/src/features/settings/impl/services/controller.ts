@@ -167,6 +167,7 @@ export function useServicesController({ client, methodAccess }: DeviceApisInput,
       try {
         const valid = await api.reviewRevoke(task.signal, source).catch(() => false);
         if (task.signal.aborted) return;
+        if (!valid) scope.snapshot = undefined;
         setState({ scope, model: {
           ...before.model, notice: undefined, error: valid ? undefined : '无法核实原授权，请刷新后重试。',
         } });
