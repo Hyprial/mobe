@@ -341,7 +341,7 @@ def test_invariant_4_non_pr_metadata_must_be_full(tmp_path):
 def run_empty_shard(tmp_path: Path, metadata: str, event_name: str = "pull_request") -> subprocess.CompletedProcess:
     runner_temp = tmp_path / "runner-temp"
     runner_temp.mkdir()
-    (runner_temp / "pytest-plan.env").write_text(metadata, encoding="utf-8")
+    (runner_temp / "pytest-plan.env").write_text(metadata, encoding="utf-8", newline="\n")
     (runner_temp / "shard-files.txt").write_text("", encoding="utf-8")
     stub = tmp_path / "uv"
     stub.write_text("#!/bin/sh\ntouch \"$RUNNER_TEMP/uv-called\"\nexit 99\n", encoding="utf-8")
