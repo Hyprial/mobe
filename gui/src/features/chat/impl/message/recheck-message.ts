@@ -13,11 +13,13 @@ export function messageRecheck(api: Pick<MessageReadApi, 'history'>, documentId:
       try {
         page = await api.history(documentId, cursor, cursor ? 'older' : 'tail');
       } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error &&
+            (error.code === 'CONVERSATION_NOT_MEMBER' || error.code === 'CONVERSATION_NOT_FOUND')) {
+          onDenied?.(error);
+          return null;
+        }
         if (signal?.aborted) return null;
-        if (!error || typeof error !== 'object' || !('code' in error) ||
-            (error.code !== 'CONVERSATION_NOT_MEMBER' && error.code !== 'CONVERSATION_NOT_FOUND')) throw error;
-        onDenied?.(error);
-        return null;
+        throw error;
       }
       if (signal?.aborted) return null;
       if (page.recordAvailable !== true || page.pageCompleteness !== 'complete') {

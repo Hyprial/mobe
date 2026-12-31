@@ -140,3 +140,36 @@ def test_offline_recheck_controls_only_the_isolated_receiver(suite, monkeypatch)
 
     monkeypatch.setattr(reader, "stop", unavailable)
     assert control("receiver-offline") is None
+
+
+@pytest.mark.parametrize("stage", ["restart", "gui"])
+def test_receiver_recovery_failure_is_not_missing_capability(suite, monkeypatch, stage):
+    class Receiver:
+        def stop(self):
+            pass
+
+        def wait_stopped(self, timeout):
+            pass
+
+        def start(self):
+            if stage == "restart":
+                raise AssertionError("restart failed")
+
+    def failed_gui(peer, stack):
+        raise AssertionError("gui failed")
+
+    monkeypatch.setattr(suite, "serve_gui", failed_gui)
+    control = suite.receiver_control(Receiver(), None)
+    assert control("receiver-offline") is True
+    assert control("receiver-online") == {"failed": True}
+
+
+def test_receiver_without_restart_support_is_not_stopped(suite):
+    class Unsupported:
+        def stop(self):
+            pytest.fail("no restart capability")
+
+        def wait_stopped(self, timeout):
+            pass
+
+    assert suite.receiver_control(Unsupported(), None)("receiver-offline") is None

@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import { readTwice } from './stream-recheck.mjs';
+import { Unavailable } from './support/runtime.mjs';
 import * as evidence from './delivery-proof.mjs';
 
 const original = { document: 'c.doc', conversation: 'dc.target', id: 'm', text: '原文', from: 'user:a' };
@@ -39,3 +41,17 @@ it('F29.01 原任务和关联答复都只出现一次，不能拿别的任务补
     expect(() => check([task], invalid)).toThrow();
   }
 });
+
+it.each([{ from: 'user:other' }, { conversationId: 'different' }])(
+  'F29.01 首次核实不符立即失败，不让后一次缺证覆盖 %o', async change => {
+    let count = 0;
+    const wrong = answer();
+    wrong.result.entries = [{ ...row, ...change }];
+    const read = async () => {
+      if (++count > 1) throw new Unavailable();
+      return { answer: wrong, verify: () => {} };
+    };
+    await expect(readTwice(original, read, async () => {})).rejects.toMatchObject({ code: 'ERR_ASSERTION' });
+    expect(count).toBe(1);
+  },
+);

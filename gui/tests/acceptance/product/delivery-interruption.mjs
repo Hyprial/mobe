@@ -26,6 +26,14 @@ export async function historyEvidence(control) {
   return snapshot;
 }
 
+export async function restoreReceiver(control) {
+  const url = await control('receiver-online').catch(error => {
+    throw new Error('Receiver recovery failed', { cause: error });
+  });
+  assert.ok(typeof url === 'string' && url.length > 0, 'Receiver recovery failed');
+  return url;
+}
+
 export const offlineRecheck = () => fixture('offline', async ({ views: [sender], info, control, browser }) => {
   await open(sender, info.nameB);
   const initial = await submit(sender, token());
@@ -38,13 +46,14 @@ export const offlineRecheck = () => fixture('offline', async ({ views: [sender],
   assert.notEqual(id, initial.result.messageId);
   const snapshot = await historyEvidence(control);
   assert.deepEqual(snapshot.direct, [initial.result.messageId, id].sort());
-  const detail = await inspect(sender, snapshot.directId, id, text);
+  const detail = await inspect(sender, snapshot.directId, id, text, {
+    from: 'user:' + info.uidA, to: 'user:' + info.uidB, conversation: result.conversationId,
+  });
   const before = { ...await detail.recheck(), writes: attempts(sender).length };
   assert.equal(before.writes, baseline + 1);
   assert.equal(before.status, '已写入原对话，送达未确认');
   await detail.close();
-  const url = await control('receiver-online');
-  if (!url) throw new Unavailable('Receiver cannot be restarted');
+  const url = await restoreReceiver(control);
   const reader = await connect(browser, url);
   await open(reader, info.nameA);
   const received = bubble(reader.page, id);
@@ -71,6 +80,7 @@ export const interrupt = key => ({ step, probe }) => fixture('direct', async ({ 
   const queries = since => calls.slice(since).filter(c => c.method === read).map(c => c.params);
   const verifyDraft = async count => verifyAttempts(writes(), count, await input(page).inputValue(), expected);
   const attempts = key === 'before-write' ? 2 : 1;
+  const settledQueries = key === 'lookup' ? 2 : 1;
   await input(page).fill(text);
   if (key === 'before-write') await step(key, async () => {
     await page.route(path(send), route => route.abort('internetdisconnected'), { times: 1 });
@@ -82,13 +92,15 @@ export const interrupt = key => ({ step, probe }) => fixture('direct', async ({ 
     await page.context().setOffline(false);
     await page.waitForFunction(() => navigator.onLine);
     await verifyDraft(1);
+    assert.equal(queries(start).length, 0);
     const since = calls.length;
     await lookup.click();
-    const { result } = await receipt(calls, read, since, true);
+    const { result } = await receipt(calls, read, since);
     verifyMissingSend(writes()[0], queries(start), result, expected);
     assert.equal(await messages(reader.page).filter({ hasText: text }).count(), 0);
     await button(page, '放弃该操作键').click();
     await lookup.waitFor({ state: 'hidden' });
+    assert.equal(queries(start).length, 1);
     await verifyDraft(1);
   });
   const offset = calls.length;
@@ -116,16 +128,19 @@ export const interrupt = key => ({ step, probe }) => fixture('direct', async ({ 
   if (key === 'lookup') await step(key, async () => {
     await page.context().setOffline(false);
     await page.route(path(read), route => route.abort(), { times: 1 });
+    assert.equal(queries(offset).length, 0);
     await Promise.all([page.waitForEvent('requestfailed', req => req.url().endsWith('/daemon/request/' + read)), lookup.click()]);
     await lookup.waitFor();
+    assert.equal(queries(offset).length, 1);
     checkQueries(original, queries(offset), expected);
     assert.equal(writes().length, attempts);
   });
   await step('outcome', async () => {
+    assert.equal(queries(offset).length, settledQueries - 1);
     const since = calls.length;
     await lookup.click();
-    const { result } = await receipt(calls, read, since, true);
-    assert.ok(queries(offset).length >= (key === 'lookup' ? 2 : 1));
+    const { result } = await receipt(calls, read, since);
+    assert.equal(queries(offset).length, settledQueries);
     sameOperation(original, queries(offset), result, { ...expected, messageId: id });
     await bubble(reader.page, id).waitFor();
     assert.equal((await bubble(reader.page, id).innerText()).trim(), text);
@@ -144,6 +159,7 @@ export const interrupt = key => ({ step, probe }) => fixture('direct', async ({ 
     assert.ok(snapshot?.directId);
     if (document) assert.equal(document, snapshot.directId);
     await deviceReceipt(sender, snapshot.directId, id, text, reader, info, actual.result);
+    assert.equal(queries(offset).length, settledQueries);
   });
   await step('recovery', async () => {
     await reader.page.reload({ waitUntil: 'domcontentloaded' });
@@ -154,6 +170,7 @@ export const interrupt = key => ({ step, probe }) => fixture('direct', async ({ 
     await waitFor(async () => (await historyEvidence(control)).direct.includes(id), 'committed original');
     assert.deepEqual((await historyEvidence(control)).direct, [initial.result.messageId, id].sort());
     assert.equal(writes().length, attempts);
+    assert.equal(queries(offset).length, settledQueries);
     checkQueries(original, queries(offset), expected);
   });
   if (key === 'lookup') {
@@ -167,6 +184,7 @@ export const interrupt = key => ({ step, probe }) => fixture('direct', async ({ 
         assert.equal(await control('requests'), baseline);
         assert.deepEqual(await historyEvidence(control), snapshot);
         assert.equal(writes().length, attempts);
+        assert.equal(queries(offset).length, settledQueries);
         checkQueries(original, queries(offset), expected);
       });
     });

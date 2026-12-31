@@ -81,6 +81,8 @@ def receiver_control(reader, stack):
         nonlocal offline
         try:
             if op == "receiver-offline" and not offline:
+                if not all(callable(getattr(reader, name, None)) for name in ("stop", "wait_stopped", "start")):
+                    return None
                 stop(reader)
                 offline = True
                 return True
@@ -89,7 +91,7 @@ def receiver_control(reader, stack):
                 offline = False
                 return serve_gui(reader, stack)
         except (OSError, subprocess.SubprocessError, AssertionError):
-            return None
+            return {"failed": True} if op == "receiver-online" else None
         raise ValueError("invalid receiver transition")
 
     return control

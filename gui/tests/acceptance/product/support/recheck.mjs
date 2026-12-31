@@ -3,7 +3,8 @@ import { waitFor } from '../../support/home.mjs';
 import { Unavailable } from './runtime.mjs';
 import { button, messages } from './chat.mjs';
 
-export const attempts = view => view.calls.filter(c => ['message.send', 'conversations.post'].includes(c.method));
+const isWrite = c => ['message.send', 'conversations.post'].includes(c.method);
+export const attempts = view => view.calls.filter(isWrite);
 
 export function verifiedRow(call, document, id, text) {
   assert.equal(call.params.conversationId, document);
@@ -27,6 +28,8 @@ export async function requireRecheck(check) {
 }
 
 export function verifyClick(calls, document, id, text) {
+  assert.equal(calls.filter(c => c.method === 'message.send.key_lookup').length, 0);
+  assert.equal(calls.filter(isWrite).length, 0);
   const reads = calls.filter(c => c.method === 'conversations.history');
   assert.equal(reads.length, 1);
   const [call] = reads;
@@ -36,7 +39,7 @@ export function verifyClick(calls, document, id, text) {
   return { entry: verifiedRow(call, document, id, text), answer: call.answer };
 }
 
-export async function inspect(view, document, id, text) {
+export async function inspect(view, document, id, text, expected) {
   const { page, calls } = view;
   const original = messages(page).and(page.locator('[data-message-id=' + JSON.stringify(id) + ']'));
   await original.waitFor();
@@ -52,20 +55,27 @@ export async function inspect(view, document, id, text) {
       await requireRecheck(check);
       const since = calls.length;
       await check.click();
-      const reads = () => calls.slice(since).filter(c => c.method === 'conversations.history');
-      await waitFor(() => reads().length > 1 || reads()[0]?.answer, 'history response').catch(error => {
-        verifyClick(reads(), document, id, text);
+      const batch = () => calls.slice(since);
+      const verify = () => {
+        assert.equal(attempts(view).length, count);
+        const proof = verifyClick(batch(), document, id, text);
+        assert.equal(proof.entry.from, expected.from);
+        assert.equal(proof.entry.conversationId, expected.conversation);
+        if (expected.to) assert.equal(proof.entry.to, expected.to);
+        return proof;
+      };
+      await waitFor(() => {
+        const history = batch().filter(c => c.method === 'conversations.history');
+        return history.length > 1 || history[0]?.answer || batch().some(c => c.method === 'message.send.key_lookup');
+      }, 'history response').catch(error => {
+        verify();
         throw error;
       });
-      verifyClick(reads(), document, id, text);
+      verify();
       const result = panel.getByRole('status').filter({ hasText: '已写入原对话' });
       await result.waitFor();
       const status = await result.innerText();
       assert.equal(await original.count(), 1);
-      const verify = () => {
-        assert.equal(attempts(view).length, count);
-        return verifyClick(reads(), document, id, text);
-      };
       return { ...verify(), status, verify };
     },
   };

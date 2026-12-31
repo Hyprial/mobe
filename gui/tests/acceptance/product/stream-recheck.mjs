@@ -5,19 +5,21 @@ import { bubble, group, submit, token } from './support/chat.mjs';
 import { fixture } from './support/fixture-3178.mjs';
 import { ask, entries, turnsFor } from './support/replies.mjs';
 import { attempts as writes, inspect } from './support/recheck.mjs';
-import { proveRechecks, proveTask } from './delivery-proof.mjs';
+import { proveRecheck, proveTask } from './delivery-proof.mjs';
 
 export async function recheckTwice(view, original, afterRead) {
-  const detail = await inspect(view, original.document, original.id, original.text);
-  const answers = [];
+  const detail = await inspect(view, original.document, original.id, original.text, original);
+  await readTwice(original, detail.recheck, afterRead);
+  return detail.panel;
+}
+
+export async function readTwice(original, read, afterRead) {
   for (let n = 0; n < 2; n++) {
-    const { answer, verify } = await detail.recheck();
-    answers.push(answer);
+    const { answer, verify } = await read();
+    proveRecheck(original, answer);
     await afterRead(answer.result.entries);
     verify();
   }
-  proveRechecks(original, answers);
-  return detail.panel;
 }
 
 export const restoredGroup = () => fixture('questions', async ({ views: [owner, member], info, control }) => {
