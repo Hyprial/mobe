@@ -52,19 +52,53 @@ function accessRows(region, title) {
   }).locator('.ui-list-row__text:visible');
 }
 
+async function openEditor(control) {
+  const marker = await control.evaluateHandle(button => {
+    let clicked = null;
+    const record = event => {
+      if (event.isTrusted) clicked ??= performance.timeOrigin + performance.now();
+    };
+    button.addEventListener('click', record, true);
+    return {
+      stop() {
+        button.removeEventListener('click', record, true);
+        return clicked;
+      },
+    };
+  });
+  let clicked;
+  try {
+    await control.click();
+  } finally {
+    try {
+      clicked = await marker.evaluate(handle => handle.stop());
+    } finally {
+      await marker.dispose();
+    }
+  }
+  return clicked;
+}
+
 async function inspect({ page, fixture, count, initialSession, ipc }, { check, block }) {
   const catalog = (await initialSession)?.catalog;
   const mode = libraryMode(await ipc('daemon.catalog'), catalog);
   const reads = [];
   const expected = { model, platform: channel };
   const origin = new URL(page.url()).origin;
-  const details = [], editing = [];
-  let active = details;
-  const confirmed = async scope => {
-    for (let attempt = 0; attempt < 20 && !scope.includes(false) && (!scope.length || scope.includes(null)); attempt++) {
-      await delay(50);
+  const bindings = [];
+  const confirmed = async after => {
+    const matches = ({ request, valid }) => {
+      if (!valid) return false;
+      if (after === undefined) return true;
+      const started = request.timing().startTime;
+      return Number.isFinite(after) && after > 0 && Number.isFinite(started) && started > after;
+    };
+    for (let attempt = 0; attempt <= 20; attempt++) {
+      if (bindings.some(item => item.valid === false)) return false;
+      if (bindings.some(matches) && bindings.every(item => item.valid)) return true;
+      if (attempt < 20) await delay(50);
     }
-    return scope.includes(true) && !scope.includes(null);
+    return false;
   };
   const listen = request => {
     if (request.method() !== 'POST' || request.frame() !== page.mainFrame()) return;
@@ -78,11 +112,11 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
     }
     if (cell) {
       if (![fixture.agent.agentId, fixture.agent.uri].includes(params?.name)) return;
-      const scope = active;
-      const slot = scope.push(null) - 1;
+      const item = { request, valid: null };
+      bindings.push(item);
       capture(request, catalog).then(
-        read => { scope[slot] = accessReceipt(fixture, expected, read); },
-        () => { scope[slot] = false; },
+        read => { item.valid = accessReceipt(fixture, expected, read); },
+        () => { item.valid = false; },
       );
       return;
     }
@@ -120,7 +154,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       await safe();
       assert.notEqual(evidence, 'FAIL');
       together = evidence === 'PASS';
-      panelConfirmed = await confirmed(details);
+      panelConfirmed = await confirmed();
     });
     const refusal = page.locator('.toast-host .toast-text:visible').filter({ hasText: /^资料库暂不可用。$/ });
     await check('recovery', async () => {
@@ -142,8 +176,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
     });
     await check('outcome', async () => {
       await tab(info, '设置').click();
-      active = editing;
-      await button(info, '编辑资料').click();
+      const clicked = await openEditor(button(info, '编辑资料'));
       const region = edit(page);
       await tab(region, '运行').click();
       await region.getByText('网关账号（所有 Agent 共用）', { exact: true }).waitFor();
@@ -156,11 +189,11 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       const route = await adapters.locator('.ui-list-row__subtitle:visible').allInnerTexts();
       assert.ok(accessNames(expected, { title, route, summary }));
       await safe();
-      const editorConfirmed = await confirmed(editing);
+      const editorConfirmed = await confirmed(clicked);
       const final = await ipc('agent.cell.get', { name: fixture.agent.uri });
       assert.ok(final?.ok === true && originalAccess(fixture, expected, final.cell));
       await safe();
-      const receipts = [...details, ...editing];
+      const receipts = bindings.map(item => item.valid);
       assert.ok(!receipts.includes(false));
       if (!panelConfirmed || !editorConfirmed || receipts.includes(null)) {
         block('outcome', 'Missing original binding evidence from the panel or editor');

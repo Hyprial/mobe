@@ -81,6 +81,7 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
     page.emit('request', {
       headers: () => digest, method: () => 'POST', frame: () => frame, url: () => root + 'daemon/request/' + get,
       postDataJSON: () => ({ name: target }),
+      timing: () => ({ startTime: scope === 'edit' ? link?.started ?? 301 : 200 }),
       response: async () => ({
         status: () => 200, headers: () => digest,
         json: async () => {
@@ -103,11 +104,19 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
         throw Object.assign(new Error('empty view still loading'), { name: 'TimeoutError' });
       }
     },
+    evaluateHandle: async () => ({
+      evaluate: fn => fn({ stop: () => link?.noClick ? null : 300 }),
+      dispose: async () => {},
+    }),
     isEnabled: async () => available,
     isVisible: async () => available && label === (loading ? '正在读取资料' : '运行设置'),
     getAttribute: async () => String((label === '资料库') === (available && !left)),
     click: async () => {
-      if (label === '编辑资料') describe('edit');
+      if (label === '编辑资料') {
+        if (link?.before) describe(link.before);
+        describe('edit');
+        if (link?.lag) describe('hover');
+      }
       if (label === '资料库') clicked = true;
       if (label === '设置') {
         assert.ok(clicked);
@@ -308,6 +317,14 @@ for (const [label, link, verdict] of [
   ['failed final response with matching data', { failedFinal: true }, 'FAIL'],
   ['unrelated editor request', { other: 'edit' }, 'BLOCKED'],
   ['unresolved edit response', { pending: 'edit' }, 'BLOCKED'],
+  ['panel refresh while waiting for the edit button', { before: 'waiting', missing: 'edit' }, 'BLOCKED'],
+  ['panel request on hover completed after the click', { before: 'hover', slow: 'hover', missing: 'edit' }, 'BLOCKED'],
+  ['panel request event delivered after the click', { lag: true, missing: 'edit' }, 'BLOCKED'],
+  ['editor read on the click after hover', { before: 'hover', slow: 'hover' }, 'PASS'],
+  ['failed hover response with a good editor', { before: 'hover', wrongMethod: 'hover' }, 'FAIL'],
+  ['unconfirmed click', { noClick: true }, 'BLOCKED'],
+  ['unknown editor start time', { started: -1 }, 'BLOCKED'],
+  ['ambiguous boundary', { started: 300 }, 'BLOCKED'],
   ['wrong method', { wrongMethod: 'panel' }, 'FAIL'],
   ['wrong method with a pending read', { wrongMethod: 'edit', pending: 'panel' }, 'FAIL'],
 ]) test('F18.02 separate views: ' + label, async () => {
