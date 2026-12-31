@@ -61,13 +61,63 @@
 
 ### F26.03 重载后的回复核对契约
 
-`feed.blocks.replies.list` 增加两个可选字段。请求可带 `pendingOperationKey`，值是本机内存中保存的 43 字符操作键；响应可带 `confirmedReply`，命中时为单个回复记录，未命中时为 `null` 或省略。现有分页参数、`nextCursor` 和 `replies` 的排序保持不变，核对不改变列表游标，也不执行写入。
+#### 键的来源和生命周期
 
-`confirmedReply` 至少包含 `conversationId`、`blockId`、`messageId`、`replyTo` 和 `message`。daemon 只在以下条件全部满足时返回它。当前身份仍有该群和原帖的读取权，原帖仍已发布，操作键属于当前身份和该群，原操作的正文与父评论分别等于请求所核对的未改草稿，且该键已经有明确成功记录。返回记录中的群、动态块、回复编号、父评论和正文必须再次由 GUI 与草稿逐项相等核验，任何不符都按未确认处理。
+`pendingOperationKey` 只来自 GUI 会话控制器内存中按 `draftScope` 和动态块键保存的原操作键。`draftScope` 由当前账号、组织空间、根群、动态块和会话代次组成，不能由正文或 URL 推导。SPA 路由卸载后，只要同一 GUI 会话控制器仍在，重挂载可以取回该键；完整浏览器重载会丢失键。导航状态可以保留“不确定”草稿和父回复，不能保留操作键。完整重载后没有键时，GUI 永远保留 unknown，禁止原样提交，也不能声称已查询成功。用户修改正文或父回复后才生成新键。操作键只在内存中存在，不写 `sessionStorage`、`localStorage`、URL 或普通草稿文件。
 
-权限失效、原帖下架、操作键过期、拒绝、取消、未知或属于其他账号、群、动态块时返回未命中，不回显正文，不清理草稿，不写入新消息。重复核对同一个键是只读幂等操作。新的正文或父评论必须生成新操作键，旧键不能被重放或迁移到新目标。没有该字段的旧 daemon 不能被猜测为未确认成功，GUI 必须保留草稿并禁用原样提交，待用户修改正文或父评论后生成新的确认和操作键。
+#### 请求与响应 schema
 
-兼容策略是请求字段可选，省略时保持现有 `replies.list` 语义，响应字段可选，旧客户端忽略它。GUI 只有在方法目录声明支持 `pendingOperationKey` 与 `confirmedReply` 时才发起核对。方法拒绝、字段不受支持或读取失败均保留不确定状态，不自动重发。契约生成物、daemon 请求目录、GUI 生成类型和兼容测试必须在同一实现 PR 更新。
+`feed.blocks.replies.list` 保留现有必填 `conversationId: string`、`blockId: string` 和可选 `cursor: string`、`limit: integer`。新增字段全部可选。
+
+| 字段 | 类型和约束 | 作用 |
+| --- | --- | --- |
+| `pendingOperationKey` | `string`, `^[A-Za-z0-9_-]{43}$` | 原 `conversations.post` 操作键，只读核对，不触发发送 |
+| `expectedReplyTo` | 非空 `string`，最长 1024 bytes | GUI 当前未改草稿的父消息编号 |
+| `expectedBodyDigest` | 小写十六进制 SHA-256，恰好 64 个字符 | GUI 按 UTF-8 正文计算的摘要，避免把正文放进核对请求 |
+
+当 `pendingOperationKey` 存在时，`expectedReplyTo` 和 `expectedBodyDigest` 必须同时存在。缺任一字段、键格式错误或字段组合不完整均返回 `INVALID_ARGUMENT`，不读回正文，不写入消息。没有 `pendingOperationKey` 时，列表仍按旧语义分页。
+
+响应保持 `replies: FeedReply[]` 与 `nextCursor: string | null`。支持核对的 daemon 额外返回 `confirmedReply: null | ConfirmedReply`，其中 `ConfirmedReply` 的字段全部必需：
+
+```json
+{
+  "conversationId": "string",
+  "blockId": "string",
+  "messageId": "string",
+  "replyTo": "string",
+  "message": "string",
+  "createdAtMs": "integer",
+  "from": { "id": "string", "kind": "user|agent", "displayName": "string" }
+}
+```
+
+`confirmedReply` 不包含操作键。核对不改变 `replies`、排序、`nextCursor` 或列表读取位置，也不执行写入。
+
+#### 权威查找和绑定
+
+daemon 只在成功操作记录保留窗口内查询。成功记录至少保留 24 小时，过期后确定返回 absent。记录按当前账号 principal、组织空间 ID、根群 conversation ID、动态 block ID、操作键、父回复编号和正文摘要绑定。记录必须证明原 `conversations.post` 已成功提交且返回的消息编号与存储记录一致。旧消息、同键不同群、同键不同账号、同键不同动态块、同键不同父回复、正文摘要冲突、未发布原帖或已失权均不得命中。取消、拒绝、未派发、未知、冲突键和没有成功记录都返回 absent 或相应状态，不回显正文。
+
+GUI 还要核对 `draftScope`、当前导航代次和当前页面目标。切账号、切组织或空间、切根群、切动态块、离开回复页面、父回复变化、权限失效和迟到回包都会使旧核对失效。回包携带的 `conversationId`、`blockId`、`messageId`、`replyTo` 和 `message` 必须逐项匹配当前草稿，代次不匹配时丢弃整条回包。
+
+#### 结果矩阵
+
+| 结果 | GUI 动作 | 正文可见性 | 同键重试 | 新键 | 写入禁令 |
+| --- | --- | --- | --- | --- | --- |
+| `confirmed` | 显示已发送，清除完全匹配的草稿并刷新回复 | 仅当前仍有读权时显示 | 不需要 | 不生成 | 核对只读 |
+| `absent` | 保留 unknown 草稿，提示先在群聊确认 | 不回显权威记录之外的正文 | 禁止原样提交 | 修改后允许 | 不发送、不清稿 |
+| `expired` | 同 absent，要求修改后重新确认 | 不回显 | 禁止 | 修改后允许 | 不发送 |
+| `denied` | 隐藏原帖正文和引用，保留不泄漏的状态提示 | 不可见 | 禁止 | 重新取得权限并重新确认 | 不读回、不发送 |
+| `cancelled` | 保留草稿并标记未发送 | 草稿仅在当前有权页面显示 | 禁止 | 修改后允许 | 不发送 |
+| `unknown/unavailable` | 保留 unknown，提供刷新或稍后核对，不自动重发 | 当前页面已有正文可继续显示，核对结果不新增正文 | 禁止 | 修改后允许 | 不发送、不清稿 |
+| `target-mismatch` | 丢弃迟到回包，保留当前草稿和父回复 | 只显示当前仍有权的目标 | 禁止 | 修改目标后允许 | 不发送、不清稿 |
+
+原帖下架、编辑、失权或成员移除都按 `denied` 或 `target-mismatch` 处理，不能用旧成功记录恢复可见性。确认成功后重复核对只返回同一记录，不产生新消息。任何结果都不触发自动重放。
+
+#### 能力探测和兼容顺序
+
+方法目录为 `feed.blocks.replies.list` 增加能力版本 `reply-confirm-v1`，并声明请求字段 `pendingOperationKey`、`expectedReplyTo`、`expectedBodyDigest` 和响应字段 `confirmedReply`。GUI 只有在当前方法目录和契约版本同时声明 `reply-confirm-v1` 时才发送核对字段。旧 daemon 对未知字段的处理不能被猜测，方法拒绝、字段不支持或读取失败均进入 unknown 并禁用原样提交。旧客户端忽略可选的 `confirmedReply`，不会改变旧分页。
+
+实施顺序固定如下。第一步设计 PR 合入后，第二步补 daemon 操作记录、请求目录、生成契约、GUI 生成类型和兼容测试。第三步在独立 GUI 层接入重载核对和结果矩阵。#3508 只承接前两项，即会话内存操作键和父回复切换围栏，不发送新契约字段。第四步在 #3508 之后以独立层接入 `reply-confirm-v1`，完成失败、成功、权限、过期、旧 daemon 和旧客户端回归。
 
 ## 逐帖已读与通知
 
