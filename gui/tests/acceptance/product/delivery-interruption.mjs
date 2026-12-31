@@ -26,6 +26,12 @@ export async function historyEvidence(control) {
   return snapshot;
 }
 
+export async function stopReceiver(control) {
+  const result = await control('receiver-offline');
+  if (result == null) throw new Unavailable('Receiver cannot be stopped');
+  assert.equal(result, true, 'Receiver did not stop');
+}
+
 export async function restoreReceiver(control) {
   const url = await control('receiver-online').catch(error => {
     throw new Error('Receiver recovery failed', { cause: error });
@@ -38,7 +44,7 @@ export const offlineRecheck = () => fixture('offline', async ({ views: [sender],
   await open(sender, info.nameB);
   const initial = await submit(sender, token());
   const baseline = attempts(sender).length;
-  if (await control('receiver-offline') !== true) throw new Unavailable('Receiver cannot be stopped');
+  await stopReceiver(control);
   const text = token();
   const { result } = await submit(sender, text);
   const id = result.messageId;

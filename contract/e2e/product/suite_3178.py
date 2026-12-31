@@ -4,7 +4,7 @@ import json
 import subprocess
 from uuid import NAMESPACE_URL, uuid5
 
-from participants import daemon_request, environment, main, membership, paired_group, serve_gui, stop
+from participants import daemon_request, environment, main, membership, paired_group, serve_gui
 from _fake_provider import _MESSAGE_ID
 from _org_network_membership_topology import remove_preview_and_confirm
 
@@ -83,7 +83,13 @@ def receiver_control(reader, stack):
             if op == "receiver-offline" and not offline:
                 if not all(callable(getattr(reader, name, None)) for name in ("stop", "wait_stopped", "start")):
                     return None
-                stop(reader)
+                try:
+                    reader.stop()
+                except TimeoutError:
+                    return {"failed": True}
+                except OSError:
+                    return None
+                reader.wait_stopped(60)
                 offline = True
                 return True
             if op == "receiver-online" and offline:
@@ -91,7 +97,7 @@ def receiver_control(reader, stack):
                 offline = False
                 return serve_gui(reader, stack)
         except (OSError, subprocess.SubprocessError, AssertionError):
-            return {"failed": True} if op == "receiver-online" else None
+            return {"failed": True}
         raise ValueError("invalid receiver transition")
 
     return control

@@ -45,8 +45,10 @@ function daemon(input: { readonly refuse?: (params: Row, count: number) => boole
         return { ok: true, participant: ALICE, conversations: rows, nextCursor: null, recordAvailable: world.available } as T;
       }
       if (method === 'conversations.history') {
-        if (world.delayedDenial && conversationId === world.denied) await world.delayedDenial;
-        if (conversationId === world.denied) throw Object.assign(new Error('refused'), { code: 'CONVERSATION_NOT_MEMBER' });
+        if (conversationId === world.denied) {
+          if (world.delayedDenial) await world.delayedDenial;
+          throw Object.assign(new Error('refused'), { code: 'CONVERSATION_NOT_MEMBER' });
+        }
         const entries = conversationId === DIRECT ? [{ kind: 'message', messageId: 'm', conversationId, from: WORKER, to: ALICE,
           intent: 'reply', createdAtMs: 3_000, message: 'open message', origin: {}, messageClass: 'interaction' }] : [];
         return { ok: true, conversationId, entries, nextCursor: null } as T;
@@ -162,6 +164,32 @@ it.each([DIRECT, GROUP])('message recheck handles denial after closing details w
   expect(view.result.current.chat.actions.onRecheck).toBeUndefined();
   expect(view.result.current.chat.actions.onSend).toBeUndefined();
   expect(d.count('conversations.history')).toBe(2);
+});
+
+it.each([DIRECT, GROUP])('ignores an old denial after restoring history in the same conversation %s', async id => {
+  const { d, view } = await open({}, id, [direct, group(GROUP, 'Open')]);
+  const actions = () => view.result.current.chat.actions;
+  let release!: () => void;
+  d.world.denied = id;
+  d.world.delayedDenial = new Promise<void>(resolve => { release = resolve; });
+  const pending = actions().onRecheck!('m', 'open message');
+  d.world.delayedDenial = undefined;
+  await act(async () => { actions().onRefreshHistory!(); });
+  await pass(1000);
+  expect(actions().onRecheck).toBeUndefined();
+  d.world.denied = '';
+  await act(async () => { actions().onRetryRead!(); });
+  await pass(1000);
+  expect(actions().onRecheck).toBeDefined();
+  await act(async () => { actions().onDraftChange!('after rejoin'); });
+  const before = view.result.current.chat.model.items;
+  const count = d.count('conversations.history');
+  await act(async () => { release(); await pending; });
+  expect(d.count('conversations.history')).toBe(count);
+  expect(view.result.current.chat.model.items).toEqual(before);
+  expect(view.result.current.chat.model.composer.draft).toBe('after rejoin');
+  expect(actions().onRecheck).toBeDefined();
+  expect(actions().onSend).toBeDefined();
 });
 
 it.each([DIRECT, GROUP])('message recheck ignores a late denial after leaving %s', async id => {
