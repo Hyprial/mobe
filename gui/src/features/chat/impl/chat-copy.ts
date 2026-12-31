@@ -8,7 +8,7 @@ import type { SessionAgent } from '../../../state/gui-view-model';
  */
 export const CHAT_NEEDS_CONNECTION = '需要连接模型服务';
 export const CHAT_NEEDS_ENABLE = '需要启用 Agent';
-export const CHAT_ORIGINAL_SERVICE_UNAVAILABLE = '原服务不可用，请核对账号和组织。';
+export const CHAT_ORIGINAL_SERVICE_UNAVAILABLE = CHAT_NEEDS_CONNECTION;
 
 /** Delay before a local send resolves; keeps the pending state observable. */
 export const CHAT_SEND_DELAY_MS = 300;
