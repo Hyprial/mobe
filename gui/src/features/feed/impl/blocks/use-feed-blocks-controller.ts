@@ -144,6 +144,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   const routedBlockKey = useRef(focusBlockKey);
   routedBlockKey.current = focusBlockKey;
   const generation = useRef(0);
+  const withdrawn = useRef<Set<string>>(new Set());
   /* The list also refreshes itself, so only this tells whether the user left the view. */
   const viewKey = useRef(listKey);
   viewKey.current = listKey;
@@ -179,6 +180,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     if (!feed) return undefined;
     let live = true;
     generation.current += 1;
+    withdrawn.current = new Set();
     setState(LOADING);
     setLoadedKey(listKey);
     setShareDialog(null);
@@ -201,17 +203,19 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       let timer: ReturnType<typeof setTimeout> | undefined;
       let failures = 0;
       const update = async (ticket?: string): Promise<void> => {
+        const started = generation.current;
         const outcome = await recover({ ...query, ...(ticket ? { ticket } : {}) });
-        if (!live) return;
+        if (!live || generation.current !== started) return;
         if (outcome.status !== 'ok') {
           setState({ ...LOADING, ...failedRead(outcome) });
           return;
         }
         const { items, nextCursor, total, state: recovery, ticket: current } = outcome.value;
+        const visibleItems = items.filter((item) => !withdrawn.current.has(feedBlockKey(item)));
         const pendingRead = recovery === 'syncing';
         if (!pendingRead || ticket === undefined) {
           generation.current += 1;
-          setState({ ...LOADING, status: items.length === 0 ? 'empty' : 'ready', items, recovery, ticket: current,
+          setState({ ...LOADING, status: visibleItems.length === 0 ? 'empty' : 'ready', items: visibleItems, recovery, ticket: current,
             nextCursor: pendingRead ? null : nextCursor, total });
         }
         if (recovery === 'partial') failures += 1;
@@ -372,6 +376,8 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       markPending(blockKey, 'unpublish', false);
       if (outcome.status === 'accepted') {
         if (viewKey.current === view && outcome.value.published === false) {
+          withdrawn.current.add(blockKey);
+          generation.current += 1;
           setState((s) => withoutItem(s, blockKey));
         }
         toast(FEED_COPY.unpublished);

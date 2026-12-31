@@ -222,6 +222,34 @@ describe('like, save and unpublish', () => {
     expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unpublished);
   });
 
+  it('does not let an older recover response resurrect a block withdrawn locally', async () => {
+    const held = holdBack();
+    let recovered = 0;
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({
+        ...api,
+        recover: async (params) => {
+          recovered += 1;
+          const page = await api.recover!(params);
+          if (page.status === 'ok' && recovered === 1) {
+            return { ...page, value: { ...page.value, state: 'syncing' as const } };
+          }
+          if (recovered === 2) await held.gate;
+          return page;
+        },
+      }),
+    }, { draftOwner: 'first' });
+    await waitFor(() => expect(recovered).toBe(2), { timeout: 3000 });
+    expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([DIRECT_KEY, RELEASE_KEY]);
+
+    act(() => view.current().actions.onUnpublish?.(RELEASE_KEY));
+    await waitFor(() => expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([DIRECT_KEY]));
+    await held.open();
+
+    await waitFor(() => expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([DIRECT_KEY]));
+    expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unpublished);
+  });
+
   it('refreshes the unread count when a read is accepted after the filter changes', async () => {
     const held = holdBack();
     const view = await renderFeed({
