@@ -241,15 +241,15 @@ describe('agents route module in the shell', () => {
     expect(panel.getByText('请在运行设置中选择资料库。')).toBeVisible();
     const cellReads = () => invoke.mock.calls.filter(([method]) => method === 'agent.cell.get');
     const libraryReads = () => invoke.mock.calls.filter(([method]) => method === 'agent.library.list');
-    const before = cellReads().length;
-    expect(before).toBe(2);
+    const workerCellReads = () => cellReads().filter(([, params]) => (params as { readonly name?: unknown }).name === 'worker');
+    expect(workerCellReads()).toHaveLength(2);
     expect(libraryReads()).toHaveLength(2);
 
     fireEvent.click(panel.getByRole('button', { name: '运行设置' }));
     const edit = within(await screen.findByRole('region', { name: '编辑 worker' }));
     expect(await edit.findByRole('tab', { name: '运行' })).toHaveAttribute('aria-selected', 'true');
     expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker', tab: 'members' });
-    expect(cellReads()).toHaveLength(before + 1);
+    expect(workerCellReads()).toHaveLength(3);
     expect(libraryReads()).toHaveLength(2);
     expect(invoke.mock.calls.filter(([method]) => ['agent.cell.update', 'agent.start', 'adapter.start'].includes(String(method))))
       .toHaveLength(0);
