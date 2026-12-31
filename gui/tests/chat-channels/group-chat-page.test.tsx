@@ -236,7 +236,7 @@ describe('ChatView and ConnectedRecents group chat read', () => {
     expect(await screen.findByText('earlier request')).toBeVisible();
 
     mode = 'unavailable';
-    fireEvent.click(screen.getByRole('button', { name: '刷新消息' }));
+    fireEvent.click(screen.getByRole('button', { name: '重新读取消息' }));
     expect(await screen.findByText(/DAEMON_UNAVAILABLE/)).toBeVisible();
     expect(screen.getByText('please cut the release')).toBeVisible();
     first.unmount();
@@ -266,7 +266,7 @@ describe('ChatView and ConnectedRecents group chat read', () => {
     });
     render(<ChatShell capabilities={makeCapabilities({ groupHistory: history })} initialConversationId={GROUP_ID} />);
     expect(await screen.findByText('please cut the release')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: '刷新消息' }));
+    fireEvent.click(screen.getByRole('button', { name: '重新读取消息' }));
     expect(await screen.findByText(/DAEMON_UNAVAILABLE/)).toBeVisible();
     expect(screen.getByText('please cut the release')).toBeVisible();
 

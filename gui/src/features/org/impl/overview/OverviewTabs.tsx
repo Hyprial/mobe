@@ -5,8 +5,9 @@
  * - Write entries (编辑组织) render only for an owner; a member sees the same lists without them.
  * - Prototype subtitles without a data source (「设计」「产品部」) are not drawn.
  */
+import { useState } from 'react';
 import { Avatar } from '../../../../components/avatar';
-import { Button, ListRow, Notice } from '../../../../components/primitives';
+import { Button, Dialog, ListRow, Notice } from '../../../../components/primitives';
 import type { AvatarKey, ResolvedAvatar } from '../../../avatar';
 import type { OrgTab } from '../../../../state/routes';
 import type { AgentRow, MachinesModel, PersonRow, StatCard, SubOrgRow } from './org-overview-view-model';
@@ -29,7 +30,8 @@ function MessageButton({ name, target, pending = false, onMessage }: {
   );
 }
 
-function PersonRows({ people, avatars, onMessage }: {
+function PersonRows({ people, avatars, onMessage, onProfile }: {
+  readonly onProfile?: (person: PersonRow) => void;
   readonly people: readonly PersonRow[];
   readonly avatars: Avatars;
   readonly onMessage?: (targetUri: string | undefined) => void;
@@ -42,7 +44,9 @@ function PersonRows({ people, avatars, onMessage }: {
           <li key={person.id}>
             <ListRow
               leading={<Avatar subject={{ kind: 'person', name: person.name, look: avatar?.look ?? null, image: avatar?.image ?? null }} size={32} decorative />}
-              title={person.name}
+              title={onProfile ? (
+                <Button variant="text" size="sm" onClick={() => onProfile(person)}>{person.name}</Button>
+              ) : person.name}
               subtitle={person.isMe ? `${person.subtitle} · 我` : person.subtitle}
               trailing={<MessageButton name={person.name} target={person.target} pending={person.chatPending} onMessage={onMessage} />}
             />
@@ -117,19 +121,43 @@ export function OverviewTab({ stats, people, agents, avatars, onMessage }: {
   );
 }
 
-export function MembersTab({ people, avatars, onMessage, onManage, onInvite }: {
+export function MembersTab({ orgName, people, avatars, onMessage, onManage, onInvite }: {
+  readonly orgName: string;
   readonly people: readonly PersonRow[];
   readonly avatars: Avatars;
   readonly onMessage?: (targetUri: string | undefined) => void;
   readonly onManage?: () => void;
   readonly onInvite?: () => void;
 }) {
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<PersonRow | null>(null);
+  const term = query.trim().toLowerCase();
+  const matches = people.filter(row => !term || [row.name, row.owner].some(value => value.toLowerCase().includes(term)));
+  const person = selected && people.find(row =>
+    row.id === selected.id && row.owner === selected.owner && row.target === selected.target);
   return (
     <>
       <TabActions onManage={onManage} onInvite={onInvite} />
+      <input type="search" className="ui-input" aria-label="搜索成员" placeholder="搜索成员姓名或账号"
+        autoComplete="off" value={query} onChange={event => setQuery(event.currentTarget.value)} />
+      {term && !matches.length ? <p className="org-overview__empty">没有匹配的成员。</p> : null}
       <ul className="org-overview__list">
-        <PersonRows people={people} avatars={avatars} onMessage={onMessage} />
+        <PersonRows people={matches} avatars={avatars} onMessage={onMessage} onProfile={setSelected} />
       </ul>
+      {person ? (
+        <Dialog open title={person.name} onClose={() => setSelected(null)}>
+          <p>{orgName}</p>
+          <p>{person.owner} · {person.subtitle}</p>
+          {onMessage && person.target !== null ? (
+            person.target ? (
+              <Button loading={person.chatPending} onClick={() => {
+                setSelected(null);
+                onMessage(person.target ?? undefined);
+              }}>发消息</Button>
+            ) : <p>成员身份尚未核验，暂时无法私聊</p>
+          ) : null}
+        </Dialog>
+      ) : null}
     </>
   );
 }

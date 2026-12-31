@@ -529,6 +529,31 @@ describe('ChatView group send and reply', () => {
     expect(input).toHaveValue('');
   });
 
+  it('F29.01 #3425 rechecks an uncertain recap twice without sending a second post or dropping the draft', async () => {
+    const history = vi.fn<GroupChatReadApi['history']>().mockResolvedValue({ entries: baseEntries, nextCursor: null, headCursor: 'h-1' });
+    const { capabilities, postCalls } = makeCapabilities({
+      groupHistory: history,
+      postInvoke: async () => { throw new Error('lost receipt'); },
+    });
+    render(<ChatShell capabilities={capabilities} />);
+    const input = await screen.findByRole('textbox', { name: '发消息' });
+    fireEvent.click(screen.getByRole('button', { name: '发小结' }));
+    fireEvent.change(input, { target: { value: '群聊小结' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await screen.findByText(GROUP_POST_UNKNOWN_NOTICE);
+    await waitFor(() => expect(history).toHaveBeenCalledWith(GROUP_ID, 'h-1', 'after'));
+    for (let i = 0; i < 2; i++) {
+      const reads = history.mock.calls.length;
+      fireEvent.click(screen.getByRole('button', { name: '重新核实' }));
+      await waitFor(() => expect(history.mock.calls.length).toBeGreaterThan(reads));
+      expect(input).toHaveValue('群聊小结');
+      expect(screen.getByText('待核对')).toBeVisible();
+      expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
+    }
+    expect(postCalls).toHaveLength(1);
+    expect(postCalls[0]).toMatchObject({ kind: 'recap', conversationId: GROUP_ID });
+  });
+
   it('shows unknown notice without retry button, preserves draft, allows dismissing, and keeps 1:1 send working', async () => {
     const history = vi.fn<GroupChatReadApi['history']>()
       .mockResolvedValueOnce({ entries: baseEntries, nextCursor: null, headCursor: 'h-1' })

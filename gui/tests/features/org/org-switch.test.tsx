@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { TabDrafts } from '../../../src/features/chat-channels';
+import { deviceModule } from '../../../src/app/routes/device';
 import { createOrgLiveSource, type OrgStore } from '../../../src/features/org';
 import { orgBackendFor } from '../../support/org-backend';
 import { appReducer, createEmptyState } from '../../../src/state/appReducer';
@@ -218,6 +219,43 @@ it('discards a late target check after a newer A to B to A selection', async () 
   expect(harnessViewedOrg()).toBeNull();
   expect(await pill()).toHaveTextContent('acme');
   switcher.assertNoWrites();
+});
+
+it.each(['reordered', 'space-replaced', 'unchanged'])('scopes settings search to the resolved organisation when %s', async change => {
+  const first = { ...source, current: false };
+  let rows = orgList([first, target]);
+  const port = orgPortDouble(method => method === 'org.list' ? rows : notServed(method));
+  const history = async () => ({ entries: [], nextCursor: null });
+  await renderOrgShell(port, { extraModules: [deviceModule], capabilities: {
+    messageRead: {
+      query: async () => [], lookup: async () => ({ status: 'unknown', reason: 'not-found' }),
+      conversations: history, history,
+    },
+    groupChatRead: { history },
+  } });
+  await waitFor(async () => expect(await pill()).toHaveTextContent('acme'));
+  const shell = harnessShell();
+  shell.lookupMemory!.settings = { query: '原关键词', filter: '私聊' };
+  act(() => shell.navigate({ page: 'settings' }));
+  const open = async () => fireEvent.click(await screen.findByRole('button', { name: '搜索消息' }));
+  await open();
+  const box = () => screen.getByRole('searchbox', { name: '消息正文' });
+  expect(box()).toHaveValue('原关键词');
+  fireEvent.change(box(), { target: { value: '正在编辑' } });
+  fireEvent.click(screen.getByRole('button', { name: '群聊' }));
+  if (change === 'reordered') rows = orgList([target, first]);
+  if (change === 'space-replaced') rows = orgList([{ ...first, spaceId: 'replacement' }, target]);
+  await act(async () => { await refreshOrgList(); });
+  expect(harnessViewedOrg()).toBeNull();
+  if (change === 'unchanged') {
+    expect(box()).toHaveValue('正在编辑');
+    expect(screen.getByRole('button', { name: '群聊' })).toHaveAttribute('aria-pressed', 'true');
+  } else {
+    expect(screen.queryByRole('dialog', { name: '搜索消息' })).toBeNull();
+    await open();
+    expect(box()).toHaveValue('');
+    expect(screen.getByRole('button', { name: '全部' })).toHaveAttribute('aria-pressed', 'true');
+  }
 });
 
 it.each(['removed', 'reordered', 'space-replaced', 'unchanged'])('uses the resolved default organisation when the list is %s', async change => {
