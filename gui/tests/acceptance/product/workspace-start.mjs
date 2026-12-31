@@ -53,6 +53,14 @@ function conflictingAdvice(part) {
   return /停|(?:可(?:以)?|允许|能|照常)(?:继续|保持|照常)运行/u.test(part);
 }
 
+function reversesChange(sentence) {
+  const state = sentence.replace(/[，,]/gu, '');
+  const running = /^(?:Agent)?运行[中时](?:(?:工作)?(?:目录|路径)(?:为?只读|不可编辑)|(?:不能|无法|不可)(?:修改|更改|编辑)(?:工作)?(?:目录|路径))$/u;
+  if (running.test(state)) return false;
+  return /(?:目录|路径|修改|更改|编辑|调整|切换|选择)/u.test(sentence) ||
+    sentence.split(/[，,；;]/u).some(conflictingAdvice);
+}
+
 export function stoppedGuide(text) {
   const value = text?.replace(/\s+/gu, '');
   if (!value || !/(?:目录|路径)/u.test(value)) return false;
@@ -71,8 +79,7 @@ export function stoppedGuide(text) {
   }
   const [actionClause, ...rest] = next.split(/[。！!]/u);
   const step = actionClause.split(/[，,；;]/u).filter(part => !unrelatedStop.test(part)).join('，');
-  if (rest.some(part => /(?:目录|路径|修改|更改|编辑|调整|切换|选择)/u.test(part) ||
-    part.split(/[，,；;]/u).some(conflictingAdvice))) return false;
+  if (rest.some(reversesChange)) return false;
   const instruction = step
     .replace(/^(?:运行)?(?:Agent)?(?:[之以]?后)?[，,；;]?(?:然后)?(?:请)?/u, '')
     .replace(/^(?:才|就|仍|方|即)?(?:能(?:够)?|可(?:以)?|允许)?(?:再)?(?:直接)?/u, '');

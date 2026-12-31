@@ -221,3 +221,16 @@ for (const [extra, valid] of [
     });
   }
 }
+
+for (const clause of [
+  '运行中工作目录只读', '运行中，工作目录只读', 'Agent 运行时目录为只读',
+  '运行中工作目录不可编辑', '运行时无法修改工作目录', '运行中不能更改路径',
+]) test('read-only while running can follow the stop instruction: ' + clause, () => {
+  assert.equal(stoppedGuide(changeDirectory + clause + '。'), true);
+});
+
+for (const clause of ['停止后工作目录只读', '运行中工作目录可编辑', '运行时可以更改路径', '停止后不能更改路径']) {
+  test('other workspace advice cannot reverse the precondition: ' + clause, () => {
+    assert.equal(stoppedGuide(changeDirectory + clause + '。'), false);
+  });
+}
