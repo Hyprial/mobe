@@ -113,7 +113,7 @@ function layout(root) {
     configurable: true,
     value: x => [...boxes].find(([node, rect]) =>
       !(node.matches('.gap') && x >= rect.left + rect.width / 4 && x < rect.left + rect.width / 3) &&
-      !node.matches('.clipped') && rect.left <= x && x < rect.right - (node.matches('.edge') ? 6 : 0))?.[0] ?? root,
+      !node.matches('.clipped') && rect.left <= x && x < rect.right - (node.matches('.edge') ? 6 : node.matches('.rounded') ? 0.9 : 0))?.[0] ?? root,
   });
 }
 
@@ -266,6 +266,14 @@ test.each([
   [panel.replace('<span>/local', '<span class="cropped">/local'), true],
 ])('partial clipping cannot prove a complete path (%s)', (html, details) => {
   assert.equal(shown(html, { details }), false);
+});
+
+test('a partial glyph on the ellipsis boundary can round into the next span', () => {
+  const html = panel.replace('/local', '/local/extralong').replace('<span>/local',
+    '<span class="agent-panel__path-head cropped rounded" style="overflow-x:hidden;text-overflow:ellipsis;white-space:nowrap">/local')
+    .replace('<span>/work', '<span class="agent-panel__path-tail">/work');
+  assert.equal(shown(html, { details: true, expected: '/local/extralong/work' }), true);
+  assert.equal(shown(html.replace('path-tail', 'path-tail clipped'), { details: true, expected: '/local/extralong/work' }), false);
 });
 
 test('only the designated panel head can be ellipsized', () => {

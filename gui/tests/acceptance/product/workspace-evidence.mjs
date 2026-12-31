@@ -33,13 +33,14 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
       range.selectNodeContents(node);
       const text = range.getBoundingClientRect();
       const right = head ? Math.min(text.right, box.right) : text.right;
+      if (head && text.right > right && !exposed(span)) return false;
       if (text.left >= right || text.top >= text.bottom || text.left < box.left - 0.5 || right > box.right + 0.5) return false;
       if (last && (text.left < last.right - 0.5 || text.bottom <= last.top || text.top >= last.bottom)) return false;
       for (const { index, segment } of segments.segment(node.data)) {
         range.setStart(node, index);
         range.setEnd(node, index + segment.length);
         const glyph = range.getBoundingClientRect();
-        if (head && glyph.left >= right) continue;
+        if (head && glyph.right > right) continue;
         const end = Math.min(glyph.right, right);
         if (glyph.left >= end || glyph.top >= glyph.bottom) return false;
         const dx = Math.min(1.5, (end - glyph.left) / 3);
