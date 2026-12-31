@@ -13,6 +13,7 @@ const ITEM: FeedItem = {
   org: null,
   author: { id: 'user:alice', kind: 'user', displayName: 'Alice' },
   message: '原动态',
+  sourceMessage: null,
   tags: [],
   createdAtMs: 1,
   editedAtMs: null,

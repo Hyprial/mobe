@@ -341,6 +341,20 @@ class FeedService:
         edited_at = entry.get("editedAtMs")
         likers = likes.get(bid, ())
         replies = _reply_chain(indexed.entries, bid)
+        source_message = None
+        raw_source = entry.get("replyTo")
+        if isinstance(raw_source, dict) and isinstance(raw_source.get("messageId"), str):
+            source_id = str(raw_source["messageId"])
+            source_entry = next(
+                (candidate for candidate in indexed.entries if str(candidate.get("messageId")) == source_id),
+                None,
+            )
+            if source_entry is not None and str(source_entry.get("message") or ""):
+                source_message = {
+                    "messageId": source_id,
+                    "authorName": self._party_for(indexed, self._canonical_id(_author_of(source_entry)))["displayName"],
+                    "excerpt": _excerpt(str(source_entry.get("message") or "")),
+                }
         return {
             "conversationId": cid,
             "blockId": bid,
@@ -351,6 +365,7 @@ class FeedService:
             "canReply": indexed.can_reply,
             "author": self._party_for(indexed, author_id),
             "message": str(entry.get("message") or ""),
+            "sourceMessage": source_message,
             "tags": list(entry.get("tags") or ()),
             "createdAtMs": created_at,
             "editedAtMs": int(edited_at) if isinstance(edited_at, int) else None,

@@ -181,6 +181,13 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
           ))}
         </p>
 
+        {card.sourceMessage ? (
+          <blockquote className="feed-card__quote" data-quote-id={card.sourceMessage.messageId}>
+            <span className="feed-card__quote-label">引用自 {card.sourceMessage.authorName}</span>
+            <span className="feed-card__quote-text">{card.sourceMessage.excerpt}</span>
+          </blockquote>
+        ) : null}
+
         {card.remoteOnly ? <p className="feed-card__time-text">请在原设备上操作</p> : null}
         {hasActions ? (
           <div className="feed-card__actions">

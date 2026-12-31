@@ -27,6 +27,7 @@ export interface FeedItem {
   readonly org: string | null;
   readonly author: FeedParty;
   readonly message: string;
+  readonly sourceMessage: { readonly messageId: string; readonly authorName: string; readonly excerpt: string } | null;
   readonly tags: readonly string[];
   readonly createdAtMs: number;
   readonly editedAtMs: number | null;
@@ -110,6 +111,7 @@ export interface FeedCardViewModel {
   readonly timeLabel: string;
   readonly editedLabel: string | null;
   readonly message: string;
+  readonly sourceMessage: { readonly messageId: string; readonly authorName: string; readonly excerpt: string } | null;
   readonly tags: readonly string[];
   readonly unread: boolean;
   readonly canUnpublish: boolean;
@@ -261,6 +263,7 @@ export function toCardViewModel(item: FeedItem, context: CardContext): FeedCardV
     timeLabel: feedTimeLabel(item.publishedAtMs, context.nowMs),
     editedLabel: item.editedAtMs !== null ? `编辑于 ${feedTimeLabel(item.editedAtMs, context.nowMs)}` : null,
     message: item.message,
+    sourceMessage: item.sourceMessage,
     tags: item.tags,
     unread: item.unread,
     canUnpublish: item.canUnpublish,

@@ -95,6 +95,21 @@ def test_feed_get_and_ref_resolve_enforce_membership_and_published_state() -> No
     assert bad_ref.value.code == "FEED_REF_INVALID"
 
 
+def test_feed_item_projects_only_a_readable_selected_source_message() -> None:
+    app, _fs, _space = _wired_app()
+    recap = next(e for e in app.conversations[GROUP_ID].entries if e["messageId"] == RECAP_PUB_ID)
+    recap["replyTo"] = {"messageId": ASKED_MSG_ID, "from": OWNER_ID}
+    item = _call(app, "get", conversationId=GROUP_ID, blockId=RECAP_PUB_ID)["item"]
+    assert item["sourceMessage"] == {
+        "messageId": ASKED_MSG_ID,
+        "authorName": "user:alice",
+        "excerpt": ASKED_MSG_ID,
+    }
+
+    recap["replyTo"] = {"messageId": "missing-source", "from": OWNER_ID}
+    assert _call(app, "get", conversationId=GROUP_ID, blockId=RECAP_PUB_ID)["item"]["sourceMessage"] is None
+
+
 def test_acl_revocation_unpublish_edit_and_legacy_method_rejection() -> None:
     app, _fs, _space = _wired_app()
     _call(app, "read", items=[{"conversationId": GROUP_ID, "blockId": RECAP_PUB_ID}])

@@ -112,6 +112,23 @@ function makeReplies(overrides: Partial<FeedRepliesViewModel> = {}): FeedReplies
 }
 
 describe('FeedBlockCard', () => {
+  it('renders only the selected source message with its stable id', () => {
+    render(
+      <FeedBlockCard
+        card={makeCard({
+          sourceMessage: { messageId: 'm.source', authorName: '陈默', excerpt: '原始消息正文' },
+        })}
+        copied={false}
+        actions={{}}
+      />,
+    );
+    const quote = document.querySelector('[data-quote-id="m.source"]');
+    expect(quote).not.toBeNull();
+    expect(quote).toHaveTextContent('陈默');
+    expect(quote).toHaveTextContent('原始消息正文');
+    expect(document.querySelector('[data-quote-id="m.other"]')).toBeNull();
+  });
+
   it('opens only the current bookmark action, restores focus and does not follow the card', async () => {
     const user = userEvent.setup();
     const onToggleSave = vi.fn();
