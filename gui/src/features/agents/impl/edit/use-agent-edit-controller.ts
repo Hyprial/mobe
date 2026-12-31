@@ -463,6 +463,32 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
   }, [load]);
 
   useEffect(() => {
+    const list = ports?.list;
+    if (creating || agentId === null || state.status !== 'ready' || !list) return undefined;
+    let live = true;
+    const refreshDirectoryState = async () => {
+      const rows = await list().catch(() => null);
+      if (!live || !rows) return;
+      const row = directoryRow(rows, agentId);
+      if (!row) return;
+      const sessionIdentity = inputRef.current.sessionIdentity;
+      patch({
+        agentDirectory: rows,
+        runState: runStateOf(row),
+        cwdVisible: cwdVisibleOf(row, sessionIdentity),
+        cwdEditable: cwdEditableOf(row, sessionIdentity),
+        observedCwd: row.cwd ?? null,
+        sessionRef: row.sessionRef ?? null,
+      });
+    };
+    const timer = window.setInterval(() => { void refreshDirectoryState(); }, 2000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [agentId, creating, patch, ports, state.status]);
+
+  useEffect(() => {
     const listAdapters = ports?.adapters;
     if (!listAdapters) return;
     let live = true;
