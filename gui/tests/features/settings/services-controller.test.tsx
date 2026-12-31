@@ -416,7 +416,7 @@ describe('shared service grant boundaries', () => {
     const { result, client } = await setup();
     const page = grantPage();
     if (kind === 'unreadable organization') page.unreadableOrgs.push(org);
-    else page.limitedGrantors.push(page.received[0]!.grantor);
+    else page.limitedGrantors.push({ grantor: page.received[0]!.grantor, org, reason: 'grantors' });
     vi.spyOn(client.service, 'grants').mockResolvedValue(page);
     await act(async () => { result.current.actions!.onRefresh!(); });
     await waitFor(() => expect(result.current.model?.loading).toBe(false));
