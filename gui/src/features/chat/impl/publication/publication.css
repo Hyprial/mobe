@@ -1,0 +1,28 @@
+.chat-publication {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-3);
+  overflow-wrap: anywhere;
+}
+
+.chat-publication__context {
+  display: grid;
+  gap: var(--ui-space-1);
+  font-size: var(--ui-text-sm);
+  color: var(--ui-ink-2);
+}
+
+.chat-publication blockquote {
+  margin: 0;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-inline-start: var(--ui-space-1) solid var(--ui-accent);
+  color: var(--ui-ink-2);
+  background: var(--ui-accent-wash);
+  white-space: pre-wrap;
+  max-height: 20vh;
+  overflow: auto;
+}
+
+.chat-publication textarea {
+  resize: vertical;
+}

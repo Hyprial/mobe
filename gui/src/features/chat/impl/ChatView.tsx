@@ -32,6 +32,7 @@ import { ApplyForGroup } from './admission/Admission';
 import { PeerMore } from './admission/PeerMore';
 import type { PeerApplication } from './admission/use-peer-application';
 import type { ChatActions, ChatTabs, ChatViewModel } from './chat-view-model';
+import { PublicationDialog } from './publication/PublicationDialog';
 import { Composer } from './composer/Composer';
 import { MessageList } from './message/MessageList';
 import { MainAgentAssist } from './main-agent/MainAgentAssist';
@@ -278,6 +279,7 @@ export function ChatView({ model, actions, mainAgent, application, waiting }: Ch
       <div className="chat-view__body">
         <Body model={model} actions={actions} mainAgent={mainAgent} />
       </div>
+      {composerShown && actions.publication && <PublicationDialog model={actions.publication} />}
       <Outgoing model={model} actions={actions} onAbandon={abandon} />
       {closed && !removed && <p className="chat-view__line" role="note">{MEMBERSHIP_COPY}</p>}
       {!closed && model.subject && model.composer.capability === 'readonly' && (
@@ -287,7 +289,7 @@ export function ChatView({ model, actions, mainAgent, application, waiting }: Ch
       {mainAgent && <MainAgentAssist assist={mainAgent} status={model.status} />}
       {composerShown && (
         <Composer model={model.composer} inputRef={composerInput} formRef={composerForm} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
-          onRecapDraftChange={actions.onRecapDraftChange}
+          onRecapDraftChange={actions.onRecapDraftChange} onOpenPublication={actions.onOpenPublication}
           onMentionsNeeded={actions.onMentionsNeeded} onMention={actions.onMention} onCancelQuote={actions.onCancelQuote} />
       )}
     </section>

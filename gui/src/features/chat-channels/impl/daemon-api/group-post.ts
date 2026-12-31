@@ -86,8 +86,13 @@ export function isGroupPostMethodRefused(outcome: GroupPostOutcome): outcome is 
   return outcome.status === 'not-started' && outcome.reason === 'method-refused';
 }
 
+export interface GroupPostAttempt {
+  readonly retryKey?: string;
+  readonly onDispatch?: (key: string) => void;
+}
+
 export interface GroupPostApi {
-  post(intent: GroupPostIntent): Promise<GroupPostOutcome>;
+  post(intent: GroupPostIntent, attempt?: GroupPostAttempt): Promise<GroupPostOutcome>;
 }
 
 export interface GroupPostOptions {
@@ -189,7 +194,7 @@ export function createGroupPostApiFromClient(
     ?? ((count: number) => globalThis.crypto.getRandomValues(new Uint8Array(count)));
 
   return {
-    async post(intent) {
+    async post(intent, attempt) {
       const params = normalise(intent);
       if (params === null) {
         return { status: 'not-started', reason: 'invalid-intent', notice: GROUP_POST_INVALID_INTENT_NOTICE };
@@ -206,15 +211,20 @@ export function createGroupPostApiFromClient(
           source: 'conversations.post',
         };
       }
+      const retryKey = attempt?.retryKey ?? params.operationKey;
+      if (retryKey !== undefined && !OPERATION_KEY_PATTERN.test(retryKey)) {
+        return { status: 'not-started', reason: 'invalid-intent', notice: GROUP_POST_INVALID_INTENT_NOTICE };
+      }
       let operationKey: string;
       try {
-        operationKey = params.operationKey ?? newOperationKey(randomBytes);
+        operationKey = retryKey ?? newOperationKey(randomBytes);
       } catch {
         return { status: 'not-started', reason: 'key-generation-failed', notice: GROUP_POST_KEY_FAILED_NOTICE };
       }
       try {
         const payload = { ...params };
         delete payload.operationKey;
+        attempt?.onDispatch?.(operationKey);
         const raw = await client.conversations.post({ ...payload, idempotencyKey: operationKey });
         const accepted = acceptedPost(raw, operationKey, params.conversationId);
         if (accepted === null) {

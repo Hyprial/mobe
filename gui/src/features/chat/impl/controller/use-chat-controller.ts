@@ -77,6 +77,7 @@ import { useSharedConnectedChat } from './shared-connected-chat';
 import { useSharedGroupAdmin } from './shared-group-admin';
 import { prepareAssistantDraft } from '../../../agents';
 import { usePageAvailable } from '../../../../app/page-availability';
+import { usePublication } from '../publication/use-publication';
 import { useRecapController } from './use-recap-controller';
 import { useGroupTabs } from './group-tabs';
 import { useReadMarker } from './use-read-marker';
@@ -432,9 +433,9 @@ function useChatProjection({
     ? groupSendState.pendingMessages[groupSelected] : directEntry?.pendingMessage;
   const hasRecapBlock = groupMessages.some(message => message.blockKind === 'recap');
   useEffect(() => {
-    if (!groupSelected || !hasRecapBlock || !groupAdmin) return;
+    if (!groupSelected || (!hasRecapBlock && !recap?.setPublished) || !groupAdmin) return;
     void groupAdmin.ensureMembersLoaded(groupSelected);
-  }, [groupSelected, hasRecapBlock, groupAdmin]);
+  }, [groupSelected, hasRecapBlock, groupAdmin, recap?.setPublished]);
   useEffect(() => {
     if (!groupController) return undefined;
     const recheck = () => { if (document.visibilityState !== 'hidden') void groupController.recheckAccess(); };
@@ -629,6 +630,14 @@ function useChatProjection({
   });
   const groupComposing = groupSelected !== null && groupSend !== null && model.composer.capability === 'ready';
 
+  const publication = usePublication({
+    group: groupComposing && groupSendable && !groupEntry?.membershipStatus ? groupSelected : null,
+    title: subject?.title ?? '当前群聊', author: participant,
+    name: selfGroupMember?.displayName || '我', allowed: canPublishRecap && !groupEntry?.stale,
+    scope: capabilities, store: capabilities.chatDrafts?.store, messages: groupMessages,
+    post: capabilities.groupPost, read: capabilities.groupChatRead, publish: recap?.setPublished,
+    refresh: refreshActiveHistory,
+  });
   const panel = subject?.panel ?? null;
   const createShown = usePageAvailable('agent-create');
   const contactsShown = usePageAvailable('contacts');
@@ -685,6 +694,7 @@ function useChatProjection({
       navigate({ page: 'agent-create' });
     } : undefined,
     ...recaps.actions,
+    ...publication,
     onLatestVisible,
     onRecapDraftChange: (draft) => {
       if (groupSelected) groupSend?.setRecapDraft(groupSelected, draft);
