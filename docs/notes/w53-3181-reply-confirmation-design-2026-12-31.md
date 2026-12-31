@@ -57,3 +57,11 @@
 提交前的格式、字段类型、动态块/根群关系、父回复归属和目标校验失败只返回 `INVALID_ARGUMENT` 且不写记录。通过校验后的权限或发布状态失败写 `denied`，同键的已校验目标冲突写终态 `target-mismatch`，显式取消写 `cancelled`。`denied`、`target-mismatch`、`cancelled` 或其他非成功终态重新提交未改稿时必须重新确认并生成新键。
 
 终态唯一约束改为 `(principal, pendingOperationKey)`，认证 session 作为原操作绑定和查询条件。不同 session 重放同一 principal 的键返回 `target-mismatch`，不产生新记录或消息，也不能清理新会话草稿。若记录保留的 `messageId` 缺失或不可读，查询返回新的 `record-incomplete`，不降级为成功、未发送或 `absent`，不触发重发。
+
+## 修订 2026-12-31-r8
+
+本轮复审进一步收敛语义。明确成功且带有已校验 `messageId` 的旧 daemon 回执仍可按旧发送语义清除完全匹配草稿；“写入回执不能单独证明”只针对回执丢失、超时或未知结果。
+
+下架和失权分为两个时点。提交前结构、目标或当前资格不成立时返回 `INVALID_ARGUMENT` 且不写记录。请求已经通过校验并被 daemon 接受后，若实际写入前状态变化，才写 `denied` 终态。`target-mismatch` 仅是同键目标冲突或跨 session 重放的响应状态，不写终态，终态 `outcome` 只有 `confirmed`、`denied`、`cancelled`。
+
+`denied`、`cancelled` 和 `target-mismatch` 的未改稿只有用户再次确认时才可生成新键提交，禁止自动重试。此前 r7 中把 `target-mismatch` 写入终态的表述由本修订收敛为响应状态。`record-incomplete` 继续表示终态记录存在但其 `messageId` 缺失或不可读。
