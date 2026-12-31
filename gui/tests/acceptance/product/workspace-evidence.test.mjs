@@ -411,11 +411,13 @@ test.each(['::before', '::after'])('the %s host and its ancestors limit the visi
   assert.equal(cover('opacity:1', 'clip-path:inset(0)'), false);
 });
 
-function paintedPrefix(style, surface, left = 43) {
+function paintedPrefix(style, surface, left = 43, layer = 'auto') {
   const attribute = surface === 'host' ? '' :
-    `data-mask="${surface}" data-left="0" data-paint='{"backgroundColor":"white"}'`;
+    `data-mask="${surface}" data-left="0" data-paint='{"backgroundColor":"white","zIndex":"${layer}"}'`;
   const color = surface === 'host' ? 'white' : 'transparent';
-  const mask = `<i ${attribute} style="position:absolute;pointer-events:none;left:${left}px;width:12px;background:${color}"></i>`;
+  const z = surface === 'host' ? layer : 'auto';
+  const mask = `<i ${attribute} style="position:absolute;pointer-events:none;left:${left}px;width:12px;` +
+    `background:${color};z-index:${z}"></i>`;
   return detailLine('', 'style="position:relative"').replace('path-head">/local',
     `path-head" style="${style}">/local${mask}`);
 }
@@ -437,13 +439,33 @@ test.each(['host', '::before', '::after'])('paint containment clips the %s but l
   }
 });
 
-test.each(['host', '::before', '::after'])('the %s stays within the prefix stacking context', surface => {
-  const sample = (head, tail) => paintedPrefix('contain:layout;' + head, surface)
+function stackedPrefix(surface, head, tail, position, layer = 5) {
+  return paintedPrefix('contain:layout;z-index:' + head, surface, 43, layer)
     .replace('class="agent-panel__path"', 'class="agent-panel__path" style="display:flex"')
-    .replace('path-tail"', 'path-tail" style="position:relative;' + tail + '"');
-  assert.equal(shown(sample('', ''), { details: true }), true);
-  assert.equal(shown(sample('z-index:2', 'z-index:1'), { details: true }), false);
-  assert.equal(shown(sample('z-index:1', 'z-index:2'), { details: true }), true);
+    .replace('path-tail"', `path-tail" style="position:${position};z-index:${tail}"`);
+}
+
+test.each(['host', '::before', '::after'])('the %s stays within the prefix stacking context', surface => {
+  const visible = (head, tail) => shown(stackedPrefix(surface, head, tail, 'relative'), { details: true });
+  assert.equal(visible('auto', 'auto'), true);
+  assert.equal(visible(2, 1), false);
+  assert.equal(visible(1, 2), true);
+});
+
+test.each(['host', '::before', '::after'])('a negative %s stays in its prefix stacking context', surface => {
+  const visible = (head, tail) => shown(stackedPrefix(surface, head, tail, 'relative', -1), { details: true });
+  assert.equal(visible(2, 1), false);
+  assert.equal(visible(1, 2), true);
+  assert.equal(visible(2, 2), true);
+});
+
+test.each(['host', '::before', '::after'])('a static flex tail can paint over the %s', surface => {
+  const visible = (head, tail) => shown(stackedPrefix(surface, head, tail, 'static'), { details: true });
+  assert.equal(visible(1, 2), true);
+  assert.equal(visible(2, 1), false);
+  assert.equal(visible(0, 0), true);
+  assert.equal(visible(0, 'auto'), false);
+  assert.equal(visible(-1, 'auto'), true);
 });
 
 test.each(['::before', '::after'])('the %s from an ellipsized prefix is clipped at its padding edge', pseudo => {

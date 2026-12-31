@@ -113,20 +113,44 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
     }
     return left < right && top < bottom ? { left, right, top, bottom } : null;
   }
-  function laterTail(path) {
-    const head = path.firstElementChild;
-    const tail = head?.nextElementSibling;
-    if (!head?.matches('.agent-panel__path-head') || !tail?.matches('.agent-panel__path-tail')) return null;
-    const a = getComputedStyle(head);
-    const b = getComputedStyle(tail);
-    if (!/\b(layout|paint|strict|content)\b/.test(a.contain) || b.position !== 'relative' ||
-        !['flex', 'inline-flex'].includes(getComputedStyle(path).display)) return null;
-    const level = (Number(b.zIndex) || 0) - (Number(a.zIndex) || 0);
-    return level > 0 || (level === 0 && Number(b.order) >= Number(a.order)) ? tail : null;
+  function stackingPath(host, scope, layer) {
+    const chain = layer ? [layer] : [];
+    for (let node = host; node && node !== scope; node = node.parentElement) {
+      const css = getComputedStyle(node);
+      const positioned = css.position && css.position !== 'static';
+      const item = /^(inline-)?(flex|grid)$/.test(getComputedStyle(node.parentElement).display);
+      const indexed = (positioned || item) && css.zIndex && css.zIndex !== 'auto';
+      const effects = [css.transform, css.translate, css.rotate, css.scale, css.perspective,
+        css.filter, css.backdropFilter, css.clipPath];
+      if (indexed || css.position === 'fixed' || css.position === 'sticky' || css.isolation === 'isolate' ||
+          (css.opacity && Number(css.opacity) < 1) || effects.some(value => value && value !== 'none') ||
+          /\b(layout|paint|strict|content)\b/.test(css.contain) || (positioned && !chain.length)) {
+        chain.push({ node, level: indexed ? Number(css.zIndex) : 0 });
+      }
+    }
+    return chain.reverse();
+  }
+  function drawnAbove(layer, text) {
+    let i = 0;
+    while (i < layer.length - 1 && layer[i].node === text[i]?.node) i++;
+    const a = layer[i];
+    const b = text[i];
+    if (!b) return a.level >= 0;
+    if (a.level !== b.level) return a.level > b.level;
+    if (b.node.contains(a.node)) return true;
+    if (a.node.contains(b.node)) return a.pseudo === '::after';
+    let left = a.node;
+    let right = b.node;
+    while (!left.parentElement.contains(right)) left = left.parentElement;
+    while (right.parentElement !== left.parentElement) right = right.parentElement;
+    if (/^(inline-)?(flex|grid)$/.test(getComputedStyle(left.parentElement).display)) {
+      const order = Number(getComputedStyle(left).order) - Number(getComputedStyle(right).order);
+      if (order) return order > 0;
+    }
+    return !!(left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_PRECEDING);
   }
   function covers(path) {
     const layers = [];
-    const tail = laterTail(path);
     const transparent = new Set();
     const hosts = [];
     const cell = path.closest('dd');
@@ -148,7 +172,7 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
         const style = getComputedStyle(node, pseudo);
         if (pseudo && (!style.content || ['none', 'normal'].includes(style.content))) continue;
         if (style.position !== 'absolute' && style.position !== 'fixed') continue;
-        if (style.display === 'none' || style.visibility === 'hidden' || Number(style.zIndex) < 0) continue;
+        if (style.display === 'none' || style.visibility === 'hidden') continue;
         const { borders, painted, fill, empty } = paint(style);
         const parent = containingBlock(pseudo ? node : node.parentElement, style.position === 'fixed');
         const box = pseudo ? pseudoBox(style, node, parent, borders) : node.getBoundingClientRect();
@@ -161,12 +185,21 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
           if (ornament && paint(getComputedStyle(node)).empty) transparent.add(node);
           hosts.push({ node, box, owner: node.getBoundingClientRect() });
         }
-        if (!invisible && !empty) layers.push({ node, pseudo, box, bounds, painted });
+        if (!invisible && !empty && (pseudo || !node.contains(path))) {
+          const layer = { node, pseudo, level: Number(style.zIndex) || 0 };
+          const stack = stackingPath(pseudo ? node : node.parentElement, scope, layer);
+          layers.push({ node, pseudo, box, bounds, painted, stack });
+        }
       }
     }
+    const foreground = new Map();
     return (span, x, y) => {
-      if (layers.some(({ node, pseudo, box, bounds, painted }) =>
-        (pseudo || !node.contains(span)) && !(tail?.contains(span) && path.firstElementChild.contains(node)) &&
+      if (layers.length && !foreground.has(span)) {
+        const text = stackingPath(span, scope);
+        foreground.set(span, layers.filter(({ node, pseudo, stack }) =>
+          (pseudo || !node.contains(span)) && drawnAbove(stack, text)));
+      }
+      if (foreground.get(span)?.some(({ box, bounds, painted }) =>
         x >= bounds.left && x < bounds.right && y >= bounds.top &&
         y < bounds.bottom && painted(box, x, y))) return false;
       const hit = document.elementFromPoint(x, y);
