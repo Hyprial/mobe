@@ -464,7 +464,7 @@ function useChatProjection({
   const serviceUnavailableNotice = directSelected?.startsWith('agent:')
     && directEntry?.conversationId
     && unaddressable === '这个 Agent 已不在目录中，只能查看。'
-    ? '原服务不可用，请核对账号和组织。' : null;
+    ? '账号服务不可用，请检查本机服务后刷新状态。' : null;
   const sendable = !directEntry?.historyRevoked && capabilities.chatSend !== undefined && trusted && unaddressable === null
     && (capabilities.chatTargets !== undefined
       || Boolean(verified.row && verified.row.uri === directSelected)
