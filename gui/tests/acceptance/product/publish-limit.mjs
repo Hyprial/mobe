@@ -1,6 +1,7 @@
 /** F24.04. Probe each published edit in isolation, and withdraw from both user-facing entry points. */
 import assert from 'node:assert/strict';
-import { button, desktop, from, postCard, product } from './journey.mjs';
+import { button, desktop, from, postCard } from './journey.mjs';
+import { observedProduct } from './daily-result.mjs';
 import { canWithdraw, cardMenu, confirmWithdrawal, editOffered } from './publication-actions.mjs';
 import { whileRefreshing } from './pending-publication.mjs';
 import { seedUnread } from './unread-state.mjs';
@@ -49,7 +50,9 @@ async function otherAuthor(check) {
       const source = item(page, ref.blockId);
       await source.waitFor();
       assert.equal(await editOffered(source), false);
-      assert.equal(await button(source, '下架').count(), Number(canWithdraw(ref, post)));
+      assert.equal(post.publishedBy.id, from);
+      assert.equal(canWithdraw(ref, post), true);
+      assert.equal(await button(source, '下架').count(), 1);
       await openList(page);
       const card = postCard(page, ref);
       await card.waitFor();
@@ -93,7 +96,7 @@ async function fromChat(session) {
   assert.equal(session.count(method), start + 1);
 }
 
-await product('F24.04', async ({ check, block }) => {
+await observedProduct('F24.04', async ({ check, block }) => {
   await room(async session => {
     await check('action', () => locked(session, session.posts[0], { message: '已发布后的改写' }));
     await check('action', () => locked(session, session.posts[1], { tags: ['改写'] }));
@@ -104,8 +107,10 @@ await product('F24.04', async ({ check, block }) => {
     const before = (await history(session)).find(entry => entry.messageId === session.posts[0].blockId);
     let result;
     await check('recovery', async () => {
-      result = await whileRefreshing(session, withdraw, block);
-      assert.deepEqual(result, { prompted: true, copy: true, cancelled: true });
+      const attempt = await whileRefreshing(session, withdraw, block);
+      assert.deepEqual(attempt.withdrawal, { prompted: true, copy: true, cancelled: true });
+      if (!attempt.observed) block('recovery', 'Withdrawal verified without a completed stale-response check');
+      result = attempt.withdrawal;
     });
     if (!result) {
       block('outcome', 'Feed withdrawal incomplete');

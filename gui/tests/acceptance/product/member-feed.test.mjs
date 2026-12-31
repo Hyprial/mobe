@@ -12,7 +12,7 @@ const label = { title: target.title, message: target.message, publisher: by.disp
 test('member history, both views and the single group block have the same identity', () => {
   assert.equal(memberSource(target, post, post, [row]), true);
   const home = { ...post, org: null };
-  assert.equal(memberSource({ ...target, org: null }, home, home, [row]), true);
+  assert.equal(memberSource({ ...target, org: null }, home, home, [row]), false);
   assert.equal(memberSource(target, home, home, [row]), false);
   assert.equal(memberSource({ ...target, org: null }, post, home, [row]), false);
   assert.equal(memberSource(target, post, { ...post, author: { ...by, displayName: '乙' } }, [row]), false);
@@ -27,6 +27,15 @@ test('member history, both views and the single group block have the same identi
     { published: false }, { kind: 'message' }, { blockId: 'other' }, { author: 'user:other' }, { publishedBy: 'user:other' }]) assert.equal(memberSource(target, post, post, [{ ...row, ...change }]), false);
   assert.equal(memberSource(target, post, post, [row, row]), false);
   assert.equal(memberSource(target, post, post, []), false);
+});
+
+test('a regular group member cannot withdraw even when both reads grant the same wrong permission', () => {
+  const manager = { ...post, canUnpublish: true };
+  assert.equal(memberSource(target, manager, manager, [row]), false);
+  assert.equal(memberSource(target, manager, manager, [row], true), true);
+  assert.equal(memberSource(target, post, post, [row], true), false);
+  assert.equal(memberSource(target, manager, post, [row]), false);
+  assert.equal(memberSource(target, post, { ...post, canUnpublish: undefined }, [row]), false);
 });
 
 test('a duplicate, wrong author, wrong source, wrong body or same ID in another group cannot satisfy either route', () => {
@@ -63,11 +72,11 @@ for (const method of ['feed.blocks.get', 'feed.blocks.recover', 'feed.blocks.lis
     for (const change of [{ ok: false }, { method: 'wrong' }, { schemaVersion: 0 }, { dispatch: 'unknown' }, { result: {} }]) {
       assert.equal(readerPage(target, post, page(post, change)), false);
     }
-    for (const change of [{ ref: 'stale' }, { org: null }, { blockId: 'other' }, { conversationId: 'other' },
+    for (const change of [{ canUnpublish: true }, { canUnpublish: null }, { ref: 'stale' }, { org: null }, { blockId: 'other' }, { conversationId: 'other' },
       { author: { ...by, displayName: '其他人' } }, { publishedBy: { ...by, kind: 'agent' } }]) {
       assert.equal(readerPage(target, post, page({ ...post, ...change })), false);
     }
-    const wrong = [{ org: 'other' }, { conversationId: 'other' }, { blockId: 'other' }];
+    const wrong = [{ org: undefined }, { org: 'other' }, { conversationId: 'other' }, { blockId: 'other' }];
     if (!get) wrong.push({ tag: '不相关' }, { cursor: 'next' }, { list: 'liked' });
     for (const change of wrong) assert.equal(readerPage(target, post, page(post, {}, { ...params, ...change })), false);
     if (method === 'feed.blocks.recover') for (const state of ['syncing', undefined, 'unknown']) {
@@ -79,16 +88,17 @@ test('empty reader distinguishes complete, limited to this machine and partial r
   const labels = { complete: '', partial: '部分动态尚未同步', unpaired: '当前仅显示本机动态。' };
   for (const [state, label] of Object.entries(labels)) {
     const body = { method: 'feed.blocks.recover', schemaVersion: 1, dispatch: 'dispatched', ok: true, result: { state, items: [] } };
-    const read = { status: 200, params: { limit: 20 }, body };
+    const read = { status: 200, params: { org: target.org, limit: 20 }, body };
     const shown = { count: 0, label, retry: Number(state !== 'complete'), empty: Number(state === 'complete') };
-    assert.equal(emptyEvidence(read, shown), true);
+    assert.equal(emptyEvidence(read, shown, target.org), true);
+    assert.equal(emptyEvidence({ ...read, params: { limit: 20 } }, shown, target.org), false);
     for (const change of [{ count: 1 }, { label: label ? '' : labels.partial }, { retry: 1 - shown.retry }, { empty: 1 - shown.empty }]) {
-      assert.equal(emptyEvidence(read, { ...shown, ...change }), false);
+      assert.equal(emptyEvidence(read, { ...shown, ...change }, target.org), false);
     }
     for (const change of [{ status: 500 }, { params: { tag: 'design' } }, { params: { org: 'another' } },
       { body: { ...body, ok: false } }, { body: { ...body, dispatch: 'unknown' } },
       { body: { ...body, result: { state, items: [post] } } }, { body: { ...body, result: { state: 'syncing', items: [] } } }]) {
-      assert.equal(emptyEvidence({ ...read, ...change }, shown), false);
+      assert.equal(emptyEvidence({ ...read, ...change }, shown, target.org), false);
     }
   }
 });

@@ -13,19 +13,28 @@ export function menuBelongsTo(trigger, { attribute, key }) {
   const id = trigger.getAttribute('aria-controls');
   if (!id) return false;
   const targets = Array.from(root.ownerDocument.querySelectorAll('[id]')).filter(el => el.id === id);
-  if (targets.length !== 1 || !root.contains(targets[0])) return false;
-  const menus = root.querySelectorAll('[role="menu"]');
-  return menus.length === 1 && targets[0].contains(menus[0]) && menus[0].closest('[' + attribute + ']') === root;
+  if (targets.length !== 1) return false;
+  const owners = [...root.ownerDocument.querySelectorAll('[aria-controls]')].filter(el => el.getAttribute('aria-controls').split(/\s+/).includes(id));
+  if (owners.length !== 1 || owners[0] !== trigger) return false;
+  const [popup] = targets;
+  const menus = [...popup.querySelectorAll('[role="menu"]')];
+  if (popup.matches('[role="menu"]')) menus.push(popup);
+  if (menus.length !== 1) return false;
+  const owner = menus[0].closest('[data-message-id], [data-block-key]');
+  return (owner === root || !owner) && !popup.contains(trigger);
 }
 
 export async function openActions(scope, attribute, key) {
   await scope.hover();
   const chat = attribute === 'data-message-id';
-  const trigger = button(scope, chat ? /^(消息操作|更多操作|更多|消息菜单)$/ : /^(更多|动态菜单)/);
+  const trigger = button(scope, chat ? '消息操作' : /^(更多|动态菜单)$/);
   await trigger.first().waitFor({ timeout: 4000 });
   assert.equal(await trigger.count(), 1);
   await trigger.click();
-  const menu = scope.getByRole('menu');
+  const id = await trigger.getAttribute('aria-controls');
+  assert.ok(id && !/\s/.test(id));
+  const popup = scope.page().locator('[id=' + JSON.stringify(id) + ']');
+  const menu = popup.and(scope.page().getByRole('menu')).or(popup.getByRole('menu'));
   await menu.first().waitFor({ timeout: 4000 });
   assert.equal(await menu.count(), 1);
   assert.ok(await trigger.evaluate(menuBelongsTo, { attribute, key }));
@@ -141,5 +150,55 @@ export function quoteEvidence(expected, row, post) {
   const same = value => value?.conversationId === expected.conversationId && value.blockId === expected.blockId &&
     value.message === expected.message && isDeepStrictEqual(value.tags, expected.tags);
   return same(row) && same(post) && row.messageId === expected.blockId && row.published === true &&
-    row.kind === 'recap' && row.replyTo?.messageId === expected.source && samePublisher(row, post, expected.user);
+    row.kind === 'recap' && row.replyTo?.messageId === expected.source && samePublisher(row, post, expected.user) &&
+    Boolean(expected.source && expected.excerpt && expected.publisher) &&
+    post.sourceMessage?.messageId === expected.source && post.sourceMessage.excerpt === expected.excerpt &&
+    post.sourceMessage.authorName === expected.publisher;
+}
+
+export function plainMessage(params, group, message) {
+  return params?.conversationId === group && params.message === message &&
+    (params.kind === undefined || params.kind === 'message') &&
+    (params.summary === undefined || params.summary === message) &&
+    (!params.tags || (Array.isArray(params.tags) && !params.tags.length)) && !params.replyTo && !params.published;
+}
+
+export async function readPublishedCard(request, dropped, target) {
+  if (dropped.length !== 1 || request.method() !== 'POST') return false;
+  const [write] = dropped;
+  const matches = row => row?.conversationId === target.conversationId && row.blockId === target.blockId;
+  const member = actor => actor?.kind === 'user' && actor.id === target.user;
+  const written = write.request?.params;
+  const receipt = write.response?.result;
+  if (write.method !== method || !matches(written) || !written.published || written.from !== target.user ||
+    !matches(receipt) || receipt.published !== true || !member(receipt.publishedBy)) return false;
+  const methods = ['conversations.history', 'feed.blocks.get', 'feed.blocks.list', 'feed.blocks.recover'];
+  const name = methods.find(candidate => request.url() === target.origin + '/daemon/request/' + candidate);
+  if (!name) return false;
+  const params = request.postDataJSON();
+  const history = name === 'conversations.history';
+  const get = name === 'feed.blocks.get';
+  if (!params || (history && params.conversationId !== target.conversationId) || (get && !matches(params))) return false;
+  const response = await request.response();
+  if (response?.status() !== 200) return false;
+  const body = await response.json();
+  if (body?.ok !== true || body.schemaVersion !== 1 || body.method !== name ||
+    body.dispatch !== 'dispatched' || !body.requestId) return false;
+  const values = history ? body.result?.entries : get ? [body.result?.item] : body.result?.items;
+  if (!Array.isArray(values)) return false;
+  const rows = values.filter(matches);
+  const [row] = rows;
+  if (rows.length !== 1 || row.message !== target.message || !isDeepStrictEqual(row.tags, target.tags)) return false;
+  return history ? row.messageId === target.blockId && row.kind === 'recap' && row.published === true &&
+    row.author === target.user && row.publishedBy === target.user && row.from === target.user :
+    member(row.author) && member(row.publishedBy);
+}
+
+export async function confirmAfterRefusal(page, confirm, attempt) {
+  const endpoint = new URL('/daemon/request/conversations.post', page.url()).href;
+  const [request] = await Promise.all([
+    page.waitForRequest(r => r.method() === 'POST' && r.url() === endpoint),
+    confirm.click(),
+  ]);
+  assert.ok(sameAttempt(attempt, request.postDataJSON()));
 }

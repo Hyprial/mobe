@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { chatPage, recentConversation } from '../support/browser.mjs';
 import { delay, waitFor } from '../support/home.mjs';
 import { selectedGroup } from './reader-evidence.mjs';
-import { button, from, postCard, product } from './journey.mjs';
+import { button, from, postCard } from './journey.mjs';
+import { observedProduct } from './daily-result.mjs';
 import { cancelDraft, checkDraft, openDraft } from './draft-dialog.mjs';
 import { matchesPublication, visibleText } from './daily-checks.mjs';
 import { openActions, quoteEvidence } from './publication-actions.mjs';
 import { backToPost, viewPublication } from './publication-entries.mjs';
 import { quoted } from './post-room.mjs';
-import { compose, field, item, labels, method, mode, select, tags, text, verifySingle, writer } from './publication.mjs';
+import { compose, field, item, labels, listed, method, mode, select, tags, text, verifySingle, writer } from './publication.mjs';
 
 async function confirmSelection(page, id) {
   const current = page.getByRole('navigation', { name: '最近对话' }).locator('[data-conversation-id] [aria-current="true"]');
@@ -37,7 +38,7 @@ async function quote(session, source, other, publisher) {
   assert.equal(await visibleText(selected.locator('.chat-message__bubble')), source.message);
   assert.equal(await button(selected, /引用到动态|发动态|引用发动态/).count(), 0);
   const menu = await openActions(selected, 'data-message-id', source.messageId);
-  const entry = menu.getByRole('menuitem', { name: '发动态', exact: true });
+  const entry = menu.getByRole('menuitem', { name: /^(引用到动态|发动态)$/ });
   assert.equal(await entry.count(), 1);
   await entry.click();
   const dialog = page.getByRole('dialog').filter({ has: button(page, '确认发布') });
@@ -73,9 +74,11 @@ async function isolation(session, before, publisher) {
   }
   const fresh = await quote(session, a, b, publisher);
   await checkDraft(fresh, true);
+  await onlySource(fresh.dialog, a, b);
   await cancelDraft(fresh);
   const restored = await quote(session, b, a, publisher);
   await checkDraft(restored);
+  await onlySource(restored.dialog, b, a);
   await cancelDraft(restored);
   await unchanged();
 }
@@ -101,8 +104,12 @@ async function sendSelected(session, source, other, publisher, restored) {
   assert.ok(row.messageId && row.messageId !== source.messageId);
   const ref = { conversationId: group, blockId: row.messageId };
   const post = await verifySingle(session, ref);
-  const expected = { ...ref, source: source.messageId, user: from, title: '项目协作群', publisher, message, tags: topics };
+  const expected = { ...ref, source: source.messageId, excerpt: source.message,
+    user: from, title: '项目协作群', publisher, message, tags: topics };
   assert.ok(quoteEvidence(expected, row, post));
+  const listing = await listed(session, ref);
+  assert.equal(listing.length, 1);
+  assert.ok(quoteEvidence(expected, row, listing[0]));
   await quoted(page, row.messageId, source.messageId, message, source.message);
   const card = item(page, row.messageId);
   assert.equal(await card.locator('[data-quote-id]').count(), 1);
@@ -110,8 +117,19 @@ async function sendSelected(session, source, other, publisher, restored) {
   assert.ok((await card.getByRole('article').innerText()).includes(message));
   assert.deepEqual([count('conversations.post'), count(method)], before.map(n => n + 1));
   await viewPublication(session, expected, 'chat', { writes: before[1] + 1, code: 'F24.02' });
-  await onlySource(postCard(page, ref), source, other);
-  await backToPost(page, ref);
+  try {
+    const feed = postCard(page, ref);
+    await onlySource(feed, source, other);
+    const quote = feed.locator('[data-quote-id]');
+    assert.equal(await quote.count(), 1);
+    assert.equal(await quote.getAttribute('data-quote-id'), source.messageId);
+    assert.equal(await visibleText(quote.locator('.feed-card__quote-label')), '引用自 ' + publisher);
+    assert.equal(await visibleText(quote.locator('.feed-card__quote-text')), source.message);
+  } finally {
+    await backToPost(page, ref);
+  }
+  await quoted(page, row.messageId, source.messageId, message, source.message);
+  await onlySource(item(page, row.messageId), source, other);
   const cleared = await quote(session, source, other, publisher);
   await checkDraft(cleared, true);
   await cancelDraft(cleared);
@@ -165,7 +183,7 @@ async function separateReply(session) {
   assert.equal(count(method) + count('conversations.post'), 0);
 }
 
-await product('F24.02', async ({ check, block }) => {
+await observedProduct('F24.02', async ({ check, block }) => {
   await writer(async session => {
     const { originals: [a, b], group, history, ipc } = session;
     const before = await history();
@@ -197,6 +215,7 @@ await product('F24.02', async ({ check, block }) => {
         await check('recovery', async () => {
           await session.page.keyboard.press('Escape');
           await select(session.page, group);
+          await item(session.page, source.messageId).waitFor();
           await confirmSelection(session.page, group);
         });
       }
