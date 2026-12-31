@@ -8,7 +8,10 @@ const run = vi.hoisted(() => ({}));
 vi.mock('./paired-session.mjs', async original => ({
   ...await original(),
   pairedProduct: (id, exercise) => { run.exercise = exercise; },
-  until: async read => read(),
+  until: async (read, complete) => {
+    const first = await read();
+    return complete(first) ? first : read();
+  },
   personal: () => 'personal',
   admission: () => ({ joinId: 'original' }),
   history: () => [{ from: 'member', message: run.ready }],
@@ -31,6 +34,7 @@ async function scenario(role, faults) {
   const pair = role === 'A' ? { role, session, marker } : { role, session };
   run.ready = marker + ' window open';
   let writes = 0, stage = 'before', samples = 0;
+  const received = { synced: 0, reloaded: 0 };
   const groups = ['first', 'second'];
   const counts = () => stage === 'before' ? [1, 1] : [1, 0];
   const faulty = kind => faults.includes(stage + ' ' + kind);
@@ -67,7 +71,21 @@ async function scenario(role, faults) {
         { conversationId: 'second', unreadCount: counts()[1], lastReadMessageId: second },
         { conversationId: 'first', unreadCount: 1, lastReadMessageId: first },
       ];
-      if (stage === 'before') samples++;
+      if (stage === 'before') {
+        samples++;
+        if (samples === 2 && faulty('interrupted')) throw new Error('transport unavailable');
+      } else {
+        const pending = faulty('delayed');
+        const index = ++received[stage];
+        if (pending && index === 1) {
+          items[0].lastReadMessageId = 'in-transit';
+          items[0].unreadCount = 1;
+        } else if (index === (pending ? 2 : 1)) {
+          if (faulty('stale count')) items[0].unreadCount = 1;
+          if (faulty('wrong first')) items[1].unreadCount = 2;
+          if (faulty('offset')) items[1].unreadCount = 0;
+        } else if (faulty('late count')) items[0].unreadCount = 1;
+      }
       if (samples === 1 && faulty('initial overcount')) items[1].unreadCount = 2;
       if (samples === 1 && faulty('initial second overcount')) items[0].unreadCount = 2;
       if (samples === 1 && faulty('initial offset')) items[0].unreadCount = 0;
@@ -96,8 +114,14 @@ async function scenario(role, faults) {
     session: { page, count: () => writes },
     setup: { ids: ['incoming-one', 'incoming-two'], originalVersion: 1, before: ['untouched'], bellCount: 1, marker },
   }));
-  assert.equal(writes, role === 'A' ? 0 : 1);
-  assert.equal(stage, 'reloaded');
+  if (faults.includes('before interrupted')) {
+    assert.equal(samples, 2);
+    assert.equal(writes, 0);
+    assert.equal(stage, 'before');
+  } else {
+    assert.equal(writes, role === 'A' ? 0 : 1);
+    assert.equal(stage, 'reloaded');
+  }
   if (faults.some(fault => fault.startsWith('before initial '))) assert.equal(samples, 2);
   return Object.values(result.checks).map(s => s[0]).join('');
 }
@@ -154,6 +178,27 @@ for (const role of ['A', 'B']) {
     ['FFB', 'before second missing', 'synced miss'],
     ['FBF', 'before second missing', 'reloaded miss'],
     ['FFB', 'before missing', 'synced miss'],
+    ['BBB', 'before interrupted'],
+    ['FBB', 'before initial overcount', 'before interrupted'],
+    ['FBB', 'before initial second overcount', 'before interrupted'],
+    ['FBB', 'before first malformed', 'before interrupted'],
+    ['PFP', 'synced stale count'],
+    ['PPF', 'reloaded stale count'],
+    ['PFF', 'synced stale count', 'reloaded stale count'],
+    ['PFP', 'synced wrong first'],
+    ['PPF', 'reloaded wrong first'],
+    ['PFP', 'synced offset', 'synced stale count'],
+    ['PPF', 'reloaded offset', 'reloaded stale count'],
+    ['PFP', 'synced late count'],
+    ['PPF', 'reloaded late count'],
+    ['FFB', 'before first gap', 'synced stale count'],
+    ['FBF', 'before later missing row', 'reloaded stale count'],
+    ['PPP', 'reloaded delayed'],
+    ['PPF', 'reloaded delayed', 'reloaded stale count'],
+    ...role === 'A' ? [
+      ['PPP', 'synced delayed'],
+      ['PFP', 'synced delayed', 'synced stale count'],
+    ] : [],
     ['PFP', 'synced moved'],
     ['PPF', 'reloaded moved'],
     ['PFP', 'existing', 'synced moved'],

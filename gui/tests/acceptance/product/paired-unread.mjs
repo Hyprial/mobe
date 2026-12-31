@@ -93,6 +93,7 @@ function position({ lastReadMessageId: id }) {
 function checkPositions(items, ids, before) {
   const [first, second] = items.map(position);
   assert.equal(second, ids[1]);
+  assert.deepEqual(items.map(row => row.unreadCount), [1, 0]);
   assert.notEqual(first, undefined);
   assert.notEqual(first, ids[0]);
   if (before?.[0] !== undefined) assert.equal(first, before[0]);
@@ -159,13 +160,22 @@ await pairedProduct('F27.02', async lab => {
   await step('action', async () => {
     const expected = [1, 1];
     const first = await read(lab, initial.positions);
-    const rows = await totals(lab, expected, { baseline: initial });
-    assert.deepEqual(first.map(row => row.unreadCount), expected);
     const positions = first.map(position);
-    positions.forEach((id, i) => {
-      assert.notEqual(id, undefined);
-      assert.notEqual(id, ids[i]);
-    });
+    const checkFirst = () => {
+      assert.deepEqual(first.map(row => row.unreadCount), expected);
+      positions.forEach((id, i) => {
+        assert.notEqual(id, undefined);
+        assert.notEqual(id, ids[i]);
+      });
+    };
+    let rows;
+    try {
+      rows = await totals(lab, expected, { baseline: initial });
+    } catch (error) {
+      await verifyLater('action', checkFirst);
+      throw error;
+    }
+    checkFirst();
     assert.deepEqual(rows.map(position), positions);
     complete = true;
     await checkContext(lab, space, before, bellCount);
