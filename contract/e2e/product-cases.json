@@ -215,8 +215,8 @@
       "deferred": ["F15.07", "F15.08", "F16.08", "F16.11", "F17.05"],
       "sections": [
         {"section": "主助手", "cases": [
-          {"id": "F15.01", "name": "首次设置 mobé", "test": null},
-          {"id": "F15.02", "name": "核对首答", "test": null},
+          {"id": "F15.01", "name": "首次设置 mobé", "test": "gui/tests/acceptance/product/first-assistant.mjs", "also": ["cancel"]},
+          {"id": "F15.02", "name": "核对首答", "test": "gui/tests/acceptance/product/assistant-answer.mjs", "also": ["reverse"]},
           {"id": "F15.03", "name": "建群失败后改用手动操作", "test": "gui/tests/acceptance/product/manual-group.mjs", "also": ["cancel"]},
           {"id": "F15.05", "name": "重置主助手", "test": "gui/tests/acceptance/product/reset-main.mjs", "also": ["cancel", "access", "context", "setup", "configuration", "history"]},
           {"id": "F15.06", "name": "停用和重新启用个人助手", "test": "gui/tests/acceptance/product/main-toggle.mjs", "also": ["stopped", "independent", "draft", "resume"]},
@@ -224,23 +224,23 @@
           {"id": "F15.08", "name": "只批准一次发布动态", "test": null}
         ]},
         {"section": "模型与工具", "cases": [
-          {"id": "F16.01", "name": "查看已有 AI 接入", "test": null},
-          {"id": "F16.02", "name": "使用账号登录", "test": null},
-          {"id": "F16.03", "name": "使用 API Key", "test": null},
+          {"id": "F16.01", "name": "查看已有 AI 接入", "test": "gui/tests/acceptance/product/access-list.mjs", "also": ["failure"]},
+          {"id": "F16.02", "name": "使用账号登录", "test": "gui/tests/acceptance/product/access-login.mjs", "also": ["cancel"]},
+          {"id": "F16.03", "name": "使用 API Key", "test": "gui/tests/acceptance/product/access-key.mjs", "also": ["redaction", "usable"]},
           {"id": "F16.04", "name": "检查账号连接", "test": "gui/tests/acceptance/product/credential-check.mjs", "also": ["read-only"]},
           {"id": "F16.05", "name": "停用或恢复模型账号", "test": "gui/tests/acceptance/product/account-toggle.mjs", "also": ["dependencies", "last-key", "connection", "original"]},
-          {"id": "F16.06", "name": "删除接入", "test": null},
-          {"id": "F16.07", "name": "安装缺少的工具", "test": null},
+          {"id": "F16.06", "name": "删除接入", "test": "gui/tests/acceptance/product/access-remove.mjs", "also": ["cancel"]},
+          {"id": "F16.07", "name": "安装缺少的工具", "test": "gui/tests/acceptance/product/missing-tool.mjs", "also": ["cancel"]},
           {"id": "F16.08", "name": "设置默认 AI 接入", "test": null},
           {"id": "F16.09", "name": "选择并验证模型", "test": "gui/tests/acceptance/product/model-selection.mjs", "also": ["offline", "reselect"]},
-          {"id": "F16.10", "name": "配置自定义服务商", "test": null},
+          {"id": "F16.10", "name": "配置自定义服务商", "test": "gui/tests/acceptance/product/custom-upstream.mjs", "also": ["invalid"]},
           {"id": "F16.11", "name": "删除前查找依赖", "test": null}
         ]},
         {"section": "创建、启停与重置", "cases": [
           {"id": "F17.01", "name": "创建 Agent", "test": "gui/tests/acceptance/product/create.mjs", "also": ["draft", "add-account", "defaults", "feedback", "two-running", "same-harness", "assistant", "invalid-directory", "correct-directory", "start-failure", "next-step", "diagnostics", "repair-directory", "retry-start", "organisation", "open-chat", "independent-stop", "independent-start"]},
           {"id": "F17.02", "name": "创建后自动启动", "test": "gui/tests/acceptance/product/start-after-create.mjs", "also": ["invalid-directory", "unique", "unknown", "diagnostics"]},
           {"id": "F17.03", "name": "编辑 Agent", "test": "gui/tests/acceptance/product/agent-edit-checks.mjs", "also": ["cancel", "avatar", "history", "identities"]},
-          {"id": "F17.04", "name": "更换 AI 接入或模型", "test": null},
+          {"id": "F17.04", "name": "更换 AI 接入或模型", "test": "gui/tests/acceptance/product/agent-model.mjs", "also": ["cancel", "stale"]},
           {"id": "F17.05", "name": "设置任务转交", "test": null},
           {"id": "F17.06", "name": "停用与恢复", "test": "gui/tests/acceptance/product/lifecycle.mjs", "also": ["independent", "restart", "history", "pending", "unknown"]},
           {"id": "F17.07", "name": "重置自建 Agent", "test": "gui/tests/acceptance/product/reset-worker.mjs", "also": ["cancel", "context", "configuration", "directory", "unknown", "history", "preview", "identity", "tools", "grants", "files", "other-account", "group", "org", "platform"]}
@@ -248,8 +248,8 @@
         {"section": "删除、绑定与保存", "cases": [
           {"id": "F17.08", "name": "删除自建 Agent", "test": "gui/tests/acceptance/product/agent-delete.mjs", "also": ["cancel", "conversations", "roster", "busy", "waiting"]},
           {"id": "F17.09", "name": "保存时自动检查", "test": "gui/tests/acceptance/product/agent-edit-checks.mjs", "also": ["path", "connections", "no-inference", "duplicate"]},
-          {"id": "F17.10", "name": "绑定平台应用", "test": null},
-          {"id": "F17.11", "name": "设置消息流向", "test": null},
+          {"id": "F17.10", "name": "绑定平台应用", "test": "gui/tests/acceptance/product/adapter-member.mjs", "also": ["occupied", "cancel"]},
+          {"id": "F17.11", "name": "设置消息流向", "test": "gui/tests/acceptance/product/cell-edges.mjs", "also": ["duplicate"]},
           {"id": "F17.12", "name": "删除接收 AI 工具", "test": "gui/tests/acceptance/product/remove-harness.mjs", "also": ["cancel", "last-member"]},
           {"id": "F17.13", "name": "保存基本和高级设置", "test": "gui/tests/acceptance/product/agent-edit-checks.mjs", "also": ["scope", "advanced", "conflict"]}
         ]}
