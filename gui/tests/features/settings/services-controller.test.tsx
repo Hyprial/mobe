@@ -412,6 +412,22 @@ describe('shared service grant boundaries', () => {
     expect(guide).not.toHaveBeenCalled();
   });
 
+  it.each(['unreadable organization', 'limited grantor'] as const)('disables received actions for an incomplete grant list (%s)', async kind => {
+    const { result, client } = await setup();
+    const page = grantPage();
+    if (kind === 'unreadable organization') page.unreadableOrgs.push(org);
+    else page.limitedGrantors.push(page.received[0]!.grantor);
+    vi.spyOn(client.service, 'grants').mockResolvedValue(page);
+    await act(async () => { result.current.actions!.onRefresh!(); });
+    await waitFor(() => expect(result.current.model?.loading).toBe(false));
+    expect(result.current.model?.grantsUnavailable).toBe(true);
+    render(<ServiceRows received model={result.current.model} actions={{ onConnect: vi.fn(), onGuide: vi.fn(), onDisconnect: vi.fn() }} />);
+    const view = screen.getAllByRole('button', { name: /连接|断开/ })[0]!.closest('.services-row') as HTMLElement;
+    expect(within(view).getByRole('button', { name: /连接|断开/ })).toBeDisabled();
+    expect(within(view).getByRole('button', { name: /使用说明/ })).toBeDisabled();
+    expect(within(view).getByRole('note')).toHaveTextContent('授权列表未完整核实');
+  });
+
   it.each([
     ['missing service name', { serviceName: null }],
     ['duplicate service name', { serviceName: 'shared-local' }],

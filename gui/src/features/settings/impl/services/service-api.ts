@@ -104,7 +104,7 @@ export function createServiceApi({ client, methodAccess }: DeviceApisInput, org:
       model.mappings = mappings.value.services.map(({ name, state, localPort, errorCode }) => ({ name, state, localPort, errorCode }));
     }
     if (access.status === 'fulfilled') {
-      model.grantsUnavailable = false;
+      model.grantsUnavailable = !complete(access.value);
       const receivedNames = new Set(previous.receivedNames);
       access.value.received.forEach(row => {
         if (row.serviceName) receivedNames.add(row.serviceName);
@@ -117,7 +117,9 @@ export function createServiceApi({ client, methodAccess }: DeviceApisInput, org:
       });
       model.received = access.value.received.map(row => ({
         ...displayGrant(row), serviceName: row.serviceName, connected: row.connected,
-        ...(row.serviceName === null
+        ...(model.grantsUnavailable
+          ? { actionReason: '授权列表未完整核实，不能连接或查看说明。' }
+          : row.serviceName === null
           ? { actionReason: '服务名称未确认，不能连接或查看说明。' }
           : nameCounts.get(row.serviceName) !== 1
             ? { actionReason: '同名服务无法区分，不能连接或查看说明。' }
