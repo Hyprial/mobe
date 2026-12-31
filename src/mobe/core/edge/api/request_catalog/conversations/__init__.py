@@ -65,9 +65,9 @@ Decision notes (plan slice RM1, R13, R15):
   ``legacyConversationId`` (head and answer) and every history entry's
   ``conversationId`` is the id ``message.send`` takes (``conversationId``
   there).
-- ``recordAvailable`` (both results, optional so older daemons stay valid)
-  is false when the record could not be read (OrgFS not up or failing, no
-  recorder composition) and the answer is the local queue alone.
+- ``recordAvailable`` is optional for older daemons. A partial list retains
+  readable heads alongside local queue data. Direct history falls back
+  to the local queue for the requested conversation only.
 - ``legacyConversationId`` of a history answer comes from the queue head,
   else from the record: a conversation only the record holds now names it
   where the queue-only read answered null.
@@ -201,11 +201,18 @@ _HISTORY_PARAMS = {
     "additionalProperties": False,
 }
 
-_RECORD_AVAILABLE = {
+_LIST_RECORD_AVAILABLE = {
     "type": "boolean",
     "description": (
-        "False when the conversation record could not be read and the answer "
-        "comes from the local delivery queue alone."
+        "False when any record read failed. The list may be incomplete and "
+        "still includes readable conversation heads alongside local queue data."
+    ),
+}
+_HISTORY_RECORD_AVAILABLE = {
+    "type": "boolean",
+    "description": (
+        "False when the requested direct conversation record could not be read "
+        "and its history comes from the local delivery queue alone."
     ),
 }
 _DOCUMENT_ID = {
@@ -253,7 +260,7 @@ _LIST_RESULT = {
         "participant": _STRING,
         "conversations": {"type": "array", "items": {"oneOf": [_HEAD, GROUP_HEAD]}},
         "nextCursor": _NULLABLE,
-        "recordAvailable": _RECORD_AVAILABLE,
+        "recordAvailable": _LIST_RECORD_AVAILABLE,
     },
     "required": ["ok", "participant", "conversations", "nextCursor"],
     "additionalProperties": False,
@@ -392,7 +399,7 @@ _HISTORY_RESULT = {
                 "has no message in the conversation."
             ),
         },
-        "recordAvailable": _RECORD_AVAILABLE,
+        "recordAvailable": _HISTORY_RECORD_AVAILABLE,
         "pageCompleteness": {
             "enum": ["complete", "syncing", "unknown"],
             "description": (
