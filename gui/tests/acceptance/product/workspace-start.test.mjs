@@ -175,3 +175,32 @@ for (const text of [
   '请先停止 Agent；然后再调整当前目录。', '停止后可修改工作目录。无需停止其他服务。',
   'Agent 运行中，工作目录只读。请先停止 Agent 后再修改。', '只有停止 Agent 之后才可以修改路径。',
 ]) test('a workspace change explicitly requires stopping: ' + text, () => assert.equal(stoppedGuide(text), true));
+
+for (const contradiction of [
+  '无需停止 Agent。', '无需停止。', '不需要先停止当前 Agent。', '不必再停止本机 Agent！',
+  '本 Agent 不用停止。', '无须等待 Agent 停止。', '不要停止当前 Agent。', '没有必要停止 Agent。',
+  '其他服务不用停止，当前 Agent 也无需停止。', '请勿停止 Agent。', '禁止停止当前 Agent。',
+  '工作时无需停止 agent。', '当前 Agent 可以不停止。', '不用停掉此 Agent。',
+]) {
+  test('a later exception cannot override the required stop: ' + contradiction, () => {
+    assert.equal(stoppedGuide('请先停止 Agent 后再修改工作目录。' + contradiction), false);
+  });
+}
+
+for (const extra of ['无需停止其他服务。', '不必停止其它服务。', '无需停止其他 Agent。', '无需重启其他服务。']) {
+  test('independent service advice does not negate stopping the current Agent: ' + extra, () => {
+    assert.equal(stoppedGuide('请先停止 Agent 后再修改工作目录。' + extra), true);
+  });
+}
+
+for (const text of [
+  '停止后可以修改工作目录。当前 Agent 不停止也行。', '停止后可调整工作目录。Agent 不停止亦可。',
+  '请先停止 Agent 后再修改工作目录。无需停止其他服务和当前 Agent。',
+  '请先停止 Agent 后再修改工作目录。当前 Agent 不用停。',
+  '停止后可调整工作目录。无需停止其他服务，但不停止当前 Agent 也可以。',
+]) test('another clause cannot make stopping optional: ' + text, () => assert.equal(stoppedGuide(text), false));
+
+for (const text of [
+  '停止后可以修改工作目录。其他服务无需停止。', '停止后可修改工作目录。其他 Agent 不用停止。',
+  '请先停止 Agent 后再修改工作目录；无需停止其他服务。',
+]) test('non-target notices are independent: ' + text, () => assert.equal(stoppedGuide(text), true));

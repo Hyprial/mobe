@@ -19,7 +19,7 @@ vi.mock('../support/home.mjs', () => ({ delay: async () => run.tick?.() }));
 
 async function inspect(available, first, later, {
   missing, unknownDaemon, loading, transition, combined, hidden, disabled, link, navigation, message,
-  emptyTitle = '暂无资料，请在运行设置中选择资料库。', split, outside, displaced, duringView,
+  emptyTitle = '暂无资料，请在运行设置中选择资料库。', split, outside, displaced, duringView, recheck,
 } = {}) {
   const name = 'agent.library.list';
   const agent = { agentId: 'original', uri: 'agent:owner:device:original' };
@@ -196,6 +196,10 @@ async function inspect(available, first, later, {
       add('button', '资料库', { role: 'tab', 'aria-selected': String(available) });
       add('button', '设置', { role: 'tab', 'aria-selected': String(!available) });
       if (message) add('div', message);
+      if (input === 'settings' && recheck?.message) {
+        const scope = recheck.toast ? add('div', '', { class: 'toast-host' }, doc.body) : info;
+        add('div', recheck.message, recheck.toast ? { class: 'toast-text' } : {}, scope);
+      }
       if (available) {
         if (loading) add('div', '正在读取资料');
         if (!loading || combined) {
@@ -209,7 +213,7 @@ async function inspect(available, first, later, {
           const elsewhere = outside || (displaced && input === 'settings');
           const container = elsewhere === 'nested' ? add('section', '', { role: 'status' }, group)
             : elsewhere === 'another' ? add('div', '', { class: 'ui-state' }) : elsewhere || split?.outside ? info : group;
-          add('button', '运行设置', {}, container).disabled = !!disabled;
+          if (input !== 'settings' || !recheck?.gone) add('button', '运行设置', {}, container).disabled = !!disabled;
         }
       } else {
         const host = add('div', '', { class: 'toast-host' }, doc.body);
@@ -226,9 +230,16 @@ async function inspect(available, first, later, {
     locator, getByText: locator, getByRole: locator, control: locator,
     evaluateHandle: async (fn, input) => {
       if (input === 'settings') {
-        const target = await page.evaluate(fn, input);
-        const result = target?.tagName === 'BUTTON' ? locator(target.textContent) : null;
-        return { asElement: () => result, dispose: async () => {} };
+        const sample = await page.evaluate(fn, input);
+        return {
+          evaluate: read => read(sample),
+          getProperty: async key => {
+            const target = sample[key];
+            const result = target?.tagName === 'BUTTON' ? locator(target.textContent) : null;
+            return { asElement: () => result, dispose: async () => {} };
+          },
+          dispose: async () => {},
+        };
       }
       return {
         evaluate: fn => fn({ exposed: () => false, stop: () => { stopped = true; } }),
@@ -268,7 +279,7 @@ async function inspect(available, first, later, {
     },
   }).finally(() => { delete run.tick; });
   assert.equal(page.listenerCount('request'), 0);
-  assert.ok((left || displaced) && stopped);
+  assert.ok((left || displaced || recheck) && stopped);
   assert.equal(session.listenerCount('Network.requestWillBeSent'), 0);
   assert.equal(session.listenerCount('Performance.metrics'), 0);
   assert.equal(results.action, 'PASS');
@@ -578,7 +589,7 @@ for (const split of [undefined, {}]) {
   test('F18.02 does not switch to a different button after inspecting the ' + label + ' state', async () => {
     const navigation = { clicks: [] };
     const result = await inspect(true, ['original'], [], { navigation, split, displaced: true });
-    assert.notEqual(result.recovery, 'PASS');
+    assert.equal(result.recovery, 'BLOCKED');
     assert.ok(!navigation.clicks.includes('运行设置'));
   });
 
@@ -636,6 +647,26 @@ for (const [scope, displaced] of [['panel', true], ['edit', false]]) {
       assert.ok(change.mock.calls.some(([stage]) => stage === scope));
       assert.equal(finalRead.mock.calls.length, 0);
       assert.equal(navigation.clicks.includes('运行设置'), !displaced);
+    });
+  }
+}
+
+for (const split of [undefined, {}]) {
+  const label = split ? 'split' : 'single';
+  for (const [message, toast, gone] of [
+    ['资料读取失败。', false, false], ['资料库读取失败。', true, true],
+    ['没有权限查看资料库。', true, false], ['资料库未配置。', false, true],
+    ['资料库暂不可用。', true, false], ['资料库已同步。', false, false],
+    [null, false, true],
+  ]) {
+    test('F18.02 recheck the ' + label + ' entry before click: ' + (message ?? 'gone'), async () => {
+      const navigation = { clicks: [] };
+      const result = await inspect(true, ['original'], [], {
+        navigation, split, recheck: { message, toast, gone },
+      });
+      assert.equal(result.recovery, message ? 'FAIL' : 'BLOCKED');
+      assert.equal(result.outcome, 'BLOCKED');
+      assert.ok(!navigation.clicks.includes('运行设置'));
     });
   }
 }

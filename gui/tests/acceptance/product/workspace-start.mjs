@@ -41,6 +41,18 @@ export function savedWorkspace(agent, cwd, rows, running) {
 
 const stopInstruction = /先\s*停止|停止\s*(?:运行\s*)?(?:Agent\s*)?[之以]?后/u;
 
+const anotherService = '(?:其他|其它|其余|别的)(?:服务|进程|Agent)';
+const optionalStop = '(?:无需|无须|不必|不用|不需要?)';
+const unrelatedStop = new RegExp(
+  '^(?:' + optionalStop + '停止' + anotherService + '|' + anotherService + optionalStop + '停止)$', 'iu',
+);
+
+function deniesRequiredStop(clause) {
+  if (unrelatedStop.test(clause)) return false;
+  return /(?:无需|无须|不必|不用|不需要?|没(?:有)?必要|无法|未能|不可|不能|勿|不要|禁止|不得|不应|不建议).*停(?:止|掉|下|$)/u.test(clause) ||
+    /不(?:停止|停掉)/u.test(clause);
+}
+
 export function stoppedGuide(text) {
   const value = text?.replace(/\s+/gu, '');
   if (!value || !/(?:目录|路径)/u.test(value)) return false;
@@ -57,8 +69,10 @@ export function stoppedGuide(text) {
     const clause = before.replace(/(?:请您?|需要?|必须)?$/u, '').replace(/[，,；;]$/u, '').split(/[，,。；;！!]/u).at(-1);
     return request.test(clause);
   }
-  const [step, ...rest] = next.split(/[。！!]/u);
-  if (rest.some(part => /(?:目录|路径|修改|更改|编辑|调整|切换|选择)/u.test(part))) return false;
+  const [actionClause, ...rest] = next.split(/[。！!]/u);
+  const step = actionClause.split(/[，,；;]/u).filter(part => !unrelatedStop.test(part)).join('，');
+  if (rest.some(part => /(?:目录|路径|修改|更改|编辑|调整|切换|选择)/u.test(part) ||
+    part.split(/[，,；;]/u).some(deniesRequiredStop))) return false;
   const instruction = step
     .replace(/^(?:运行)?(?:Agent)?(?:[之以]?后)?[，,；;]?(?:然后)?(?:请)?/u, '')
     .replace(/^(?:才|就|仍|方|即)?(?:能(?:够)?|可(?:以)?|允许)?(?:再)?(?:直接)?/u, '');

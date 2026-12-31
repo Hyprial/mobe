@@ -225,16 +225,27 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
     const region = edit(page);
     if (following) {
       const arrived = await check('recovery', async () => {
-        const link = await info.evaluateHandle(libraryView, 'settings');
+        const sample = await info.evaluateHandle(libraryView, 'settings');
         try {
-          const control = link.asElement();
-          if (!control || reads.length !== atView.length || count(method) !== reads.length) {
-            block('recovery', 'Empty library settings action changed before the click');
-            return;
+          const current = await sample.evaluate(value => value.view);
+          if (current.error || current.refused || current.unconfigured || current.unavailable ||
+            current.inlineUnavailable || current.ready) {
+            view = current;
+            assert.fail('Library recheck contradicted the empty state');
           }
-          await editor.open(control);
+          const link = await sample.getProperty('control');
+          try {
+            const control = link.asElement();
+            if (!control || reads.length !== atView.length || count(method) !== reads.length) {
+              block('recovery', 'Empty library settings action changed before the click');
+              return;
+            }
+            await editor.open(control);
+          } finally {
+            await link.dispose();
+          }
         } finally {
-          await link.dispose();
+          await sample.dispose();
         }
         const run = tab(region, '运行');
         await run.waitFor();

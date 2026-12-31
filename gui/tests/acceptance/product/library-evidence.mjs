@@ -131,9 +131,10 @@ export function libraryView(info, select) {
     error: matches('还没有资料').length > 0 || contains('资料读取失败') || contains('资料库读取失败'),
   };
   if (select !== 'settings') return result;
-  return result.selected && result.empty === 1 && result.settingsLink && !result.settings && !result.loading &&
+  const eligible = result.selected && result.empty === 1 && result.settingsLink && !result.settings && !result.loading &&
     !result.short && !result.error && !result.ready && !result.unavailable && !result.inlineUnavailable &&
-    !result.refused && !result.unconfigured ? links[0] : null;
+    !result.refused && !result.unconfigured;
+  return { view: result, control: eligible ? links[0] : null };
 }
 
 export function panelAccess(expected, fields) {
