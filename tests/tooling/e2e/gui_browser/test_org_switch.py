@@ -42,10 +42,14 @@ def trace():
         "requests": [
             observed("open", "org.list"),
             observed("open", "org.network", org="group-a"),
+            observed("switch", "org.list"),
             observed("switch", "org.network", org="group-b"),
             observed("switch", "orgfs.members", summary={"spaceIds": ["b"]}),
+            observed("roster", "org.network", org="group-b"),
+            observed("roster", "orgfs.members", summary={"spaceIds": ["b"]}),
             observed("refresh", "org.list"),
             observed("refresh", "org.network", org="group-b"),
+            observed("refresh", "orgfs.members", summary={"spaceIds": ["b"]}),
         ],
         "boundary": {"crossOrigin": False, "hasAuthorization": False, "hasGrantInUrl": False},
     }
@@ -91,26 +95,49 @@ def test_stale_or_missing_view_fails(scenario, trace, field, wrong, step):
     assert outcome(scenario, trace).outcomes[step][0] == "FAIL"
 
 
+@pytest.mark.parametrize(("index", "step"), [
+    (1, "OS-02"), (2, "OS-03"), (3, "OS-02"), (4, "OS-02"),
+    (5, "OS-04"), (6, "OS-04"), (7, "OS-05"), (8, "OS-05"), (9, "OS-05"),
+])
+@pytest.mark.parametrize("problem", ["missing", "duplicate", "error", "failed"])
+def test_each_read_is_required_once_and_must_succeed(scenario, trace, index, step, problem):
+    requests = trace["requests"]
+    if problem == "missing":
+        requests.pop(index)
+    elif problem == "duplicate":
+        requests.insert(index, requests[index].copy())
+    elif problem == "error":
+        requests[index]["ok"] = False
+    else:
+        requests[index]["status"] = 500
+    assert outcome(scenario, trace).outcomes[step][0] == "FAIL"
+
+
 @pytest.mark.parametrize(("index", "invalid", "step"), [
-    (1, {"ok": False}, "OS-02"),
-    (2, {"org": "group-a"}, "OS-02"),
-    (2, {"status": "failed"}, "OS-02"),
-    (3, {"ok": False}, "OS-02"),
-    (3, {"summary": {"spaceIds": ["b", "a"]}}, "OS-02"),
-    (4, {"status": 500}, "OS-05"),
-    (5, {"ok": False}, "OS-05"),
-    (5, {"org": "group-a"}, "OS-05"),
-    (5, {"phase": "switch"}, "OS-05"),
+    (3, {"org": "group-a"}, "OS-02"),
+    (4, {"summary": {"spaceIds": ["b", "a"]}}, "OS-02"),
+    (5, {"org": "group-a"}, "OS-04"),
+    (6, {"summary": {"spaceIds": ["a"]}}, "OS-04"),
+    (6, {"phase": "refresh"}, "OS-04"),
+    (8, {"org": "group-a"}, "OS-05"),
+    (9, {"summary": {"spaceIds": []}}, "OS-05"),
 ])
 def test_reads_must_match_phase_and_scope(scenario, trace, index, invalid, step):
     trace["requests"][index].update(invalid)
     assert outcome(scenario, trace).outcomes[step][0] == "FAIL"
 
 
+def test_selection_requires_list_before_target_verification(scenario, trace):
+    requests = trace["requests"]
+    requests[2], requests[3] = requests[3], requests[2]
+    assert outcome(scenario, trace).outcomes["OS-03"][0] == "FAIL"
+
+
 @pytest.mark.parametrize(("extra", "step"), [
     (observed("open", "org.network", org="other"), "OS-02"),
     (observed("switch", "org.network", org="group-a"), "OS-02"),
     (observed("switch", "org.list"), "OS-03"),
+    (observed("roster", "org.list"), "OS-04"),
     (observed("refresh", "org.network", org="group-a"), "OS-05"),
     (observed("refresh", "orgfs.members", summary={"spaceIds": ["a"]}), "OS-05"),
     (observed("open", "org.fetch"), "OS-06"),

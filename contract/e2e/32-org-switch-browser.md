@@ -62,6 +62,11 @@ The scenario creates two root organisations locally and joins none.
   production build); browser script 180 s; every browser wait 30 s; leftover
   check 15 s.
 
+The membership check requires a verifiable target. When an isolated daemon
+reports an authority with `syncState=unknown`, selection stops after the list
+read. Record the failure and sync states. Keep the isolation and membership
+checks in place. A simulated successful trace does not certify this run.
+
 ## Steps
 
 1. Prepare the isolated home and start the daemon. Create two organisations
@@ -73,18 +78,20 @@ The scenario creates two root organisations locally and joins none.
 3. In the `open` phase, open 当前组织，点击切换. Read both `data-org` values
    and the row whose button has `aria-current="true"`. Wait for the initial
    organisation's `org.network` reply.
-4. In the `switch` phase, select the other row by ID. Reopen the switcher
-   and use the selected row's 组织名册 button. Check the 成员 panel, the
-   owner's row and the organisation title. Wait for `org.network` and
-   `orgfs.members` for this selection.
-5. In the `refresh` phase, click 机器 in 组织页签. Wait for the machine panel
-   and fresh replies to `org.list` and `org.network`. Reopen the switcher
-   to check the selection, close it and capture the page.
+4. In `switch`, select the other row. Wait for the menu to close and for
+   the membership check to finish. Reopen the menu and check the current
+   organisation and work page before opening the roster.
+5. In `roster`, click 组织名册 on that row. Wait for fresh network and
+   member replies and check the 成员 panel, the owner's row and title.
+6. In `refresh`, click 机器 in 组织页签. Wait for the panel and new list,
+   network and member replies. Reopen the switcher to check the selection,
+   close it and capture the page.
 
 The recorder observes browser requests and responses without intercepting
 traffic or providing answers. It keeps the phase, method, organisation ID,
 HTTP status, envelope status, dispatch and error codes. Network replies
-contribute shape information and membership replies contribute only the
+contribute shape information, list replies contribute authority sync states,
+and membership replies contribute only the
 distinct directory IDs. The request boundary is recorded as three booleans.
 
 - Teardown, always: browser script, browser, `mobe gui` (one `shutdown`
@@ -110,18 +117,19 @@ distinct directory IDs. The request boundary is recorded as three booleans.
   Each listed row must match its creation name and directory ID.
 - **OS-01** requires the consumed handoff, both IDs in the switcher, the
   original organisation's label and a different target.
-- **OS-02** checks that the initial and switched network requests each
-  name their own organisation and receive a successful response. All
-  switched roster rows must belong to the target's directory. Every
-  `org.network` request must use a listed ID.
-- **OS-03** requires the same work page immediately after selection and
-  rejects an `org.list` detour during the switch and roster read.
-- **OS-04** compares the selected row, its label and the members page title
-  with the fixture. The signed-in owner must appear as 所有者 · 我.
-- **OS-05** checks any roster reads during refresh against the selected
-  directory. It requires one enabled 机器 tab, its selected state and visible
-  panel, fresh successful list and target network reads, the same title
-  and the same selected ID after the refresh.
+- **OS-02** checks the initial network read against the initial organisation.
+  Every network request must use a listed ID. Selection, roster and machines
+  each require one successful `org.network` for the target and one successful
+  `orgfs.members` with only its directory ID. A reply in an earlier phase
+  cannot satisfy the next phase.
+- **OS-03** requires the same work page after selection. The membership check
+  calls `org.list` successfully once, then `org.network`, then `orgfs.members`.
+- **OS-04** verifies the roster's independent reads without another `org.list`.
+  The selected row and members page title must match the fixture and the
+  signed-in owner must appear as 所有者 · 我.
+- **OS-05** requires one enabled 机器 tab, its selected state and visible
+  panel, one successful `org.list` and the target reads above. The title
+  and selected ID must still match after the refresh.
 - **OS-06** rejects `org.fetch`, `org.use`, cross-origin HTTP requests,
   authorization headers and grant values in request URLs.
 - **OS-07**: after teardown none of the process groups the runner started and

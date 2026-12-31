@@ -17,6 +17,9 @@ function shape(value) {
 }
 
 function summarize(method, result) {
+  if (method === 'org.list' && Array.isArray(result?.orgs)) {
+    return { syncStates: result.orgs.map(row => row.authority?.syncState ?? null) };
+  }
   if (method === 'orgfs.members' && Array.isArray(result?.members)) {
     return { spaceIds: [...new Set(result.members.map(member => member.space_id))] };
   }
@@ -76,13 +79,17 @@ await runMain(async (config, browser, result) => {
   facts.targetLabel = await choice.getAttribute('aria-label');
   await choice.click();
   await switcher.waitFor({ state: 'hidden' });
+  await read('switch', 'org.list');
+  await read('switch', 'org.network', target);
+  await read('switch', 'orgfs.members');
   facts.viewedInMembers = await openSwitcher();
   facts.pageAfterSelection = await shell.getAttribute('data-shell-page');
+  recorder.phase = 'roster';
   await current.getByRole('button', { name: '组织名册 · ' + facts.targetLabel, exact: true }).click();
   const members = page.locator('[data-page="org"] [data-org-section="members"]');
   await members.waitFor();
-  await read('switch', 'org.network', target);
-  await read('switch', 'orgfs.members');
+  await read('roster', 'org.network', target);
+  await read('roster', 'orgfs.members');
   facts.titleAfter = await title.innerText();
   facts.ownerVisible = await members.getByRole('listitem').filter({ hasText: config.owner })
     .getByText('所有者 · 我', { exact: true }).isVisible();
@@ -97,6 +104,7 @@ await runMain(async (config, browser, result) => {
   await panel.waitFor();
   await read('refresh', 'org.list');
   await read('refresh', 'org.network', target);
+  await read('refresh', 'orgfs.members');
   facts.machinesSelected = await machines.getAttribute('aria-selected') === 'true';
   facts.machinesPanelVisible = await panel.isVisible();
   facts.titleAfterRefresh = await title.innerText();

@@ -167,39 +167,42 @@ def assertions(report: Report, world: dict[str, Any], browser: dict[str, Any]) -
         assert facts.get("titleBefore") == rows[before]["name"], facts
         return f"viewedBefore={before} target={target} options={options}"
 
-    def detail(phase: str, expected: str) -> None:
-        reads = of(requests, phase, "org.network")
-        assert reads and all(row.get("org") == expected for row in reads), f"wrong {phase} scope: {reads}"
-        assert any(map(answered, reads)), f"no successful org.network for {expected} during {phase}"
+    def single(phase: str, method: str) -> dict[str, Any]:
+        entries = of(requests, phase, method)
+        assert len(entries) == 1 and answered(entries[0]), f"expected one successful {phase} {method}: {entries}"
+        return entries[0]
 
-    def check_rosters(phase: str) -> None:
-        rosters = of(requests, phase, "orgfs.members")
-        if phase == "switch":
-            assert rosters, "no member read after switching organisations"
+    def target_detail(phase: str) -> None:
+        network = single(phase, "org.network")
+        assert network.get("org") == target, f"wrong {phase} scope: {network}"
+        roster = single(phase, "orgfs.members")
         expected = rows[target]["spaceId"]
-        assert all(
-            answered(entry) and entry.get("summary", {}).get("spaceIds") == [expected] for entry in rosters
-        ), f"unexpected {phase} member read for {expected}: {rosters}"
+        assert roster.get("summary", {}).get("spaceIds") == [expected], f"wrong {phase} roster: {roster}"
 
     def switch_loads_detail() -> str:
-        detail("open", before)
-        detail("switch", target)
+        assert single("open", "org.network").get("org") == before, "wrong initial organisation"
+        target_detail("switch")
         foreign = [entry for entry in of(requests, method="org.network") if entry.get("org") not in org_ids]
         assert not foreign, f"org.network carried an id the daemon did not list: {foreign}"
-        check_rosters("switch")
-        return f"org.network and orgfs.members read the selected organisation {target}"
+        return f"switch org.network=1 orgfs.members=1 target={target}"
 
-    def no_overview_detour() -> str:
+    def selection_check() -> str:
+        listing = single("switch", "org.list")
+        methods = [entry["method"] for entry in of(requests, "switch")
+                   if entry.get("method") in {"org.list", "org.network", "orgfs.members"}]
+        assert methods == ["org.list", "org.network", "orgfs.members"], (
+            f"selection order: {methods}, list summary: {listing.get('summary')}"
+        )
         assert facts.get("pageBefore") and facts.get("pageAfterSelection") == facts["pageBefore"], facts
-        detour = of(requests, "switch", "org.list")
-        assert not detour, f"the switch went through the overview refresh: {detour}"
-        return "org.list(switch)=0"
+        return "switch org.list=1 before target network and roster"
 
     def shows_second_org() -> str:
+        assert not of(requests, "roster", "org.list"), "unexpected list refresh when opening the roster"
+        target_detail("roster")
         assert facts.get("targetLabel") == facts.get("titleAfter") == rows[target]["name"], facts
         assert facts.get("viewedInMembers") == target, facts
         assert facts.get("ownerVisible") is True, facts
-        return f"members title={facts['titleAfter']!r} owner visible"
+        return f"roster org.list=0 org.network=1 orgfs.members=1 target={target} owner visible"
 
     def machines_refresh() -> str:
         assert facts.get("topLevelMachinesTab") == 1, facts
@@ -207,11 +210,9 @@ def assertions(report: Report, world: dict[str, Any], browser: dict[str, Any]) -
         assert facts.get("machinesPanelVisible") is True, facts
         assert facts.get("viewedAfterRefresh") == target, facts
         assert facts.get("titleAfterRefresh") == rows[target]["name"], facts
-        lists = of(requests, "refresh", "org.list")
-        assert any(map(answered, lists)), "opening 机器 did not reread org.list successfully"
-        detail("refresh", target)
-        check_rosters("refresh")
-        return f"refresh org.list={len(lists)} org.network={target}"
+        single("refresh", "org.list")
+        target_detail("refresh")
+        return f"refresh org.list=1 org.network=1 orgfs.members=1 target={target}"
 
     def read_only() -> str:
         unexpected = [entry for entry in requests if entry.get("method") in {"org.fetch", "org.use"}]
@@ -224,7 +225,7 @@ def assertions(report: Report, world: dict[str, Any], browser: dict[str, Any]) -
 
     report.check("OS-01", ("OS-00",), reached)
     report.check("OS-02", ("OS-01",), switch_loads_detail)
-    report.check("OS-03", ("OS-01",), no_overview_detour)
+    report.check("OS-03", ("OS-01",), selection_check)
     report.check("OS-04", ("OS-02",), shows_second_org)
     report.check("OS-05", ("OS-04",), machines_refresh)
     report.check("OS-06", ("OS-00",), read_only)
