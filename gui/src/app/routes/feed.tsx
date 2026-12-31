@@ -9,7 +9,7 @@
  * - The route and badge follow the organisation switcher. A pending organisation list cannot trigger an unscoped read.
  * - The read dwell stops while any shell popover or modal is open (`state.shell.popover`).
  */
-import { useCallback, useEffect } from 'react';
+import { useCallback } from 'react';
 import { ErrorState, LoadingState } from '../../components/primitives';
 import { ShellPage } from '../../components/shell';
 import { useNotifyUnavailable } from '../../components/notifications';
@@ -61,8 +61,6 @@ function servedFeed(ctx: Pick<FeedContext, 'ports' | 'canCall'>): FeedApi | unde
 function servedNotifications(ctx: Pick<FeedContext, 'ports' | 'canCall'>): NotificationsPort | undefined {
   return ctx.canCall('notifications.list') ? ctx.ports?.notifications : undefined;
 }
-
-const pairingSeenAttempts = new WeakSet<NotificationsPort>();
 
 function localPairing(ctx: FeedContext) {
   if (!ctx.authenticated || ctx.capabilities.hostLink || !ctx.ports?.pairing?.confirm) return undefined;
@@ -142,12 +140,6 @@ function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode
       return org ? { spaceId: org.spaceId ?? null } : undefined;
     },
   });
-  useEffect(() => {
-    if (mode !== 'popover' || !port || !notice || ordinary.status !== 'ready' || !ordinary.hasUnseen
-      || pairingSeenAttempts.has(port)) return;
-    pairingSeenAttempts.add(port);
-    connected.onMarkAllSeen?.();
-  }, [connected, mode, notice, ordinary.hasUnseen, ordinary.status, port]);
   const original = port ? connected : {
     onRetry: () => notifyUnavailable('通知'),
     onShowAll: () => {

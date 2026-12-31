@@ -144,7 +144,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   const routedBlockKey = useRef(focusBlockKey);
   routedBlockKey.current = focusBlockKey;
   const generation = useRef(0);
-  const withdrawn = useRef<Set<string>>(new Set());
+  const withdrawn = useRef<Map<string, number>>(new Map());
   /* The list also refreshes itself, so only this tells whether the user left the view. */
   const viewKey = useRef(listKey);
   viewKey.current = listKey;
@@ -180,7 +180,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     if (!feed) return undefined;
     let live = true;
     generation.current += 1;
-    withdrawn.current = new Set();
+    withdrawn.current = new Map();
     setState(LOADING);
     setLoadedKey(listKey);
     setShareDialog(null);
@@ -215,7 +215,14 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
           return;
         }
         const { items, nextCursor, total, state: recovery, ticket: current } = outcome.value;
-        const visibleItems = items.filter((item) => !withdrawn.current.has(feedBlockKey(item)));
+        const visibleItems = items.filter((item) => {
+          const blockKey = feedBlockKey(item);
+          const withdrawnAt = withdrawn.current.get(blockKey);
+          if (withdrawnAt === undefined) return true;
+          if (withdrawnAt === item.publishedAtMs) return false;
+          withdrawn.current.delete(blockKey);
+          return true;
+        });
         const pendingRead = recovery === 'syncing';
         if (!pendingRead || ticket === undefined) {
           generation.current += 1;
@@ -251,7 +258,11 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     setState((s) => ({ ...s, loadingMore: true }));
     const params = feedListParams(route.filter, viewedOrg, cursor);
     const done = (outcome: FeedReadOutcome<unknown>, change: (s: ListState) => Partial<ListState>) => {
-      if (!mounted.current || generation.current !== started) return;
+      if (!mounted.current) return;
+      if (generation.current !== started) {
+        setState((s) => (s.loadingMore ? { ...s, loadingMore: false } : s));
+        return;
+      }
       setState((s) => ({ ...s, loadingMore: false, ...(outcome.status === 'ok' ? change(s) : {}) }));
       if (outcome.status === 'method-refused') refused('动态', outcome);
       else if (outcome.status === 'error') toast(FEED_COPY.loadFailed);
@@ -272,7 +283,10 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       : feed.list(params);
     void more.then((outcome) => {
       if (current.ticket && outcome.status === 'error' && outcome.code === 'INVALID_ARGUMENT') {
-        if (mounted.current && generation.current === started) setReload(value => value + 1);
+        if (mounted.current && generation.current === started) {
+          setState((s) => ({ ...s, loadingMore: false }));
+          setReload(value => value + 1);
+        }
         return;
       }
       done(outcome, (s) => {
@@ -380,7 +394,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       markPending(blockKey, 'unpublish', false);
       if (outcome.status === 'accepted') {
         if (viewKey.current === view && outcome.value.published === false) {
-          withdrawn.current.add(blockKey);
+          withdrawn.current.set(blockKey, item.publishedAtMs);
           generation.current += 1;
           setState((s) => withoutItem(s, blockKey));
         }
