@@ -292,10 +292,11 @@ function keyReadReady(reads, provider, keyId) {
     if (params.provider) assert.equal(params.provider, provider);
     if (params.keyId) assert.equal(params.keyId, keyId);
   }
-  if (!reads.length || reads.some(c => !c.params.provider || !c.params.keyId)) return false;
-  assert.equal(reads.length, 1);
-  if (!reads[0].answer) return false;
-  assert.equal(reads[0].answer.ok, true);
+  const matching = reads.filter(({ params }) => params.provider === provider && params.keyId === keyId);
+  if (!matching.length) return false;
+  assert.equal(matching.length, 1);
+  if (!matching[0].answer) return false;
+  assert.equal(matching[0].answer.ok, true);
   return true;
 }
 
@@ -353,8 +354,9 @@ export async function waitKeyResult(view, start, provider, keyId, ready, timeout
   const label = 'credential check result';
   try {
     await waitFor(async () => {
-      const received = keyReadReady(reads(), provider, keyId);
-      return await ready() && received;
+      keyReadReady(reads(), provider, keyId);
+      const visible = await ready();
+      return keyReadReady(reads(), provider, keyId) && visible;
     }, label, timeout);
   } catch (error) {
     if (error.message === 'timed out waiting for ' + label) checkKeyRead(reads(), provider, keyId);
@@ -380,6 +382,8 @@ export async function cancelledChats(list, chats, control) {
   }, 'complete directory after cancellation');
   for (const chat of chats) {
     assert.ok(directory.some(head => head.conversationId === chat.documentId && head.legacyConversationId === chat.chat));
+  }
+  for (const chat of chats) {
     const history = await control('history:' + chat.documentId);
     verifyCancelledHistory(history, chat);
   }

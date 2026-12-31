@@ -318,22 +318,27 @@ it('F16.05 keeps a missing recheck blocked when the original has no reply', asyn
 
 it.each([
   ['pending', 'BLOCKED'], ['wrong-key', 'FAIL'], ['stuck', 'FAIL'], ['ready', 'PASS'], ['late', 'PASS'],
+  ['last', 'PASS'], ['mixed-error', 'FAIL'], ['mixed-stuck', 'FAIL'], ['mixed-ready', 'PASS'],
 ])('F16.05 connection step for %s receipt reports %s', async (mode, expected) => {
   const request = { method: 'user.provider.models', params: {
     provider: 'local', keyId: mode === 'wrong-key' ? 'other' : 'selected',
   } };
-  if (['ready', 'stuck'].includes(mode)) request.answer = { ok: true };
+  if (['ready', 'stuck', 'mixed-stuck', 'mixed-ready'].includes(mode)) request.answer = { ok: true };
+  if (mode === 'mixed-error') request.answer = { ok: false };
+  const generic = { method: request.method, params: { provider: 'local' }, answer: { ok: true } };
+  const calls = mode.startsWith('mixed-') ? [generic, request] : [request];
   let polls = 0;
   const id = 'F16.05';
   const report = await evaluate({ cases: { [id]: ['connection'] } }, {
-    [id]: ({ probe }) => probe('connection', () => waitKeyResult({ calls: [request] }, 0, 'local', 'selected', async () => {
+    [id]: ({ probe }) => probe('connection', () => waitKeyResult({ calls }, 0, 'local', 'selected', async () => {
       polls++;
-      if (mode === 'late' && polls > 1) request.answer = { ok: true };
-      return mode === 'ready' || mode === 'late';
+      if (mode === 'last' || (mode === 'late' && polls > 1)) request.answer = { ok: true };
+      return ['ready', 'late', 'last', 'mixed-ready'].includes(mode);
     }, mode === 'late' ? 1000 : 50)),
   });
   expect(report.results[id].connection).toBe(expected);
-  if (mode === 'wrong-key') expect(polls).toBe(0);
+  if (mode === 'wrong-key' || mode === 'mixed-error') expect(polls).toBe(0);
+  if (mode === 'last') expect(polls).toBe(1);
 });
 
 it('F17.03 excludes menu-time history and requires the active shared organization before asking', async () => {
@@ -367,4 +372,16 @@ it('F17.08 checks both histories against the confirmed directory during a pendin
       entries: [sent, reply].map(row => ({ ...row, message: chat.expected })) };
   });
   expect(reads).toEqual(['history:doc', 'history:other']);
+});
+
+it.each([true, false])('F17.08 validates the full directory before unreadable history, missing=%s', async missing => {
+  const chats = [question, { ...question, chat: 'another', documentId: 'other' }];
+  const directory = chats.map(chat => ({ conversationId: chat.documentId, legacyConversationId: chat.chat }));
+  let reads = 0;
+  const operation = cancelledChats(() => missing ? directory.slice(0, 1) : directory, chats, async () => {
+    reads++;
+    return { recordAvailable: false };
+  });
+  await expect(operation).rejects.toThrow(missing ? assert.AssertionError : Unavailable);
+  expect(reads).toBe(missing ? 0 : 1);
 });
