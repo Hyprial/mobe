@@ -1,7 +1,7 @@
 /** F25.01. Current organization, group admission and the post's own scope are separate facts. */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { recentConversation } from '../support/browser.mjs';
+import { chatPage, recentConversation } from '../support/browser.mjs';
 import { delay, waitFor } from '../support/home.mjs';
 import { visibleText } from './daily-checks.mjs';
 import { button, feedPage, inBrowser, postCard } from './journey.mjs';
@@ -17,15 +17,16 @@ const nonempty = value => typeof value === 'string' && Boolean(value.trim());
 const groupRow = (target, row) => original(target)(row) && row.messageId === target.blockId &&
   row.kind === 'recap' && row.from === target.author && row.author === target.author && row.message === target.message;
 
-function exactPost(target, post) {
+function exactPost(target, post, manager) {
   const author = by => by?.kind === 'user' && by.id === target.author && nonempty(by.displayName);
-  return original(target)(post) && post.org === target.org && post.message === target.message &&
+  return nonempty(target.org) && original(target)(post) && post.org === target.org &&
+    post.canUnpublish === manager && post.message === target.message &&
     nonempty(post.ref) && post.conversationKind === 'group' && post.conversationTitle === target.title &&
     author(post.author) && author(post.publishedBy) && post.publishedBy.displayName === post.author.displayName;
 }
 
-export function memberSource(target, listed, detail, rows) {
-  return exactPost(target, listed) && exactPost(target, detail) && listed.ref === detail.ref &&
+export function memberSource(target, listed, detail, rows, manager = false) {
+  return exactPost(target, listed, manager) && exactPost(target, detail, manager) && listed.ref === detail.ref &&
     listed.author.displayName === detail.author.displayName && rows.length === 1 &&
     groupRow(target, rows[0]) && rows[0].published === true && rows[0].publishedBy === target.author;
 }
@@ -68,7 +69,7 @@ async function prepare({ a, b, org }) {
     conversationId, message, summary: message, kind: 'recap', idempotencyKey: randomUUID(),
   });
   const ref = { conversationId, blockId };
-  const target = { ...ref, message, author: a.from, title };
+  const target = { ...ref, message, author: a.from, title, org };
   const rows = await until(async () => {
     try {
       return await rowsOf(b, ref);
@@ -97,20 +98,35 @@ async function validateReader({ a, b, org }, { before, ref }) {
   assert.equal(view.self, b.from);
   assert.equal(view.conversationId, conversationId);
   assert.equal(view.createdBy, a.from);
+  assert.equal(view.canManageMembers, false);
   const login = await b.ipc('onboarding.status');
   assert.ok(login.authenticated && login.deviceReady && !login.loginExpired && 'user:' + login.owner === b.from);
   assert.deepEqual((await b.ipc('org.list')).orgs.filter(row => row.current).map(row => row.org), [org]);
 }
 
-async function readPost(actor, ref) {
+async function excluded({ c, org }, { ref }) {
+  const { conversationId } = ref;
+  const { items, nextCursor } = await c.call('feed.blocks.list', { list: 'all', limit: 50, org });
+  assert.ok(!nextCursor && Array.isArray(items));
+  assert.equal(items.filter(original(ref)).length, 0);
+  for (const [method, params] of [['conversations.get', { conversationId }], ['feed.blocks.get', { ...ref, org }]]) {
+    await assert.rejects(c.call(method, params), error => {
+      if (!['CONVERSATION_NOT_FOUND', 'CONVERSATION_NOT_MEMBER', 'BLOCK_NOT_FOUND'].some(code => expects(error, code))) return false;
+      const data = JSON.parse(error.message).data;
+      return data?.conversationId === conversationId && !data.item && !data.message;
+    });
+  }
+}
+
+async function readPost(actor, ref, org) {
   const rows = await rowsOf(actor, ref);
-  const { items, nextCursor } = await actor.call('feed.blocks.list', { list: 'all', limit: 50 });
+  const { items, nextCursor } = await actor.call('feed.blocks.list', { list: 'all', limit: 50, org });
   assert.ok(!nextCursor);
   const listed = items.filter(original(ref));
   let detail;
   let missing = false;
   try {
-    detail = (await actor.call('feed.blocks.get', ref)).item;
+    detail = (await actor.call('feed.blocks.get', { ...ref, org })).item;
   } catch (error) {
     if (!expects(error, 'BLOCK_NOT_FOUND')) throw error;
     missing = true;
@@ -118,9 +134,9 @@ async function readPost(actor, ref) {
   return { rows, listed, detail, missing };
 }
 
-function verifyRead(target, { listed, detail, rows }) {
+function verifyRead(target, { listed, detail, rows }, manager = false) {
   assert.equal(listed.length, 1);
-  assert.ok(memberSource(target, listed[0], detail, rows));
+  assert.ok(memberSource(target, listed[0], detail, rows, manager));
   assert.deepEqual(detail.tags, []);
   assert.deepEqual(listed[0].tags, detail.tags);
 }
@@ -143,13 +159,13 @@ async function hint(page) {
   return await notices.count() ? visibleText(notices) : '';
 }
 
-export function readerPage(target, post, read) {
+export function readerPage(target, post, read, manager = false) {
   if (!read || read.status !== 200 || read.body?.ok !== true || read.body.method !== read.method ||
       read.body.dispatch !== 'dispatched' || read.body.schemaVersion !== 1 ||
       !['feed.blocks.recover', 'feed.blocks.list', 'feed.blocks.get'].includes(read.method)) return false;
   const { result } = read.body;
   const params = read.params;
-  if (!params || (params.org !== undefined && params.org !== target.org) ||
+  if (!params || !nonempty(target.org) || params.org !== target.org ||
       params.tag !== undefined || params.cursor !== undefined ||
       (params.list !== undefined && params.list !== 'all')) return false;
   if ((params.conversationId !== undefined || params.blockId !== undefined || read.method === 'feed.blocks.get') &&
@@ -158,7 +174,7 @@ export function readerPage(target, post, read) {
   const entries = read.method === 'feed.blocks.get' ? [result?.item] : result?.items;
   if (!Array.isArray(entries)) return false;
   const matching = entries.filter(original(target));
-  return matching.length === 1 && matching[0].ref === post.ref && exactPost(target, matching[0]) &&
+  return matching.length === 1 && matching[0].ref === post.ref && exactPost(target, matching[0], manager) &&
     matching[0].author.displayName === post.author.displayName;
 }
 
@@ -168,7 +184,7 @@ export function emptyEvidence(read, shown, org) {
   const params = read?.params;
   return Boolean(read?.status === 200 && body?.ok === true && body.method === 'feed.blocks.recover' &&
     body.schemaVersion === 1 && body.dispatch === 'dispatched' && params &&
-    (params.org === undefined || (nonempty(org) && params.org === org)) &&
+    nonempty(org) && params.org === org &&
     ['tag', 'cursor', 'conversationId', 'blockId'].every(name => params[name] === undefined) &&
     Array.isArray(body.result?.items) && body.result.items.length === 0 && !body.result.nextCursor &&
     ['complete', 'unpaired', 'partial'].includes(state) && readerStatus(state, shown.label) &&
@@ -231,22 +247,27 @@ async function emptyList({ page, count }, org) {
   if (read.body.result.state !== 'complete') await verify(await recoveryRead(page, control));
 }
 
-async function chatSource(page, target, post, actor) {
+async function chatSource(page, target, post, actor, published = true) {
   const row = item(page, target.blockId);
   const chat = recentConversation(page, target.conversationId);
   const card = row.getByRole('article', { name: 'Recap' });
   await card.waitFor();
   assert.equal(await chat.getAttribute('aria-current'), 'true');
+  assert.ok(await chatPage(page).getByRole('heading', { name: target.title, exact: true }).isVisible());
   assert.equal(await visibleText(chat.getByText(target.title, { exact: true })), target.title);
   assert.equal(await visibleText(card.locator('.chat-recap__summary')), target.message);
   if (actor.from !== target.author) {
     assert.equal(await visibleText(row.locator('.chat-message__author')), post.author.displayName);
+    assert.equal(await button(card, /^(下架|发布到动态|编辑|请求改稿)$/u).count(), 0);
   }
-  assert.ok(await button(card, '查看动态').isVisible());
+  const action = button(card, '查看动态');
+  assert.equal(await action.count(), Number(published));
+  if (published) assert.ok(await action.isVisible());
 }
 
 async function inspect(session, scenario, post, route, actor) {
   const { target } = scenario;
+  const manager = actor.from === target.author;
   const expected = { ...target, user: target.author, publisher: post.author.displayName, tags: post.tags };
   const reads = await viewPublication(session, expected, route, {
     writes: 0, code: 'F25.01',
@@ -256,18 +277,18 @@ async function inspect(session, scenario, post, route, actor) {
   const usable = reads.filter(read => read.body.result?.state !== 'syncing');
   const matches = usable.filter(read => read.method === 'feed.blocks.get' ||
     read.body.result?.items?.some(original(target)));
-  assert.ok(matches.length && matches.every(read => readerPage(target, post, read)));
+  assert.ok(matches.length && matches.every(read => readerPage(target, post, read, manager)));
   const state = usable.filter(read => read.method === 'feed.blocks.recover' && !read.params.blockId).at(-1)?.body.result.state;
   assert.ok(readerStatus(state ?? 'complete', await hint(page)));
   await selectedCard(page, post);
   if (route === 'list' && (state === 'partial' || state === 'unpaired')) {
-    assert.ok(readerPage(target, post, await recoveryRead(page, button(feedPage(page), '重试'))));
+    assert.ok(readerPage(target, post, await recoveryRead(page, button(feedPage(page), '重试')), manager));
     await selectedCard(page, post);
   }
   const result = matches.at(-1).body.result;
   const displayed = result.item ?? result.items.find(original(target));
-  const current = await readPost(actor, scenario.ref);
-  verifyRead(target, current);
+  const current = await readPost(actor, scenario.ref, target.org);
+  verifyRead(target, current, manager);
   assert.equal(current.detail.ref, post.ref);
   assert.equal(displayed.canUnpublish, current.detail.canUnpublish);
   await cardMenu(page, postCard(page, target), target, displayed);
@@ -279,19 +300,19 @@ export function withdrawnForReader(target, { rows, listed, detail, missing }) {
     groupRow(target, rows[0]) && rows[0].published === false;
 }
 
-async function waitForListing(actor, ref, ready) {
+async function waitForListing(actor, { ref, target }, ready) {
   const started = Date.now();
   let read;
   for (const offset of [0, 1500, 4000, 8000, 15000, 30000, 45000, 65000]) {
     const remaining = started + offset - Date.now();
     if (remaining > 0) await delay(remaining);
-    read = await readPost(actor, ref);
+    read = await readPost(actor, ref, target.org);
     if (ready(read)) break;
   }
   return read;
 }
 
-async function afterWithdrawal({ page, count }, lab, scenario) {
+async function afterWithdrawal({ page, count }, lab, scenario, author) {
   const { target, ref } = scenario;
   await backToPost(page, ref);
   const origin = item(page, ref.blockId);
@@ -300,7 +321,7 @@ async function afterWithdrawal({ page, count }, lab, scenario) {
   const removed = await lab.a.call('feed.blocks.publish', { ...ref, published: false });
   assert.ok(original(ref)(removed) && removed.published === false);
   for (const actor of [lab.a, lab.b]) {
-    const read = await waitForListing(actor, ref, row => withdrawnForReader(target, row));
+    const read = await waitForListing(actor, scenario, row => withdrawnForReader(target, row));
     assert.ok(withdrawnForReader(target, read));
   }
   await validateReader(lab, scenario);
@@ -314,6 +335,9 @@ async function afterWithdrawal({ page, count }, lab, scenario) {
   assert.equal(await visibleText(origin.locator('.chat-recap__summary')), target.message);
   assert.equal(await link.count(), 0);
   await emptyList({ page, count }, lab.org);
+  await backToPost(page, ref);
+  await chatSource(page, target, author, lab.b, false);
+  assert.equal(count('feed.blocks.publish') + count('conversations.block.edit'), 0);
   await validateReader(lab, scenario);
 }
 
@@ -332,11 +356,9 @@ export async function memberFeed(lab, { check, block }) {
   if (!await check('action', async () => {
     const result = await a.call('feed.blocks.publish', { ...ref, published: true });
     assert.ok(original(ref)(result) && result.published === true && result.publishedBy?.id === a.from);
-    const own = await readPost(a, ref);
+    const own = await readPost(a, ref, org);
     author = own.detail;
-    assert.ok(author && (author.org === null || author.org === org));
-    target.org = author.org;
-    verifyRead(target, own);
+    verifyRead(target, own, true);
     await validateReader(lab, scenario);
     console.log('reader admission and writer publication confirmed', { scoped: target.org !== null });
   })) {
@@ -344,24 +366,25 @@ export async function memberFeed(lab, { check, block }) {
     block('recovery', 'Author post not confirmed');
     return;
   }
+  await check('outcome', () => excluded(lab, scenario));
   await check('outcome', () => inBrowser({ ...a, browser,
     visit: session => inspect(session, scenario, author, 'card', a) }));
-  const read = await waitForListing(b, ref, row => row.rows[0]?.published && row.listed.length && row.detail);
   await check('outcome', async () => {
+    const read = await waitForListing(b, scenario, row => row.rows[0]?.published && row.listed.length && row.detail);
     await validateReader(lab, scenario);
     console.log('member feed readback', { original: read.rows.length === 1, published: read.rows[0]?.published,
       listed: read.listed.length, detail: Boolean(read.detail) });
     verifyRead(target, read);
     assert.equal(read.detail.ref, author.ref);
   });
-  await inBrowser({ ...b, browser, visit: async session => {
+  await check('outcome', () => inBrowser({ ...b, browser, visit: async session => {
     for (const [route, phase] of [['list', 'outcome'], ['card', 'recovery']]) {
       await check(phase, async () => {
         await validateReader(lab, scenario);
         await inspect(session, scenario, author, route, b);
         await validateReader(lab, scenario);
-        if (route === 'card') await afterWithdrawal(session, lab, scenario);
+        if (route === 'card') await afterWithdrawal(session, lab, scenario, author);
       });
     }
-  } });
+  } }));
 }

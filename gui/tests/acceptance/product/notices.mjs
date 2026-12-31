@@ -68,61 +68,98 @@ export async function noticeDesk(size, visit, seed, names) {
 async function localMembers(visit) {
   assert.equal(process.env.MOBE_NETWORK_ISOLATED, '1');
   const driver = join(REPO_ROOT, 'contract/e2e/product/_local_members.py');
-  const child = spawn(PYTHON, [driver], { stdio: ['pipe', 'pipe', 'inherit'], cwd: REPO_ROOT });
-  const finished = once(child, 'exit');
+  const child = spawn(PYTHON, [driver], { stdio: ['pipe', 'pipe', 'pipe'], cwd: REPO_ROOT });
+  const finished = once(child, 'close');
+  const diagnostics = createInterface({ input: child.stderr });
+  let assertion = false;
+  diagnostics.on('line', line => {
+    if (/^AssertionError(?::|$)/u.test(line)) assertion = true;
+    if (/^(?:__main__\.)?Unavailable(?::|$)/u.test(line)) assertion = false;
+  });
+  let interrupted;
   const lines = createInterface({ input: child.stdout });
   try {
     const line = await lines[Symbol.asyncIterator]().next();
-    if (line.done) throw new Error('Isolated group membership prerequisite unavailable');
+    if (line.done) {
+      await finished;
+      assert.ok(!assertion, 'Isolated group membership check failed');
+      throw new Error('Isolated group membership prerequisite unavailable');
+    }
     const browser = await launchBrowser();
     try {
       return await visit({ ...JSON.parse(line.value), browser });
     } finally {
       await browser.close();
     }
+  } catch (error) {
+    interrupted = error;
+    throw error;
   } finally {
     lines.close();
     child.stdin.end();
     const [code] = await finished;
-    if (code !== 0) throw new Error('Isolated membership scenario did not complete');
+    diagnostics.close();
+    if (code !== 0 && !interrupted) {
+      assert.ok(!assertion, 'Isolated group membership cleanup failed');
+      throw new Error('Isolated membership scenario did not complete');
+    }
   }
 }
 
-export async function joinedAccounts(steps, exercise) {
-  try {
-    await localMembers(async ({ root, peerRoots, org, peers, browser }) => {
-      assert.equal(new Set([root, ...peerRoots]).size, 3);
-      const actors = await Promise.all([root, ...peerRoots].map(operator));
-      const [a, b, c] = actors;
-      assert.equal(new Set(actors.map(user => user.from)).size, 3);
-      assert.deepEqual([b.from, c.from], peers.map(name => 'user:' + name));
-      for (const actor of actors) {
-        assert.equal((await actor.ipc('org.use', { org })).current, org);
-        const selected = (await actor.ipc('org.list')).orgs.filter(row => row.current);
-        assert.equal(selected.length, 1);
-        assert.equal(selected[0].org, org);
-        const { spaceId } = selected[0];
-        assert.equal('group-' + spaceId, org);
-        const { members } = await actor.ipc('orgfs.members', { spaceId });
-        for (const user of actors) {
-          const matches = members.filter(m => m.user === user.from);
-          assert.equal(matches.length, 1);
-          assert.equal(matches[0].space_id, spaceId);
-          assert.match(matches[0].uidRef, /^u\..+/);
-          assert.equal(members.filter(m => m.uidRef === matches[0].uidRef).length, 1);
-          const address = 'user:' + matches[0].uidRef;
-          if (user.address) assert.equal(user.address, address);
-          user.address = address;
-        }
+export async function joinedAccounts(recorder, exercise) {
+  return runMemberSteps(recorder, steps => localMembers(async ({ root, peerRoots, org, peers, browser }) => {
+    assert.equal(new Set([root, ...peerRoots]).size, 3);
+    const actors = await Promise.all([root, ...peerRoots].map(operator));
+    const [a, b, c] = actors;
+    assert.equal(new Set(actors.map(user => user.from)).size, 3);
+    assert.deepEqual([b.from, c.from], peers.map(name => 'user:' + name));
+    for (const actor of actors) {
+      assert.equal((await actor.ipc('org.use', { org })).current, org);
+      const selected = (await actor.ipc('org.list')).orgs.filter(row => row.current);
+      assert.equal(selected.length, 1);
+      assert.equal(selected[0].org, org);
+      const { spaceId } = selected[0];
+      assert.equal('group-' + spaceId, org);
+      const { members } = await actor.ipc('orgfs.members', { spaceId });
+      for (const user of actors) {
+        const matches = members.filter(m => m.user === user.from);
+        assert.equal(matches.length, 1);
+        assert.equal(matches[0].space_id, spaceId);
+        assert.match(matches[0].uidRef, /^u\..+/);
+        assert.equal(members.filter(m => m.uidRef === matches[0].uidRef).length, 1);
+        const address = 'user:' + matches[0].uidRef;
+        if (user.address) assert.equal(user.address, address);
+        user.address = address;
       }
-      assert.equal(new Set(actors.map(user => user.address)).size, 3);
-      await exercise({ a, b, c, browser, org }, steps);
-    });
+    }
+    assert.equal(new Set(actors.map(user => user.address)).size, 3);
+    await exercise({ a, b, c, browser, org }, steps);
+  }));
+}
+
+function checked(inspect) {
+  return async () => {
+    try {
+      return await inspect();
+    } catch (error) {
+      if (error.message?.includes('strict mode violation')) assert.fail('Ambiguous interface target');
+      throw error;
+    }
+  };
+}
+
+export async function runMemberSteps(steps, exercise) {
+  try {
+    await exercise({ ...steps, check: (name, inspect) => steps.check(name, checked(inspect)) });
   } catch (error) {
     const code = error.message?.match(/^\{"code":"([A-Z_]+)"/)?.[1] ??
       error.message?.match(/^IPC ([a-z.]+ (?:timed out|closed))/)?.[1];
     const frame = error.stack?.match(/acceptance\/(?:product|support)\/([\w-]+\.mjs:\d+:\d+)/)?.[1];
     console.error('isolated member check interrupted', error.name, code, frame);
+    if (error instanceof assert.AssertionError || error.name === 'TimeoutError' ||
+        error.message?.includes('strict mode violation') || error.message?.startsWith('timed out waiting for ')) {
+      await steps.check('action', checked(() => { throw error; }));
+    }
     for (const phase of ['action', 'outcome', 'recovery']) steps.block(phase, 'Member scenario incomplete');
   }
 }

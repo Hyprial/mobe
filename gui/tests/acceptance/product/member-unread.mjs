@@ -1,4 +1,8 @@
-/** F27.02. A second isolated account sends to the original window. */
+/**
+ * F27.02. A second isolated account sends to the original window.
+ * The conversations surface only accepts group IDs for unread.list and read.mark.
+ * Verify delivery by recipient history, compare all group watermarks and forbid stray marks.
+ */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { recentConversation } from '../support/browser.mjs';
@@ -24,12 +28,12 @@ export function received(a, b, ref, sent, page) {
 }
 
 export function matchesWindow(expected, actual) {
-  const { mode, direct, other, message, id } = expected;
+  const { mode, direct, other, message } = expected;
   const current = mode === 'current';
   const count = Number(!current);
-  if (!actual?.anchor || !actual.unchanged || actual.popup || !message || (mode === 'other' && actual.preview !== message) ||
+  if (!actual?.anchor || !actual.unchanged || actual.popup || !message || (!current && actual.preview !== message) ||
       actual.body !== (current ? message : null) || !Array.isArray(actual.marks) ||
-      actual.marks.length > 1 || actual.marks.some(mark => !current || mark !== id)) return false;
+      actual.marks.length !== 0) return false;
   try {
     assertSidebar(actual.sidebar, [count, 0], current ? direct : other);
     return true;
@@ -124,7 +128,22 @@ async function monitor({ a, b, browser, session, directChat, otherChat }, { chec
   const other = otherChat.ref.conversationId;
   const notifications = await snapshot(a.ipc);
   const badge = await bell(page).getAttribute('aria-label');
+  const groupState = async () => {
+    const { items } = await a.call('conversations.unread.list', {});
+    assert.ok(Array.isArray(items) && items.every(row => row.conversationId.startsWith('g.')));
+    return items.map(row => [row.conversationId, row.unreadCount, row.lastReadMessageId]).sort();
+  };
+  const original = await groupState();
   const marks = [];
+  const history = async () => a.ipc('conversations.history', {
+    from: a.address, conversationId: direct, mode: 'tail', limit: 20,
+  });
+  const verify = async sent => {
+    assert.ok(received(a, b, ref, sent, await history()));
+    assert.deepEqual(await groupState(), original);
+    assert.deepEqual(await snapshot(a.ipc), notifications);
+    assert.equal(marks.length, 0);
+  };
   let popup = false;
   const opened = () => { popup = true; };
   page.on('popup', opened);
@@ -132,33 +151,27 @@ async function monitor({ a, b, browser, session, directChat, otherChat }, { chec
   page.on('dialog', modal);
   const record = request => {
     if (request.method() !== 'POST' || !request.url().endsWith('/daemon/request/conversations.read.mark')) return;
-    const params = request.postDataJSON();
-    if (params?.conversationId === direct) marks.push(params.throughMessageId);
+    marks.push(request);
   };
   page.on('request', record);
   const otherDraft = '稍后回覆';
   const body = messageId => visibleText(item(page, messageId).locator('.chat-message__bubble'));
   const deliver = async (mode, phase, active) => {
     if (!await active()) return block(phase, 'Window focus unavailable');
-    const since = marks.length;
     popup = false;
     let sent;
-    const delivered = await check('action', async () => {
+    const delivered = await check(phase, async () => {
       sent = await send(b, a, { current: '当前', other: '另窗', background: '后台' }[mode], ref);
-      await waitFor(async () => {
-        const history = await a.ipc('conversations.history', {
-          from: a.address, conversationId: direct, mode: 'tail', limit: 20,
-        });
-        return received(a, b, ref, sent, history);
-      }, 'incoming private receipt on the receiving daemon', 30000);
+      await waitFor(async () => received(a, b, ref, sent, await history()),
+        'incoming private receipt on the receiving daemon', 30000);
     });
     if (!delivered) return block(phase, 'Private delivery unconfirmed');
     console.log('private receipt verified', mode);
-    return { mode, direct, other, message: sent.message, id: sent.messageId, since };
+    return { mode, direct, other, message: sent.message, id: sent.messageId, sent };
   };
   const observe = async (expected, phase, foreground) => {
     if (!expected) return;
-    const { mode, id, since } = expected;
+    const { mode, id } = expected;
     const current = mode === 'current';
     let last;
     const sample = async () => {
@@ -170,8 +183,8 @@ async function monitor({ a, b, browser, session, directChat, otherChat }, { chec
       const unchanged = await bell(page).getAttribute('aria-label') === badge;
       const overlay = popup || await page.locator('[role="dialog"]:visible, [role="alertdialog"]:visible, .notifications-popover:visible').count() > 0;
       last = { mode, counts: sidebar?.counts, total: sidebar?.total, preview: preview === expected.message,
-        body: shown === expected.message, anchor, unchanged, popup: overlay, marks: marks.length - since };
-      return matchesWindow(expected, { sidebar, preview, body: shown, anchor, unchanged, popup: overlay, marks: marks.slice(since) });
+        body: shown === expected.message, anchor, unchanged, popup: overlay, marks: marks.length };
+      return matchesWindow(expected, { sidebar, preview, body: shown, anchor, unchanged, popup: overlay, marks });
     };
     await check(phase, async () => {
       const result = await beforeClick({ sample, click: () => {
@@ -181,7 +194,7 @@ async function monitor({ a, b, browser, session, directChat, otherChat }, { chec
       console.log('private after', last);
       if (result === 'BLOCKED') return block(phase, 'No verified observation before a blank click');
       assert.equal(result, 'PASS');
-      assert.deepEqual(await snapshot(a.ipc), notifications);
+      await verify(expected.sent);
     });
   };
   try {
@@ -216,8 +229,7 @@ async function monitor({ a, b, browser, session, directChat, otherChat }, { chec
         return view?.counts?.[0] === 0 && view.selected[0] === direct && await body(incoming.id) === incoming.message;
       }, 'clear direct unread after opening');
       assertSidebar(await sidebarCounts(page, [direct, other]), [0, 0], direct);
-      assert.ok(marks.slice(incoming.since).every(id => id === incoming.id));
-      assert.ok(marks.length - incoming.since <= 1);
+      await verify(incoming.sent);
       await select(page, other);
       await item(page, otherChat.anchor).waitFor();
       await field(page).fill(otherDraft);
@@ -248,7 +260,7 @@ async function monitor({ a, b, browser, session, directChat, otherChat }, { chec
         if (!expected) return;
         await delay(1300);
         if (!await background()) return block('recovery', 'Background focus interrupted');
-        await check('recovery', async () => assert.deepEqual(marks.slice(expected.since), []));
+        await check('recovery', () => verify(expected.sent));
       } finally {
         await away.evaluate(guard => guard.stop());
         await away.dispose();
@@ -277,6 +289,6 @@ export async function memberUnread({ a, b, c, browser }, steps) {
     steps.block('recovery', 'No verified private conversations');
     return;
   }
-  await inBrowser({ ...a, browser, visit: session => watchForeground(session.page, active =>
-    monitor({ a, b, browser, session, directChat, otherChat }, steps, active)) });
+  await steps.check('action', () => inBrowser({ ...a, browser, visit: session => watchForeground(session.page, active =>
+    monitor({ a, b, browser, session, directChat, otherChat }, steps, active)) }));
 }

@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'vitest';
 import { freshList, observeRemoval, previousList } from './pending-publication.mjs';
 
-const first = { conversationId: 'group', blockId: 'first' };
-const second = { conversationId: 'group', blockId: 'second' };
+const user = { id: 'user:author', kind: 'user', displayName: '甲' };
+const source = { author: user, publishedBy: user, org: null, conversationKind: 'group', conversationTitle: '群',
+  canUnpublish: true, conversationId: 'group' };
+const first = { ...source, blockId: 'first', message: '首帖', tags: ['进度'], ref: 'g/1' };
+const second = { ...source, blockId: 'second', message: '其他', tags: ['设计'], ref: 'g/2' };
 const method = 'feed.blocks.recover';
 const one = { ...first, canUnpublish: true };
 const two = { ...second, canUnpublish: true };
@@ -26,6 +29,23 @@ test('a delayed page is evidence only when the original group and both distinct 
   }
   for (const params of [{ blockId: first.blockId }, { cursor: 'later' }, { tag: 't' }, { conversationId: 'group' }]) {
     assert.equal(usable(response, params), false);
+  }
+});
+
+for (const change of [{ author: { ...user, id: 'another' } }, { publishedBy: { ...user, kind: 'agent' } },
+  { org: 'other' }, { message: '不同正文' }, { tags: [] }, { ref: 'stale' }, { conversationTitle: 'other' }]) {
+  test('both delayed and fresh reads preserve ' + Object.keys(change)[0], () => {
+    const changed = { ...second, ...change };
+    const extra = { ...first, blockId: 'new', message: '下一帖', tags: [], ref: 'g/3' };
+    const withItems = items => ({ ...response, result: { ...response.result, items } });
+    assert.equal(previousList([first, second], {}, withItems([one, changed])), false);
+    assert.equal(freshList([first, second], extra, withItems([extra, changed])), false);
+  });
+}
+
+test('unrelated filters and organization cannot restore a personal list', () => {
+  for (const query of [{ org: 'another' }, { list: 'saved' }, { list: 'liked' }]) {
+    assert.equal(previousList([first, second], query, response), false);
   }
 });
 
@@ -58,7 +78,7 @@ for (const type of ['unrelated', 'transient', 'list replaced', 'key changed']) {
   });
 }
 test('ignoring a stale response cannot stop accepting valid new data for this group', () => {
-  const extra = { ...first, blockId: 'new', message: '新的小结' };
+  const extra = { ...first, blockId: 'new', message: '新的小结', tags: [], ref: 'g/3' };
   const fresh = { ...response, result: { state: 'unpaired', items: [two, extra] } };
   assert.equal(freshList([first, second], extra, fresh), true);
   assert.equal(freshList([first, second], extra, response), false);

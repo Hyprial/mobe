@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chatPage } from '../support/browser.mjs';
 import { delay, waitFor } from '../support/home.mjs';
 import { checkDraft, openDraft } from './draft-dialog.mjs';
-import { rejectedBeforeDispatch, sameAttempt } from './publication-actions.mjs';
+import { plainMessage, readPublishedCard, rejectedBeforeDispatch, sameAttempt } from './publication-actions.mjs';
 import { matchesPublication, readOriginalPost, samePublisher, visibleText } from './daily-checks.mjs';
 import { button, from, product } from './journey.mjs';
 import {
@@ -54,6 +54,26 @@ async function verifyDirect(session) {
   return row.messageId;
 }
 
+async function confirmAfterLoss(session, confirm, matches) {
+  const { page, proxy } = session;
+  let observed = false;
+  let unreadable = 0;
+  const observe = request => {
+    matches(request, proxy.dropped).then(match => {
+      if (match) observed = true;
+    }).catch(() => { unreadable += 1; });
+  };
+  page.on('request', observe);
+  try {
+    await confirm.click();
+    await waitFor(() => proxy.dropped.length === 1, 'lost receipt', 8000);
+    await waitFor(() => observed, 'original same-group record read after loss', 8000);
+  } finally {
+    page.off('request', observe);
+    console.log('original record before retry', { observed, unreadable });
+  }
+}
+
 async function rejectedRetry({ page, proxy, count }, draft, confirm, first) {
   const endpoint = new URL('/daemon/request/conversations.post', page.url()).href;
   const deny = route => route.continue({ headers: { ...route.request().headers(), 'content-type': 'text/plain' } });
@@ -65,13 +85,15 @@ async function rejectedRetry({ page, proxy, count }, draft, confirm, first) {
     ]);
     const body = await response.json();
     assert.ok(rejectedBeforeDispatch(response.status(), body));
-    assert.ok(sameAttempt(first, response.request().postDataJSON()));
+    const attempt = response.request().postDataJSON();
+    if (first) assert.ok(sameAttempt(first, attempt));
     await waitFor(() => confirm.isEnabled(), 'confirmation available after explicit rejection');
     await checkDraft(draft);
     assert.ok(await draft.dialog.isVisible());
     assert.equal(count(method), 0);
-    assert.equal(proxy.posts.filter(row => row.method === 'conversations.post').length, 1);
-    console.log('direct publication retry refused by the host before dispatch');
+    assert.equal(proxy.posts.filter(row => row.method === 'conversations.post').length, first ? 1 : 0);
+    console.log('direct publication refused before dispatch', { afterLoss: !!first });
+    return attempt;
   } finally {
     await page.unroute(endpoint, deny);
   }
@@ -104,6 +126,7 @@ await product('F24.03', async ({ check, block }) => {
         submit(page).click(),
       ]);
       assert.equal(submission.status(), 200);
+      assert.ok(plainMessage(submission.request().postDataJSON(), session.group, ordinary));
       const result = await submission.json();
       assert.ok(result.ok && result.method === 'conversations.post' && result.dispatch === 'dispatched');
       const sent = result.result;
@@ -151,12 +174,10 @@ await product('F24.03', async ({ check, block }) => {
       const row = await sendRecap(session);
       const recap = item(page, row.messageId);
       const ref = { conversationId: group, blockId: row.messageId };
-      await button(recap, '发布到动态').click();
-      await waitFor(async () => proxy.dropped.length === 1 && proxy.dropped[0].response.result?.published === true, 'isolated publication committed', 6000);
+      const target = { ...ref, user: from, message: text, tags: ['进度', '发布'], origin: new URL(page.url()).origin };
+      await confirmAfterLoss(session, button(recap, '发布到动态'), (request, dropped) =>
+        readPublishedCard(request, dropped, target));
       await delay(1300);
-      const pos = proxy.posts.findIndex(r => r.method === method);
-      const queried = proxy.posts.slice(pos + 1).some(r => ['conversations.history', 'feed.blocks.get', 'feed.blocks.list'].includes(r.method));
-      console.log('publication read after lost response', queried);
       await verifySingle(session, ref);
       if (await button(recap, '发布到动态').isVisible()) await button(recap, '发布到动态').click();
       await button(recap, '查看动态').waitFor();
@@ -164,13 +185,39 @@ await product('F24.03', async ({ check, block }) => {
       assert.equal((await session.history()).filter(r => r.message === text).length, 1);
       assert.equal(await mode(page).count(), 1);
       assert.equal(session.count(method), 1);
-      assert.ok(queried);
+      assert.equal(proxy.dropped.length, 1);
     });
   }, { throughProxy: true, dropMethod: method, env: { MOBE_USER_ID: undefined } });
   if (!available) {
     block('recovery', 'Direct publication unavailable. A published recap only verifies the separate card flow.');
     return;
   }
+  await writer(async session => {
+    const { page, proxy, count } = session;
+    await check('recovery', async () => {
+      const draft = await fillPublication(session);
+      const confirm = button(draft.dialog, '确认发布');
+      const attempt = await rejectedRetry(session, draft, confirm);
+      assert.ok(attempt.idempotencyKey && attempt.conversationId === session.group);
+      await delay(1800);
+      assert.equal(count('conversations.post'), 1);
+      assert.equal(count(method), 0);
+      assert.equal((await session.history()).filter(row => row.message === text).length, 0);
+      await checkDraft(draft);
+      const [request] = await Promise.all([
+        page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/conversations.post')),
+        confirm.click(),
+      ]);
+      const retry = request.postDataJSON();
+      assert.ok(retry.idempotencyKey && sameAttempt({ ...attempt, idempotencyKey: retry.idempotencyKey }, retry));
+      await draft.dialog.waitFor({ state: 'hidden' });
+      await verifyDirect(session);
+      assert.equal(proxy.posts.filter(row => row.method === 'conversations.post').length, 1);
+      assert.equal(count('conversations.post'), 2);
+      assert.equal(count(method), 1);
+      console.log('first confirmation refused before dispatch', { sameKey: attempt.idempotencyKey === retry.idempotencyKey });
+    });
+  }, { throughProxy: true, dropMethod: null, env: { MOBE_USER_ID: undefined } });
   for (const reject of [false, true]) await writer(async session => {
     const { page, proxy, count } = session;
     await check('recovery', async () => {
@@ -181,22 +228,8 @@ await product('F24.03', async ({ check, block }) => {
       page.on('request', request => {
         if (request.method() === 'POST' && request.url() === endpoint) attempts.push(request.postDataJSON());
       });
-      let observed = false;
-      let unreadable = 0;
-      const observe = request => {
-        readOriginalPost(request, proxy.dropped, session.group, from).then(match => {
-          if (match) observed = true;
-        }).catch(() => { unreadable += 1; });
-      };
-      page.on('request', observe);
-      try {
-        await confirm.click();
-        await waitFor(() => proxy.dropped.length === 1, 'lost post receipt', 8000);
-        await waitFor(() => observed, 'original message in same-group history after lost receipt', 8000);
-      } finally {
-        page.off('request', observe);
-        console.log('original history before retry', { observed, unreadable });
-      }
+      await confirmAfterLoss(session, confirm, (request, dropped) =>
+        readOriginalPost(request, dropped, session.group, from));
       const original = proxy.dropped[0].response.result?.messageId;
       assert.ok(original);
       const posts = () => proxy.posts.filter(r => r.method === 'conversations.post');
@@ -222,7 +255,7 @@ await product('F24.03', async ({ check, block }) => {
       const keys = posts().map(row => row.params.idempotencyKey);
       assert.equal(keys[0], attempts[0].idempotencyKey);
       assert.ok(keys[0] && keys[0] === keys[1]);
-      console.log('direct publication after lost receipt', { observed, manualRetry: true, sameKey: true, stored: 1 });
+      console.log('direct publication after lost receipt', { manualRetry: true, sameKey: true, stored: 1 });
     });
   }, { throughProxy: true, dropMethod: 'conversations.post', env: { MOBE_USER_ID: undefined } });
 });

@@ -49,7 +49,9 @@ async function otherAuthor(check) {
       const source = item(page, ref.blockId);
       await source.waitFor();
       assert.equal(await editOffered(source), false);
-      assert.equal(await button(source, '下架').count(), Number(canWithdraw(ref, post)));
+      assert.equal(post.publishedBy.id, from);
+      assert.equal(canWithdraw(ref, post), true);
+      assert.equal(await button(source, '下架').count(), 1);
       await openList(page);
       const card = postCard(page, ref);
       await card.waitFor();
@@ -104,8 +106,10 @@ await product('F24.04', async ({ check, block }) => {
     const before = (await history(session)).find(entry => entry.messageId === session.posts[0].blockId);
     let result;
     await check('recovery', async () => {
-      result = await whileRefreshing(session, withdraw, block);
-      assert.deepEqual(result, { prompted: true, copy: true, cancelled: true });
+      const attempt = await whileRefreshing(session, withdraw, block);
+      assert.deepEqual(attempt.withdrawal, { prompted: true, copy: true, cancelled: true });
+      if (!attempt.observed) block('recovery', 'Withdrawal verified without a completed stale-response check');
+      result = attempt.withdrawal;
     });
     if (!result) {
       block('outcome', 'Feed withdrawal incomplete');

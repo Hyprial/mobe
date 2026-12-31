@@ -27,16 +27,16 @@ for (const mode of ['current', 'other', 'background']) {
   const correct = {
     sidebar: { counts: [unread, 0], selected: [current ? 'direct' : 'elsewhere'], others: [], main: 0, total: unread },
     preview: '新消息', body: current ? '新消息' : null, anchor: true, unchanged: true,
-    marks: current ? ['incoming'] : [],
+    marks: [],
   };
   test(mode + ' must bind preview, visible content, badge, total, read cursor and the bell', () => {
     assert.equal(matchesWindow(expected, correct), true);
-    assert.equal(matchesWindow(expected, { ...correct, preview: null }), mode !== 'other');
-    assert.equal(matchesWindow(expected, { ...correct, preview: '原消息' }), mode !== 'other');
+    assert.equal(matchesWindow(expected, { ...correct, preview: null }), current);
+    assert.equal(matchesWindow(expected, { ...correct, preview: '原消息' }), current);
     assert.equal(matchesWindow(expected, { ...correct, popup: true }), false);
     for (const change of [{ body: current ? null : '新消息' },
       { anchor: false }, { unchanged: false },
-      { marks: ['other-id'] }, { marks: ['incoming', 'incoming'] }]) {
+      { marks: ['incoming'] }, { marks: [null] }, { marks: ['other-id'] }, { marks: ['incoming', 'incoming'] }]) {
       assert.equal(matchesWindow(expected, { ...correct, ...change }), false);
     }
     for (const change of [{ counts: [0, 1] }, { counts: [1 - unread, 0] }, { total: 1 - unread },
