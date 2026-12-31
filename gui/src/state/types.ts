@@ -134,6 +134,7 @@ export interface AppState {
   readonly notices: readonly NoticeItem[];
   /** Identity the notices were raised under: null signed out, '' owner unknown, undefined before the first confirmation. */
   readonly sessionIdentity?: string | null;
+  readonly navigationInstance?: number;
 }
 
 /**

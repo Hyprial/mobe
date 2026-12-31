@@ -63,6 +63,7 @@ export interface ViewedOrgDetail {
   readonly retryState: OrgOverviewController['identityRetry'];
   readonly viewedId: string | null;
   readonly detailError: string | null;
+  readonly membersReadStatus: 'loading' | 'ready' | 'error';
   readonly retry: () => void;
 }
 
@@ -70,16 +71,18 @@ export function useViewedOrgDetail(
   shell: Pick<OrgEntryShell, 'currentOrgId'>,
   routeOrgId: string | undefined,
   tab?: OrgTab | OrgManageTab,
+  navigationInstance?: number,
 ): ViewedOrgDetail {
   const { snapshot, gateway } = useOrgDomain();
   const viewedId = routeOrgId ?? resolveViewedOrgId(shell.currentOrgId, snapshot);
   const listed = viewedId !== null && snapshot.orgs?.some((org) => org.id === viewedId) === true;
   const loaded = viewedId !== null && snapshot.details[viewedId] !== undefined;
-  const scope = useMemo(() => ({ gateway, viewedId, listed }), [gateway, viewedId, listed]);
+  const scope = useMemo(() => ({ gateway, viewedId, listed, navigationInstance }), [gateway, listed, navigationInstance, viewedId]);
   const request = useRef<{ readonly scope: typeof scope } | null>(null);
   const visit = useRef<{ scope: typeof scope; tab: typeof tab } | null>(null);
   const [manualRead, setManualRead] = useState<{ scope: typeof scope; pending: boolean } | null>(null);
   const [failure, setFailure] = useState<{ readonly scope: typeof scope; readonly message: string } | null>(null);
+  const [membersRead, setMembersRead] = useState<{ readonly scope: typeof scope; readonly status: ViewedOrgDetail['membersReadStatus'] }>({ scope, status: 'loading' });
 
   useEffect(() => () => {
     request.current = null;
@@ -89,10 +92,12 @@ export function useViewedOrgDetail(
     if (visit.current?.scope === scope && visit.current.tab === tab) return;
     if (listed && loaded && snapshot.status === 'loading') return;
     visit.current = { scope, tab };
+    setMembersRead({ scope, status: 'loading' });
     if (!listed || !loaded || viewedId === null || snapshot.status !== 'ready') return;
-    if (tab === 'overview' || tab === 'members' || tab === 'machines' || tab === 'roster') {
-      void gateway.refresh(viewedId);
-    }
+    if (tab !== 'overview' && tab !== 'members' && tab !== 'machines' && tab !== 'roster') return;
+    void gateway.refresh(viewedId, { requireApplied: true }).then(result => {
+      if (visit.current?.scope === scope) setMembersRead({ scope, status: result.kind === 'ok' ? 'ready' : 'error' });
+    });
   }, [gateway, listed, loaded, scope, snapshot.status, tab, viewedId]);
 
   const load = (orgId: string, manual = false) => {
@@ -100,14 +105,16 @@ export function useViewedOrgDetail(
     const attempt = { scope };
     request.current = attempt;
     setFailure(null);
-    const finish = (message?: string) => {
+    setMembersRead({ scope, status: 'loading' });
+    const finish = (message: string | undefined, success: boolean) => {
       if (request.current !== attempt) return;
       if (manual) setManualRead({ scope, pending: false });
       if (message) setFailure({ scope, message });
+      setMembersRead({ scope, status: success ? 'ready' : 'error' });
     };
-    void gateway.loadOrgDetail(orgId).then(
-      result => finish(result.kind === 'failed' ? result.message : result.kind === 'unavailable' ? '未读到组织详情，请重新读取。' : undefined),
-      () => finish('未能读取组织详情。请稍后重试。'),
+    void gateway.loadOrgDetail(orgId, { requireApplied: true }).then(
+      result => finish(result.kind === 'failed' ? result.message : result.kind === 'unavailable' ? '未读到组织详情，请重新读取。' : undefined, result.kind === 'ok'),
+      () => finish('未能读取组织详情。请稍后重试。', false),
     );
   };
   useEffect(() => {
@@ -119,9 +126,16 @@ export function useViewedOrgDetail(
     viewedId,
     retryState: manualRead?.scope !== scope ? 'idle' : manualRead.pending ? 'pending' : 'done',
     detailError: failure?.scope === scope ? failure.message : null,
+    membersReadStatus: membersRead.scope === scope ? membersRead.status : 'loading',
     retry: () => {
       if (snapshot.status === 'error' || !listed || viewedId === null) {
-        void gateway.refresh(listed ? viewedId : null);
+        setMembersRead({ scope, status: 'loading' });
+        const refreshResult = listed && viewedId !== null
+          ? gateway.refresh(viewedId, { requireApplied: true })
+          : gateway.refresh(null);
+        void refreshResult.then(result => {
+          if (visit.current?.scope === scope) setMembersRead({ scope, status: result.kind === 'ok' ? 'ready' : 'error' });
+        });
         return;
       }
       if (manualRead?.scope !== scope || !manualRead.pending) load(viewedId, true);
@@ -171,10 +185,11 @@ export function useOrgOverview(
   route: OrgOverviewRoute,
   access: OrgPageAccess,
   avatarPorts: AvatarPorts | undefined,
+  navigationInstance?: number,
 ): OrgOverviewController {
   const domain = useOrgDomain();
   const { snapshot } = domain;
-  const viewed = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'overview');
+  const viewed = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'overview', navigationInstance);
   const { viewedId, detailError, retry } = viewed;
 
   const model = orgOverviewModel({
@@ -184,6 +199,7 @@ export function useOrgOverview(
     detailError,
     inviteOffered: domain.refusal('createInvite') === null,
     filesRefused: domain.tabRefusal('files') !== null,
+    membersReadStatus: viewed.membersReadStatus,
   });
   const openMemberChat = useMemberChat(shell, viewed, access.chat && (model.tab === 'overview' || model.tab === 'members'));
   const keys = [

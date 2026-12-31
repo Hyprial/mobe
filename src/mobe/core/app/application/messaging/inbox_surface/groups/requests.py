@@ -420,8 +420,44 @@ def get_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -
     group_id = str(params["conversationId"])
     read, state, member = _member_read(app, group_id, caller)
     can_manage = member.manager and read.group_id is None and caller == state.created_by and _can_manage(app, read)
+    return _detail(group_id, read, member, can_manage)
+
+
+def _detail(group_id: str, read: GroupRead, member: GroupMember, can_manage: bool) -> dict[str, Any]:
+    state = read.state
     return {**_group_json(group_id, state, read.overlays), "groupId": read.group_id or group_id,
             "self": member.member_id, "canManageMembers": can_manage}
+
+
+def published_group(
+    app: Any, params: dict[str, Any], *, trusted_origin: str | None, document_org: str | None,
+) -> tuple[dict[str, Any], str | None, frozenset[str] | None]:
+    """Read group details and the eligible recap IDs from one membership snapshot."""
+    from .remote import seats
+
+    caller = caller_member_id(app, "conversations.get", params, trusted_origin)
+    cid = str(params["conversationId"])
+    read, state, member = _member_read(app, cid, caller, complete=True)
+    root = GroupRead(read.root_entries, read.pending, state=state) if read.group_id else read
+    pinned = root.member_scope
+    manager = member.manager and read.group_id is None and caller == state.created_by
+    if pinned is None:
+        return _detail(cid, read, member, manager and _can_manage(app, read)), document_org, None
+    source = seats.authority_space(app, root, pinned)
+    if source is None:
+        return _detail(cid, read, member, False), None, frozenset()
+    org, space_id = source
+    directory = app._conversation_placement.org_spaces().get(org)
+    if directory is None or directory.space_id != space_id or document_org not in (None, org):
+        return _detail(cid, read, member, False), None, frozenset()
+    first = root.first_admission
+    if not first or first.writer != root.root_writer or first.sender != state.created_by:
+        return _detail(cid, read, member, False), None, frozenset()
+    eligible = frozenset(
+        row.entry_id for row in read.for_member(member.member_id).entries
+        if row.kind == "recap" and row.recap_admission == first.entry_id
+    )
+    return _detail(cid, read, member, manager), org, eligible
 
 
 def _commit_member(

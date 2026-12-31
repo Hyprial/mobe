@@ -34,7 +34,7 @@ export type OrgLifecycle = 'active' | 'creating' | 'partial' | 'sync-problem' | 
  */
 export interface InvitePreview {
   readonly name: string;
-  readonly spaceId: string;
+  readonly spaceId?: string;
   readonly operationId: string;
   readonly expiresAtMs: number;
 }
@@ -64,6 +64,7 @@ export type SyncState = 'synced' | 'syncing' | 'unknown';
 
 export interface OrgPerson {
   readonly id: string;
+  readonly spaceId?: string;
   readonly displayName: string;
   readonly account: string;
   readonly role: OrgRole;
@@ -106,6 +107,8 @@ export interface OrgMachineRecord {
 }
 
 export interface OrgNetworkView {
+  readonly orgIds: readonly string[] | null;
+  readonly unavailableOrgs: readonly { readonly org: string; readonly reason: string }[];
   readonly panes: Readonly<Record<'directory' | 'mappedPeers' | 'sidecar', boolean>>;
   readonly devices: readonly {
     readonly id: string;
@@ -362,6 +365,8 @@ export interface PendingRoster {
 export interface OrgDetail {
   readonly identityIssue?: string;
   readonly pendingRoster?: PendingRoster;
+  /** Members data from the current detail read. Cached rows are not proof of a successful current read. */
+  readonly membersStatus?: 'loading' | 'ready' | 'error';
   readonly people: readonly OrgPerson[] | null;
   readonly agents: readonly OrgAgentRecord[] | null;
   readonly machines: readonly OrgMachineRecord[] | null;

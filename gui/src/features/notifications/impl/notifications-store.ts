@@ -4,12 +4,14 @@
  *   the page show the same list and the same count.
  * - The badge is `notifications.status.unseenCount`. It polls every 15 s while the document is visible and a badge
  *   is subscribed, and reads at once when the document becomes visible again; hidden, it stops.
- * - Opening the popover loads the first page and marks everything loaded as seen with
- *   `notifications.seen { throughSeq: <highest seq> }`; the answer's `unseenCount` becomes the badge. After a
- *   failed or unknown `seen` the status is read again; nothing is resent.
+ * - Opening the popover loads the first page. A row is marked seen only after its target has been presented through
+ *   a validated one-shot binding. The answer's `unseenCount` becomes the badge. After a failed or unknown `seen`
+ *   the status is read again; nothing is resent.
  * - A refused method or a failure leaves the badge at 0; the list shows its error with 「重试」.
  * - `load` answers whether it produced the current list, so the popover marks seen only what a successful load
  *   showed; `markSeen` also needs a ready list, never stale rows behind an error.
+ * - A target acknowledgement is a one-shot session binding keyed by the confirmed account and monotonic
+ *   navigation instance. A late response, account switch, or different navigation cannot consume it.
  * - Status reads carry a generation and a `seen` answer starts a new one: a poll sent before it and answered after
  *   it would put the old count back on the badge.
  * - `loadMore` answers the outcome of the next page so the controller can say a failure or report a refusal.
@@ -28,14 +30,20 @@ export interface NotificationsState {
   readonly loadingMore: boolean;
   readonly unseenCount: number;
   readonly refusal: { readonly code: string; readonly source: string } | null;
+  readonly markingAllSeen: boolean;
+  readonly unseenOnly: boolean;
 }
 
 export interface NotificationsStore {
   readonly get: () => NotificationsState;
   readonly subscribe: (listener: () => void) => () => void;
-  readonly load: () => Promise<boolean>;
+  readonly load: (unseenOnly?: boolean) => Promise<boolean>;
   readonly loadMore: () => Promise<NotificationsOutcome<unknown> | null>;
-  readonly markSeen: () => Promise<void>;
+  readonly markSeen: (eventId: string) => Promise<void>;
+  readonly markSeenWhenReady: (eventId: string, isLive?: () => boolean) => void;
+  readonly presentationToken: (eventId: string) => number | null;
+  readonly isPresentationTokenCurrent: (token: number, eventId: string) => boolean;
+  readonly markAllSeen: () => Promise<void>;
   readonly refreshStatus: () => Promise<void>;
   readonly watchBadge: () => () => void;
 }
@@ -47,16 +55,91 @@ const INITIAL: NotificationsState = {
   loadingMore: false,
   unseenCount: 0,
   refusal: null,
+  markingAllSeen: false,
+  unseenOnly: false,
 };
 
 const stores = new WeakMap<NotificationsPort, NotificationsStore>();
+interface PendingNotification {
+  readonly sessionIdentity: string;
+  readonly sessionGeneration: string;
+  readonly navigationInstance: number;
+  readonly route: string;
+  readonly orgId?: string;
+  readonly spaceId?: string;
+  readonly id: string;
+  readonly present: (id: string, isLive?: () => boolean) => void;
+}
+
+const pendingBySession = new Map<string, PendingNotification>();
+
+function pendingSessionKey(sessionIdentity: string, sessionGeneration?: string | null): string {
+  return `${sessionIdentity}\u0000${sessionGeneration ?? ''}`;
+}
+
+export function registerPendingNotification(
+  sessionIdentity: string | null | undefined,
+  navigationInstance: number,
+  route: string,
+  id: string,
+  present: (id: string, isLive?: () => boolean) => void,
+  target?: { readonly orgId: string; readonly spaceId: string | null },
+  sessionGeneration?: string | null,
+): void {
+  if (!sessionIdentity) return;
+  const key = pendingSessionKey(sessionIdentity, sessionGeneration);
+  for (const existingKey of pendingBySession.keys()) {
+    if (existingKey !== key) pendingBySession.delete(existingKey);
+  }
+  pendingBySession.set(key, {
+      sessionIdentity,
+      sessionGeneration: sessionGeneration ?? '',
+      navigationInstance,
+      route,
+      orgId: target?.orgId,
+      spaceId: target?.spaceId ?? undefined,
+      id,
+      present,
+  });
+}
+
+export interface MemberPresentationProof {
+  readonly orgId: string;
+  readonly spaceId: string;
+  readonly readable: boolean;
+}
+
+export function presentPendingNotification(
+  sessionIdentity: string | null | undefined,
+  navigationInstance: number,
+  route: string,
+  proof?: MemberPresentationProof,
+  sessionGeneration?: string | null,
+  isLive?: () => boolean,
+): void {
+  const key = sessionIdentity ? pendingSessionKey(sessionIdentity, sessionGeneration) : null;
+  const pending = key ? pendingBySession.get(key) : undefined;
+  if (
+    !pending
+    || !sessionIdentity
+    || pending.sessionIdentity !== sessionIdentity
+    || pending.sessionGeneration !== (sessionGeneration ?? '')
+    || pending.navigationInstance !== navigationInstance
+    || pending.route !== route
+    || (pending.orgId !== undefined
+      && (!proof
+        || pending.orgId !== proof.orgId
+        || pending.spaceId === undefined
+        || pending.spaceId !== proof.spaceId
+        || !proof.readable))
+  ) return;
+  const current = pending;
+  pendingBySession.delete(key!);
+  current.present(current.id, isLive);
+}
 
 function hidden(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'hidden';
-}
-
-function highestSeq(items: readonly NoticeItem[]): number {
-  return items.reduce((max, item) => Math.max(max, item.seq), 0);
 }
 
 function createStore(port: NotificationsPort): NotificationsStore {
@@ -72,60 +155,233 @@ function createStore(port: NotificationsPort): NotificationsStore {
     for (const listener of listeners) listener();
   };
 
-  const refreshStatus = async () => {
-    const generation = ++statusGeneration;
-    const outcome = await port.status();
-    if (generation !== statusGeneration) return;
-    set({ unseenCount: outcome.status === 'ok' ? outcome.value.unseenCount : 0 });
+  let seenThroughSeq: number | null = null;
+  const confirmedSeenIds = new Set<string>();
+  let seenMutationGeneration = 0;
+  let lastListedMutationGeneration = 0;
+  let postMutationListObserved = false;
+  let lastAppliedStatusMutation = -1;
+  const inFlightSeen = new Map<string, Promise<void>>();
+  const pendingSeen = new Map<string, { readonly generation: number; readonly isLive: () => boolean }>();
+
+  const applySeenBoundary = (items: readonly NoticeItem[]): readonly NoticeItem[] => (
+    seenThroughSeq === null
+      ? items
+      : items.map((item) => (item.seq <= seenThroughSeq! && item.unseen ? { ...item, unseen: false } : item))
+  );
+
+  const applyConfirmedSeen = (items: readonly NoticeItem[]): readonly NoticeItem[] => (
+    applySeenBoundary(items).map((item) => confirmedSeenIds.has(item.id) && item.unseen ? { ...item, unseen: false } : item)
+  );
+
+  const visibleItems = (items: readonly NoticeItem[], unseenOnly = state.unseenOnly): readonly NoticeItem[] => {
+    const confirmed = applyConfirmedSeen(items);
+    return unseenOnly ? confirmed.filter((item) => item.unseen) : confirmed;
   };
 
-  const load = async () => {
+  const localUnseenCount = (): number => state.items.filter((item) => item.unseen).length;
+
+  const refreshStatus = async () => {
+    const generation = ++statusGeneration;
+    const mutationAtStart = seenMutationGeneration;
+    const outcome = await port.status();
+    if (generation !== statusGeneration) return;
+    if (outcome.status === 'ok') {
+      lastAppliedStatusMutation = Math.max(lastAppliedStatusMutation, mutationAtStart);
+      set({ unseenCount: Math.max(outcome.value.unseenCount, postMutationListObserved ? localUnseenCount() : 0) });
+    }
+  };
+
+  const load = async (unseenOnly = state.unseenOnly) => {
+    const previousGeneration = listGeneration;
     const generation = ++listGeneration;
-    set({ status: 'loading', refusal: null });
-    const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE });
+    const mutationAtStart = seenMutationGeneration;
+    statusGeneration += 1;
+    if (previousGeneration > 0) pendingSeen.clear();
+    set({ status: 'loading', refusal: null, unseenOnly });
+    const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, ...(unseenOnly ? { unseenOnly: true } : {}) });
     if (generation !== listGeneration) return false;
     if (outcome.status === 'method-refused') {
+      pendingSeen.clear();
       set({ status: 'unavailable', items: [], nextCursor: null, refusal: { code: outcome.code, source: outcome.source } });
       return false;
     }
     if (outcome.status === 'error') {
+      pendingSeen.clear();
       set({ status: 'error' });
       return false;
     }
     const { items, nextCursor } = outcome.value;
-    set({ status: items.length === 0 ? 'empty' : 'ready', items, nextCursor });
+    const visible = visibleItems(items, unseenOnly);
+    if (mutationAtStart > lastListedMutationGeneration) {
+      lastListedMutationGeneration = mutationAtStart;
+      postMutationListObserved = true;
+    }
+    const localCount = visible.filter((item) => item.unseen).length;
+    set({
+      status: visible.length === 0 && nextCursor === null ? 'empty' : 'ready',
+      items: visible,
+      nextCursor,
+      unseenCount: Math.max(state.unseenCount, localCount),
+    });
+    drainPendingSeen();
     return true;
   };
 
   const loadMore = async (): Promise<NotificationsOutcome<unknown> | null> => {
     if (state.nextCursor === null || state.loadingMore) return null;
     const generation = listGeneration;
+    const mutationAtStart = seenMutationGeneration;
+    const cursor = state.nextCursor;
+    statusGeneration += 1;
     set({ loadingMore: true });
-    const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, cursor: state.nextCursor });
-    if (generation !== listGeneration) return null;
+    const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, cursor, ...(state.unseenOnly ? { unseenOnly: true } : {}) });
+    if (generation !== listGeneration) {
+      set({ loadingMore: false });
+      return null;
+    }
     if (outcome.status !== 'ok') {
       set({ loadingMore: false });
       return outcome;
     }
     const known = new Set(state.items.map((item) => item.id));
-    const added = outcome.value.items.filter((item) => !known.has(item.id));
-    set({ loadingMore: false, items: [...state.items, ...added], nextCursor: outcome.value.nextCursor });
+    const added = visibleItems(outcome.value.items).filter((item) => !known.has(item.id));
+    if (mutationAtStart > lastListedMutationGeneration) {
+      lastListedMutationGeneration = mutationAtStart;
+      postMutationListObserved = true;
+    }
+    const items = [...state.items, ...added];
+    const localCount = items.filter((item) => item.unseen).length;
+    set({
+      loadingMore: false,
+      status: items.length === 0 && state.unseenOnly && outcome.value.nextCursor === null ? 'empty' : state.status,
+      items,
+      nextCursor: outcome.value.nextCursor,
+      unseenCount: Math.max(state.unseenCount, localCount),
+    });
     return outcome;
   };
 
-  const markSeen = async () => {
+  const markSeen = async (eventId: string) => {
+    pendingSeen.delete(eventId);
+    const existing = inFlightSeen.get(eventId);
+    if (existing) {
+      await existing;
+      return;
+    }
     if (state.status !== 'ready') return;
-    const throughSeq = highestSeq(state.items);
-    if (throughSeq < 1 || !state.items.some((item) => item.unseen)) return;
-    const outcome = await port.seen(throughSeq);
+    const item = state.items.find((candidate) => candidate.id === eventId);
+    if (!item?.unseen) return;
+    const operation = (async () => {
+      const mutation = ++seenMutationGeneration;
+      listGeneration += 1;
+      statusGeneration += 1;
+      const outcome = await port.seen({ eventId });
+      if (outcome.status !== 'ok') {
+        await refreshStatus();
+        return;
+      }
+      confirmedSeenIds.add(eventId);
+      if (mutation !== seenMutationGeneration) {
+        const items = visibleItems(state.items);
+        set({ items, status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status });
+        return;
+      }
+      statusGeneration += 1;
+      const items = visibleItems(state.items);
+      const localFloor = postMutationListObserved ? items.filter((item) => item.unseen).length : 0;
+      const newerStatusObserved = lastAppliedStatusMutation >= mutation;
+      const unseenCount = newerStatusObserved
+        ? Math.max(outcome.value.unseenCount, state.unseenCount, localFloor)
+        : Math.max(outcome.value.unseenCount, localFloor);
+      set({
+        status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status,
+        items,
+        unseenCount,
+      });
+    })();
+    inFlightSeen.set(eventId, operation);
+    try {
+      await operation;
+    } finally {
+      if (inFlightSeen.get(eventId) === operation) inFlightSeen.delete(eventId);
+    }
+  };
+
+  const markSeenWhenReady = (eventId: string, isLive: () => boolean = () => true): void => {
+    if (state.status === 'ready') {
+      if (!isLive()) return;
+      void markSeen(eventId);
+      return;
+    }
+    if (!isLive()) return;
+    pendingSeen.set(eventId, { generation: listGeneration, isLive });
+  };
+
+  const presentationToken = (eventId: string): number | null => {
+    if (state.status !== 'ready' || !state.items.some((item) => item.id === eventId && item.unseen)) return null;
+    return listGeneration;
+  };
+
+  const isPresentationTokenCurrent = (token: number, eventId: string): boolean => (
+    token === listGeneration
+    && state.status === 'ready'
+    && state.items.some((item) => item.id === eventId && item.unseen)
+  );
+
+  function drainPendingSeen(): void {
+    if (state.status !== 'ready' || pendingSeen.size === 0) return;
+    const queued = [...pendingSeen.entries()];
+    pendingSeen.clear();
+    for (const [eventId, pending] of queued) {
+      if (pending.isLive()) void markSeen(eventId);
+    }
+  }
+
+  const markAllSeen = async () => {
+    if (state.status !== 'ready' || state.markingAllSeen) return;
+    const snapshot = state.items.filter((item) => item.unseen);
+    if (snapshot.length === 0) return;
+    const throughSeq = Math.max(...state.items.map((item) => item.seq));
+    if (!Number.isSafeInteger(throughSeq)) return;
+    const ids = new Set(snapshot.map((item) => item.id));
+    const mutation = ++seenMutationGeneration;
+    listGeneration += 1;
+    statusGeneration += 1;
+    set({ markingAllSeen: true });
+    const outcome = await port.seen({ throughSeq });
     if (outcome.status !== 'ok') {
       await refreshStatus();
+      set({ markingAllSeen: false });
+      return;
+    }
+    seenThroughSeq = Math.max(seenThroughSeq ?? 0, throughSeq);
+    for (const id of ids) confirmedSeenIds.add(id);
+    if (mutation !== seenMutationGeneration) {
+      const items = state.unseenOnly
+        ? applyConfirmedSeen(state.items).filter((item) => item.unseen)
+        : applyConfirmedSeen(state.items);
+      set({
+        markingAllSeen: false,
+        status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status,
+        items,
+      });
       return;
     }
     statusGeneration += 1;
+    const items = state.unseenOnly
+      ? applyConfirmedSeen(state.items).filter((item) => item.unseen)
+      : applyConfirmedSeen(state.items);
+    const localFloor = postMutationListObserved ? items.filter((item) => item.unseen).length : 0;
+    const newerStatusObserved = lastAppliedStatusMutation >= mutation;
+    const unseenCount = newerStatusObserved
+      ? Math.max(outcome.value.unseenCount, state.unseenCount, localFloor)
+      : Math.max(outcome.value.unseenCount, localFloor);
     set({
-      unseenCount: outcome.value.unseenCount,
-      items: state.items.map((item) => (item.seq <= throughSeq && item.unseen ? { ...item, unseen: false } : item)),
+      markingAllSeen: false,
+      status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status,
+      items,
+      unseenCount,
     });
   };
 
@@ -155,6 +411,10 @@ function createStore(port: NotificationsPort): NotificationsStore {
     load,
     loadMore,
     markSeen,
+    markSeenWhenReady,
+    presentationToken,
+    isPresentationTokenCurrent,
+    markAllSeen,
     refreshStatus,
     watchBadge() {
       badgeWatchers += 1;

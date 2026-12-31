@@ -33,6 +33,7 @@ _DEFAULT_LIST_LIMIT = 20
 _DEFAULT_PAGE_LIMIT = 50
 _MAX_LIMIT = 100
 _EXCERPT_MAX = 280
+_GroupDetail = tuple[dict[str, Any], str | None, frozenset[str] | None]
 
 
 def _now_ms() -> int:
@@ -229,15 +230,17 @@ class FeedService:
         return sorted(entries.values(), key=lambda row: (row["createdAtMs"], row["messageId"])), member_names
 
     def _read_group_detail(
-        self, conversation_id: str, identity: dict[str, Any], trusted_origin: str | None,
-    ) -> dict[str, Any]:
+        self, conversation_id: str, reader: _Reader,
+    ) -> _GroupDetail:
+        document_org = reader.orgs.get(conversation_id)
         hook = getattr(self._app, "_feed_get_group", None)
         if callable(hook):
-            return hook(conversation_id, identity, trusted_origin)
-        from mobe.core.app.application.messaging.inbox_surface.groups import get_group
+            return hook(conversation_id, reader.identity, reader.origin), document_org, None
+        from mobe.core.app.application.messaging.inbox_surface.groups import published_group
 
-        return get_group(
-            self._app, {**identity, "conversationId": conversation_id}, trusted_origin=trusted_origin,
+        return published_group(
+            self._app, {**reader.identity, "conversationId": conversation_id},
+            trusted_origin=reader.origin, document_org=document_org,
         )
 
     def _load_conversation(
@@ -246,6 +249,7 @@ class FeedService:
         *,
         reader: _Reader,
         head: dict[str, Any] | None = None,
+        group: _GroupDetail | None = None,
     ) -> tuple[_ConversationView, bool]:
         viewer, identity, trusted_origin = reader.viewer, reader.identity, reader.origin
         is_group = is_group_id_segment(conversation_id)
@@ -253,8 +257,10 @@ class FeedService:
         can_manage = False
         member_names: dict[str, str] = {}
         member_kinds: dict[str, str] = {}
+        org = reader.orgs.get(conversation_id)
+        eligible = None
         if is_group:
-            detail = self._read_group_detail(conversation_id, identity, trusted_origin)
+            detail, org, eligible = group or self._read_group_detail(conversation_id, reader)
             title = str(detail.get("title") or "") or None
             can_manage = bool(detail.get("canManageMembers"))
             for member in detail.get("members") or ():
@@ -278,15 +284,16 @@ class FeedService:
             member_names.setdefault(owner_id, str(self._app.owner))
             member_kinds.setdefault(owner_id, "user")
             can_manage = viewer == owner_id
-        org = reader.orgs.get(conversation_id)
         published_recaps = {
             _block_id_of(e): e for e in entries if _is_published_recap(e) and _block_id_of(e)
+            and (eligible is None or _block_id_of(e) in eligible)
         }
         refs = tuple(
             IndexedBlockRef(conversation_id, bid, int(e.get("publishedAtMs") or e["createdAtMs"]), int(e["createdAtMs"]))
             for bid, e in published_recaps.items()
         )
-        self._index.put(IndexedConversation(conversation_id, org, _version_fingerprint(head, doc_version, org), refs))
+        cache_version = doc_version if eligible is None else None
+        self._index.put(IndexedConversation(conversation_id, org, _version_fingerprint(head, cache_version, org), refs))
         from mobe.core.app.application.messaging.inbox_surface import can_send_message
 
         peer = None
@@ -379,7 +386,7 @@ class FeedService:
                 continue
             seen_cids.add(cid)
             conv_org = reader.orgs.get(cid)
-            if org is not None and conv_org != org:
+            if org is not None and conv_org != org and (conv_org is not None or not is_group_id_segment(cid)):
                 continue
             doc_version = self._blocks.doc_version(cid)
             if doc_version is not None:
@@ -391,8 +398,13 @@ class FeedService:
                 ):
                     continue
             try:
+                group = None
+                if org is not None and is_group_id_segment(cid):
+                    group = self._read_group_detail(cid, reader)
+                    if group[1] != org:
+                        continue
                 view, can_manage = self._load_conversation(
-                    cid, reader=reader, head=head,
+                    cid, reader=reader, head=head, group=group,
                 )
             except DaemonRequestError as error:
                 if error.code in (ipc_errors.CONVERSATION_NOT_FOUND, ipc_errors.CONVERSATION_NOT_MEMBER):

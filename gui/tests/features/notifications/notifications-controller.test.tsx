@@ -41,12 +41,13 @@ async function renderController(mode: 'popover' | 'page', without: readonly stri
 const pause = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
 
 describe('the notifications controller', () => {
-  it('in the popover loads, then marks everything loaded as seen', async () => {
+  it('in the popover loads without marking until the target presents', async () => {
     const view = await renderController('popover');
-    await waitFor(() => expect(view.calls.some((call) => call.method === 'notifications.seen')).toBe(true));
-    expect(view.calls.find((call) => call.method === 'notifications.seen')?.params).toEqual({ throughSeq: 3 });
-    await waitFor(() => expect(view.current().model.items.every((item) => !item.unseen)).toBe(true));
-    expect(view.current().model.status).toBe('ready');
+    await waitFor(() => expect(view.current().model.status).toBe('ready'));
+    expect(view.calls.some((call) => call.method === 'notifications.seen')).toBe(false);
+    const first = view.current().model.items[0];
+    act(() => view.current().actions.onOpenItem?.(first.id));
+    expect(view.calls.some((call) => call.method === 'notifications.seen')).toBe(false);
   });
 
   it('on the page loads without marking anything seen and offers no 全部', async () => {
@@ -54,6 +55,15 @@ describe('the notifications controller', () => {
     await waitFor(() => expect(view.current().model.status).toBe('ready'));
     expect(view.calls.some((call) => call.method === 'notifications.seen')).toBe(false);
     expect(view.current().actions.onShowAll).toBeUndefined();
+  });
+
+  it('offers a single all-read action on the page', async () => {
+    const view = await renderController('page');
+    await waitFor(() => expect(view.current().model.status).toBe('ready'));
+    expect(view.current().model.hasUnseen).toBe(true);
+    act(() => view.current().actions.onMarkAllSeen?.());
+    await waitFor(() => expect(view.calls.filter((call) => call.method === 'notifications.seen')).toHaveLength(1));
+    expect(view.calls.find((call) => call.method === 'notifications.seen')?.params).toEqual({ throughSeq: 3 });
   });
 
   it('opens a row’s target and closes the popover', async () => {

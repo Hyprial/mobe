@@ -1,7 +1,8 @@
 /**
  * Decision record (GUI rework P5, 2026-12-09; P5-plan §1.1, §1.2, §2):
- * - The popover and the page read the same per-port store. Opening the popover loads the first page and then marks
- *   everything loaded as seen; the page only loads.
+ * - The popover and the page read the same per-port store. Opening the popover loads the first page. A row is marked
+ *   seen only after its target presentation validates the one-shot navigation binding, after the popover may close;
+ *   the page only loads.
  * - A row opens its target's route and closes the popover; 「全部」 opens the page and closes the popover. A row whose
  *   target the GUI does not know has no action.
  * - A refused list is reported once through the unavailable notice; the view then shows the unavailable state.
@@ -12,7 +13,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { GuiRoute } from '../../../state/routes';
 import type { NotificationsPort } from './notifications-api';
-import { notificationsStoreFor, useNotificationsState } from './notifications-store';
+import { notificationsStoreFor, registerPendingNotification, useNotificationsState } from './notifications-store';
 import {
   NOTIFICATIONS_COPY,
   noticeRoute,
@@ -28,6 +29,10 @@ export interface NotificationsControllerInput {
   readonly closePopover: () => void;
   readonly notifyUnavailable: (subject: string, detail: { readonly source?: string; readonly code?: string }) => void;
   readonly toast: (message: string) => void;
+  readonly sessionIdentity?: string | null;
+  readonly sessionGeneration?: string | null;
+  readonly navigationInstance?: number;
+  readonly resolveOrgTarget?: (orgId: string) => { readonly spaceId: string | null } | undefined;
   readonly now?: () => number;
 }
 
@@ -47,12 +52,8 @@ export function useNotificationsController(input: NotificationsControllerInput):
   useEffect(() => {
     if (!port) return undefined;
     const store = notificationsStoreFor(port);
-    let open = true;
-    void store.load().then((loaded) => {
-      if (open && loaded && mode === 'popover') return store.markSeen();
-      return undefined;
-    });
-    return () => { open = false; };
+    void store.load();
+    return undefined;
   }, [port, mode]);
 
   const reported = useRef<string | null>(null);
@@ -79,6 +80,10 @@ export function useNotificationsController(input: NotificationsControllerInput):
     items: state.items.map((item) => toNotificationItem(item, nowMs)),
     hasMore: state.nextCursor !== null,
     loadingMore: state.loadingMore,
+    hasUnseen: state.items.some((item) => item.unseen),
+    unseenCount: state.unseenCount,
+    markingAllSeen: state.markingAllSeen,
+    unseenOnly: state.unseenOnly,
   };
 
   if (!port) return { model, actions: {} };
@@ -87,6 +92,23 @@ export function useNotificationsController(input: NotificationsControllerInput):
     onOpenItem: (id) => {
       const route = routes.get(id);
       if (!route) return;
+      const presentationToken = store.presentationToken(id);
+      registerPendingNotification(
+        input.sessionIdentity,
+        (input.navigationInstance ?? 0) + 1,
+        JSON.stringify(route),
+        id,
+        (eventId, isLive) => {
+          const live = () => (isLive?.() ?? true)
+            && presentationToken !== null
+            && store.isPresentationTokenCurrent(presentationToken, eventId);
+          store.markSeenWhenReady(eventId, live);
+        },
+        route.page === 'org' && route.orgId
+          ? { orgId: route.orgId, spaceId: input.resolveOrgTarget?.(route.orgId)?.spaceId ?? null }
+          : undefined,
+        input.sessionGeneration,
+      );
       navigate(route);
       if (mode === 'popover') closePopover();
     },
@@ -103,6 +125,8 @@ export function useNotificationsController(input: NotificationsControllerInput):
         else if (outcome.status === 'error') toast(NOTIFICATIONS_COPY.failed);
       });
     },
+    onMarkAllSeen: () => { void store.markAllSeen(); },
+    onToggleUnseen: () => { void store.load(!state.unseenOnly); },
     onRetry: () => { void store.load(); },
   };
   return { model, actions };

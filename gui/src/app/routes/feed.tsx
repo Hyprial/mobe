@@ -6,12 +6,14 @@
  * - Authenticated readers can open connected views even when lists are refused. Badges stay silent.
  *   A declined read never produces a count, an empty list, or a seen acknowledgement.
  * - A continuation goes through the composed `capabilities.groupPost`; the feed never imports chat-channels.
- * - The viewed organisation is read in `viewedOrg` alone. Until P3's `resolveViewedOrgId` reaches intg it is
- *   `shell.currentOrgId`; null means no organisation is named to the daemon.
+ * - The route and badge follow the organisation switcher. A pending organisation list cannot trigger an unscoped read.
  * - The read dwell stops while any shell popover or modal is open (`state.shell.popover`).
  */
+import { ErrorState, LoadingState } from '../../components/primitives';
+import { ShellPage } from '../../components/shell';
 import { useNotifyUnavailable } from '../../components/notifications';
 import { useRestrictedGroups } from '../../features/chat';
+import { resolveViewedOrgId, useOrgDomain, type OrgDomainSnapshot } from '../../features/org';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
 import {
   createFeedApiFromClient,
@@ -41,8 +43,11 @@ type FeedContext = RouteContext<FeedPorts>;
 type FeedPageRoute = Extract<GuiRoute, { page: 'feed' }>;
 
 /** The organisation the feed asks the daemon about. */
-export function viewedOrg(ctx: FeedContext): string | null {
-  return ctx.shell.currentOrgId;
+export function viewedOrg(ctx: FeedContext, snapshot?: OrgDomainSnapshot): string | null | undefined {
+  const resolved = snapshot ?? useOrgDomain().snapshot;
+  if (resolved.status === 'unwired') return ctx.shell.currentOrgId;
+  if (resolved.orgs === null) return undefined;
+  return resolveViewedOrgId(ctx.shell.currentOrgId, resolved);
 }
 
 function servedFeed(ctx: Pick<FeedContext, 'ports' | 'canCall'>): FeedApi | undefined {
@@ -53,7 +58,22 @@ function servedNotifications(ctx: Pick<FeedContext, 'ports' | 'canCall'>): Notif
   return ctx.canCall('notifications.list') ? ctx.ports?.notifications : undefined;
 }
 
-function FeedPage({ ctx, route }: { readonly ctx: FeedContext; readonly route: FeedPageRoute }) {
+function FeedGate({ ctx, route }: { readonly ctx: FeedContext; readonly route: FeedPageRoute }) {
+  const { snapshot, gateway } = useOrgDomain();
+  const org = viewedOrg(ctx, snapshot);
+  if (org === undefined) {
+    return (
+      <ShellPage title="动态">
+        {snapshot.status === 'error'
+          ? <ErrorState message="无法读取当前组织。" retryable onRetry={() => void gateway.refresh(null)} />
+          : <LoadingState />}
+      </ShellPage>
+    );
+  }
+  return <FeedPage key={JSON.stringify([ctx.state.sessionIdentity, org])} ctx={ctx} route={route} org={org} />;
+}
+
+function FeedPage({ ctx, route, org }: { ctx: FeedContext; route: FeedPageRoute; org: string | null }) {
   const notifyUnavailable = useNotifyUnavailable();
   const feed = servedFeed(ctx);
   const { model, actions } = useFeedController({
@@ -63,7 +83,7 @@ function FeedPage({ ctx, route }: { readonly ctx: FeedContext; readonly route: F
     avatar: ctx.ports?.avatar,
     reply: ctx.capabilities.groupPost,
     route,
-    viewedOrg: viewedOrg(ctx),
+    viewedOrg: org,
     popoverOpen: (ctx.state.shell?.popover ?? null) !== null,
     navigate: ctx.shell.navigate,
     toast: ctx.shell.toast,
@@ -80,6 +100,7 @@ function FeedPage({ ctx, route }: { readonly ctx: FeedContext; readonly route: F
 function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode: 'popover' | 'page' }) {
   const notifyUnavailable = useNotifyUnavailable();
   const port = servedNotifications(ctx);
+  const orgSnapshot = useOrgDomain().snapshot;
   const { model, actions: connected } = useNotificationsController({
     port,
     mode,
@@ -87,6 +108,13 @@ function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode
     closePopover: ctx.shell.closePopover,
     notifyUnavailable,
     toast: ctx.shell.toast,
+    sessionIdentity: ctx.state.sessionIdentity,
+    sessionGeneration: ctx.capabilities.chatSession?.generation,
+    navigationInstance: ctx.state.navigationInstance,
+    resolveOrgTarget: (orgId) => {
+      const org = orgSnapshot.orgs?.find((row) => row.id === orgId);
+      return org ? { spaceId: org.spaceId ?? null } : undefined;
+    },
   });
   const actions = port ? connected : {
     onRetry: () => notifyUnavailable('通知'),
@@ -108,7 +136,7 @@ export const feedModule = defineRouteModule<FeedPorts>({
     avatar: createAvatarPorts(input),
   }),
   pages: {
-    feed: (ctx) => <FeedPage key={JSON.stringify([ctx.state.sessionIdentity, viewedOrg(ctx)])} ctx={ctx} route={ctx.route} />,
+    feed: (ctx) => <FeedGate ctx={ctx} route={ctx.route} />,
     notifications: (ctx) => <Notifications ctx={ctx} mode="page" />,
   },
   available: {

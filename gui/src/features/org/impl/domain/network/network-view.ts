@@ -11,6 +11,8 @@ export function networkViewFor(org: string, network: OrgNetworkResult | null): O
   };
   const pending = network.directoryPending?.[org];
   return {
+    orgIds: network.orgs ?? null,
+    unavailableOrgs: (network.unavailableOrgs ?? []).map(({ org, reason }) => ({ org, reason })),
     panes,
     devices: panes.directory && Array.isArray(directoryRows)
       ? directoryRows.map((row) => ({
