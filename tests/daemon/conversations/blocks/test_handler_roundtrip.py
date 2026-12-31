@@ -1,9 +1,10 @@
 """Exercise the authenticated block handlers before their public catalog bindings."""
 
 from mobe.core.app.application.messaging.inbox_surface import blocks, groups, history
+from mobe.kernel import ipc_errors
 from tests.daemon.conversations.document.document_support import caller, cell_of, record_daemon
 from tests.daemon.conversations.group_messages.group_message_support import (
-    OWNER, group_daemon, handle, make_group, messages, send,
+    OWNER, group_daemon, handle, make_group, messages, refused, send,
 )
 from tests.support.golden.app import ALPHA, BETA, golden_daemon as golden_daemon
 
@@ -44,6 +45,32 @@ def test_group_edit_grant_publish_revoke_unpublish_through_history(golden_daemon
     read, state = groups.read_group_for_blocks(boot.app, group)
     assert state.member(author) is not None
     assert read.overlays.edits[sent["messageId"]].author == author
+
+
+def test_publish_rejects_a_changed_recap_confirmation(golden_daemon, monkeypatch):
+    boot = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(boot)
+    operation_key = "P" * 43
+    sent = send(boot, group, "first", key=operation_key, kind="recap", tags=["old"])
+    target = {
+        **boot.caller(OWNER), "conversationId": group, "blockId": sent["messageId"],
+        "published": True, "expectedMessage": "first", "expectedTags": ["old"],
+        "expectedEditedAtMs": None, "expectedOperationKey": operation_key,
+    }
+    edited = blocks.edit_block(boot.app, {
+        **boot.caller(OWNER), "conversationId": group, "blockId": sent["messageId"],
+        "message": "changed", "tags": ["new"],
+    }, trusted_origin="ipc")
+    error = refused(boot, "feed.blocks.publish", OWNER, **{k: v for k, v in target.items() if k != "from"})
+    assert error.code == ipc_errors.INVALID_ARGUMENT
+    assert messages(boot, group)[0]["published"] is False
+
+    current = {
+        **target, "expectedMessage": "changed", "expectedTags": ["new"],
+        "expectedEditedAtMs": edited["editedAtMs"],
+    }
+    published = blocks.publish_block(boot.app, current, trusted_origin="ipc")
+    assert published["published"] is True
 
 
 def test_direct_edit_uses_queue_and_recorded_sources(golden_daemon, monkeypatch):

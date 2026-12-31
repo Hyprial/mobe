@@ -56163,6 +56163,36 @@
                     "pattern": "^[cg]\\.[a-z2-7]{26}$",
                     "type": "string"
                   },
+                  "expectedEditedAtMs": {
+                    "oneOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "expectedMessage": {
+                    "maxLength": 4000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "expectedOperationKey": {
+                    "maxLength": 128,
+                    "minLength": 22,
+                    "type": "string"
+                  },
+                  "expectedTags": {
+                    "items": {
+                      "maxLength": 32,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 8,
+                    "type": "array"
+                  },
                   "published": {
                     "type": "boolean"
                   }
@@ -171062,6 +171092,36 @@
             "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
             "pattern": "^[cg]\\.[a-z2-7]{26}$",
             "type": "string"
+          },
+          "expectedEditedAtMs": {
+            "oneOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedMessage": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "expectedOperationKey": {
+            "maxLength": 128,
+            "minLength": 22,
+            "type": "string"
+          },
+          "expectedTags": {
+            "items": {
+              "maxLength": 32,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
           },
           "from": {
             "minLength": 1,

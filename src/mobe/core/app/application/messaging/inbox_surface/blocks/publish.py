@@ -14,6 +14,7 @@ Decision notes (feed/recap Slice 3, #746 §4, 2026-12-13):
 
 from __future__ import annotations
 
+import hashlib
 import time
 from typing import Any
 
@@ -130,6 +131,11 @@ def publish_block(
     conversation_id = require_conversation_id(params.get("conversationId"))
     block_id = require_non_empty(params.get("blockId"), "blockId")
     published = _require_bool(params.get("published"), "published")
+    expected_message = params.get("expectedMessage")
+    expected_tags = params.get("expectedTags")
+    expected_edited_at = params.get("expectedEditedAtMs")
+    has_expected_edited_at = "expectedEditedAtMs" in params
+    expected_operation_key = params.get("expectedOperationKey")
 
     ctx = load_member_block(app, conversation_id, block_id, caller_subject=caller_subject, caller_id=caller_id)
     if ctx.block.kind != "recap":
@@ -184,6 +190,41 @@ def publish_block(
                 is_owner, joined_at_ms, is_human = caller_id == owner_member_id(app), 0, parse_user_uri(caller_id) is not None
                 live_author_id = live_block.author_id
             live_overlays = merge_overlays((other_overlays, parse_block_overlays(values)))
+            if published and (
+                expected_message is not None
+                or expected_tags is not None
+                or has_expected_edited_at
+                or expected_operation_key is not None
+            ):
+                edit = live_overlays.edits.get(block_id)
+                if is_group:
+                    current_message = edit.message if edit is not None else live_block.body.decode("utf-8", errors="replace")
+                    current_tags = edit.tags if edit is not None and edit.tags is not None else live_block.tags
+                    current_edited_at = edit.edited_at_ms if edit is not None else None
+                    operation_hash = live_block.operation_key_sha256
+                else:
+                    current_message = edit.message if edit is not None else live_block.base_message
+                    current_tags = edit.tags if edit is not None and edit.tags is not None else live_block.base_tags
+                    current_edited_at = edit.edited_at_ms if edit is not None else None
+                    operation_hash = None
+                if expected_message is not None and current_message != expected_message:
+                    raise DaemonRequestError(
+                        ipc_errors.INVALID_ARGUMENT, "publish confirmation does not match the current recap text",
+                    )
+                if expected_tags is not None and tuple(current_tags) != tuple(expected_tags):
+                    raise DaemonRequestError(
+                        ipc_errors.INVALID_ARGUMENT, "publish confirmation does not match the current recap tags",
+                    )
+                if has_expected_edited_at and current_edited_at != expected_edited_at:
+                    raise DaemonRequestError(
+                        ipc_errors.INVALID_ARGUMENT, "publish confirmation does not match the current recap version",
+                    )
+                if expected_operation_key is not None and operation_hash != hashlib.sha256(
+                    expected_operation_key.encode("utf-8")
+                ).hexdigest():
+                    raise DaemonRequestError(
+                        ipc_errors.INVALID_ARGUMENT, "publish confirmation does not match the original post",
+                    )
             current = live_overlays.publishes.get(block_id)
             currently_published = current is not None and current.published
             now_ms = time.time_ns() // 1_000_000

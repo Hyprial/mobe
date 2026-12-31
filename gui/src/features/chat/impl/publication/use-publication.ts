@@ -27,6 +27,8 @@ type Draft = {
   busy?: boolean;
   retryKey?: string;
   block?: string;
+  expectedEditedAtMs?: number | null;
+  awaitingConfirmation?: boolean;
   notice?: string;
   revision?: number;
 };
@@ -79,6 +81,8 @@ async function inspect(input: PublicationInput, choice: Choice) {
     || found.replyTo?.messageId !== source || JSON.stringify(found.tags ?? []) !== JSON.stringify(parseRecapTags(tags))) {
     return 'unavailable';
   }
+  choice.draft.expectedEditedAtMs = found.editedAtMs ?? null;
+  if (found.published && choice.draft.awaitingConfirmation) return 'ambiguous';
   return found.published ? 'published' : 'retry';
 }
 
@@ -125,6 +129,10 @@ export function usePublication(input: PublicationInput) {
         const status = await inspect(input, choice);
         if (!active()) return;
         if (status === 'published') return finish();
+        if (status === 'ambiguous') {
+          draft.notice = VERIFY;
+          return;
+        }
         if (status === 'unavailable') {
           draft.notice = '暂时无法核对原消息，请回到群聊检查。';
           return;
@@ -139,6 +147,7 @@ export function usePublication(input: PublicationInput) {
         settle?.(result.status);
         if (result.status === 'unknown') {
           draft.retryKey = result.operationKey ?? draft.retryKey;
+          draft.awaitingConfirmation = true;
           draft.notice = VERIFY;
           if (active()) await inspect(input, choice);
           return;
@@ -153,31 +162,50 @@ export function usePublication(input: PublicationInput) {
           return;
         }
         if (draft.retryKey !== undefined && result.operationKey !== draft.retryKey) {
+          draft.awaitingConfirmation = true;
           draft.notice = VERIFY;
           return;
         }
         draft.retryKey = result.operationKey;
         draft.block = result.messageId;
+        draft.awaitingConfirmation = false;
         input.refresh();
         if (!active()) return;
         const status = await inspect(input, choice);
         if (!active()) return;
         if (status === 'published') return finish();
+        if (status === 'ambiguous') {
+          draft.notice = VERIFY;
+          return;
+        }
         if (status !== 'retry') {
           draft.notice = VERIFY;
           return;
         }
       }
-      const result = await publish({ conversationId: group, blockId: draft.block, published: true });
+      draft.awaitingConfirmation = true;
+      const result = await publish({
+        conversationId: group,
+        blockId: draft.block,
+        published: true,
+        expectedMessage: draft.text.trim(),
+        expectedTags: parseRecapTags(draft.tags),
+        expectedEditedAtMs: draft.expectedEditedAtMs ?? null,
+        ...(draft.retryKey ? { expectedOperationKey: draft.retryKey } : {}),
+      });
       if (result.status === 'accepted' && result.value.conversationId === group
-        && result.value.blockId === draft.block && result.value.published) return finish();
+        && result.value.blockId === draft.block && result.value.published) {
+        draft.awaitingConfirmation = false;
+        return finish();
+      }
       if (result.status === 'unknown' || result.status === 'accepted') {
-        if (active() && await inspect(input, choice) === 'published') return finish();
+        if (active() && await inspect(input, choice) === 'published' && !draft.awaitingConfirmation) return finish();
         draft.notice = VERIFY;
       } else {
         draft.notice = '小结已发到群里，未能发布到动态。再次确认只会发布原小结。';
       }
     } catch {
+      if (draft.block) draft.awaitingConfirmation = true;
       draft.notice = VERIFY;
     } finally {
       draft.busy = false;

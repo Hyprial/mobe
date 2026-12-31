@@ -41,6 +41,10 @@ export interface RecapPublishParams {
   readonly conversationId: string;
   readonly blockId: string;
   readonly published: boolean;
+  readonly expectedMessage?: string;
+  readonly expectedTags?: readonly string[];
+  readonly expectedEditedAtMs?: number | null;
+  readonly expectedOperationKey?: string;
 }
 
 export type RecapPublishOutcome = FeedWriteOutcome<RecapPublishResult>;

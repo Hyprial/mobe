@@ -168,14 +168,22 @@ _LIST_PARAMS = _identity_params(
 )
 _READ_ITEMS = {"type": "array", "items": BLOCK_REF, "minItems": 1, "maxItems": 50}
 
+_PUBLISH_PARAMS = _identity_params(
+    conversationId=CONVERSATION_ID,
+    blockId=STRING,
+    published={"type": "boolean"},
+)
+_PUBLISH_PARAMS["properties"].update({
+    "expectedMessage": {**STRING, "maxLength": 4000},
+    "expectedTags": {"type": "array", "maxItems": 8, "items": {**STRING, "maxLength": 32}},
+    "expectedEditedAtMs": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+    "expectedOperationKey": {**STRING, "minLength": 22, "maxLength": 128},
+})
+
 PUBLISH_SPEC = MethodSpec(
     name="feed.blocks.publish",
     owner=OWNER,
-    params_schema=_identity_params(
-        conversationId=CONVERSATION_ID,
-        blockId=STRING,
-        published={"type": "boolean"},
-    ),
+    params_schema=_PUBLISH_PARAMS,
     result_schema=obj(
         conversationId=CONVERSATION_ID,
         blockId=STRING,

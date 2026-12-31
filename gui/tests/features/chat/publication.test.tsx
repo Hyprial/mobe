@@ -64,7 +64,10 @@ it('confirms once, clears only that entry, and binds the source in the posted re
   await act(async () => { const submit = dialog().confirm; await Promise.all([submit(), submit()]); });
   expect(post).toHaveBeenCalledTimes(1);
   expect(post.mock.calls[0][0]).toEqual({ kind: 'recap', conversationId: group, message: '草稿', tags: ['进度'], replyTo: quote.id });
-  expect(publish).toHaveBeenCalledExactlyOnceWith({ conversationId: group, blockId: 'block', published: true });
+  expect(publish).toHaveBeenCalledExactlyOnceWith({
+    conversationId: group, blockId: 'block', published: true,
+    expectedMessage: '草稿', expectedTags: ['进度'], expectedEditedAtMs: null, expectedOperationKey: key,
+  });
   expect(dialog()).toBeUndefined();
   expect(store.read(['publication', group])?.text).toBe('独立');
   expect(store.read(['publication', group, quote.id])).toBeUndefined();
@@ -82,6 +85,17 @@ it('checks a lost publish reply in history, never guesses from a matching body a
   await confirm();
   expect(dialog()).toBeDefined();
   expect(post).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the draft when an unknown publish is followed by another operation publishing the same block', async () => {
+  const { dialog, open, publish, history, write, confirm } = setup();
+  publish.mockResolvedValueOnce({ status: 'unknown' });
+  open(); write(); await confirm();
+  expect(dialog().text).toBe('草稿');
+  history.mockResolvedValue({ entries: [{ ...entry, published: true }], nextCursor: null });
+  await confirm();
+  expect(dialog()).toBeDefined();
   expect(publish).toHaveBeenCalledTimes(1);
 });
 
@@ -121,7 +135,10 @@ it('keeps the original key when a manual retry is not dispatched', async () => {
   await confirm();
   expect(post).toHaveBeenCalledTimes(3);
   expect(post.mock.calls[2][1]?.retryKey).toBe(key);
-  expect(publish).toHaveBeenCalledExactlyOnceWith({ conversationId: group, blockId: 'block', published: true });
+  expect(publish).toHaveBeenCalledExactlyOnceWith({
+    conversationId: group, blockId: 'block', published: true,
+    expectedMessage: '草稿', expectedTags: ['进度'], expectedEditedAtMs: null, expectedOperationKey: key,
+  });
   expect(dialog()).toBeUndefined();
 });
 
