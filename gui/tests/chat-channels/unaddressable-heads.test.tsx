@@ -11,7 +11,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { ChatView, ConnectedRecents, useChatController, type ConversationPorts } from '../../src/features/chat';
 import { directNames, targetOf } from '../../src/features/chat-channels/impl/direct-targets';
-import { ConnectedChatController, createChatSendApi, type ChatSendApi, type MessageReadApi } from '../../src/features/chat-channels';
+import { ConnectedChatController, createChatSendApi, type ChatSendApi, type ConnectedChatPort, type MessageReadApi } from '../../src/features/chat-channels';
 import type { HostLinkPort } from '../../src/features/settings';
 import type { GuiRoute } from '../../src/state/routes';
 
@@ -344,8 +344,8 @@ describe('direct heads the connection cannot address (#1487)', () => {
   });
 
   it('rechecks the original agent when the same conversation reconnects', async () => {
-    let agents: readonly unknown[] = [worker];
-    const targets = vi.fn(async (kind: 'agent' | 'user') => kind === 'agent' ? agents : []);
+    let agents: Awaited<ReturnType<NonNullable<ConnectedChatPort['targets']>>> = [worker];
+    const targets: NonNullable<ConnectedChatPort['targets']> = vi.fn(async (kind) => kind === 'agent' ? agents : []);
     render(<ChatShell caps={{ ...capabilities(false), chatTargets: targets }} />);
     await open(/worker-name/);
     expect(await screen.findByText('history of c.worker')).toBeVisible();
