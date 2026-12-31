@@ -90,10 +90,13 @@ describe('the object organisation pill', () => {
     expect(port.calls).toEqual([]);
   });
 
-  it('names an agent’s organisation, the viewed one first, and opens it', async () => {
-    const panel = await panelFor({ kind: 'agent', agentId: 'a.both' });
+  it('closes the old panel and names the viewed organisation first when the agent is reopened', async () => {
+    const subject = { kind: 'agent', agentId: 'a.both' } as const;
+    const prior = await panelFor(subject);
     act(() => harnessShell().setCurrentOrgId('group-beta'));
-
+    expect(prior).not.toBeInTheDocument();
+    act(() => harnessShell().openPanel(subject));
+    const panel = await screen.findByRole('region', { name: '对象面板探针' });
     const pill = await within(panel).findByRole('button', { name: '组织 beta，另有 1 个' });
     fireEvent.click(pill);
 

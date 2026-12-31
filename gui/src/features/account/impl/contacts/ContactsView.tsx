@@ -16,7 +16,7 @@ import { WaitingNotice } from '../../../agents';
 import { MemberChatRecovery } from '../../../org';
 import { ShellPage } from '../../../../components/shell';
 import type { AvatarKey, ResolvedAvatar } from '../../../avatar';
-import type { ContactRow, ContactsGroup } from './contacts-view-model';
+import { searchContacts, type ContactRow, type ContactsGroup } from './contacts-view-model';
 import { localUserName, type AddLocalUser } from './contact-users';
 import { LocalUserDialog } from './LocalUserDialog';
 import {
@@ -64,6 +64,9 @@ function Rows({ rows, avatars, onOpen, onMessage, onChooseModel }: {
                 <span>{noTarget}</span>
               </span>
             ) : null}
+            {row.kind === 'agent' && !row.remote && (
+              <span className="contacts__provider">所属账号 · {row.account ? `@${row.account}` : '账号未确认'}</span>
+            )}
             {row.waiting && <WaitingNotice text={row.waiting.text} command={row.waiting.command}
               onChooseModel={onChooseModel && (() => onChooseModel(row.id))} />}
           </li>
@@ -120,23 +123,34 @@ function LocalUsers({ state, onReload }: {
 
 type RenderRemoteAgentDetails = (agent: Pick<ContactRow, 'id' | 'name'> & { readonly owner: string }) => ReactNode;
 
+const filters = [
+  ['all', '全部'],
+  ['person', '只看成员'],
+  ['agent', '只看 Agent'],
+] as const;
+
 export function ContactsView({ controller, renderRemoteAgentDetails }: {
   readonly controller: ContactsController;
   readonly renderRemoteAgentDetails?: RenderRemoteAgentDetails;
 }) {
   const { model, avatars, addLocalUser, onOpen } = controller;
   const [openedFor, setOpenedFor] = useState<AddLocalUser | null>(null);
-  const [remoteId, setRemoteId] = useState<string | null>(null);
-  const { agents, members } = model;
-  const selectedAgent = agents.rows.find(row => row.id === remoteId);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<typeof filters[number][0]>('all');
+  const [selection, setSelection] = useState<ContactRow | null>(null);
+  const agents = searchContacts(model.agents, query);
+  const members = searchContacts(model.members, query);
+  const searching = !!query.trim();
+  const selectedAgent = controller.memberIssue ? null : selection && agents.rows.find(row => row.id === selection.id && row.account === selection.account
+    && (!row.remote || (row.remote.orgId === selection.remote?.orgId && row.remote.device === selection.remote.device)));
   useLayoutEffect(() => {
-    if (remoteId === null || selectedAgent?.remote) return;
-    setRemoteId(null);
+    if (!selection || selectedAgent?.remote) return;
+    setSelection(null);
     if (selectedAgent) onOpen(selectedAgent.panel);
-  }, [remoteId, selectedAgent, onOpen]);
+  }, [selection, selectedAgent, onOpen]);
 
   function openContact(row: ContactRow) {
-    if (row.remote) setRemoteId(row.id);
+    if (row.remote) setSelection(row);
     else onOpen(row.panel);
   }
 
@@ -150,19 +164,30 @@ export function ContactsView({ controller, renderRemoteAgentDetails }: {
       </> : undefined}
     >
       <div className="contacts__body" data-page="contacts">
-        {agents.status !== 'unavailable' ? (
+        <div className="contacts__filters">
+          <input className="ui-native-control" type="search" aria-label="搜索通讯录" placeholder="搜索显示名或账号"
+            value={query} autoComplete="off" onChange={event => setQuery(event.target.value)} />
+          {filters.map(([kind, label]) => (
+            <Button key={kind} size="sm" variant={filter === kind ? 'primary' : 'secondary'}
+              aria-pressed={filter === kind} onClick={() => setFilter(kind)}>{label}</Button>
+          ))}
+        </div>
+        {filter !== 'person' && agents.status !== 'unavailable' ? (
           <section className="contacts__group" aria-labelledby="contacts-agents" data-contacts-group="agents">
             <h2 id="contacts-agents" className="contacts__heading">Agent</h2>
-            {controller.orgDirectoryPartial && <Notice tone="warning">部分组织的 Agent 列表尚未确认。</Notice>}
+            {controller.orgDirectoryPartial && <>
+              <Notice tone="warning">部分组织的 Agent 列表尚未确认。</Notice>
+              <Button size="sm" variant="secondary" onClick={controller.onRetryDirectory}>重新读取组织 Agent</Button>
+            </>}
             <GroupBody group={agents} loading="正在读取 Agent" failed="Agent 读取失败"
-              empty={controller.orgDirectoryPartial ? '没有已确认的 Agent' : '还没有 Agent'}
+              empty={controller.orgDirectoryPartial ? '没有已确认的 Agent' : searching ? '没有匹配的 Agent' : '还没有 Agent'}
               onRetry={controller.onRetryAgents} retrying={controller.retryingAgents}>
               <Rows rows={agents.rows} avatars={avatars} onOpen={openContact} onMessage={controller.onMessage}
                 onChooseModel={controller.onChooseModel} />
             </GroupBody>
           </section>
         ) : null}
-        {members.status !== 'unavailable' ? (
+        {filter !== 'agent' && members.status !== 'unavailable' ? (
           <section className="contacts__group" aria-labelledby="contacts-members" data-contacts-group="members">
             <h2 id="contacts-members" className="contacts__heading">
               {members.orgName === null ? '成员' : `成员 · ${members.orgName}`}
@@ -173,12 +198,14 @@ export function ContactsView({ controller, renderRemoteAgentDetails }: {
                 description={NO_ORG_MEMBERS}
                 action={controller.onJoinOrCreate ? { label: '加入 / 创建组织', onClick: controller.onJoinOrCreate } : undefined}
               />
+            ) : controller.memberIssue ? (
+              <MemberChatRecovery state={controller.memberRetryState} issue={controller.memberIssue} onRetry={controller.onRetryMembers} />
             ) : (
-              <GroupBody group={members} loading="正在读取成员" failed="成员读取失败" empty="组织里还没有成员" onRetry={controller.onRetryMembers}>
+              <GroupBody group={members} loading="正在读取成员" failed="成员读取失败"
+                empty={searching ? '没有匹配的成员' : '组织里还没有成员'} onRetry={controller.onRetryMembers}>
                 {controller.onMessage && members.rows.some(row => row.messageTarget === undefined) && (
                   <MemberChatRecovery
                     state={controller.memberRetryState}
-                    issue={controller.memberIssue}
                     onRetry={controller.onRetryMembers}
                   />
                 )}
@@ -187,13 +214,16 @@ export function ContactsView({ controller, renderRemoteAgentDetails }: {
             )}
           </section>
         ) : null}
-        <LocalUsers state={controller.localUsers} onReload={controller.onReloadUsers} />
+        {filter === 'all' && !searching && <LocalUsers state={controller.localUsers} onReload={controller.onReloadUsers} />}
       </div>
       {selectedAgent?.remote && (
-        <Dialog open title={selectedAgent.name} onClose={() => setRemoteId(null)}>
-          <p>所属账号 · {selectedAgent.remote.owner}</p>
+        <Dialog open title={selectedAgent.name} onClose={() => setSelection(null)}>
+          <p>所属账号 · {selectedAgent.account || '账号未确认'}</p>
+          <p>所属组织 · {selectedAgent.remote.orgName}</p>
           <p>设备 · {selectedAgent.remote.device}</p>
-          {renderRemoteAgentDetails?.({ id: selectedAgent.id, name: selectedAgent.name, owner: selectedAgent.remote.owner })}
+          <p>{selectedAgent.remote.role ? `职责 · ${selectedAgent.remote.role}` : '职责未确认'}</p>
+          <p>消息权限 · {selectedAgent.messageTarget ? '可发消息' : selectedAgent.messageTarget === null ? '不可发消息' : '未确认'}</p>
+          {renderRemoteAgentDetails?.({ id: selectedAgent.id, name: selectedAgent.name, owner: selectedAgent.account })}
         </Dialog>
       )}
       {openedFor && addLocalUser === openedFor && (
