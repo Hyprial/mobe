@@ -14,6 +14,7 @@ export function canDeleteSubOrg(snapshot: OrgDomainSnapshot, id: string, name: s
   const [child] = matches;
   return !!child.parentId && child.name === name && child.role === 'owner'
     && !snapshot.leftOrgs?.includes(id) && !snapshot.details[id]?.identityIssue
+    && !snapshot.details[id]?.seatConflict
     && !membershipRevoked(snapshot.details[id]) && !membershipRevoked(snapshot.details[child.parentId]);
 }
 

@@ -185,7 +185,7 @@ export function useContactsController(
     };
     if (row.kind === 'person') {
       if (!org || !detail) return;
-      void gateway.refresh(org.id).then(result => {
+      void gateway.refresh(org.id, { requireApplied: true }).then(result => {
         if (attempt !== revision.current) return;
         const next = currentSnapshot().details[org.id];
         if (result.kind === 'ok' && sameOrg() && next && next !== detail && memberAddresses(next, access.owner).get(row.id) === targetUri) {
@@ -211,7 +211,7 @@ export function useContactsController(
       if (!matches(targets, sameOrg() ? viewedId : null)) return finish(false);
       const shared = selected.remote || snapshot.agentOrgs?.[row.id]?.length || targets?.get(row.id)?.orgs?.length;
       if (!shared) return finish(true);
-      if (!org || !sameOrg() || (await gateway.refresh(org.id)).kind !== 'ok' || !sameOrg()) return finish(false);
+      if (!org || !sameOrg() || (await gateway.refresh(org.id, { requireApplied: true })).kind !== 'ok' || !sameOrg()) return finish(false);
       if (attempt !== revision.current) return;
       const fresh = currentSnapshot();
       const records = fresh.orgAgentDirectory?.[org.id]?.filter(agent => agent.id === row.id);
