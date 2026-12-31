@@ -175,7 +175,10 @@ export function ProviderDirectoryRow({
                 provider={row.provider}
                 providerEnabled={row.enabled}
                 credential={credential}
-                stateUnknown={!credential.enabled && capability?.canImportKey === true && capability?.keys.some(key => key.keyId === credential.id && !key.canSetEnabled) === true}
+                stateUnknown={!credential.enabled && (
+                  catalog === null ||
+                  (capability?.canImportKey === true && capability.keys.some(key => key.keyId === credential.id && !key.canSetEnabled))
+                )}
                 masked={masked}
                 index={index}
                 writeBlocked={writeBlocked}
