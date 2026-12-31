@@ -606,6 +606,31 @@ describe('F16.04 检查指定模型账号', () => {
     expect(setEnabled).not.toHaveBeenCalled();
   });
 
+  it('F16.04 列表未变且目录超时后，Key 仍显示状态未知，刷新确认后才显示已停用', async () => {
+    const entry = { ...openai, keys: [{ keyId: 'key-1', enabled: false }] };
+    const initial = await writable();
+    const catalog = vi.fn().mockResolvedValueOnce({
+      ...initial,
+      capabilities: initial.capabilities.map(cap => ({
+        ...cap, keys: cap.keys.map(key => ({ ...key, canSetEnabled: false })),
+      })),
+    }).mockRejectedValueOnce(
+      new ProviderRequestError('SERVICE_UNAVAILABLE', 'catalog', 'dispatched', 'user.provider.catalog', 'gateway-timeout'),
+    ).mockResolvedValue(initial);
+    const api = fakeApi([entry], { catalog });
+    await expand(api);
+    const key = () => within(screen.getByText('key-1').closest('li')!);
+    expect(key().getByText('状态未知')).toBeVisible();
+    check();
+    await screen.findByText(/服务商目录读取失败/);
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(key().getByText('状态未知')).toBeVisible();
+    expect(key().queryByText('已停用')).toBeNull();
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    await waitFor(() => expect(key().getByText('已停用')).toBeVisible());
+  });
+
   it('F16.04 目录失败时保留刚读到的订阅停用状态和具体恢复提示', async () => {
     const disabled = { ...openai, accounts: [{ accountId: 'acct-1', enabled: false }] };
     const list = vi.fn().mockResolvedValueOnce([openai]).mockResolvedValue([disabled]);
