@@ -70,7 +70,7 @@ function valid(choice: Choice, input: PublicationInput) {
     && (!source || (!!choice.source && choice.source === sourceText(input, source)));
 }
 
-async function inspect(input: PublicationInput, choice: Choice): Promise<'unavailable' | 'retry' | 'ambiguous' | 'published'> {
+async function inspect(input: PublicationInput, choice: Choice): Promise<'unavailable' | 'retry' | 'ambiguous'> {
   const { block, text, tags, address: [, group, source] } = choice.draft;
   const page = await input.read?.history(group, undefined, 'tail');
   if (!page || page.recordAvailable === false) return 'unavailable';
@@ -128,7 +128,6 @@ export function usePublication(input: PublicationInput) {
       if (draft.block || draft.retryKey) {
         const status = await inspect(input, choice);
         if (!active()) return;
-        if (status === 'published') return finish();
         if (status === 'ambiguous') {
           draft.notice = VERIFY;
           return;
@@ -173,7 +172,6 @@ export function usePublication(input: PublicationInput) {
         if (!active()) return;
         const status = await inspect(input, choice);
         if (!active()) return;
-        if (status === 'published') return finish();
         if (status === 'ambiguous') {
           draft.notice = VERIFY;
           return;
@@ -199,7 +197,6 @@ export function usePublication(input: PublicationInput) {
         return finish();
       }
       if (result.status === 'unknown' || result.status === 'accepted') {
-        if (active() && await inspect(input, choice) === 'published' && !draft.awaitingConfirmation) return finish();
         draft.notice = VERIFY;
       } else {
         draft.notice = '小结已发到群里，未能发布到动态。再次确认只会发布原小结。';
