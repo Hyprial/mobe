@@ -1,6 +1,7 @@
 import type { RecapDraft } from './composer-draft';
 
-type Address = readonly ['group', string] | readonly ['direct', string, string];
+type Address = readonly ['group', string] | readonly ['direct', string, string]
+  | readonly ['publication', string, string?];
 type Vault = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 type Draft = { text: string; recap?: RecapDraft; proof?: string; root?: string };
 
@@ -10,7 +11,13 @@ const WARNING = '当前输入仍可发送，但刷新后可能无法恢复草稿
 
 function validAddress(value: unknown): value is Address {
   return Array.isArray(value) && value.every(item => typeof item === 'string' && item.length > 0 && item.length <= 2048)
-    && ((value[0] === 'group' && value.length === 2) || (value[0] === 'direct' && value.length === 3));
+    && ((value[0] === 'group' && value.length === 2) || (value[0] === 'direct' && value.length === 3)
+      || (value[0] === 'publication' && (value.length === 2 || value.length === 3)));
+}
+
+function accessId(id: string): string {
+  const address: Address = JSON.parse(id);
+  return address[0] === 'publication' ? JSON.stringify(['group', address[1]]) : id;
 }
 
 function draft(text: unknown, recap?: RecapDraft): Draft | undefined {
@@ -149,19 +156,21 @@ export class TabDrafts {
     const id = JSON.stringify(address);
     const old = this.admissions.get(id);
     if (old && old.key === key && old.readable === readable && old.account === account) return;
-    if (!key && !old && !this.allowed.has(id) && !this.records.has(id)) return;
+    if (!key && !old && !this.allowed.has(id)
+      && ![...this.records.keys()].some(target => accessId(target) === id)) return;
     if (key) this.admissions.set(id, { key, readable, account });
     else this.admissions.delete(id);
     const revoked = !key || (old ? old.key !== key || old.account !== account : !readable);
-    const cached = this.records.has(id);
+    const targets = [...this.records.keys()].filter(target => accessId(target) === id);
+    const cached = targets.length > 0;
     if (revoked) {
-      this.records.delete(id);
+      targets.forEach(target => this.records.delete(target));
       this.editing.delete(id);
       this.contexts.delete(id);
     }
     if (!key) this.allowed.delete(id);
     if (revoked || (!readable && old?.readable)) {
-      this.pending.delete(id);
+      for (const target of this.pending.keys()) if (accessId(target) === id) this.pending.delete(target);
       this.removals.forEach(notify => notify(address));
     }
     if (cached && (revoked || old)) this.flush();
@@ -223,8 +232,9 @@ export class TabDrafts {
   }
 
   private hidden(id: string): boolean {
-    const grant = this.admissions.get(id);
-    return !!grant && (!grant.readable || !this.allowed.has(id));
+    const key = accessId(id);
+    const grant = this.admissions.get(key);
+    return !!grant && (!grant.readable || !this.allowed.has(key));
   }
 
   allow(
@@ -250,10 +260,11 @@ export class TabDrafts {
       if (grant) grant.readable = false;
       this.removals.forEach(notify => notify(JSON.parse(id)));
     }
-    for (const id of this.pending.keys()) if (!this.allowed.has(id)) this.pending.delete(id);
+    for (const id of this.pending.keys()) if (!this.allowed.has(accessId(id))) this.pending.delete(id);
     for (const id of this.records.keys()) {
-      if (!this.allowed.has(id) && !this.admissions.has(id)) this.records.delete(id);
-      else if (previous.has(id) === this.allowed.has(id)) continue;
+      const key = accessId(id);
+      if (!this.allowed.has(key) && !this.admissions.has(key)) this.records.delete(id);
+      else if (previous.has(key) === this.allowed.has(key)) continue;
       changed = true;
     }
     if (changed) this.flush();
@@ -265,12 +276,12 @@ export class TabDrafts {
     const id = JSON.stringify(address);
     const record = this.records.get(id);
     if (this.verifyOnResume && (!record?.proof || record.proof !== this.proof(address))) return;
-    return this.allowed.has(id) && !this.hidden(id) ? record : undefined;
+    return this.allowed.has(accessId(id)) && !this.hidden(id) ? record : undefined;
   }
 
   save(address: Address, text: string, recap?: RecapDraft): void {
     const id = JSON.stringify(address);
-    if (!this.active || this.suspended || !this.allowed.has(id) || this.hidden(id) || !validAddress(address)) return;
+    if (!this.active || this.suspended || !this.allowed.has(accessId(id)) || this.hidden(id) || !validAddress(address)) return;
     this.pending.delete(id);
     const previous = this.records.get(id)?.proof;
     this.records.delete(id);

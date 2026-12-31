@@ -205,7 +205,11 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       const update = async (ticket?: string): Promise<void> => {
         const started = generation.current;
         const outcome = await recover({ ...query, ...(ticket ? { ticket } : {}) });
-        if (!live || generation.current !== started) return;
+        if (!live) return;
+        if (generation.current !== started) {
+          timer = setTimeout(() => { if (live) void update(); }, 15000);
+          return;
+        }
         if (outcome.status !== 'ok') {
           setState({ ...LOADING, ...failedRead(outcome) });
           return;
