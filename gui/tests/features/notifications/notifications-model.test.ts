@@ -130,6 +130,33 @@ describe('notifications adapter and store', () => {
     expect(seen).toHaveBeenCalledWith({ eventId: THREE[0].id });
   });
 
+  it('cancels a pending presentation after a same-scope list failure before retry', async () => {
+    let listCalls = 0;
+    const seen = vi.fn(async () => ({ status: 'ok' as const, value: { unseenCount: 0 } }));
+    const port: NotificationsPort = {
+      list: async () => {
+        listCalls += 1;
+        if (listCalls === 2) return { status: 'error' as const, code: 'DAEMON_UNAVAILABLE' };
+        return { status: 'ok' as const, value: { items: THREE, nextCursor: null } };
+      },
+      seen,
+      status: async () => ({ status: 'ok', value: { unseenCount: THREE.length } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    const token = store.presentationToken(THREE[0].id);
+    registerPendingNotification(
+      'account-list-failure', 1, 'org-target', THREE[0].id,
+      (eventId, isLive) => store.markSeenWhenReady(eventId, () => (isLive?.() ?? true)
+        && token !== null && store.isPresentationTokenCurrent(token, eventId)),
+    );
+    await store.load();
+    expect(store.get().status).toBe('error');
+    await store.load();
+    presentPendingNotification('account-list-failure', 1, 'org-target');
+    expect(seen).not.toHaveBeenCalled();
+  });
+
   it('removes acknowledged rows from the unread filter', async () => {
     const port: NotificationsPort = {
       list: async params => ({

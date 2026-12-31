@@ -205,12 +205,16 @@ function createStore(port: NotificationsPort): NotificationsStore {
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, ...(unseenOnly ? { unseenOnly: true } : {}) });
     if (requestGeneration !== loadGeneration) return false;
     if (outcome.status === 'method-refused') {
+      listGeneration += 1;
       pendingSeen.clear();
+      pendingBySession.clear();
       set({ status: 'unavailable', items: [], nextCursor: null, refusal: { code: outcome.code, source: outcome.source } });
       return false;
     }
     if (outcome.status === 'error') {
+      listGeneration += 1;
       pendingSeen.clear();
+      pendingBySession.clear();
       set({ status: 'error' });
       return false;
     }
