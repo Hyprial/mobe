@@ -98,9 +98,10 @@ function layout(root) {
     });
     if (part || index >= 0 && !node.querySelector('.agent-panel__path')) boxes.set(node, node.getBoundingClientRect());
   }
-  for (const node of root.querySelectorAll('[data-hit]')) {
-    boxes.set(node, root.querySelector('.agent-panel__path-tail').getBoundingClientRect());
-  }
+  const masks = [...root.querySelectorAll('[data-hit]')].map(node => {
+    const left = node.getBoundingClientRect().left + Number(node.dataset.left);
+    return [node, { left: Math.floor(left), right: left + 12 }];
+  });
   const path = root.querySelector('.agent-panel__path,dd.reverse');
   if (path?.classList.contains('reverse')) {
     const [a, b] = path.children;
@@ -136,7 +137,7 @@ function layout(root) {
   });
   Object.defineProperty(document, 'elementsFromPoint', {
     configurable: true,
-    value: x => [...boxes].reverse().filter(([node, rect]) =>
+    value: x => [...boxes, ...masks].reverse().filter(([node, rect]) =>
       !(node.matches('.gap') && x >= rect.left + rect.width / 4 && x < rect.left + rect.width / 3) &&
       !node.matches('.clipped') && rect.left <= x && x < rect.right - (node.matches('.edge') ? 6 : node.matches('.rounded') ? 0.9 : 0)).map(([node]) => node),
   });
@@ -334,6 +335,32 @@ test.each(['::before', '::after'])('a transparent %s on the path row may receive
   assert.equal(shown(detailLine('', row.replace('transparent', 'white')), { details: true }), false);
   const clipped = detailLine('', row).replace('path-tail"', 'path-tail clipped"');
   assert.equal(shown(clipped, { details: true }), false);
+});
+
+test.each(['::before', '::after'])('a clear row %s over the shortened prefix still requires the original text', pseudo => {
+  const row = 'data-mask="' + pseudo + '" data-hit="prefix" data-left="14" style="position:relative;background:transparent"';
+  const html = detailLine('', row).replace('path-head">/local', 'path-head cropped" ' +
+    'style="overflow-x:hidden;text-overflow:ellipsis;white-space:nowrap">/storage/original')
+    .replace('path-tail">/work', 'path-tail">/abc/work');
+  const options = { details: true, expected: '/storage/original/abc/work' };
+  assert.equal(shown(html, options), true);
+  assert.equal(shown(html.replace('transparent', 'white'), options), false);
+  assert.equal(shown(html.replace('head cropped', 'head cropped clipped'), options), false);
+});
+
+test.each(['::before', '::after'])('the tail %s can cross onto an adjacent glyph without painting it', pseudo => {
+  const html = detailLine().replace('path-tail"', 'path-tail" data-mask="' + pseudo + '" data-hit="edge" ' +
+    'data-left="-9" style="position:relative;background:transparent"');
+  assert.equal(shown(html, { details: true }), true);
+  assert.equal(shown(html.replace('transparent', 'white'), { details: true }), false);
+  assert.equal(shown(html.replace('path-head"', 'path-head edge"'), { details: true }), false);
+});
+
+test.each(['::before', '::after'])('a clear %s may hit the last pixel at a fractional boundary', pseudo => {
+  const html = detailLine().replace('path-tail"', 'path-tail" data-mask="' + pseudo + '" data-hit="edge" ' +
+    'data-left="-3.1" style="position:relative;background:transparent"');
+  assert.equal(shown(html, { details: true }), true);
+  assert.equal(shown(html.replace('path-head"', 'path-head edge"'), { details: true }), false);
 });
 
 test.each(['none', 'auto'])('sibling decoration on the original path row with pointer events %s', events => {

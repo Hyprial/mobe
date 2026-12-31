@@ -46,7 +46,7 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
   function covers(path) {
     const layers = [];
     const transparent = new Set();
-    const hosts = new Set();
+    const hosts = [];
     const cell = path.closest('dd');
     const scope = cell?.parentElement?.matches('div') ? cell.parentElement : cell ?? path;
     for (const node of [scope, ...scope.querySelectorAll('*')]) {
@@ -56,15 +56,14 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
         if (style.position !== 'absolute' && style.position !== 'fixed') continue;
         if (style.display === 'none' || style.visibility === 'hidden' || Number(style.zIndex) < 0) continue;
         const { borders, painted, fill, empty } = paint(style);
-        if (style.opacity === '0' || !fill) {
-          if (!pseudo && node.matches(':is(span,i,b,div,em):empty')) transparent.add(node);
-          if (pseudo && style.content === '""') hosts.add(node);
-        }
-        if (style.opacity === '0' || empty) continue;
+        const invisible = style.opacity === '0';
         if (!pseudo) {
-          if (visible(node)) layers.push({ node, box: node.getBoundingClientRect(), painted });
+          if ((invisible || !fill) && node.matches(':is(span,i,b,div,em):empty')) transparent.add(node);
+          if (!invisible && !empty && visible(node)) layers.push({ node, box: node.getBoundingClientRect(), painted });
           continue;
         }
+        const passes = style.pointerEvents !== 'none' && (invisible || (!fill && style.content === '""'));
+        if (!passes && (invisible || empty)) continue;
         const parent = getComputedStyle(node).position === 'static' ? node.offsetParent : node;
         const base = style.position === 'fixed' ? null : parent?.getBoundingClientRect();
         const matrix = style.transform && style.transform !== 'none' ? new DOMMatrixReadOnly(style.transform) : null;
@@ -78,21 +77,26 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
           (parseFloat(style.marginTop) || 0) + (matrix?.m42 ?? 0) + offset(y, height);
         const right = left + width;
         const bottom = top + height;
-        layers.push({ painted, box: [left, right, top, bottom].every(Number.isFinite)
-          ? { left, right, top, bottom } : node.getBoundingClientRect() });
+        const box = [left, right, top, bottom].every(Number.isFinite)
+          ? { left, right, top, bottom } : node.getBoundingClientRect();
+        if (passes) hosts.push({ node, box, owner: node.getBoundingClientRect() });
+        if (!invisible && !empty) layers.push({ painted, box });
       }
     }
-    function hits(span, x, y) {
+    return (span, x, y) => {
+      if (layers.some(({ node, box, painted }) => !node?.contains(span) && painted(box, x, y))) return false;
       const hit = document.elementFromPoint(x, y);
       if (hit === span) return true;
-      const decoration = element => transparent.has(element) || (hosts.has(element) && element.contains(span));
+      const overlapsPixel = box => box.left < x + 1 && x < box.right && box.top < y + 1 && y < box.bottom;
+      const outside = box => x < box.left || x >= box.right || y < box.top || y >= box.bottom;
+      const decoration = element => transparent.has(element) || hosts.some(({ node, box, owner }) =>
+        element === node && overlapsPixel(box) && (node.contains(span) || outside(owner)));
       return decoration(hit) && document.elementsFromPoint(x, y).find(element =>
         element === span || !decoration(element)) === span;
-    }
-    return { layers, hits };
+    };
   }
   function ordered(path) {
-    const { layers, hits } = covers(path);
+    const hits = covers(path);
     const walker = document.createTreeWalker(path, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -112,7 +116,7 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
       range.selectNodeContents(node);
       const text = range.getBoundingClientRect();
       const right = head ? Math.min(text.right, box.right) : text.right;
-      if (head && text.right > right && !exposed(span)) return false;
+      if (head && text.right > right && !hits(span, (box.left + box.right) / 2, (box.top + box.bottom) / 2)) return false;
       if (text.left >= right || text.top >= text.bottom || text.left < box.left - 0.5 || right > box.right + 0.5) return false;
       if (last && (text.left < last.right - 0.5 || text.bottom <= last.top || text.top >= last.bottom)) return false;
       for (const { index, segment } of segments.segment(node.data)) {
@@ -127,7 +131,6 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
         for (const x of [glyph.left + dx, (glyph.left + end) / 2, end - dx]) {
           for (const y of [glyph.top + dy, (glyph.top + glyph.bottom) / 2, glyph.bottom - dy]) {
             if (!hits(span, x, y)) return false;
-            if (layers.some(({ node, box, painted }) => !node?.contains(span) && painted(box, x, y))) return false;
           }
         }
       }
