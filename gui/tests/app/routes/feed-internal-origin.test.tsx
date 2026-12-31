@@ -154,6 +154,7 @@ it('keeps the requested scope when a shared post belongs to a different organisa
 
 it('removes an invalid link without leaving the original organisation', async () => {
   const { calls, navigated, checkReads } = await openFeed('missing', { page: 'feed', orgId: ORIGIN, shareLink: 'invalid' });
+  await waitFor(() => expect(calls.some(call => call.method === 'feed.blocks.list')).toBe(true));
   expect(navigated).toHaveBeenCalledExactlyOnceWith({ page: 'feed', orgId: ORIGIN });
   expect(calls.some(call => call.method === 'feed.blocks.ref.resolve')).toBe(false);
   checkReads(ORIGIN);
@@ -167,9 +168,10 @@ it('keeps the original scope when clearing a filter with no available feed port'
 });
 
 it('continues to follow the switcher when entering without a source organisation', async () => {
-  const { navigated, checkReads } = await openFeed('missing', { page: 'feed' });
+  const { calls, navigated, checkReads } = await openFeed('missing', { page: 'feed' });
   await screen.findByRole('button', { name: '只看 #release 的动态' });
   selectList('我赞过的');
   expect(navigated).toHaveBeenCalledExactlyOnceWith({ page: 'feed', filter: { kind: 'liked' } });
+  await waitFor(() => expect(calls.filter(call => call.method === 'feed.blocks.list')).toHaveLength(2));
   checkReads(OTHER);
 });

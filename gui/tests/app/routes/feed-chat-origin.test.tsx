@@ -10,7 +10,7 @@ import { OrgDomainProvider, UNWIRED_SNAPSHOT, UNWIRED_SOURCE, type OrgDomainSnap
 import { appReducer, createEmptyState } from '../../../src/state/appReducer';
 import type { ChatRoute, GuiRoute } from '../../../src/state/routes';
 import type { NoticeAction } from '../../../src/state/types';
-import { connectFeed, GROUP_ID as GROUP } from '../../features/feed/blocks/controller/feed-blocks-harness';
+import { connectFeed, GROUP_ID as GROUP, RELEASE_REF } from '../../features/feed/blocks/controller/feed-blocks-harness';
 import { renderWithNotifications } from '../../support/notify-harness';
 
 const ORIGIN = 'group-origin';
@@ -133,6 +133,15 @@ function chatPorts() {
 }
 
 describe('from a conversation entry to the live feed', () => {
+  it('passes the group organisation to the feed before resolving a shared reference', async () => {
+    const { context, navigate } = chatPorts();
+    const route = { page: 'chat', conversationId: GROUP, orgId: ORIGIN } as const;
+    const hook = renderHook(() => useChatController({ capabilities: context.capabilities, route, navigate }));
+    await waitFor(() => expect(hook.result.current.model.subject?.id).toBe(GROUP));
+    act(() => hook.result.current.actions.onOpenReference(RELEASE_REF));
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({ page: 'feed', shareLink: RELEASE_REF, orgId: ORIGIN });
+  });
+
   it('keeps the source organisation when selecting another conversation in the group', async () => {
     const { context, navigate } = chatPorts();
     const { connection } = await connectContractMock({ scenario: 'success' });
