@@ -12,6 +12,7 @@ import { launchBrowser } from '../support/browser.mjs';
 import { ipcCall } from '../support/daemon.mjs';
 import { cleanEnvironment, delay, PYTHON, REPO_ROOT, run, waitFor } from '../support/home.mjs';
 import { bar, button, daemonVisit, desktop, inBrowser } from './journey.mjs';
+import { runObservedSteps } from './daily-result.mjs';
 import { operator } from './reader-identity.mjs';
 
 export const bell = page => button(bar(page), /^通知/);
@@ -65,6 +66,12 @@ export async function noticeDesk(size, visit, seed, names) {
   });
 }
 
+export function fixtureFailure(line, failed) {
+  if (/^(?:[\w.]+\.)?(?:AssertionError|ScenarioFailure|PhaseFailure)(?::|$)/u.test(line)) return true;
+  if (/^(?:__main__\.)?Unavailable(?::|$)/u.test(line)) return false;
+  return failed;
+}
+
 async function localMembers(visit) {
   assert.equal(process.env.MOBE_NETWORK_ISOLATED, '1');
   const driver = join(REPO_ROOT, 'contract/e2e/product/_local_members.py');
@@ -72,10 +79,7 @@ async function localMembers(visit) {
   const finished = once(child, 'close');
   const diagnostics = createInterface({ input: child.stderr });
   let assertion = false;
-  diagnostics.on('line', line => {
-    if (/^AssertionError(?::|$)/u.test(line)) assertion = true;
-    if (/^(?:__main__\.)?Unavailable(?::|$)/u.test(line)) assertion = false;
-  });
+  diagnostics.on('line', line => { assertion = fixtureFailure(line, assertion); });
   let interrupted;
   const lines = createInterface({ input: child.stdout });
   try {
@@ -107,7 +111,7 @@ async function localMembers(visit) {
 }
 
 export async function joinedAccounts(recorder, exercise) {
-  return runMemberSteps(recorder, steps => localMembers(async ({ root, peerRoots, org, peers, browser }) => {
+  return runObservedSteps(recorder, steps => localMembers(async ({ root, peerRoots, org, peers, browser }) => {
     assert.equal(new Set([root, ...peerRoots]).size, 3);
     const actors = await Promise.all([root, ...peerRoots].map(operator));
     const [a, b, c] = actors;
@@ -135,33 +139,6 @@ export async function joinedAccounts(recorder, exercise) {
     assert.equal(new Set(actors.map(user => user.address)).size, 3);
     await exercise({ a, b, c, browser, org }, steps);
   }));
-}
-
-function checked(inspect) {
-  return async () => {
-    try {
-      return await inspect();
-    } catch (error) {
-      if (error.message?.includes('strict mode violation')) assert.fail('Ambiguous interface target');
-      throw error;
-    }
-  };
-}
-
-export async function runMemberSteps(steps, exercise) {
-  try {
-    await exercise({ ...steps, check: (name, inspect) => steps.check(name, checked(inspect)) });
-  } catch (error) {
-    const code = error.message?.match(/^\{"code":"([A-Z_]+)"/)?.[1] ??
-      error.message?.match(/^IPC ([a-z.]+ (?:timed out|closed))/)?.[1];
-    const frame = error.stack?.match(/acceptance\/(?:product|support)\/([\w-]+\.mjs:\d+:\d+)/)?.[1];
-    console.error('isolated member check interrupted', error.name, code, frame);
-    if (error instanceof assert.AssertionError || error.name === 'TimeoutError' ||
-        error.message?.includes('strict mode violation') || error.message?.startsWith('timed out waiting for ')) {
-      await steps.check('action', checked(() => { throw error; }));
-    }
-    for (const phase of ['action', 'outcome', 'recovery']) steps.block(phase, 'Member scenario incomplete');
-  }
 }
 
 export async function joinedNotices(visit) {

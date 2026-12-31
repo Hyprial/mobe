@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { chatPage } from '../support/browser.mjs';
 import { delay, waitFor } from '../support/home.mjs';
 import { checkDraft, openDraft } from './draft-dialog.mjs';
-import { plainMessage, readPublishedCard, rejectedBeforeDispatch, sameAttempt } from './publication-actions.mjs';
+import { confirmAfterRefusal, plainMessage, readPublishedCard, rejectedBeforeDispatch, sameAttempt } from './publication-actions.mjs';
 import { matchesPublication, readOriginalPost, samePublisher, visibleText } from './daily-checks.mjs';
-import { button, from, product } from './journey.mjs';
+import { button, from } from './journey.mjs';
+import { observedProduct } from './daily-result.mjs';
 import {
   field, item, method, mode, publish, sendRecap, submit, tags, text, verifySingle, writer,
 } from './publication.mjs';
@@ -46,6 +47,7 @@ async function verifyDirect(session) {
   assert.ok(samePublisher(row, post, from));
   assert.equal(post.conversationTitle, '项目协作群');
   assert.equal(post.message, text);
+  assert.ok(post.sourceMessage == null);
   assert.deepEqual(post.tags, row.tags);
   const card = item(session.page, row.messageId);
   assert.equal(await card.locator('[data-quote-id]').count(), 0);
@@ -99,7 +101,7 @@ async function rejectedRetry({ page, proxy, count }, draft, confirm, first) {
   }
 }
 
-await product('F24.03', async ({ check, block }) => {
+await observedProduct('F24.03', async ({ check, block }) => {
   let available = false;
   await writer(async session => {
     const { page, history } = session;
@@ -204,18 +206,13 @@ await product('F24.03', async ({ check, block }) => {
       assert.equal(count(method), 0);
       assert.equal((await session.history()).filter(row => row.message === text).length, 0);
       await checkDraft(draft);
-      const [request] = await Promise.all([
-        page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/conversations.post')),
-        confirm.click(),
-      ]);
-      const retry = request.postDataJSON();
-      assert.ok(retry.idempotencyKey && sameAttempt({ ...attempt, idempotencyKey: retry.idempotencyKey }, retry));
+      await confirmAfterRefusal(page, confirm, attempt);
       await draft.dialog.waitFor({ state: 'hidden' });
       await verifyDirect(session);
       assert.equal(proxy.posts.filter(row => row.method === 'conversations.post').length, 1);
       assert.equal(count('conversations.post'), 2);
       assert.equal(count(method), 1);
-      console.log('first confirmation refused before dispatch', { sameKey: attempt.idempotencyKey === retry.idempotencyKey });
+      console.log('first confirmation refused before dispatch, retry matched');
     });
   }, { throughProxy: true, dropMethod: null, env: { MOBE_USER_ID: undefined } });
   for (const reject of [false, true]) await writer(async session => {

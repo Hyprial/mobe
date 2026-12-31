@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { beforeClick, matchesWindow, received } from './member-unread.mjs';
+import { beforeClick, groupSnapshot, matchesWindow, received } from './member-unread.mjs';
 
 const a = { address: 'user:u.a' }, b = { address: 'user:u.b' };
 const ref = { conversationId: 'direct', legacyConversationId: 'thread', peer: b.address };
@@ -25,7 +25,7 @@ for (const mode of ['current', 'other', 'background']) {
   const unread = Number(!current);
   const expected = { mode, direct: 'direct', other: 'elsewhere', message: '新消息', id: 'incoming' };
   const correct = {
-    sidebar: { counts: [unread, 0], selected: [current ? 'direct' : 'elsewhere'], others: [], main: 0, total: unread },
+    sidebar: { counts: [unread, 0, 1], selected: [current ? 'direct' : 'elsewhere'], others: [], main: 0, total: unread + 1 },
     preview: '新消息', body: current ? '新消息' : null, anchor: true, unchanged: true,
     marks: [],
   };
@@ -39,7 +39,7 @@ for (const mode of ['current', 'other', 'background']) {
       { marks: ['incoming'] }, { marks: [null] }, { marks: ['other-id'] }, { marks: ['incoming', 'incoming'] }]) {
       assert.equal(matchesWindow(expected, { ...correct, ...change }), false);
     }
-    for (const change of [{ counts: [0, 1] }, { counts: [1 - unread, 0] }, { total: 1 - unread },
+    for (const change of [{ counts: [unread, 0] }, { counts: [unread, 1, 0] }, { counts: [1 - unread, 0, 1] }, { total: unread },
       { selected: [] }, { selected: ['wrong'] }, { others: [['wrong', 1]] }, { main: 1 }]) {
       assert.equal(matchesWindow(expected, { ...correct, sidebar: { ...correct.sidebar, ...change } }), false);
     }
@@ -90,4 +90,44 @@ test('when the receipt was visible a missing control cannot silently pass', asyn
   const controls = { sample: async () => true, active: async () => true, wait: async () => {} };
   assert.equal(await beforeClick({ ...controls, click: async () => false }), 'BLOCKED');
   await assert.rejects(beforeClick({ ...controls, click: async () => { throw new Error('closed'); } }), /closed/);
+});
+
+test('private checks retain a nonempty unread group and its exact preview', async () => {
+  const control = { conversationId: 'g.keep', messageId: 'keep-id', message: '对照群消息' };
+  const group = { conversationId: control.conversationId, unreadCount: 1, lastReadMessageId: null,
+    preview: { messageId: control.messageId, excerpt: control.message, bodyOmitted: false } };
+  const read = items => groupSnapshot({ call: async () => ({ items }) }, control);
+  for (const items of [[], [group, group], ...[{ unreadCount: 0 }, { conversationId: 'g.other' },
+    { lastReadMessageId: undefined }, { preview: null }, { preview: { ...group.preview, messageId: 'other' } },
+    { preview: { ...group.preview, excerpt: '别的消息' } }, { preview: { ...group.preview, bodyOmitted: true } }]
+    .map(change => [{ ...group, ...change }])]) await assert.rejects(read(items), assert.AssertionError);
+  const original = await read([group]);
+  assert.notDeepEqual(await read([{ ...group, lastReadMessageId: 'moved' }]), original);
+  assert.notDeepEqual(await read([{ ...group, preview: { ...group.preview, fromDisplayName: 'changed' } }]), original);
+});
+
+test('an incorrect sidebar total fails its phase without preventing later independent observations', async () => {
+  const { initialDirect } = await import('./member-unread.mjs');
+  const record = [];
+  const check = async (name, inspect) => {
+    try {
+      await inspect();
+      return true;
+    } catch (error) {
+      if (!(error instanceof assert.AssertionError)) throw error;
+      record.push(name);
+      return false;
+    }
+  };
+  const view = { counts: [0, 0, 1], main: 0, others: [], selected: ['direct'], total: 1 };
+  for (const phase of ['action', 'recovery']) {
+    assert.equal(await initialDirect(check, phase, view, 'direct'), true);
+    assert.deepEqual(record, []);
+    assert.equal(await initialDirect(check, phase, { ...view, total: 0 }, 'direct'), true);
+    assert.deepEqual(record.splice(0), [phase]);
+    for (const patch of [{ selected: ['other'] }, { counts: [1, 0, 0] }, { counts: [0, 0] }, { counts: [0, 2, 1] }]) {
+      assert.equal(await initialDirect(check, phase, { ...view, ...patch }, 'direct'), false);
+      assert.deepEqual(record.splice(0), [phase]);
+    }
+  }
 });

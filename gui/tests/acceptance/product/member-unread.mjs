@@ -10,9 +10,59 @@ import { delay, waitFor } from '../support/home.mjs';
 import { watchForeground } from './agent-unread.mjs';
 import { visibleText } from './daily-checks.mjs';
 import { inBrowser } from './journey.mjs';
+import { applicationCode } from './daily-result.mjs';
 import { bell, snapshot } from './notices.mjs';
 import { field, item, select } from './publication.mjs';
 import { assertSidebar, sidebarCounts } from './unread-state.mjs';
+
+async function seedControl(a, b, org) {
+  const { agent } = await a.ipc('agent.create', { name: 'control-bot' });
+  const { conversationId } = await a.call('conversations.create', {
+    members: [agent.agentId], title: '未读对照', idempotencyKey: randomUUID(),
+  });
+  assert.match(conversationId, /^g\./u);
+  await a.call('conversations.members.add', {
+    conversationId, member: 'org/' + org + '/' + b.from, idempotencyKey: randomUUID(),
+  });
+  await a.call('conversations.post', {
+    conversationId, message: '群内起始', summary: '群内起始', idempotencyKey: randomUUID(),
+  });
+  await waitFor(async () => {
+    try {
+      const view = await b.call('conversations.get', { conversationId });
+      assert.equal(view.self, b.from);
+      assert.equal(view.createdBy, a.from);
+      return view.conversationId === conversationId;
+    } catch (error) {
+      if (applicationCode(error) === 'CONVERSATION_NOT_FOUND') return false;
+      throw error;
+    }
+  }, 'other member in control group', 45000);
+  const message = '群内保留' + randomUUID().slice(0, 5);
+  const result = await b.call('conversations.post', {
+    conversationId, message, summary: message, idempotencyKey: randomUUID(),
+  });
+  assert.ok(result.messageId && result.conversationId === conversationId);
+  await waitFor(async () => {
+    const { items } = await a.call('conversations.unread.list', {});
+    return items?.some(row => row.conversationId === conversationId && row.preview?.messageId === result.messageId);
+  }, 'unread control receipt', 45000);
+  return { conversationId, messageId: result.messageId, message };
+}
+
+export async function groupSnapshot(actor, control) {
+  const { items } = await actor.call('conversations.unread.list', {});
+  assert.ok(Array.isArray(items) && items.length === 1);
+  const [row] = items;
+  assert.equal(row.conversationId, control.conversationId);
+  assert.equal(row.unreadCount, 1);
+  assert.ok(row.lastReadMessageId === null || typeof row.lastReadMessageId === 'string' && row.lastReadMessageId.trim());
+  assert.notEqual(row.lastReadMessageId, control.messageId);
+  assert.equal(row.preview?.messageId, control.messageId);
+  assert.equal(row.preview.excerpt, control.message);
+  assert.equal(row.preview.bodyOmitted, false);
+  return items;
+}
 
 export function received(a, b, ref, sent, page) {
   if (a.address === b.address || ref.peer !== b.address || !sent.messageId || !sent.message ||
@@ -27,6 +77,16 @@ export function received(a, b, ref, sent, page) {
     row.messageClass !== 'system' && row.bodyOmitted === undefined && (!row.author || row.author === b.address);
 }
 
+export async function initialDirect(check, phase, view, active) {
+  console.log('private initial control', { phase, counts: view?.counts, total: view?.total });
+  if (!await check(phase, () => {
+    assert.deepEqual(view?.counts, [0, 0, 1]);
+    assert.deepEqual(view.selected, [active]);
+  })) return false;
+  await check(phase, () => assertSidebar(view, [0, 0, 1], active));
+  return true;
+}
+
 export function matchesWindow(expected, actual) {
   const { mode, direct, other, message } = expected;
   const current = mode === 'current';
@@ -35,7 +95,7 @@ export function matchesWindow(expected, actual) {
       actual.body !== (current ? message : null) || !Array.isArray(actual.marks) ||
       actual.marks.length !== 0) return false;
   try {
-    assertSidebar(actual.sidebar, [count, 0], current ? direct : other);
+    assertSidebar(actual.sidebar, [count, 0, 1], current ? direct : other);
     return true;
   } catch (error) {
     if (error instanceof assert.AssertionError) return false;
@@ -121,18 +181,15 @@ async function blank(page) {
   return true;
 }
 
-async function monitor({ a, b, browser, session, directChat, otherChat }, { check, block }, active) {
+async function monitor({ a, b, browser, session, directChat, otherChat, control }, { check, block }, active) {
   const { page } = session;
   const { ref } = directChat;
   const direct = ref.conversationId;
   const other = otherChat.ref.conversationId;
+  const conversations = [direct, other, control.conversationId];
   const notifications = await snapshot(a.ipc);
   const badge = await bell(page).getAttribute('aria-label');
-  const groupState = async () => {
-    const { items } = await a.call('conversations.unread.list', {});
-    assert.ok(Array.isArray(items) && items.every(row => row.conversationId.startsWith('g.')));
-    return items.map(row => [row.conversationId, row.unreadCount, row.lastReadMessageId]).sort();
-  };
+  const groupState = () => groupSnapshot(a, control);
   const original = await groupState();
   const marks = [];
   const history = async () => a.ipc('conversations.history', {
@@ -175,7 +232,7 @@ async function monitor({ a, b, browser, session, directChat, otherChat }, { chec
     const current = mode === 'current';
     let last;
     const sample = async () => {
-      const sidebar = await sidebarCounts(page, [direct, other]);
+      const sidebar = await sidebarCounts(page, conversations);
       const preview = await visibleText(recentConversation(page, direct).locator('.ui-list-row__subtitle'));
       const shown = await body(id);
       const anchor = await item(page, current ? directChat.anchor : otherChat.anchor).isVisible() &&
@@ -194,16 +251,15 @@ async function monitor({ a, b, browser, session, directChat, otherChat }, { chec
       console.log('private after', last);
       if (result === 'BLOCKED') return block(phase, 'No verified observation before a blank click');
       assert.equal(result, 'PASS');
-      await verify(expected.sent);
     });
+    await check(phase, () => verify(expected.sent));
   };
   try {
     if (!await check('action', async () => {
       await select(page, direct);
       await item(page, directChat.anchor).waitFor();
-      assertSidebar(await sidebarCounts(page, [direct, other]), [0, 0], direct);
       assert.ok(badge && /^通知/.test(badge));
-    })) {
+    }) || !await initialDirect(check, 'action', await sidebarCounts(page, conversations), direct)) {
       block('outcome', 'Initial direct conversation unavailable');
       block('recovery', 'Initial direct conversation unavailable');
       return;
@@ -213,8 +269,7 @@ async function monitor({ a, b, browser, session, directChat, otherChat }, { chec
       await select(page, other);
       await item(page, otherChat.anchor).waitFor();
       await field(page).fill(otherDraft);
-      assertSidebar(await sidebarCounts(page, [direct, other]), [0, 0], other);
-    })) {
+    }) || !await initialDirect(check, 'action', await sidebarCounts(page, conversations), other)) {
       block('outcome', 'Other conversation unavailable');
       block('recovery', 'Other conversation unavailable');
       return;
@@ -225,10 +280,12 @@ async function monitor({ a, b, browser, session, directChat, otherChat }, { chec
     if (!await check('recovery', async () => {
       await select(page, direct);
       await waitFor(async () => {
-        const view = await sidebarCounts(page, [direct, other]);
+        const view = await sidebarCounts(page, conversations);
         return view?.counts?.[0] === 0 && view.selected[0] === direct && await body(incoming.id) === incoming.message;
       }, 'clear direct unread after opening');
-      assertSidebar(await sidebarCounts(page, [direct, other]), [0, 0], direct);
+      if (!await initialDirect(check, 'recovery', await sidebarCounts(page, conversations), direct)) {
+        assert.fail('Direct conversation was not cleared');
+      }
       await verify(incoming.sent);
       await select(page, other);
       await item(page, otherChat.anchor).waitFor();
@@ -278,9 +335,11 @@ async function monitor({ a, b, browser, session, directChat, otherChat }, { chec
   }
 }
 
-export async function memberUnread({ a, b, c, browser }, steps) {
-  let directChat, otherChat;
+export async function memberUnread({ a, b, c, browser, org }, steps) {
+  let directChat, otherChat, control;
   if (!await steps.check('action', async () => {
+    control = await seedControl(a, b, org);
+    await groupSnapshot(a, control);
     directChat = await establish(a, b, '开场');
     otherChat = await establish(a, c, '对照');
     assert.notEqual(directChat.ref.conversationId, otherChat.ref.conversationId);
@@ -290,5 +349,5 @@ export async function memberUnread({ a, b, c, browser }, steps) {
     return;
   }
   await steps.check('action', () => inBrowser({ ...a, browser, visit: session => watchForeground(session.page, active =>
-    monitor({ a, b, browser, session, directChat, otherChat }, steps, active)) }));
+    monitor({ a, b, browser, session, directChat, otherChat, control }, steps, active)) }));
 }

@@ -99,12 +99,17 @@ test('explicit retries keep the original key and the entire confirmed body throu
 });
 
 test('a quote keeps the original block, group, author, body and tags in chat, history and feed', () => {
-  const expected = { ...ref, user: 'user:me', source: 'original', message: post.message, tags: post.tags };
+  const expected = { ...ref, user: 'user:me', source: 'original', excerpt: '原消息', publisher: '原作者', message: post.message, tags: post.tags };
   const row = { ...ref, messageId: ref.blockId, kind: 'recap', message: post.message, tags: post.tags,
     from: expected.user, author: expected.user, publishedBy: expected.user, published: true, replyTo: { messageId: expected.source } };
   const writer = { kind: 'user', id: expected.user };
-  const item = { ...ref, message: post.message, tags: post.tags, author: writer, publishedBy: writer };
+  const sourceMessage = { messageId: 'original', authorName: '原作者', excerpt: '原消息' };
+  const item = { ...ref, message: post.message, tags: post.tags, author: writer, publishedBy: writer, sourceMessage };
   assert.equal(quoteEvidence(expected, row, item), true);
+  for (const value of [null, undefined, { ...sourceMessage, messageId: 'wrong' }, { ...sourceMessage, authorName: '其他成员' },
+    { ...sourceMessage, excerpt: '别的消息' }]) {
+    assert.equal(quoteEvidence(expected, row, { ...item, sourceMessage: value }), false);
+  }
   for (const change of [{ ...ref, blockId: 'other' }, { conversationId: 'other' }, { message: '原文' }, { tags: [] }]) {
     assert.equal(quoteEvidence(expected, { ...row, ...change }, item), false);
     assert.equal(quoteEvidence(expected, row, { ...item, ...change }), false);
@@ -241,5 +246,21 @@ test('a card read must start after the actual lost publication and return its ow
       [{ ...feed, blockId: 'other' }], [{ ...feed, message: 'other' }], [{ ...feed, publishedBy: null }]]) {
       assert.equal(await match({ ...search, result: { items } }), false);
     }
+  }
+});
+
+test('a clean 415 cannot silently rotate the original operation or change the confirmation body', async () => {
+  const retry = patch => actions.confirmAfterRefusal({
+    url: () => 'http://localhost/',
+    waitForRequest: async match => {
+      const request = { method: () => 'POST', url: () => 'http://localhost/daemon/request/conversations.post',
+        postDataJSON: () => ({ ...post, ...patch }) };
+      assert.ok(match(request));
+      return request;
+    },
+  }, { click: async () => {} }, post);
+  await retry({});
+  for (const patch of [{ idempotencyKey: 'different' }, { message: 'changed' }, { idempotencyKey: null }]) {
+    await assert.rejects(retry(patch), assert.AssertionError);
   }
 });

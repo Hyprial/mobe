@@ -150,7 +150,10 @@ export function quoteEvidence(expected, row, post) {
   const same = value => value?.conversationId === expected.conversationId && value.blockId === expected.blockId &&
     value.message === expected.message && isDeepStrictEqual(value.tags, expected.tags);
   return same(row) && same(post) && row.messageId === expected.blockId && row.published === true &&
-    row.kind === 'recap' && row.replyTo?.messageId === expected.source && samePublisher(row, post, expected.user);
+    row.kind === 'recap' && row.replyTo?.messageId === expected.source && samePublisher(row, post, expected.user) &&
+    Boolean(expected.source && expected.excerpt && expected.publisher) &&
+    post.sourceMessage?.messageId === expected.source && post.sourceMessage.excerpt === expected.excerpt &&
+    post.sourceMessage.authorName === expected.publisher;
 }
 
 export function plainMessage(params, group, message) {
@@ -189,4 +192,13 @@ export async function readPublishedCard(request, dropped, target) {
   return history ? row.messageId === target.blockId && row.kind === 'recap' && row.published === true &&
     row.author === target.user && row.publishedBy === target.user && row.from === target.user :
     member(row.author) && member(row.publishedBy);
+}
+
+export async function confirmAfterRefusal(page, confirm, attempt) {
+  const endpoint = new URL('/daemon/request/conversations.post', page.url()).href;
+  const [request] = await Promise.all([
+    page.waitForRequest(r => r.method() === 'POST' && r.url() === endpoint),
+    confirm.click(),
+  ]);
+  assert.ok(sameAttempt(attempt, request.postDataJSON()));
 }
