@@ -145,6 +145,7 @@ function hidden(): boolean {
 function createStore(port: NotificationsPort): NotificationsStore {
   let state = INITIAL;
   let listGeneration = 0;
+  let loadGeneration = 0;
   let statusGeneration = 0;
   let badgeWatchers = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -194,13 +195,15 @@ function createStore(port: NotificationsPort): NotificationsStore {
 
   const load = async (unseenOnly = state.unseenOnly) => {
     const previousGeneration = listGeneration;
-    const generation = ++listGeneration;
+    const preservePresentation = unseenOnly === state.unseenOnly;
+    if (!preservePresentation) ++listGeneration;
+    const requestGeneration = ++loadGeneration;
     const mutationAtStart = seenMutationGeneration;
     statusGeneration += 1;
-    if (previousGeneration > 0) pendingSeen.clear();
+    if (previousGeneration > 0 && !preservePresentation) pendingSeen.clear();
     set({ status: 'loading', refusal: null, unseenOnly });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, ...(unseenOnly ? { unseenOnly: true } : {}) });
-    if (generation !== listGeneration) return false;
+    if (requestGeneration !== loadGeneration) return false;
     if (outcome.status === 'method-refused') {
       pendingSeen.clear();
       set({ status: 'unavailable', items: [], nextCursor: null, refusal: { code: outcome.code, source: outcome.source } });
@@ -230,13 +233,13 @@ function createStore(port: NotificationsPort): NotificationsStore {
 
   const loadMore = async (): Promise<NotificationsOutcome<unknown> | null> => {
     if (state.nextCursor === null || state.loadingMore) return null;
-    const generation = listGeneration;
+    const generation = ++loadGeneration;
     const mutationAtStart = seenMutationGeneration;
     const cursor = state.nextCursor;
     statusGeneration += 1;
     set({ loadingMore: true });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, cursor, ...(state.unseenOnly ? { unseenOnly: true } : {}) });
-    if (generation !== listGeneration) {
+    if (generation !== loadGeneration) {
       set({ loadingMore: false });
       return null;
     }
@@ -275,6 +278,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     const operation = (async () => {
       const mutation = ++seenMutationGeneration;
       listGeneration += 1;
+      loadGeneration += 1;
       statusGeneration += 1;
       const outcome = await port.seen({ eventId });
       if (outcome.status !== 'ok') {
@@ -347,6 +351,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     const ids = new Set(snapshot.map((item) => item.id));
     const mutation = ++seenMutationGeneration;
     listGeneration += 1;
+    loadGeneration += 1;
     statusGeneration += 1;
     set({ markingAllSeen: true });
     const outcome = await port.seen({ throughSeq });

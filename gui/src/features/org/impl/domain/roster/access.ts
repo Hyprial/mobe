@@ -28,13 +28,17 @@ interface Refusal {
   readonly uid: string | undefined;
 }
 
-function redacted(detail: OrgDetail, seatConflict: boolean): OrgDetail {
+function redacted(
+  detail: OrgDetail,
+  seatConflict: boolean,
+  presentationRoster?: readonly NonNullable<OrgDetail['people']>[number][],
+): OrgDetail {
   return {
     seatConflict,
     identityError: detail.identityError,
     identityIssue: detail.identityError === 'ORG_ACTION_NOT_AUTHORIZED'
       ? '你已无权查看这个组织。请联系组织所有者核对成员状态。' : detail.identityIssue,
-    people: null, presentationRoster: detail.people ?? undefined, agents: null, machines: null, network: null, spaces: null,
+    people: null, presentationRoster, agents: null, machines: null, network: null, spaces: null,
     files: {}, trash: {}, config: null, routes: null, stats: null, updatedAt: detail.updatedAt,
   };
 }
@@ -73,7 +77,7 @@ export function createRosterAccess(agents: Map<string, readonly OrgAgentRecord[]
     if (membershipRevoked(detail) || seatConflict || (prior && (detail.identityIssue || !detail.people))) {
       const scope = prior?.scope ?? previous?.rosterScope ?? detail.rosterScope;
       const people = previous?.previousRoster ?? previous?.people;
-      const clean = redacted(detail, Boolean(seatConflict));
+      const clean = redacted(detail, Boolean(seatConflict), previous?.previousRoster ?? previous?.people ?? undefined);
       refused.set(id, {
         detail: clean, scope,
         spaceId: prior?.spaceId ?? scope?.spaceId ?? listing.orgs?.find(org => org.id === id)?.spaceId,

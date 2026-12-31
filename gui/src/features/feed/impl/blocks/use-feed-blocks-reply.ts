@@ -297,7 +297,9 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
       ...(operationKey === undefined ? {} : { operationKey }),
     }).then((outcome) => {
       if (!drafts.isCurrent(blockKey, flight, message, thread.composer.replyTo)) return;
-      const nextOperationKey = outcome.status === 'unknown' ? (outcome.operationKey ?? operationKey ?? null) : null;
+      const nextOperationKey = outcome.status === 'unknown'
+        ? (outcome.operationKey ?? operationKey ?? null)
+        : outcome.status === 'not-started' ? (operationKey ?? null) : null;
       drafts.setOperation(blockKey, flight, nextOperationKey);
       if (drafts.load(blockKey).draft === message) {
         drafts.save(blockKey, outcome.status === 'accepted' ? EMPTY_COMPOSER : {
@@ -316,7 +318,7 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
       }
       if (outcome.status === 'not-started' && outcome.reason === 'method-refused') {
         notifyUnavailable('续写', { source: outcome.source, code: outcome.code });
-        update(blockKey, (current) => ({ ...current, composer: { ...current.composer, busy: false, operationKey: null } }));
+        update(blockKey, (current) => ({ ...current, composer: { ...current.composer, busy: false, operationKey: nextOperationKey } }));
         return;
       }
       const notice = outcome.status === 'unknown' ? FEED_COPY.replyUnknown : (outcome.notice ?? FEED_COPY.writeFailed);

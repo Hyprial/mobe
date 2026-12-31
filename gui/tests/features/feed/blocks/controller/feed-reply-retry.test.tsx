@@ -102,6 +102,27 @@ describe('feed reply retry identity', () => {
     expect(post.mock.calls[1]?.[0]).toMatchObject({ operationKey });
   });
 
+  it('keeps the operation key after unknown then not-started for the same draft', async () => {
+    const operationKey = 's'.repeat(43);
+    const post = vi.fn<FeedReplyPort['post']>()
+      .mockResolvedValueOnce({ status: 'unknown', operationKey, reason: 'dispatch-unknown', notice: 'unknown' })
+      .mockResolvedValueOnce({ status: 'not-started', reason: 'method-refused', code: 'DAEMON_UNAVAILABLE', notice: 'offline' })
+      .mockResolvedValueOnce({ status: 'accepted', operationKey, notice: 'ok' });
+    const view = renderReply({ post });
+
+    act(() => view.result.current.open(BLOCK, null));
+    await waitFor(() => expect(view.result.current.threads.get('g.reply-test/recap-1')?.status).toBe('ready'));
+    act(() => view.result.current.setDraft('g.reply-test/recap-1', '继续推进'));
+    act(() => view.result.current.submit(ITEM));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    act(() => view.result.current.submit(ITEM));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    act(() => view.result.current.submit(ITEM));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(post.mock.calls[1]?.[0]).toMatchObject({ operationKey });
+    expect(post.mock.calls[2]?.[0]).toMatchObject({ operationKey });
+  });
+
   it('drops the old key when the draft changes after an unknown answer', async () => {
     const operationKey = 'k'.repeat(43);
     const post = vi.fn<FeedReplyPort['post']>()

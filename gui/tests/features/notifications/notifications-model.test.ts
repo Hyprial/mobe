@@ -90,6 +90,46 @@ describe('notifications adapter and store', () => {
     expect(store.get().unseenOnly).toBe(false);
   });
 
+  it('keeps a deferred seen and its presentation token across a same-scope reload', async () => {
+    let listCalls = 0;
+    let releaseFirstReload!: () => void;
+    const firstReloadGate = new Promise<void>(resolve => { releaseFirstReload = resolve; });
+    let releaseSecondReload!: () => void;
+    const secondReloadGate = new Promise<void>(resolve => { releaseSecondReload = resolve; });
+    let resolveSeen!: () => void;
+    const seenDone = new Promise<void>(resolve => { resolveSeen = resolve; });
+    const seen = vi.fn(async () => {
+      resolveSeen();
+      return { status: 'ok' as const, value: { unseenCount: 0 } };
+    });
+    const port: NotificationsPort = {
+      list: async () => {
+        listCalls += 1;
+        if (listCalls === 2) await firstReloadGate;
+        if (listCalls === 3) await secondReloadGate;
+        return { status: 'ok', value: { items: THREE, nextCursor: null } };
+      },
+      seen,
+      status: async () => ({ status: 'ok', value: { unseenCount: THREE.length } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    const token = store.presentationToken(THREE[0].id);
+    expect(token).not.toBeNull();
+    const reload = store.load();
+    releaseFirstReload();
+    await reload;
+    expect(store.isPresentationTokenCurrent(token!, THREE[0].id)).toBe(true);
+
+    const deferredReload = store.load();
+    store.markSeenWhenReady(THREE[0].id);
+    releaseSecondReload();
+    await deferredReload;
+    await seenDone;
+    expect(store.isPresentationTokenCurrent(token!, THREE[0].id)).toBe(false);
+    expect(seen).toHaveBeenCalledWith({ eventId: THREE[0].id });
+  });
+
   it('removes acknowledged rows from the unread filter', async () => {
     const port: NotificationsPort = {
       list: async params => ({

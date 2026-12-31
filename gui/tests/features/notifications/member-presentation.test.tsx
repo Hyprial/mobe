@@ -101,12 +101,12 @@ it('keeps the notification unread when the requested member list fails', async (
   expect(seen()).toEqual([]);
 });
 
-it('keeps the notification unread when the roster contradicts the signed-in account', async () => {
+it('hides the roster on a first identity mismatch and keeps the notification unread', async () => {
   const { show, seen } = await openMemberNotification({ networkSelfOwner: 'user:other@example.invalid' });
   await act(async () => show({ members: [
     { user: account, mode: 'ro', space_id: spaceId, added_by: account, added_at: '2026-12-09T09:30:00Z' },
   ] }));
-  await waitFor(() => expect(screen.getByText(/test@example.invalid/)).toBeVisible());
+  expect(screen.queryByText(/test@example.invalid/)).toBeNull();
   expect(seen()).toEqual([]);
 });
 
