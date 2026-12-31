@@ -6,12 +6,12 @@
 
 | 何时 | 操作 |
 |---|---|
-| 每天上海时间 08:00 | 默认分支 dev 自动发起全量。按触发时 dev 的第一父链，选最近一条有本仓库成功 push gate 的提交。只查最近 100 次成功推送检查，找不到就停。 |
+| 每天上海时间 08:00 | 默认分支 dev 自动发起全量。按触发时 dev 的第一父链，选最近一条有本仓库成功 push gate 的提交。只查最近 100 次成功推送检查，找不到就停。启用内网双机后，同一次全量自动检查预留和提交，见[双机日测](#双机日测)。 |
 | 08:15 | 值班人查看 Actions。已有排队或运行记录就沿用。没有当天记录才在 dev 点 Run workflow，选 all。合入当日若已过 08:00，手动首跑。 |
 | 研发排查 | 从 dev 手动运行。可填 40 位小写提交，选择 #3175 到 #3182 的单组。每次 PR 合入不会单独启动产品验收。 |
 | 候选复验 | 手动填写完整提交、all 和同批构建记录。只有报告写明 `READY_FOR_MANUAL_TEST` 才把这些包交产品做 RC 手测。 |
 
-自动任务和留空提交与构建记录的手动全量使用同一规则。仅在公开的 internal 整批包对应目标提交时复用，并复核构建 ID、文件摘要和 TestFlight 构建号。目标不同则从选中提交单独构建、安装并测试 Mac arm64 wheel，保留七天供排查。单组或指定提交但不填 `manifest` 时只构建诊断包。没有同批包时不要用滚动下载地址补齐。两种诊断都不能签收正式候选。
+自动任务和留空提交与构建记录的手动全量都只复用与目标提交一致的 internal 整批包，并复核构建 ID、文件摘要和 TestFlight 构建号。目标不同则从选中提交构建诊断包。托管 Mac 使用 Mac arm64 wheel，保留七天供排查。内网双机使用同一轮的多平台 wheel。单组或指定提交但不填 `manifest` 时只构建诊断包。没有同批包时不要用滚动下载地址补齐。诊断包不能签收正式候选。
 
 ## 发行人怎样填构建记录
 
@@ -37,12 +37,19 @@
 在 [分组单](https://github.com/Hyprial/mobe/milestone/1) 认领编号，按 [#3114](https://github.com/Hyprial/mobe/issues/3114) 的旅程和 [#3139](https://github.com/Hyprial/mobe/issues/3139) 确认的范围写操作、结果和失败恢复断言。把 [product-cases.json](../../contract/e2e/product-cases.json) 中对应的 `test` 从 `null` 改为脚本相对路径，测试与映射一起提 PR。原有测试可写适配器复用。只放文件不会被执行。接入测试无需改范围、校验值或 YAML。
 
 - CLI 和跨端放 `contract/e2e/product/*.py`，浏览器放 `gui/tests/acceptance/product/*.mjs`。文件名用小写字母、数字、连字符或下划线。参见 [F32.01](../../gui/tests/acceptance/product/appearance.mjs)。测试用安装环境的 `MOBE_BIN` 和同批 `MOBE_PRODUCT_PACKAGES`，每次使用独立的临时用户目录。
-- 同一脚本每轮执行一次，超时 15 分钟。读取环境变量 `MOBE_PRODUCT_REQUEST` 的 JSON。`cases` 按编号列出必须断言的 `action`、`outcome`、`recovery` 和 `also` 中的附加步骤。只处理收到的编号。团队协作按第 2、7 节另填 `collaboration.test`。
+- 单机阶段在同一台 Mac 上最多四路并行。每个脚本使用独立的 `HOME`、`TMPDIR`、请求和结果文件。需要监听端口时请动态分配。所有脚本共用同一份已核验的安装包，请勿改写包、工具或仓库。三人协作有脚本时优先启动。空出一路就派下一个脚本，单个超时仍为 15 分钟。
+- 同一路径每轮只执行一次。读取环境变量 `MOBE_PRODUCT_REQUEST` 的 JSON。`cases` 按编号列出必须断言的 `action`、`outcome`、`recovery` 和 `also` 中的附加步骤。只处理收到的编号。团队协作按第 2、7 节另填 `collaboration.test`。
 - 在 `MOBE_PRODUCT_RESULTS` 指定的文件写一个 JSON 对象，原样带回 `token`、`sha` 和 `batch`。另写 `results`，每个编号对应各步骤的 `PASS`、`FAIL` 或 `BLOCKED`。完成取证后退出 0。仅退出 0、漏报、重复、跳过、缺设备、超时都不能算通过。不输出凭据、真实对话或设备隐私。
 - 默认使用 GitHub 托管 Mac，带真实后台和 Chrome。下文的内网双机诊断另支持 Linux。需要真机、外部服务或受控账号的步骤在接入前保留缺口。安装器摘要通过不等于装机或跨端操作通过。
-- 全量和单组 3180、3181 在安装阶段用本次测试代码构建回环中继。全量和 3180 还按[设备工具契约](../../contract/identity/device-tools.md)固定的版本、长度和 SHA-256 校验 Magpie。测试工具只放在本轮临时目录 `test-tools`，安装日志记录摘要。准备失败时查看对应警告和受阻步骤。三个隔离账号可在同一台 Mac 上完成入组，换机、双机同步和 iPhone 撤权仍需独立设备实测。
+- 全量和单组 3176、3177、3180、3181 在安装阶段用本次测试代码构建回环中继，Go 缓存仅在本轮复用。全量和单组 3175、3178、3179、3180 用已装 wheel 的版本锁和安装逻辑准备 `test-tools/hc`，并安装隔离的 `tools/bin/pi`。测试脚本从本轮 `MOBE_PRODUCT_PACKAGES` 取用。全量和单组 3175、3179、3180 按[设备工具契约](../../contract/identity/device-tools.md)核对 Magpie 的 SHA-256。准备失败时查看警告和受阻步骤。三个隔离账号可在同一台 Mac 上完成入组，换机、双机同步和 iPhone 撤权仍需独立设备实测。
 
 ## 结果记录在哪
+
+在 `acceptance` 的 `Run registered product tests with four parallel workers` 步骤看进度。`Starting` 表示派发，`Finished 23/52` 表示 52 个脚本已结束 23 个，包括失败和受阻。每分钟列出仍在跑的路径、编号和已用秒数。一个脚本可以负责多个编号。单机脚本登记数只说明有入口，最终覆盖还要核对必需的双机入口。
+
+单机阶段每完成一个脚本就更新结果和耗时。进入双机前上传 `product-single-运行号-尝试号`，保留七天，含清单、包身份、单机结果与 `timings.json`。作业摘要列出最慢的十个脚本。中断时这份记录可能只含部分结果，仅供定位，不能用来签收。
+
+仅诊断附件上传失败时，工作流告警并继续核验正式交接。单机运行、交接准备或正式交接附件上传失败时，双机作业不会启动。临时目录创建或回收失败时，停止派发新脚本，收齐已派发的结果并保留已证实的失败。受影响脚本不能记为通过，剩余脚本记为未跑，整批受阻。
 
 下载本次 `project-release-运行号-尝试号`。在 `summary.md` 和 `daily.md` 查看已接脚本数和同批通过数，另核脚本是否覆盖约定行为。`verdict.json` 的 `cases` 记录应验编号及范围，全量另含 `team`。`deferred` 单列延期编号和所属模块。缺脚本为 `MISSING`，有脚本但没有本次结果为 `NOT_RUN`，执行受阻为 `BLOCKED`。只有全部必需断言通过才记 `PASS`。
 
@@ -58,19 +65,54 @@
 
 范围变更时，按产品确认逐项复核模块、编号和归属。清单加载和全量报告都会核对 [APPROVED_SCOPE](../../scripts/ci/project_release/catalog.py)。校验值取所有 `模块议题号|编号|full、partial 或 deferred` 行和 `3114|team|team` 行，按字典序排序后用换行符连接，末尾不加换行，对 UTF-8 字节计算 SHA-256。只有产品批准范围变更时才更新校验值和对应回归测试。
 
+### 如何核实一个通过的编号
+
+1. 打开 `summary.md`，按运行号、尝试号、测试提交和受测提交定位当次脚本与产品。点击编号所在行的入口，查看当时运行的代码。核对实装 CLI 摘要、同批 DMG、后台包集和 TestFlight 构建号。只有制品记录的端仍需实测。
+2. 逐项表的自动结论含双机结果。单机栏只看本机断言。单机脚本超时或跳过时，按编号查同批附件的 `results.json`。双机表另列 A、B 两端回执和双机原因。三人协作单列，核对桌面入组、问答、撤权和手机接续。
+3. `action`、`outcome`、`recovery` 仅表示脚本报告的操作、结果和恢复。Python 入口可以调用多个端，浏览器入口也不能代替 DMG 原生窗口。模块需要区分步骤时，在现有 `also` 逐项登记，例如 `browser.first-open`。脚本须对每个名字返回独立的实测结果，前置条件不足填 `BLOCKED`，避免用重试覆盖首次失败。
+4. 在[产品日测看板](https://github.com/orgs/Hyprial/projects/2/views/2)按 [#3139 第四节](https://github.com/Hyprial/mobe/issues/3139) 和 [#3114 原型](https://github.com/Hyprial/mobe/issues/3114) 分端记录，保留未验证的步骤。界面、交互或结果有出入时，在原模块的缺陷单附上两端的版本、首次失败、修复 PR 和同批复验记录。
+
+[12 月 30 日反查](https://github.com/Hyprial/mobe/issues/3189#issuecomment-8219159771)中的四个例子说明了如何拆分证据。
+
+| 编号 | 需分别复验的操作 |
+|---|---|
+| [F01.03](https://github.com/Hyprial/mobe/issues/3432) | 浏览器重开、从应用图标重开、退出后重开、登录失效后重开。分别核对原目录与账号。 |
+| [F02.02](https://github.com/Hyprial/mobe/issues/3428) | 安装版与浏览器版分别核对欢迎页标题、字重、唯一入口、登录与重试。 |
+| [F18.01](https://github.com/Hyprial/mobe/issues/3376) | 保存后重开，再编辑已有目录并取消，核实原值保留、目录未共享。 |
+| [F24.01](https://github.com/Hyprial/mobe/issues/3462) | 发布后先从卡片、列表和详情首次读取同一帖，再单独验证重复确认和失去权限。 |
+
 ## 公共测试环境
 
 | 环境 | 启动条件 | 证明什么 |
 |---|---|---|
 | 本机三个账号 | 全量时用已实装的 CLI 运行 E2E-033 的登录和邀请阶段 | 临时签发服务、回环中继、三个独立账号和设备目录能完成入组、核对名册和清理。结果见 `identity.json` 的 `local_sessions`，不能给 `team` 加分。 |
-| 同账号双机 | 有双机脚本的全量或分组，或手动选 #3176、#3181、#3182 验证装机 | 两个独立的 GitHub 托管 macOS 作业 A、B 使用同批安装包。没有登记脚本的全量不消耗额外主机。缺脚本、缺设备或证据不一致均不能放行。 |
+| 同账号双机 | 有双机脚本的全量或分组，或手动选 #3176、#3181、#3182 验证装机 | 默认用两台托管 Mac。已获准的内网任务用独立的 Mac 和 Linux，各自安装同批原生包。缺脚本、缺设备或证据不一致均不能放行。 |
 | iPhone | #3182 按同批 TestFlight 构建另验 | 云主机只能验证电脑端。F30.06、F30.08 还要核对同一部真机。 |
 
-每轮由 `acceptance` 选择提交和安装包并执行普通脚本。有双机任务时，`devices` 两端下载已核验的同一份 wheel，核对实装版本、提交和摘要，再等待双方安装完成。每端只跑自己的角色。`aggregate` 只合并同一运行、尝试、清单和批次的结果。需要重跑时选 **Re-run all jobs**。某端丢失、超时或取消仍保留已测出的失败。查看 `verdict.json` 的 `devices` 核对装机，逐项看 `single` 和 `paired.roles`。单机失败不能被双机通过覆盖。
+每轮由 `acceptance` 选择提交和安装包并执行普通脚本。有双机任务时，托管作业 `devices` 或内网作业 `managed` 在两端核对实装版本、提交和摘要，再等待双方安装完成。每端只跑自己的角色。`aggregate` 只合并同一运行、尝试、清单和批次的结果。某端丢失、超时或取消仍保留已测出的失败。查看 `verdict.json` 的 `devices` 和 `device_packages` 核对装机，逐项看 `single` 和 `paired.roles`。单机失败不能被双机通过覆盖。
+
+### 双机日测
+
+环境负责人完成[两端准备](#手动检查内网-mac-和-linux)，并将下述检查接到受管环境的上线和回收流程后，才启用仓库 Actions 变量 `MOBE_PRODUCT_DAILY_PAIR=enabled`。只需启用一次。每天由原有 08:00 全量自动调用，无需点按钮、发评论或再跑单组。
+
+1. 环境管理端在两个专用、一次性的非管理员运行环境和单向映射都通过本地自检后，执行下方的 `publish`。命令核对组织组 5 `product-pair` 仅允许本仓库 dev 上的本工作流、两台不同系统的运行机同时在线空闲、角色标签唯一。只向仓库变量 `MOBE_PRODUCT_PAIR_READY_AT` 写入 UTC 秒数。管理端需能读专用组、写本仓库变量。管理凭据不得交给运行机和工作流。
+2. 等待日测期间，管理端每次确认两台仍可用时刷新预留，建议间隔五分钟。准入时只接受最近 30 分钟的预留和已通过 push gate 的定时事件提交。两端由本轮独占，不能在排队或执行期间拆给其他任务。交接和运行机启动时再次检查，预留两小时失效。运行机上线后仍需保障在线，预留时间无法证明主机一直可用。
+3. 若已发布同一提交的完整 internal 包，核对清单摘要后复用。否则在本次运行调用 `wheel-build.yml`，五个平台各自验证并上传一份 `wheel-part-*`。定时上传仅限本仓 dev 的 `project-release.yml` 首次尝试，使用事件提交和 internal 构建参数。普通 PR 只验证构建，不上传。控制端核对本次准入时间、运行号、提交、五份文件和摘要后再分发，诊断包不发布。普通测试完成后，只向内网下发已登记的电脑双机项 F06.05、F26.04、F27.02。F30.06、F30.08 和三人协作中的手机步骤仍需真机证据。
+4. 未取得预留、事件提交未通过或双机构建失败时，保留托管 Mac 的单机测试和报告，双机受阻。已选定的包校验失败则停止，不换包。自动调用仅限定时首轮，重跑不能沿用旧预留或拼接旧结果。人工诊断和自动日测共用一个内网排队位置。
+5. 管理端在本轮领取后停止对外报告空闲。失去就绪条件、任务结束、取消或超时，均撤回预留并核对离场。待作业停止后按下节断开映射、撤销授权、回收两端环境。需要停用双机日测时，关闭 `MOBE_PRODUCT_DAILY_PAIR` 并检查在途任务。下一轮恢复托管 Mac。
+
+```sh
+# 仅在环境管理端使用。无参数只检查，不改仓库。
+uv run --no-project --python 3.12 python scripts/ops/product_pair.py
+# 上线自检和空闲状态检查通过时调用
+uv run --no-project --python 3.12 python scripts/ops/product_pair.py publish
+# 撤回预留时调用，不影响已领取的任务
+uv run --no-project --python 3.12 python scripts/ops/product_pair.py withdraw
+```
 
 ### 手动检查内网 Mac 和 Linux
 
-只在排查 #3176 或 #3181 时勾选 `managed_pair`。默认关闭。每天 08:00 的全量和普通手动任务仍使用原来的托管 Mac。PR、评论、提交、定时任务都不会占用内网设备。此选项只诊断一个模块，不产生 RC 签收记录。
+只在排查 #3176 或 #3181 时勾选 `managed_pair`。默认关闭。普通手动任务仍使用托管 Mac。PR、评论、提交都不会占用内网设备。手动选项只诊断一个模块，不产生 RC 签收记录。
 
 **环境负责人先准备两台独立运行机**
 
@@ -96,7 +138,7 @@
    mobe org service connect product-pair --json
    ```
 
-4. 看到 B 的 `service.state` 为 `listening` 后，在 A 的 runner 进程环境设置 `MOBE_PRODUCT_LAB_PORT=9443`，B 设置成该端返回的 `service.localPort`。两者均限 1024 到 65535。作业只连 `127.0.0.1`，不用仓库的 `MOBE_PRODUCT_LAB_ENDPOINT`。核实专用 runner 在本轮可以同时接单后，才把仓库 Actions 变量 `MOBE_PRODUCT_MANAGED_PAIR` 设为 `enabled`。不把内网地址、设备信息或身份材料填进 GitHub。
+4. 看到 B 的 `service.state` 为 `listening` 后，在 A 的 runner 进程环境设置 `MOBE_PRODUCT_LAB_PORT=9443`，B 设置成该端返回的 `service.localPort`。两者均限 1024 到 65535。作业只连 `127.0.0.1`，不用仓库的 `MOBE_PRODUCT_LAB_ENDPOINT`。仅需手动诊断时，在确认两端都能接单后启用 `MOBE_PRODUCT_MANAGED_PAIR=enabled`。此开关与自动日测分开。不要把内网地址、设备信息或身份材料填进 GitHub。
 
 **研发值班人手动运行**
 

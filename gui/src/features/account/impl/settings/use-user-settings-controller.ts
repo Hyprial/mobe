@@ -238,6 +238,7 @@ export interface UserSettingsControllerInput {
   readonly theme: ThemeChoice;
   readonly onChooseTheme: (theme: ThemeChoice) => void;
   readonly deviceName: string | null;
+  readonly localDeviceId?: string | null;
   readonly onOpenSection: (section: UserSettingsSection) => void;
   readonly onOpenAvatar?: () => void;
   readonly avatar?: { readonly look: MobeLook | null; readonly image: string | null } | null;
@@ -268,6 +269,7 @@ export function useUserSettingsController(
     form: profile.form,
     theme: input.theme,
     deviceName: input.deviceName,
+    localDeviceId: input.localDeviceId ?? null,
     canLogout,
     logoutBusy: session.busy === 'logout',
     accountBusy: session.busy !== null,

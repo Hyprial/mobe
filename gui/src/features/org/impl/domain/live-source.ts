@@ -102,13 +102,17 @@ import {
   TransportError,
 } from '../../../../client';
 import type { OrgStore, OrgDomainSource } from '../domain/context';
-import { needsMembershipCheck } from './membership';
+import { isCanonicalUserUri } from '../../../../lib/user-address';
+import { listedRequestOrg, needsMembershipCheck, resolveRequestOrg, sameMembershipSnapshot } from './membership';
+import { accessDenied, identityFailure, identityMessage, missingSeat, sameRosterScope, temporaryRosterFailure } from './roster/identity';
+import { createRosterAccess, membershipRevoked } from './roster/access';
 import { UNWIRED_SNAPSHOT } from '../domain/unwired';
 import { orgMethodRefusal, orgTabProvided, orgTabRefusal } from '../api/method-access';
 import { LOGIN_BUSY_FAILURE, LOGIN_SERVICE_BUSY, ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS, ORG_LOCAL_FAILURE, ORG_LOCAL_PHASES } from '../domain/copy';
 import { peopleFromMembers, sameUser } from '../domain/selectors';
 import type {
   OrgDetail,
+  OrgDomainSnapshot,
   OrgAgentRecord,
   OrgFileEntry,
   OrgGateway,
@@ -120,7 +124,7 @@ import type {
   OrgSummary,
   PendingRoster,
 } from './types';
-import type { OrgNetworkResult, OrgfsMembersResult } from '../../../../client/generated/types';
+import type { OrgNetworkResult } from '../../../../client/generated/types';
 import { networkViewFor } from './network/network-view';
 import {
   createOrgfsRequestApi,
@@ -136,6 +140,7 @@ import {
   type OrgCreateOutcome,
 } from '../api/org-request-api';
 import type { OrgBackendClient } from '../api/backend';
+import { createManagedAgents } from '../api/managed-agents';
 import { createAgentOrgListingApi } from '../api/agent-org-listing';
 import {
   createOrgRequestActions,
@@ -160,44 +165,6 @@ function lifecycleOf(state: string): OrgLifecycle {
     default:
       return 'unknown';
   }
-}
-
-const IDENTITY_FAILURES: Record<NonNullable<OrgfsMembersResult['identityError']>, string> = {
-  AUTHORITY_UNREACHABLE: '未能从组织管理设备获取身份名册。请确认管理设备在线并稍后重试。',
-  MEMBERSHIP_LEASE_EXPIRED: '成员身份凭据已过期。请等待设备自动续期后重试。',
-  MEMBERSHIP_SIDECAR_TIMEOUT: '读取成员身份超时。请检查本机网络后重试。',
-  MEMBERSHIP_NOT_INITIALIZED: '组织网络尚未就绪。请稍后重试。',
-  FORWARD_PROTOCOL: '本机网络组件通信异常。请检查服务状态后重试。',
-  AUTHORITY_PIN_MISMATCH: '管理设备与已绑定的设备不一致。请联系组织所有者核对。',
-  MEMBER_REVOKED: '管理设备未接受当前成员资格。请联系组织所有者核对成员状态。',
-  MEMBER_CONFLICT: '成员身份记录不一致。请联系组织所有者核对。',
-  MEMBER_UNKNOWN: `管理设备未找到匹配的成员身份。${ORG_COPY.memberVerification}`,
-  PEER_UPGRADE_REQUIRED: '双方设备的协议版本不兼容。请更新客户端后重试。',
-  ROSTER_ROLLBACK: '身份名册版本不一致。可等待同步或手动重新读取。',
-  ROSTER_CHANGED: '核验期间成员列表已变化。请重新读取。',
-  ROSTER_INVALID: '身份名册未通过本机校验。请稍后重试或联系组织所有者。',
-  ROSTER_UNAVAILABLE: '暂时无法获取身份名册。请稍后重试。',
-};
-
-function identityMessage(code: OrgfsMembersResult['identityError']): string | undefined {
-  if (!code) return undefined;
-  return Object.hasOwn(IDENTITY_FAILURES, code) ? IDENTITY_FAILURES[code] : IDENTITY_FAILURES.ROSTER_UNAVAILABLE;
-}
-
-function identityFailure(error: unknown): string {
-  if (error instanceof DomainError) {
-    if (Object.hasOwn(IDENTITY_FAILURES, error.code)) {
-      return IDENTITY_FAILURES[error.code as keyof typeof IDENTITY_FAILURES];
-    }
-    if (error.code.endsWith('_TIMEOUT')) return IDENTITY_FAILURES.MEMBERSHIP_SIDECAR_TIMEOUT;
-    return ORG_FAILURE_REASONS[error.code] ?? '后台未能读取成员列表。请稍后重试。';
-  }
-  if (error instanceof TransportError) {
-    if (error.kind === 'timeout' || error.kind === 'budget-exhausted') return IDENTITY_FAILURES.MEMBERSHIP_SIDECAR_TIMEOUT;
-    return ORG_COPY.transportReasons[error.kind];
-  }
-  if (error instanceof HttpError) return ORG_COPY.httpFailed(error.status);
-  return '无法解析成员列表。请重新读取或检查客户端版本。';
 }
 
 function loginBusy(error: unknown): boolean {
@@ -416,6 +383,10 @@ function detailFor(
   });
   return {
     people,
+    seatConflict: !spaceOwner && selfOwner?.trim() && members && !members.identityError
+      ? members.rows.filter(row => sameUser(row.user, selfOwner)).length !== 1 : undefined,
+    rosterScope: spaceId && spaceOwner && selfOwner && network?.self?.deviceId
+      ? { spaceId, spaceOwner, selfOwner, deviceId: network.self.deviceId } : undefined,
     pendingRoster: members?.identityError === 'ROSTER_ROLLBACK' && spaceId && spaceOwner && selfOwner
       ? { spaceId, spaceOwner, selfOwner } : undefined,
     agents: placedAgents,
@@ -440,9 +411,10 @@ function detailFor(
 export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAccess): OrgDomainSource {
   return {
     initial: { ...UNWIRED_SNAPSHOT, status: 'loading' },
+    managedAgents: createManagedAgents(client, access),
     agentListing: createAgentOrgListingApi(client, access),
     autoload: true,
-    refusal: (method) => orgMethodRefusal(access, method),
+    refusal: (method, target) => orgMethodRefusal(access, method, target),
     tabRefusal: (tab) => orgTabRefusal(access, tab),
     provides: orgTabProvided,
     createGateway(store: OrgStore): OrgGateway {
@@ -450,11 +422,12 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       const orgfs = createOrgfsRequestApi(client);
       const spaceByOrg = new Map<string, string>();
       const agentsByOrg = new Map<string, readonly OrgAgentRecord[] | null>();
+      const rosterAccess = createRosterAccess(agentsByOrg);
       const detailLoadGeneration = new Map<string, symbol>();
       const confirmedPolicyByOrg = new Map<string, { accept: boolean; write: symbol | undefined }>();
       let listReadGeneration: symbol | undefined;
       let joinInFlight = false;
-      type DetailRead = { detail: OrgDetail; policyWrite: symbol | undefined };
+      type DetailRead = { detail: OrgDetail; policyWrite: symbol | undefined; temporary: boolean; network?: OrgNetworkResult | null };
 
       function beginDetailRead(orgId: string): symbol {
         const generation = Symbol();
@@ -462,7 +435,13 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         return generation;
       }
 
-      function withConfirmedPolicy(orgId: string, read: DetailRead): OrgDetail {
+      function confirmedDetail(orgId: string, read: DetailRead, previous: OrgDetail | undefined,
+        listing: Pick<OrgDomainSnapshot, 'orgs' | 'leftOrgs'> = store.get()): OrgDetail {
+        const denied = rosterAccess.deniedDetail(orgId, read, previous, listing);
+        if (denied) {
+          confirmedPolicyByOrg.delete(orgId);
+          return denied;
+        }
         const confirmed = confirmedPolicyByOrg.get(orgId);
         const write = confirmed?.write;
         const readValue = read.policyWrite === write ? read.detail.acceptRequests : null;
@@ -470,7 +449,14 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         if (acceptRequests !== null) confirmedPolicyByOrg.set(orgId, { accept: acceptRequests, write });
         const enabledSinceRead = read.policyWrite !== write && confirmed?.accept === true;
         const requestMailboxOpen = enabledSinceRead ? null : read.detail.requestMailboxOpen;
-        return { ...read.detail, acceptRequests, requestMailboxOpen };
+        const same = previous && sameRosterScope(previous.rosterScope, read.detail.rosterScope)
+          && (read.temporary || previous.people?.find(person => person.isMe)?.chatTargetId
+            === read.detail.people?.find(person => person.isMe)?.chatTargetId);
+        const rosterScope = same ? previous.rosterScope : read.detail.rosterScope && { ...read.detail.rosterScope };
+        const previousRoster = same && read.temporary
+          ? previous.identityIssue ? previous.previousRoster : previous.people ?? undefined
+          : undefined;
+        return { ...read.detail, acceptRequests, requestMailboxOpen, rosterScope, previousRoster };
       }
 
       /** 当前组织的只读明细；单项失败保持 null/空，由页面显示“状态未确认”。 */
@@ -511,19 +497,23 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           : code ? identityMessage(code)
           : networkR.status === 'rejected' ? '未能读取组织设备信息。请检查网络后重试。'
           : spacesR.status === 'rejected' || !spaceId ? '未能读取组织目录。请刷新组织列表后重试。'
-          : undefined;
-        return { detail: identityIssue ? { ...detail, identityIssue } : detail, policyWrite };
+          : missingSeat(detail.people);
+        const identityError = membersR.status === 'rejected' ? errorCode(membersR.reason) : code;
+        return { detail: identityIssue ? { ...detail, identityIssue, identityError } : detail, network, policyWrite, temporary: temporaryRosterFailure(membersR) };
       }
 
       async function recheckRoster(orgId: string, pending: PendingRoster, signal: AbortSignal): Promise<OrgResult> {
-        const generation = detailLoadGeneration.get(orgId);
         const stale: OrgResult = { kind: 'skipped', message: '' };
-        const current = () => !signal.aborted && store.get().status === 'ready'
-          && store.get().details[orgId]?.pendingRoster === pending
-          && spaceByOrg.get(orgId) === pending.spaceId && detailLoadGeneration.get(orgId) === generation;
+        const current = () => {
+          const snapshot = store.get();
+          const detail = snapshot.details[orgId];
+          return !signal.aborted && snapshot.status === 'ready' && spaceByOrg.get(orgId) === pending.spaceId
+            && (detail?.pendingRoster === pending || detail?.rosterScope === pending);
+        };
         if (!current()) return stale;
+        const generation = beginDetailRead(orgId);
         const [read] = await Promise.allSettled([orgfs.members(pending.spaceId)]);
-        if (!current()) return stale;
+        if (!current() || detailLoadGeneration.get(orgId) !== generation) return stale;
         const result = read.status === 'fulfilled' ? read.value : null;
         store.update(state => {
           const detail = state.details[orgId];
@@ -534,13 +524,18 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             devices: (detail.machines ?? []).map(machine => ({ deviceId: machine.id, owner: machine.ownerLabel })),
             agents: detail.agents,
           });
-          const next = {
+          const identityIssue = read.status === 'rejected' ? identityFailure(read.reason) : identityMessage(read.value.identityError) ?? missingSeat(people);
+          const next: OrgDetail = {
             ...detail,
             people,
-            identityIssue: read.status === 'rejected' ? identityFailure(read.reason) : identityMessage(read.value.identityError),
+            identityIssue,
+            identityError: read.status === 'rejected' ? errorCode(read.reason) : read.value.identityError,
             pendingRoster: result?.identityError === 'ROSTER_ROLLBACK' ? pending : undefined,
           };
-          return { ...state, details: { ...state.details, [orgId]: next } };
+          const confirmed = confirmedDetail(orgId, {
+            detail: next, temporary: temporaryRosterFailure(read), policyWrite: confirmedPolicyByOrg.get(orgId)?.write,
+          }, detail);
+          return rosterAccess.visible({ ...state, details: { ...state.details, [orgId]: confirmed } });
         });
         return { kind: 'ok', value: undefined };
       }
@@ -553,10 +548,10 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         listReadGeneration = undefined;
       }
 
-      function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly requireApplied?: boolean }): Promise<OrgResult> {
-        if (!options?.checkEmpty) {
+      function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly requireApplied?: boolean; readonly receipt?: OrgSummary }): Promise<OrgResult> {
+        if (!options?.checkEmpty || options.receipt) {
           membershipRead = undefined;
-          const read = readList(orgId, false, options?.listOnly);
+          const read = readList(orgId, false, options?.listOnly, options?.receipt);
           if (options?.requireApplied) return read;
           return read.then<OrgResult>(result => result.kind === 'skipped' ? { kind: 'ok', value: undefined } : result);
         }
@@ -568,7 +563,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         return pending;
       }
 
-      async function readList(orgId: string | null, checkEmpty: boolean, listOnly = false): Promise<OrgResult> {
+      async function readList(orgId: string | null, checkEmpty: boolean, listOnly = false, receipt?: OrgSummary): Promise<OrgResult> {
         const refusal = orgMethodRefusal(access, 'refresh');
         if (refusal !== null) return { kind: 'unavailable', refusal };
         const before = store.get();
@@ -578,9 +573,12 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         listReadGeneration = generation;
         if (!checkEmpty) store.update((state) => ({ ...state, status: 'loading', readError: null }));
         try {
-          const { orgs: rows } = await api.listOrgs();
+          const { orgs: rows, leftOrgs } = await api.listOrgs();
           if (listReadGeneration !== generation) return stale;
           if (checkEmpty && rows.length === 0 && before.orgs?.length === 0) {
+            if (leftOrgs.length !== before.leftOrgs?.length || leftOrgs.some((id, index) => id !== before.leftOrgs?.[index])) {
+              store.update(state => ({ ...state, leftOrgs }));
+            }
             return { kind: 'ok', value: undefined };
           }
           if (rows.some((row) => row.kind !== undefined && row.kind !== 'work')) {
@@ -624,6 +622,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
                   ownerLabel: `user:${parts[1] ?? ''}`,
                   machineLabel: parts[2] ?? ORG_COPY.unknown,
                   runState: 'unknown' as const,
+                  ...(row.status === 'online' || row.status === 'offline' ? { presence: row.status } : {}),
                   orgIds: [org.id],
                   chatTargetId: row.targetUri,
                 };
@@ -636,7 +635,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
           const listed = new Set(orgs.map((org) => org.id));
           const currentOrgId = rows.find((row) => row.current === true)?.org ?? orgs[0]?.id ?? null;
-          const target = listOnly ? null : orgId ?? currentOrgId;
+          const blocked = receipt && (orgId !== receipt.id || leftOrgs.includes(receipt.id) || !listedRequestOrg(orgs, receipt));
+          const target = listOnly || blocked ? null : orgId ?? currentOrgId;
           let accepted: DetailRead | null = null;
           if (listReadGeneration === generation && target !== null && listed.has(target)) {
             const detailGeneration = beginDetailRead(target);
@@ -652,29 +652,37 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           for (const [id, spaceId] of nextSpaceByOrg) spaceByOrg.set(id, spaceId);
           agentsByOrg.clear();
           for (const [id, agents] of nextAgentsByOrg) agentsByOrg.set(id, agents);
+          const prior = store.get();
+          const previous = new Map(prior.orgs?.map(org => [org.id, org]));
+          const retained = new Set(orgs.filter(org => {
+            const before = previous.get(org.id);
+            if (before?.spaceId === org.spaceId && membershipRevoked(prior.details[org.id])) return true;
+            return before && before.spaceId === org.spaceId && before.role === org.role
+              && before.lifecycle === org.lifecycle && before.legacyActive === org.legacyActive
+              && before.authority?.syncState === org.authority?.syncState;
+          }).map(org => org.id));
           for (const id of detailLoadGeneration.keys()) {
-            if (!listed.has(id)) detailLoadGeneration.delete(id);
+            if (!retained.has(id) && !(accepted && id === target)) detailLoadGeneration.delete(id);
           }
           for (const id of confirmedPolicyByOrg.keys()) {
             if (!listed.has(id)) confirmedPolicyByOrg.delete(id);
           }
           store.update((state) => {
             const details = { ...state.details };
-            for (const key of Object.keys(details)) {
-              if (!listed.has(key)) delete details[key];
-            }
-            if (accepted !== null && target !== null) details[target] = withConfirmedPolicy(target, accepted);
-            return {
+            for (const key of Object.keys(details)) if (!retained.has(key)) delete details[key];
+            if (accepted !== null && target !== null) details[target] = confirmedDetail(target, accepted, details[target], { orgs, leftOrgs });
+            return rosterAccess.visible({
               ...state,
               status: 'ready',
               readError: null,
               orgs,
+              leftOrgs,
               agentOrgs: networkTargets !== null ? agentOrgs : null,
               orgAgentDirectory: Object.fromEntries(agentsByOrg),
               orgAgentDirectoryStatus: directoryStatus,
               currentOrgId,
               details,
-            };
+            });
           });
           if (!checkEmpty && target !== null && accepted === null) return stale;
           return { kind: 'ok', value: undefined };
@@ -692,7 +700,15 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             return { kind: 'unavailable', refusal: refused };
           }
           const reason = reasonFor(error);
-          store.update((state) => ({ ...state, status: 'error', readError: reason }));
+          if (accessDenied(error)) {
+            detailLoadGeneration.clear();
+            spaceByOrg.clear();
+            agentsByOrg.clear();
+            confirmedPolicyByOrg.clear();
+            store.update(() => ({ ...UNWIRED_SNAPSHOT, status: 'error', readError: reason }));
+          } else {
+            store.update((state) => ({ ...state, status: 'error', readError: reason }));
+          }
           return withMessage(failed(error), ORG_COPY.refreshFailed(reason));
         }
       }
@@ -750,13 +766,55 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         failed,
         unknownOutcome,
         unknownFailure,
-        refresh,
-        listedOrg,
+        async requestOrg(receipt) {
+          membershipRead = undefined;
+          await readList(receipt.id, false, false, receipt);
+          return resolveRequestOrg(store.get(), receipt);
+        },
       });
 
       return {
         refresh,
         ...requestActions,
+        async verifyMembership(org, owner, isCurrent = () => true) {
+          const refusal = orgMethodRefusal(access, 'verifyMembership');
+          if (refusal) return { kind: 'unavailable', refusal };
+          const denied = { kind: 'failed', message: '无法核对组织成员资格。' } as const;
+          const request = 'requestedSpaceId' in org;
+          const spaceId = request ? org.requestedSpaceId : org.spaceId;
+          const id = request ? `group-${spaceId}` : org.id;
+          if (!spaceId || !owner || (!request && (!org.role || org.legacyActive || org.lifecycle !== 'active'))) return denied;
+          const before = store.get();
+          const current = () => isCurrent() && sameMembershipSnapshot(before, store.get(), id)
+            && orgMethodRefusal(access, 'verifyMembership', { orgId: id, spaceId }) === null;
+          if (!current()) return denied;
+          try {
+            const listed = await api.listOrgs().catch(() => null);
+            if (!listed) return { kind: 'failed', message: '读取组织列表失败，请稍后再次查询。' };
+            if (!current() || listed.leftOrgs.includes(id)) return denied;
+            const matches = listed.orgs.filter(row => row.org === id || row.spaceId === spaceId);
+            const row = matches[0];
+            if (matches.length !== 1 || row.org !== id || row.spaceId !== spaceId || row.state !== 'active' ||
+                !roleOf(row.role) || (!request && row.role !== org.role) || (row.authority && row.authority.syncState !== 'ready')) return denied;
+            const network = await api.network(id).catch(() => null);
+            if (!current() || !network) return denied;
+            const self = network.self;
+            if (!self?.deviceId || !sameUser(owner, self.owner) || !network.orgs?.includes(id) ||
+                network.unavailableOrgs?.some(item => item.org === id) || network.dataProblems?.some(item => item.org === id) ||
+                network.paneStatus?.directory?.available === false) return denied;
+            const devices = network.directory?.[id]?.filter(item => item.deviceId === self.deviceId);
+            if (devices?.length !== 1 || !sameUser(owner, devices[0].owner)) return denied;
+            const roster = await orgfs.members(spaceId, { verifySpace: true, isCurrent: current }).catch(() => null);
+            if (!current() || !roster || roster.identityError !== undefined) return denied;
+            const seats = roster.rows.filter(person => sameUser(owner, person.user));
+            const uidRef = seats[0]?.uidRef;
+            if (seats.length !== 1 || !isCanonicalUserUri(`user:${uidRef}`) ||
+                roster.rows.filter(person => person.uidRef === uidRef).length !== 1) return denied;
+            return { kind: 'ok', value: undefined };
+          } catch (error) {
+            return failed(error);
+          }
+        },
         async loadOrgDetail(orgId, recheck) {
           if (recheck && 'roster' in recheck) return recheckRoster(orgId, recheck.roster, recheck.signal);
           const stale: OrgResult = recheck?.requireApplied
@@ -767,9 +825,9 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             if (detailLoadGeneration.get(orgId) !== generation) {
               return stale;
             }
-            store.update((state) => ({
+            store.update((state) => rosterAccess.visible({
               ...state,
-              details: { ...state.details, [orgId]: withConfirmedPolicy(orgId, read) },
+              details: { ...state.details, [orgId]: confirmedDetail(orgId, read, state.details[orgId]) },
             }));
             return { kind: 'ok', value: undefined };
           } catch (error) {
@@ -881,7 +939,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           try {
             const outcome = await api.confirmJoin(preview);
             for (const step of outcome.steps) onStep(step);
-            await refresh(null);
+            await refresh(outcome.org.id, { receipt: outcome.org });
             const listed = listedOrg(outcome.org);
             if (listed.spaceId === preview.spaceId) {
               return { kind: 'ok', value: { ...listed, name: preview.name } };
@@ -906,8 +964,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             invalidateMembershipCheck();
             const outcome = await api.join(link);
             for (const step of outcome.steps) onStep(step);
-            await refresh(outcome.org.id);
-            return { kind: 'ok', value: listedOrg(outcome.org) };
+            await refresh(outcome.org.id, { receipt: outcome.org });
+            return { kind: 'ok', value: listedRequestOrg(store.get().orgs, outcome.org) ?? outcome.org };
           } catch (error) {
             const code = errorCode(error);
             if (unknownOutcome(error) || code === 'ORG_ACTOR_TIMEOUT' || code === 'MEMBERSHIP_SIDECAR_TIMEOUT') {

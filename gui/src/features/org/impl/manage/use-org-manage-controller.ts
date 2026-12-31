@@ -14,8 +14,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAvatars, type AvatarKey, type AvatarPorts, type ResolvedAvatar } from '../../../avatar';
 import { useOrgDomain } from '../domain/context';
+import { membershipRevoked } from '../domain/roster/access';
 import { copyOrgInvitation } from '../org-copy';
-import type { OrgSummary } from '../domain/types';
+import type { OrgDetail, OrgSummary } from '../domain/types';
 import { ORG_COPY } from '../domain/copy';
 import { validateOrgName } from '../domain/validation';
 import type { OrgEntryShell } from '../entry/use-org-entry-controller';
@@ -30,8 +31,8 @@ export interface OrgManageRoute {
 }
 
 export type OrgManageDialog =
-  | { readonly kind: 'invite' }
-  | { readonly kind: 'remove'; readonly person: PersonRow }
+  | { readonly kind: 'invite'; readonly orgId: string; readonly scope: OrgDetail['rosterScope'] }
+  | { readonly kind: 'remove'; readonly orgId: string; readonly scope: OrgDetail['rosterScope']; readonly person: PersonRow }
   | { readonly kind: 'new-sub-org' }
   | { readonly kind: 'delete'; readonly orgId: string; readonly orgName: string; readonly target: 'org' | 'sub-org' };
 
@@ -51,7 +52,15 @@ const CLOSED_RENAME: OrgRenameState = {
   outcome: null,
 };
 
+export interface AgentAccess {
+  readonly owner: string;
+  readonly createAgent: boolean;
+}
+
 export interface OrgManageController {
+  readonly agentAccess?: AgentAccess;
+  readonly currentOrgId: string | null;
+  readonly onCreateAgent?: () => void;
   readonly model: OrgManageModel;
   readonly rename: OrgRenameState;
   readonly avatars: ReadonlyMap<AvatarKey, ResolvedAvatar>;
@@ -82,9 +91,11 @@ export function useOrgManage(
   shell: OrgEntryShell,
   route: OrgManageRoute,
   avatarPorts: AvatarPorts | undefined,
+  agentAccess?: AgentAccess,
 ): OrgManageController {
   const domain = useOrgDomain();
-  const { viewedId, detailError, retry } = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'basics');
+  const { viewedId, detailError, retry, checking } = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'basics');
+  const revoked = !!viewedId && membershipRevoked(domain.snapshot.details[viewedId]);
   const [sheet, setSheet] = useState<OrgManageSheet | null>(null);
   const [dialog, setDialog] = useState<OrgManageDialog | null>(null);
   const [rename, setRename] = useState<OrgRenameState>(CLOSED_RENAME);
@@ -92,15 +103,17 @@ export function useOrgManage(
   useEffect(() => {
     renameAttempt.current = null;
     setRename(CLOSED_RENAME);
-  }, [viewedId]);
+  }, [viewedId, revoked]);
 
   const model = orgManageModel({
+    checking,
     snapshot: domain.snapshot,
     viewedId,
     requestedTab: route.tab,
     detailError,
     sheet,
     offers: {
+      agents: Boolean(agentAccess && domain.managedAgents),
       invite: domain.refusal('createInvite') === null,
       rename: domain.gateway.renameOrg !== undefined && domain.refusal('renameOrg') === null,
       remove: domain.refusal('previewRemoveMember') === null && domain.refusal('removeMember') === null,
@@ -110,6 +123,17 @@ export function useOrgManage(
   });
   const avatars = useAvatars(avatarPorts, (model.roster ?? []).map((person) => personAvatarKey(person.owner)));
   const org = model.org;
+  const scope = viewedId ? domain.snapshot.details[viewedId]?.rosterScope : undefined;
+  const rosterDialog = dialog?.kind === 'invite' || dialog?.kind === 'remove' ? dialog : null;
+  const childDelete = dialog?.kind === 'delete' && dialog.target === 'sub-org' ? dialog : null;
+  const canKeepDelete = !childDelete || (model.subOrg?.deletable === true
+    && model.subOrg.id === childDelete.orgId && model.subOrg.name === childDelete.orgName);
+  const canKeepDialog = !revoked && canKeepDelete && (!rosterDialog || (rosterDialog.orgId === viewedId && rosterDialog.scope === scope
+    && (rosterDialog.kind === 'invite' ? checking || model.canInvite : org?.owner && !model.rosterIssue && !model.error)));
+  useEffect(() => {
+    if (!canKeepDialog) setDialog(null);
+    if (revoked || (sheet?.kind === 'member' && !model.member)) setSheet(null);
+  }, [canKeepDialog, sheet, model.member, revoked]);
   const pinned = route.orgId === undefined ? {} : { orgId: route.orgId };
 
   const saveRename = async () => {
@@ -152,9 +176,14 @@ export function useOrgManage(
 
   return {
     model,
+    agentAccess,
+    currentOrgId: shell.currentOrgId,
+    onCreateAgent: agentAccess?.createAgent && org?.spaceId ? () => shell.navigate({
+      page: 'agent-create', directory: { id: org.id, spaceId: org.spaceId!, owner: agentAccess.owner },
+    }) : undefined,
     rename,
     avatars,
-    dialog,
+    dialog: canKeepDialog && (!checking || dialog?.kind === 'invite') ? dialog : null,
     onTab: (tab) => {
       setSheet(null);
       shell.navigate({ page: 'org-manage', ...pinned, tab });
@@ -162,8 +191,8 @@ export function useOrgManage(
     onOpenMember: (personId) => setSheet({ kind: 'member', personId }),
     onOpenSubOrg: (orgId) => setSheet({ kind: 'sub-org', orgId }),
     onCloseSheet: () => setSheet(null),
-    onInvite: model.canInvite ? () => setDialog({ kind: 'invite' }) : undefined,
-    onRemoveMember: model.member?.removable ? (person) => setDialog({ kind: 'remove', person }) : undefined,
+    onInvite: model.canInvite && org ? () => setDialog({ kind: 'invite', orgId: org.id, scope }) : undefined,
+    onRemoveMember: model.member?.removable && org ? (person) => setDialog({ kind: 'remove', person, orgId: org.id, scope }) : undefined,
     onNewSubOrg: model.canCreateSubOrg ? () => setDialog({ kind: 'new-sub-org' }) : undefined,
     onRenameStart: model.canRename && org ? () => {
       renameAttempt.current = null;

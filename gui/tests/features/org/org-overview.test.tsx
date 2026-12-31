@@ -204,12 +204,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function selfSeat(space_id: unknown) {
+  return { space_id, user: 'user:me', mode: 'rw', added_by: 'user:me', added_at: '1' };
+}
+
 describe('member identities after joining', () => {
   const uidRef = 'u.00000000-0000-4000-8000-000000000002';
 
   function roster(identityError?: string, space = 'space-group-acme') {
     return {
-      members: [{ space_id: space, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
+      members: [selfSeat(space), { space_id: space, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
         ...(!identityError ? { uidRef } : {}) }],
       identityError,
     };
@@ -456,7 +460,7 @@ describe('organisation overview page', () => {
     const port = backend({
       'org.list': () => pending ?? ORGS,
       'orgfs.members': (_, params) => ({
-        members: [{ space_id: params.spaceId, user: 'user:bob', uidRef, mode: 'ro', added_by: 'user:me', added_at: '2' }],
+        members: [selfSeat(params.spaceId), { space_id: params.spaceId, user: 'user:bob', uidRef, mode: 'ro', added_by: 'user:me', added_at: '2' }],
       }),
     });
     await openOrg(port, { page: 'org', orgId: 'group-acme', tab });
@@ -508,7 +512,7 @@ describe('organisation overview page', () => {
     const port = backend({ 'orgfs.members': async (_, params) => {
       if (pause) await new Promise<void>(resolve => { release = resolve; });
       return {
-        members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
+        members: [selfSeat(params.spaceId), { space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
           ...(verified ? { uidRef: 'u.ou_aaaaaaaaaaaaaaaa' } : {}) }],
         ...(!verified && pause ? { identityError: 'AUTHORITY_UNREACHABLE' } : {}),
       };
@@ -568,7 +572,7 @@ describe('organisation overview page', () => {
   it.each(['overview', 'members'] as const)('rechecks a member from %s only on request', async tab => {
     let verified = false;
     const port = backend({ 'orgfs.members': (_, params) => ({
-      members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
+      members: [selfSeat(params.spaceId), { space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
         ...(verified ? { uidRef: 'u.ou_aaaaaaaaaaaaaaaa' } : {}) }],
     }) });
     await openOrg(port, { page: 'org', tab });
@@ -589,7 +593,7 @@ describe('organisation overview page', () => {
     'keeps an unverified seat on the roster and explains the unavailable chat before interaction (%s)', async uidRef => {
       const user = 'user:u.ou_aaaaaaaaaaaaaaaa';
       const port = backend({ 'orgfs.members': (_, params) => ({
-        members: [{ space_id: params.spaceId, user, uidRef, mode: 'ro', added_by: 'user:me', added_at: '2' }],
+        members: [selfSeat(params.spaceId), { space_id: params.spaceId, user, uidRef, mode: 'ro', added_by: 'user:me', added_at: '2' }],
       }) });
       await openOrg(port, { page: 'org', tab: 'members' });
       expect(await screen.findByText('成员身份尚未核验，暂时无法私聊')).toBeTruthy();
@@ -730,6 +734,7 @@ describe('organisation overview page', () => {
     const submit = await screen.findByRole('button', { name: '生成邀请链接' });
     fireEvent.click(submit);
     expect(submit).toBeDisabled();
+    await waitFor(() => expect(port.calls.filter(call => call.method === 'org.invite')).toHaveLength(1));
     fireEvent.click(screen.getByRole('tab', { name: '成员' }));
     await screen.findByRole('tab', { name: '成员', selected: true });
     fireEvent.click(screen.getByRole('tab', { name: '邀请' }));

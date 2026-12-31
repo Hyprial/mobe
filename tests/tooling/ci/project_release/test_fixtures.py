@@ -1,4 +1,4 @@
-"""Project-release prerequisites for #3180 and #3181."""
+"""Project-release prerequisites for the supported product journeys."""
 
 import hashlib
 from pathlib import Path
@@ -28,14 +28,16 @@ def test_existing_wheel_can_also_build_the_test_relay():
     assert setup["uses"].startswith("actions/setup-go@")
     assert setup["with"]["go-version-file"] == "sidecar/mobe-tailcat/go.mod"
     assert "steps.plan.outputs.build == 'false'" in setup["if"]
-    for option in ("3180", "3181", "all"):
+    for option in ("3176", "3177", "3180", "3181", "all"):
         assert option in setup["if"]
     assert "schedule" in setup["if"]
     install = next(step for step in steps if "project_release install" in step.get("run", ""))
     assert steps.index(setup) < steps.index(install)
 
 
-@pytest.mark.parametrize("suite", ["all", "3180", "3181", "3182"])
+@pytest.mark.parametrize(
+    "suite", ["all", "3175", "3176", "3177", "3178", "3179", "3180", "3181", "3182"]
+)
 def test_install_keeps_fixture_tools_out_of_the_batch(tmp_path, monkeypatch, suite):
     (tmp_path / "report").mkdir()
     path = tmp_path / "report/identity.json"
@@ -47,9 +49,19 @@ def test_install_keeps_fixture_tools_out_of_the_batch(tmp_path, monkeypatch, sui
     monkeypatch.setattr(fixtures.platform, "machine", lambda: "arm64")
     content = b"test binary"
     monkeypatch.setitem(fixtures.MAGPIE, "arm64", (len(content), hashlib.sha256(content).hexdigest()))
+    monkeypatch.setenv("GH_TOKEN", "private")
+    monkeypatch.setenv("MOBE_E2E_HC", "/not-a-test-binary")
     commands = []
 
     def invoke(args, **kwargs):
+        if args[0] == str(ROOT / ".venv/bin/python"):
+            commands.append("hc")
+            assert "-I" in args and "ensure_pinned_hc_installed" in " ".join(args)
+            assert not {"GH_TOKEN", "MOBE_E2E_HC"}.intersection(kwargs["env"])
+            home = Path(kwargs["env"]["HOME"])
+            assert home.is_relative_to(tmp_path / "test-tools")
+            (home / "hc").write_bytes(content)
+            return subprocess.CompletedProcess(args, 0)
         commands.append(args[0])
         if args[0] == "go":
             assert Path(kwargs["cwd"]) == ROOT / "sidecar/mobe-tailcat"
@@ -76,16 +88,30 @@ def test_install_keeps_fixture_tools_out_of_the_batch(tmp_path, monkeypatch, sui
     if suite == "3182":
         assert not commands and not tools.exists()
         return
-    assert commands == (["go"] if suite == "3181" else ["go", "curl"])
-    assert (tools / "mobe-tailcat-labrelay").read_bytes() == content
-    assert (tools / "magpie").exists() == (suite != "3181")
+    expected = []
+    if suite in {"all", "3175", "3178", "3179", "3180"}:
+        expected.append("hc")
+    if suite in {"all", "3176", "3177", "3180", "3181"}:
+        expected.append("go")
+        assert (tools / "mobe-tailcat-labrelay").read_bytes() == content
+    if suite in {"all", "3175", "3180"}:
+        expected.append("curl")
+    assert commands == expected
+    assert (tools / "hc").exists() == ("hc" in expected)
+    assert (tools / "magpie").exists() == ("curl" in expected)
     assert not list((tmp_path / "report").glob("*magpie*"))
     for binary in tools.iterdir():
         assert binary.stat().st_mode & 0o777 == 0o700
 
 
+def _prepared_hc(path):
+    path.write_bytes(b"verified fixture")
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 @pytest.mark.parametrize("cause", ["bad-digest", "short", "offline", "missing-go"])
 def test_an_unavailable_tool_cannot_be_used_or_discard_other_results(tmp_path, monkeypatch, cause):
+    monkeypatch.setattr(fixtures, "_hc", _prepared_hc)
     monkeypatch.setattr(fixtures.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(fixtures.platform, "machine", lambda: "arm64")
     monkeypatch.setitem(fixtures.MAGPIE, "arm64", (4, hashlib.sha256(b"good").hexdigest()))
@@ -107,7 +133,7 @@ def test_an_unavailable_tool_cannot_be_used_or_discard_other_results(tmp_path, m
     fixtures.prepare(tmp_path, "3180")
     tools = tmp_path / "test-tools"
     assert {p.name for p in tools.iterdir()} == (
-        set() if cause == "missing-go" else {"mobe-tailcat-labrelay"}
+        {"hc"} if cause == "missing-go" else {"hc", "mobe-tailcat-labrelay"}
     )
 
 
@@ -150,6 +176,7 @@ def test_gateway_continues_an_interrupted_release_asset_without_credentials(tmp_
 
 @pytest.mark.parametrize("cause", ["stalled", "bad-resume", "over-limit", "certificate", "slow"])
 def test_gateway_does_not_install_invalid_retries(tmp_path, monkeypatch, cause):
+    monkeypatch.setattr(fixtures, "_hc", _prepared_hc)
     monkeypatch.setattr(fixtures.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(fixtures.platform, "machine", lambda: "arm64")
     monkeypatch.setitem(fixtures.MAGPIE, "arm64", (4, hashlib.sha256(b"good").hexdigest()))
@@ -181,5 +208,5 @@ def test_gateway_does_not_install_invalid_retries(tmp_path, monkeypatch, cause):
 
     monkeypatch.setattr(fixtures.subprocess, "run", download)
     fixtures.prepare(tmp_path, "3180")
-    assert [item.name for item in (tmp_path / "test-tools").iterdir()] == ["mobe-tailcat-labrelay"]
+    assert {item.name for item in (tmp_path / "test-tools").iterdir()} == {"hc", "mobe-tailcat-labrelay"}
     assert len(calls) == {"stalled": 3, "bad-resume": 2, "over-limit": 1, "certificate": 1, "slow": 5}[cause]

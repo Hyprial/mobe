@@ -660,6 +660,7 @@ function useChatProjection({
         ? () => navigate({ page: 'chat', targetUri: directSelected, draftId: controller.tabDrafts.create(directSelected) })
         : undefined,
     } : undefined,
+    messageScope: JSON.stringify([identity, capabilities.chatSession?.generation, route.orgId]),
     assistantOwner: identity,
     onCreateAssistant: client && trusted ? task => {
       if (!createShown) {

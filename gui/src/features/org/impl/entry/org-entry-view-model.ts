@@ -11,7 +11,9 @@
  * - A person's pill comes from the loaded `detail.people` of each listed organisation; an agent's from the agent
  *   directory. An agent whose directory lists no organisation still listed here is offered join or create.
  */
+import { readableName } from '../../../../lib/user-address';
 import { membershipNotice } from '../domain/membership';
+import { membershipRevoked } from '../domain/roster/access';
 import { orgTree, resolveViewedOrgId, sameUser } from '../domain/selectors';
 import type { OrgDomainSnapshot, OrgSummary } from '../domain/types';
 import type { ObjectPanelSubject } from '../../../../state/routes';
@@ -33,10 +35,12 @@ export interface OrgSwitcherRow {
   readonly roleLabel: string;
   readonly current: boolean;
   readonly manageable: boolean;
+  readonly viewable: boolean;
+  readonly revoked?: boolean;
 }
 
 export type ObjectOrgPillModel =
-  | { readonly kind: 'org'; readonly orgId: string; readonly name: string; readonly more: number }
+  | { readonly kind: 'org'; readonly orgId: string; readonly name: string; readonly more: number; readonly account?: string }
   | { readonly kind: 'join' };
 
 const ROLE_UNKNOWN = '角色未确认';
@@ -70,14 +74,20 @@ export function orgPillModel(snapshot: OrgDomainSnapshot, viewedId: string | nul
 export function orgSwitcherRows(snapshot: OrgDomainSnapshot, viewedId: string | null): readonly OrgSwitcherRow[] {
   if (snapshot.status === 'unwired' || snapshot.orgs === null) return [];
   const current = resolveViewedOrgId(viewedId, snapshot);
-  return orgTree(snapshot.orgs).map(({ org, depth }) => ({
-    id: org.id,
-    name: org.name,
-    depth,
-    roleLabel: membershipNotice(org) ?? (org.role === null ? ROLE_UNKNOWN : `${roleName(org)} · OrgFS 空间`),
-    current: org.id === current,
-    manageable: org.role === 'owner' && !membershipNotice(org),
-  }));
+  return orgTree(snapshot.orgs).map(({ org, depth }) => {
+    const revoked = membershipRevoked(snapshot.details[org.id]);
+    const notice = revoked ? '成员资格已失效，点击重新读取' : membershipNotice(org);
+    return {
+      id: org.id,
+      name: org.name,
+      depth,
+      roleLabel: notice ?? (org.role === null ? ROLE_UNKNOWN : `${roleName(org)} · OrgFS 空间`),
+      current: org.id === current,
+      manageable: org.role === 'owner' && !notice,
+      viewable: org.role === 'member' && !notice,
+      ...(revoked ? { revoked } : {}),
+    };
+  });
 }
 
 /** The value the switcher writes to the shell: null when the row is the daemon's current organisation. */
@@ -104,6 +114,23 @@ function pickViewedFirst(
   return { kind: 'org', orgId: first.id, name: first.name, more: matches.length - 1 };
 }
 
+function viewedMemberAccount(snapshot: OrgDomainSnapshot, org: OrgSummary, userId: string) {
+  const detail = snapshot.details[org.id];
+  const people = detail?.people;
+  if (!org.role || !org.spaceId?.trim() || !detail?.spaces?.some(space => space.id === org.spaceId)) return;
+  if (snapshot.orgs?.filter(other => other.id === org.id || other.spaceId === org.spaceId).length !== 1) return;
+  if (!people) return;
+  const self = people.filter(person => person.isMe);
+  const matches = people.filter(person => sameUser(person.id, userId) || sameUser(person.account, userId));
+  if (self.length !== 1 || matches.length !== 1) return;
+  for (const member of [self[0], matches[0]]) {
+    if (member.sync !== 'synced' || !member.account || !sameUser(member.id, member.account)) return;
+    if (people.some(other => other !== member && (sameUser(other.account, member.account)
+      || (member.chatTargetId && other.chatTargetId === member.chatTargetId)))) return;
+  }
+  return readableName(matches[0].account);
+}
+
 export function objectOrgPillModel(
   subject: ObjectPanelSubject,
   snapshot: OrgDomainSnapshot,
@@ -112,10 +139,20 @@ export function objectOrgPillModel(
   if (subject.kind === 'group' || snapshot.status === 'unwired' || snapshot.orgs === null) return null;
   const orgs = snapshot.orgs;
   if (subject.kind === 'person') {
-    const shared = orgs.filter((org) =>
-      (snapshot.details[org.id]?.people ?? []).some((person) => sameUser(person.id, subject.userId)),
-    );
-    return pickViewedFirst(shared, snapshot, viewedId);
+    if (snapshot.status !== 'ready') return null;
+    const shared = orgs.filter(org => {
+      if (org.legacyActive || org.lifecycle !== 'active' || snapshot.leftOrgs?.includes(org.id)) return false;
+      if (org.authority && org.authority.syncState !== 'ready') return false;
+      const detail = snapshot.details[org.id];
+      return !detail?.identityIssue && !detail?.identityError && !detail?.pendingRoster
+        && detail?.people?.some(person => sameUser(person.id, subject.userId));
+    });
+    const pill = pickViewedFirst(shared, snapshot, viewedId);
+    const current = viewedId ?? resolveViewedOrgId(null, snapshot);
+    const viewed = shared.find(org => org.id === current);
+    if (!viewed || pill?.kind !== 'org') return pill;
+    const account = viewedMemberAccount(snapshot, viewed, subject.userId);
+    return account ? { ...pill, account } : pill;
   }
   const listed = snapshot.agentOrgs?.[subject.agentId];
   if (listed === undefined) return null;

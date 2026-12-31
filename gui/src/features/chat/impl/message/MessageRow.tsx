@@ -13,7 +13,7 @@
 import { useContext } from 'react';
 import { DirectPeer } from './direct-peer';
 import { Avatar, defaultMobeLook } from '../../../../components/avatar';
-import { Button, Icon, TruncatedText } from '../../../../components/primitives';
+import { Button, IconButton, Icon, TruncatedText } from '../../../../components/primitives';
 import type { MessageItemModel, TextSegment } from './message-view-model';
 import { TaskHint, type TaskHintProps } from '../assistant/TaskHint';
 import { RecapCard } from './RecapCard';
@@ -42,11 +42,12 @@ export interface MessageRowProps {
   readonly onOpenReference: (ref: string) => void;
   readonly onQuote?: (messageId: string) => void;
   readonly onLocate?: (messageId: string) => void;
+  readonly onInspect?: (id: string) => void;
   readonly highlighted?: boolean;
   readonly recapActions: RecapActions;
 }
 
-export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, highlighted, recapActions }: MessageRowProps) {
+export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, onInspect, highlighted, recapActions }: MessageRowProps) {
   const mine = item.author === 'me';
   const peer = useContext(DirectPeer);
   const inlineMentions = new Set(item.segments.flatMap(segment => segment.kind === 'mention' ? [segment.name] : []));
@@ -94,7 +95,7 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
         )}
         {peer.replyId === item.id && peer.onNewGroup && <Button size="sm" variant="secondary" onClick={peer.onNewGroup}>新建群聊</Button>}
         {hint && <TaskHint key={hint.owner} {...hint} />}
-        {(item.delivery || item.receipt || onQuote) && (
+        {(item.delivery || item.receipt || onQuote || onInspect) && (
           <div className="chat-message__meta">
             {item.receipt && <span className="chat-message__receipt">{RECEIPT_COPY[item.receipt]}</span>}
             {item.delivery && (
@@ -103,6 +104,7 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
                 {DELIVERY_COPY[item.delivery]}
               </span>
             )}
+            {onInspect && <IconButton icon="dots-three" label="消息操作" onClick={() => onInspect(item.id)} />}
             {onQuote && !item.delivery && !item.bodyNotRecorded && (
               <Button variant="text" size="sm" className="chat-message__reply" aria-label={item.replyLabel}
                 leadingIcon={<Icon name="reply" size="sm" />} onClick={() => onQuote(item.id)}>

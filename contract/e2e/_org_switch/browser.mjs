@@ -1,18 +1,7 @@
 /**
- * E2E-032 browser steps: switch the viewed organization on the org page.
- *
- * Decision record (2026-11-21):
- * - Phases label every recorded daemon request: `open` (handoff and first
- *   paint), `org-open` (the org page and the first org's detail), `switch`
- *   (from the 查看组织 selection until the second org's detail is shown),
- *   `members` (成员 → 设备 opened, refresh button found) and `refresh` (one
- *   click on 成员's 刷新). Each phase ends on a positive barrier: an answered
- *   request and a visible DOM fact, never a fixed sleep.
- * - Which org is viewed first is read from the page (`data-org-viewed`), not
- *   assumed; the other id from the runner's `org.list` is the switch target.
- * - The org.network answer is summarised by shape only (array lengths, key
- *   names, the self owner presence), never by a machine name.
- * - The page is 1440 px wide, the width named by the acceptance row.
+ * E2E-032 follows the sidebar selection, the selected organisation's roster
+ * and the machine directory refresh. Capture synthetic organisation IDs and
+ * the scope of roster rows, never a machine name or membership payload.
  */
 import { recordDaemonRequests, openHandoff, runMain, waitForAnswer } from '../_gui_browser/page.mjs';
 
@@ -28,6 +17,12 @@ function shape(value) {
 }
 
 function summarize(method, result) {
+  if (method === 'org.list' && Array.isArray(result?.orgs)) {
+    return { syncStates: result.orgs.map(row => row.authority?.syncState ?? null) };
+  }
+  if (method === 'orgfs.members' && Array.isArray(result?.members)) {
+    return { spaceIds: [...new Set(result.members.map(member => member.space_id))] };
+  }
   if (method !== 'org.network' || result === null || typeof result !== 'object') return undefined;
   return {
     orgs: shape(result.orgs),
@@ -40,12 +35,7 @@ function summarize(method, result) {
   };
 }
 
-async function text(locator) {
-  return ((await locator.textContent()) ?? '').replace(/\s+/g, ' ').trim();
-}
-
 await runMain(async (config, browser, result) => {
-  const [first, second] = config.orgIds;
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(30_000);
   const recorder = recordDaemonRequests(page, config.origin, summarize);
@@ -55,78 +45,72 @@ await runMain(async (config, browser, result) => {
   const facts = {};
   result.facts = facts;
 
+  const pill = page.locator('.app-sidebar').getByRole('button', { name: '当前组织，点击切换', exact: true });
+  const switcher = page.getByRole('group', { name: '切换组织', exact: true });
+  const rows = switcher.locator('li[data-org]');
+  const current = rows.filter({ has: page.locator('button[aria-current="true"]') });
+  const title = page.locator('main .org-overview__name');
+  const shell = page.locator('.app-frame');
+  const read = (phase, method, org) => waitForAnswer(
+    recorder,
+    entry => entry.phase === phase && entry.method === method && (!org || entry.org === org),
+    `${method} in ${phase}`,
+  );
+
+  async function openSwitcher() {
+    await pill.click();
+    await current.waitFor();
+    return current.getAttribute('data-org');
+  }
+
   await openHandoff(page, config.handoffPath, config.origin);
   facts.handoffConsumed = true;
-
-  recorder.phase = 'org-open';
-  await page.getByRole('button', { name: '组织' }).first().click();
-  const section = page.locator('section[data-page="org"]');
-  await section.waitFor();
-  const selector = page.locator('#org-view-org');
-  await selector.waitFor();
-  const viewedBefore = await section.getAttribute('data-org-viewed');
-  if (viewedBefore !== first && viewedBefore !== second) {
-    throw new Error(`the page views an org the daemon did not list: ${viewedBefore}`);
-  }
-  const target = viewedBefore === first ? second : first;
-  facts.viewedBefore = viewedBefore;
+  facts.viewedBefore = await openSwitcher();
+  facts.selectorOptions = await rows.evaluateAll(items => items.map(item => item.dataset.org));
+  facts.titleBefore = await pill.getAttribute('aria-description');
+  facts.pageBefore = await shell.getAttribute('data-shell-page');
+  if (!config.orgIds.includes(facts.viewedBefore)) throw new Error('Unlisted initial organisation');
+  const target = config.orgIds.find(id => id !== facts.viewedBefore);
   facts.target = target;
-  await waitForAnswer(
-    recorder,
-    (entry) => entry.method === 'org.network' && entry.org === viewedBefore,
-    `org.network for the first viewed org ${viewedBefore}`,
-  );
-  facts.titleBefore = await text(page.locator('#org-page-title'));
-  await selector.click();
-  const options = page.getByRole('option');
-  await options.first().waitFor();
-  facts.selectorOptions = await options.allTextContents();
+  await read('open', 'org.network', facts.viewedBefore);
 
   recorder.phase = 'switch';
-  const targetOption = options.filter({ hasNotText: facts.titleBefore });
-  if ((await targetOption.count()) !== 1) {
-    throw new Error(`expected exactly one other org in 查看组织, saw ${JSON.stringify(facts.selectorOptions)}`);
-  }
-  facts.targetLabel = await text(targetOption);
-  await targetOption.click();
-  await page.locator(`section[data-page="org"][data-org-viewed="${target}"]`).waitFor();
-  await waitForAnswer(
-    recorder,
-    (entry) => entry.phase === 'switch' && entry.method === 'org.network' && entry.org === target,
-    `org.network for the switched org ${target}`,
-  );
-  await page.locator('#org-page-title', { hasText: facts.targetLabel }).waitFor();
-  facts.titleAfter = await text(page.locator('#org-page-title'));
-  facts.liveNoticeAfterSwitch = await text(page.locator('.org-live'));
-
-  recorder.phase = 'members';
-  await page.getByRole('tab', { name: '成员', exact: true }).click();
-  const members = page.locator('[data-org-section="members"]');
+  const choice = switcher.locator(`li[data-org="${target}"] .org-switcher__select`);
+  facts.targetLabel = await choice.getAttribute('aria-label');
+  await choice.click();
+  await switcher.waitFor({ state: 'hidden' });
+  await read('switch', 'org.list');
+  await read('switch', 'org.network', target);
+  await read('switch', 'orgfs.members');
+  facts.viewedInMembers = await openSwitcher();
+  facts.pageAfterSelection = await shell.getAttribute('data-shell-page');
+  recorder.phase = 'roster';
+  await current.getByRole('button', { name: '组织名册 · ' + facts.targetLabel, exact: true }).click();
+  const members = page.locator('[data-page="org"] [data-org-section="members"]');
   await members.waitFor();
-  await members.getByRole('tab', { name: '设备', exact: true }).click();
-  const devicesPanel = members.locator('[role="tabpanel"]').first();
-  await devicesPanel.waitFor();
-  facts.devicesText = (await text(devicesPanel)).slice(0, 400);
-  const refresh = members.locator('.org-section-header').getByRole('button', { name: '刷新' });
-  await refresh.waitFor();
-  facts.membersRefreshVisible = await refresh.isVisible();
-  facts.membersRefreshEnabled = await refresh.isEnabled();
-  facts.viewedInMembers = await section.getAttribute('data-org-viewed');
-  facts.topLevelMachinesTab = await page.getByRole('tab', { name: '机器', exact: true }).count();
+  await read('roster', 'org.network', target);
+  await read('roster', 'orgfs.members');
+  facts.titleAfter = await title.innerText();
+  facts.ownerVisible = await members.getByRole('listitem').filter({ hasText: config.owner })
+    .getByText('所有者 · 我', { exact: true }).isVisible();
 
+  const machines = page.getByRole('tablist', { name: '组织页签' }).getByRole('tab', { name: '机器', exact: true });
+  await machines.waitFor();
+  facts.topLevelMachinesTab = await machines.count();
+  facts.machinesEnabled = await machines.isEnabled();
   recorder.phase = 'refresh';
-  await refresh.click();
-  await waitForAnswer(
-    recorder,
-    (entry) => entry.phase === 'refresh' && entry.method === 'org.list',
-    'org.list after the members refresh',
-  );
-  await waitForAnswer(
-    recorder,
-    (entry) => entry.phase === 'refresh' && entry.method === 'org.network' && entry.org === target,
-    `org.network for ${target} after the members refresh`,
-  );
-  facts.viewedAfterRefresh = await section.getAttribute('data-org-viewed');
+  await machines.click();
+  const panel = page.locator('[data-page="org"] [data-org-section="machines"]');
+  await panel.waitFor();
+  await read('refresh', 'org.list');
+  await read('refresh', 'org.network', target);
+  await read('refresh', 'orgfs.members');
+  facts.machinesSelected = await machines.getAttribute('aria-selected') === 'true';
+  facts.machinesPanelVisible = await panel.isVisible();
+  facts.titleAfterRefresh = await title.innerText();
+  facts.viewedAfterRefresh = await openSwitcher();
+  await page.keyboard.press('Escape');
+  await switcher.waitFor({ state: 'hidden' });
   if (config.screenshotPath) await page.screenshot({ path: config.screenshotPath, fullPage: true });
   recorder.phase = 'closed';
 });

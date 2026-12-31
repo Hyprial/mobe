@@ -24,7 +24,7 @@ import type {
   AuthOperationGetParams, AuthOperationGetResult, AuthReloginParams, AuthReloginResult,
   ConversationsAdmissionParams, ConversationsAdmissionResult, ConversationsGetResult, ConversationsHistoryParams,
   ConversationsHistoryResult, ConversationsListParams, ConversationsListResult, DaemonProxySetParams,
-  DaemonProxySetResult, IdentityUsersListResult, MessageSendParams, MessageSendResult, OrgListResult,
+  DaemonProxySetResult, IdentityUsersListResult, MessageSendParams, MessageSendResult, OnboardingStatusResult, OrgListResult,
   OrgfsMembersParams, OrgfsMembersResult, TargetsParams, TargetsResult,
 } from '../../../src/client/generated/types';
 import type { GuiRoute } from '../../../src/state/routes';
@@ -67,6 +67,7 @@ export interface Answers {
   readonly 'daemon.proxy.set'?: Answer<DaemonProxySetParams, DaemonProxySetResult>;
   readonly 'identity.users.list'?: Answer<object, IdentityUsersListResult>;
   readonly 'message.send'?: Answer<MessageSendParams, MessageSendResult>;
+  readonly 'onboarding.status'?: Answer<object, OnboardingStatusResult>;
   readonly 'org.list'?: Answer<object, OrgListResult>;
   readonly 'orgfs.members'?: Answer<OrgfsMembersParams, OrgfsMembersResult>;
   readonly targets?: Answer<TargetsParams, TargetsResult>;

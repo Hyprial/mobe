@@ -1105,3 +1105,99 @@ describe('a group member that stands at its own question', () => {
     expect(calls.getGroup).toEqual([GROUP]);
   });
 });
+
+describe('当前对话的消息操作', () => {
+  function deferredWrite() {
+    let resolve!: () => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
+    return { promise, resolve, reject };
+  }
+  const text = '  原文  🙂\nhttps://example.test/a?b=c  ';
+  const view = (scope = 'one', body = text, removed = false) => <ChatView model={chatViewModel({
+    subject: SUBJECT, now: NOW, composer: 'ready', draft: '草稿',
+    membership: removed ? 'removed' : null,
+    history: { status: 'ready', messages: [
+      { id: 'first', author: 'user', text: '上一条原文', targetId: WORKER },
+      { id: 'second', author: 'assistant', text: body, targetId: WORKER, createdAt: new Date(NOW).toISOString(),
+        replyTo: { messageId: 'first', authorName: '我', excerpt: '别复制引用' } },
+      { id: 'missing', author: 'assistant', text: '不可读', bodyNotRecorded: true, targetId: WORKER },
+    ] },
+  })} actions={{ ...NOOP, messageScope: scope }} />;
+  const click = (label: string) => fireEvent.click(screen.getByRole('button', { name: label }));
+  const inspect = () => fireEvent.click(screen.getAllByRole('button', { name: '消息操作' })[1]!);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('F12.09 只复制所选正文，完成写入才确认', async () => {
+    const pending = deferredWrite();
+    const writeText = vi.fn(() => pending.promise);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    render(view());
+    inspect();
+    click('复制正文');
+    expect(writeText).toHaveBeenCalledWith(text);
+    expect(screen.queryByText('已复制')).toBeNull();
+    expect(screen.queryByLabelText('手动复制正文')).toBeNull();
+    await act(async () => pending.resolve());
+    expect(screen.getByText('已复制')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('草稿')).toBeInTheDocument();
+  });
+
+  it('F12.09 无写入能力时选中原文，失权关闭，未记录正文没有操作', async () => {
+    vi.stubGlobal('navigator', {});
+    const { rerender } = render(view());
+    expect(screen.getAllByRole('button', { name: '消息操作' })).toHaveLength(2);
+    inspect();
+    click('复制正文');
+    const field = await screen.findByLabelText<HTMLTextAreaElement>('手动复制正文');
+    expect(field.readOnly).toBe(true);
+    expect(field.value.slice(field.selectionStart, field.selectionEnd)).toBe(text);
+    rerender(view('one', text, true));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: '消息操作' })).toBeNull();
+  });
+
+  it.each([true, false])('F12.09 离开再返回后忽略迟到的写入结果 %s', async ok => {
+    const pending = deferredWrite();
+    vi.stubGlobal('navigator', { clipboard: { writeText: () => pending.promise } });
+    const { rerender } = render(view());
+    inspect();
+    click('复制正文');
+    rerender(view('two'));
+    rerender(view());
+    const draft = screen.getByDisplayValue('草稿');
+    draft.focus();
+    await act(async () => { if (ok) pending.resolve(); else pending.reject(new Error()); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('已复制')).toBeNull();
+    expect(draft).toHaveFocus();
+  });
+
+  it('F13.02 在已读到的正文中按编号定位，过滤未记录内容，换会话清空', async () => {
+    const { container, rerender } = render(view());
+    click('搜索本对话');
+    const field = screen.getByLabelText('查找消息');
+    fireEvent.change(field, { target: { value: '不可读' } });
+    expect(screen.getByText('已加载消息中无匹配')).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: '原文' } });
+    const hit = () => container.querySelector('.chat-message--highlight')?.getAttribute('data-message-id');
+    await waitFor(() => expect(hit()).toBe('second'));
+    click('上一条匹配');
+    await waitFor(() => expect(hit()).toBe('first'));
+    click('下一条匹配');
+    await waitFor(() => expect(hit()).toBe('second'));
+    rerender(view('two'));
+    expect(screen.queryByLabelText('查找消息')).toBeNull();
+  });
+
+  it('F28.05 单条详情显示作者、完整时间与所属对话，撤回时关闭', () => {
+    const { rerender } = render(view());
+    inspect();
+    const panel = screen.getByRole('dialog', { name: '消息详情' });
+    expect(panel).toHaveTextContent('发送者Worker');
+    expect(panel).toHaveTextContent('所在对话Worker');
+    expect(panel.querySelector('time')).toHaveAttribute('datetime', new Date(NOW).toISOString());
+    rerender(view('one', ''));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});

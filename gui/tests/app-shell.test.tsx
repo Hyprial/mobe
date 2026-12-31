@@ -166,7 +166,7 @@ describe('app shell', () => {
     } as unknown as GuiCapabilities;
     const user = userEvent.setup();
     const first = render(<ShellHarness capabilities={signedOut} />);
-    expect(screen.getByRole('button', { name: '去登录' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '立即加入' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '退出本机登录' })).toBeNull();
     first.unmount();
 
@@ -235,7 +235,7 @@ describe('app shell', () => {
   } satisfies GuiCapabilities]] as const)('keeps one mounted notice across pages while %s', async (name, capabilities) => {
     let dispatch: Dispatch<AppAction> = () => {};
     render(<ShellHarness capabilities={capabilities} onDispatch={(next) => { dispatch = next; }} />);
-    if (name === 'signed out') await screen.findByRole('button', { name: '去登录' });
+    if (name === 'signed out') await screen.findByRole('button', { name: '立即加入' });
     act(() => dispatch({ type: 'push-notice', tone: 'warning', text: '已退出登录，未提交加入申请。' }));
     const toast = screen.getByText('已退出登录，未提交加入申请。');
     const host = toast.closest('[role="status"]');
@@ -275,6 +275,6 @@ describe('app shell', () => {
     await user.click(screen.getByRole('menuitem', { name: '退出本机登录' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '退出登录' }));
     await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByRole('button', { name: '去登录' })).toBeInTheDocument());
+    expect(await screen.findByRole('button', { name: '立即加入' })).toBeInTheDocument();
   });
 });
