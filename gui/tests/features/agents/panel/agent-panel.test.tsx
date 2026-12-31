@@ -164,6 +164,7 @@ describe('Agent panel against the Contract Mock', () => {
     mount(createAgentPorts(connection).panel, { onOpenMembers: vi.fn() });
     fireEvent.click(await screen.findByRole('tab', { name: '资料库' }));
     expect(screen.getByText('资料读取失败')).toBeTruthy();
+    expect(screen.getByText('资料库返回的信息不完整，请稍后重试。')).toBeTruthy();
     expect(screen.queryByText('暂无资料')).toBeNull();
     expect(screen.queryByText('untrusted-title')).toBeNull();
     expect(screen.queryByRole('button', { name: '运行设置' })).toBeNull();

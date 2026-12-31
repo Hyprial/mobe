@@ -11,6 +11,7 @@
  */
 import { accessRefusal, type MethodAccess, type MethodRefusal } from '../../../../client';
 import type { AgentLibraryListResult } from '../../../../client/generated/types';
+import { AgentRequestError } from '../api/agent-writes';
 import { callAgentMethod, type AgentsClient } from '../api/client';
 
 export type LibraryItem = AgentLibraryListResult['items'][number];
@@ -25,6 +26,13 @@ export interface LibraryPort {
   readonly refusal?: MethodRefusal;
 }
 
+function validItem(item: LibraryItem): boolean {
+  return typeof item?.id === 'string' && typeof item.title === 'string' && typeof item.locator === 'string'
+    && ['file', 'folder', 'link'].includes(item.kind)
+    && ['orgfs', 'web', 'workspace'].includes(item.source)
+    && Number.isSafeInteger(item.updatedAtMs) && item.updatedAtMs >= 0;
+}
+
 /** The library port for one connection, or undefined when the client lacks `agent.library.list`. */
 export function createLibraryPort(client: AgentsClient, access: MethodAccess): LibraryPort | undefined {
   const handler = client.agent?.library?.list;
@@ -32,7 +40,12 @@ export function createLibraryPort(client: AgentsClient, access: MethodAccess): L
   const refusal = accessRefusal(access, 'agent.library.list');
   const read = async (name: string): Promise<LibraryPage> => {
     const result = await callAgentMethod('agent.library.list', handler, { name }, access);
-    return { items: Array.isArray(result.items) ? result.items : [], nextCursor: result.nextCursor ?? null };
+    const { items, nextCursor } = result;
+    if (!Array.isArray(items) || !items.every(validItem)
+      || (nextCursor !== null && (typeof nextCursor !== 'string' || !nextCursor || !items.length))) {
+      throw new AgentRequestError('AGENT_RESPONSE_INVALID', '资料库返回的信息不完整。', 'dispatched', null, false);
+    }
+    return { items, nextCursor };
   };
   return refusal ? Object.assign(read, { refusal }) : read;
 }
