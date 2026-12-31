@@ -58,6 +58,21 @@ def denied_to_observer(observer, uid, document):
     return False
 
 
+def read_progress(reader, info):
+    document = info["group"]
+    result = daemon_request(reader, "conversations.unread.list", {
+        "from": "user:" + info["uidB"], "conversationIds": [document],
+    })
+    rows = result["items"]
+    assert len(rows) <= 1
+    if not rows:
+        return None
+    row, = rows
+    assert row["conversationId"] == document
+    return {"last": row["lastReadMessageId"], "unread": row["unreadCount"],
+            "latest": (row.get("preview") or {}).get("messageId")}
+
+
 def setup(mode, root, stack):
     assert mode in {"direct", "private", "questions", "membership"}
     running = mode in {"questions", "membership"}
@@ -69,6 +84,14 @@ def setup(mode, root, stack):
     info["urls"] = [serve_gui(p, stack) for p in peers[:2]]
 
     def control(op):
+        if op == "parking" and mode == "questions":
+            other = peer.command("message", "group", "create", "--title", "临时对照群", "--member", "Code",
+                                 "--json")["conversationId"]
+            assert other != info["group"]
+            membership(peer, {**info, "group": other}, True)
+            return other
+        if op == "read-progress" and mode == "questions":
+            return read_progress(peers[1], info)
         if op.startswith("denied:") and mode == "private":
             return denied_to_observer(peers[2], info["uidC"], op.removeprefix("denied:"))
         if op == "history" and mode == "direct":

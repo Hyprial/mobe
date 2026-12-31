@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Button, Dialog, IconButton } from '../../../../components/primitives';
+import type { RecheckMessage } from './recheck-message';
 import type { ChatItem, MessageItemModel } from './message-view-model';
 
 export function readable(item: ChatItem): item is MessageItemModel {
@@ -8,11 +9,39 @@ export function readable(item: ChatItem): item is MessageItemModel {
 
 interface DetailsProps {
   readonly item: MessageItemModel;
+  readonly recheck?: RecheckMessage;
   readonly topic: string;
   readonly close: () => void;
 }
 
-export function MessageDetails({ item, topic, close }: DetailsProps) {
+export function MessageDetails({ item, topic, close, recheck }: DetailsProps) {
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState('');
+  const request = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => { request.current?.abort(); }, []);
+
+  async function verify() {
+    if (request.current || !recheck) return;
+    const current = new AbortController();
+    request.current = current;
+    setChecking(true);
+    setResult('');
+    try {
+      const evidence = await recheck(item.id, item.text, Boolean(item.receipt), current.signal);
+      if (current.signal.aborted) return;
+      if (evidence === null) close();
+      else setResult(evidence);
+    } catch (error) {
+      if (current.signal.aborted) return;
+      if (error && typeof error === 'object' && 'code' in error &&
+          (error.code === 'CONVERSATION_NOT_MEMBER' || error.code === 'CONVERSATION_NOT_FOUND')) close();
+      else setResult('暂时无法核实，请稍后重试。');
+    } finally {
+      request.current = null;
+      if (!current.signal.aborted) setChecking(false);
+    }
+  }
+
   const [state, setState] = useState<'idle' | 'writing' | 'copied' | 'manual'>('idle');
   const generation = useRef(0);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -49,6 +78,12 @@ export function MessageDetails({ item, topic, close }: DetailsProps) {
           : '未记录'}</dd>
         <dt>所在对话</dt><dd>{topic}</dd>
       </dl>
+      {recheck && !item.recap && <>
+        <Button variant="secondary" size="sm" onClick={verify} disabled={checking}>
+          {checking ? '正在核实…' : '重新核实'}
+        </Button>
+        {result && <p role="status">{result}</p>}
+      </>}
       {state === 'manual' ? (
         <label>请手动复制选中的正文
           <textarea ref={field} aria-label="手动复制正文" className="chat-copy" rows={5} readOnly value={item.text} />

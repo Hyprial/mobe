@@ -14,6 +14,26 @@ def suite(monkeypatch):
     return importlib.import_module("suite_3178")
 
 
+def test_f28_03_reads_the_receivers_own_progress_only(suite, monkeypatch):
+    reader = object()
+    info = {"group": "g", "uidB": "u.b"}
+    row = {"conversationId": "g", "lastReadMessageId": None, "unreadCount": 1,
+           "preview": {"messageId": "original", "excerpt": "private"}}
+
+    def request(peer, method, params):
+        assert peer is reader and method == "conversations.unread.list"
+        assert params == {"from": "user:u.b", "conversationIds": ["g"]}
+        return {"items": [row]}
+
+    monkeypatch.setattr(suite, "daemon_request", request)
+    assert suite.read_progress(reader, info) == {"last": None, "unread": 1, "latest": "original"}
+    row.update(lastReadMessageId="original", unreadCount=0, preview=None)
+    assert suite.read_progress(reader, info) == {"last": "original", "unread": 0, "latest": None}
+    row["conversationId"] = "other"
+    with pytest.raises(AssertionError):
+        suite.read_progress(reader, info)
+
+
 def test_reverse_requires_more_than_the_message_id(suite):
     old, current = str(uuid4()), "1eb67b9c-d664-51f8-9f70-568b1c2a712c"
     user = {"role": "user", "content": "倒序 messageId " + old}
