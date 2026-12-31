@@ -6,13 +6,42 @@ const events = [{ id: 'a', seq: 4, unseen: true }, { id: 'b', seq: 7, unseen: tr
 const before = [['b', true], ['a', true]];
 const after = [['b', false], ['a', true]];
 const one = [{ eventId: 'b' }];
+const opening = { clicked: 1, online: 2, changes: [[3, true]], sent: 4, status: 200 };
 const good = {
+  opening,
   events, preview: before, offline: before, failed: true, visible: false, original: true,
   first: after, reopened: after, repeated: after, dots: 1, aUnread: 1, bUnread: 0,
   previewWrites: [], offlineWrites: [], firstWrites: one, finalWrites: one,
 };
 
 test('the original account opens only B after the offline visit', () => openReceipt(good));
+test('the original click can finish online before a second click', () => {
+  openReceipt({ ...good, opening: { ...opening, changes: [[2.1, false], [3, true], [5, false]] } });
+  onlineReceipt({ ...good, opening: { ...opening, online: undefined } });
+});
+
+for (const [name, patch] of Object.entries({
+  'no click on the target': { clicked: undefined },
+  'no online event': { online: undefined },
+  'click after recovery': { clicked: 2.5 },
+  'bell alone': { changes: [] },
+  'before recovery': { changes: [[1.5, true]] },
+  'before the member is shown': { sent: 2.1 },
+  'same instant with no established order': { sent: 3 },
+  'target disappeared': { changes: [[3, true], [3.8, false], [5, true]] },
+  'non-main frame or missing timing': { sent: undefined },
+  'refused write': { status: 403 },
+  'missing reply': { status: undefined },
+})) test('rejects a correct final count with ' + name, () => {
+  assert.throws(() => openReceipt({ ...good, opening: { ...opening, ...patch } }), assert.AssertionError);
+});
+
+test('an online write also waits for the requested member', () => {
+  const attempt = { ...opening, online: undefined, changes: [[0.8, true]] };
+  assert.throws(() => onlineReceipt({ ...good, opening: attempt }), assert.AssertionError);
+  const prior = { ...opening, online: 0.5, changes: [[0.9, true]] };
+  assert.throws(() => onlineReceipt({ ...good, opening: prior }), assert.AssertionError);
+});
 for (const [name, patch] of Object.entries({
   'early preview': { preview: after },
   'early visit': { offline: after },
