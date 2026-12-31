@@ -158,6 +158,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
     }
   };
   let view, atView;
+  let followed = false;
   let editor;
   try {
     editor = await observeEditor(page, endpoint, original);
@@ -191,7 +192,8 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       for (let attempt = 0; ; attempt += 1) {
         atView = reads.slice();
         view = { ...await info.evaluate(libraryView), stale };
-        if (mode !== 'available' || view.error || view.ready || view.empty && (view.loading || atView.some(read => !read.pending))) break;
+        const settled = atView.length > 0 && atView.every(read => !read.pending);
+        if (mode !== 'available' || view.error || view.ready || view.empty && (view.loading || settled)) break;
         if (attempt >= 85 || performance.now() >= deadline) break;
         await delay(100);
       }
@@ -204,12 +206,23 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       console.log('F18.02 library observation', { state, reads: reads.length, result });
       assert.notEqual(result, 'FAIL');
       empty = mode === 'available' && result === 'PASS';
+      if (mode === 'available' && !empty) block('recovery', 'Library refresh not confirmed on the empty page');
     });
     const follow = observed && empty;
     const region = edit(page);
     if (follow) {
       const arrived = await check('recovery', async () => {
-        await editor.open(button(info, '运行设置'));
+        const link = await info.evaluateHandle(libraryView, 'settings');
+        try {
+          const control = link.asElement();
+          if (!control || reads.length !== atView.length || count(method) !== reads.length) {
+            block('recovery', 'Empty library settings action changed before the click');
+            return;
+          }
+          await editor.open(control);
+        } finally {
+          await link.dispose();
+        }
         const run = tab(region, '运行');
         await run.waitFor();
         assert.equal(await run.getAttribute('aria-selected'), 'true');
@@ -220,10 +233,12 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
           block('recovery', 'Missing original Agent binding across the library settings click');
           return;
         }
+        followed = true;
         console.log('F18.02 library settings opened the original Agent on the run tab');
       });
-      if (!arrived) {
-        block('outcome', 'Could not inspect the original editor after the library settings click');
+      if (!arrived || !followed) {
+        if (receipts.includes(false)) await check('outcome', () => assert.fail('Original binding receipt rejected'));
+        else block('outcome', 'Could not inspect the original editor after the library settings click');
         return;
       }
     } else {
@@ -277,10 +292,13 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       if (view) await check('recovery', async () => {
         assert.equal(count(method), reads.length);
         await safe();
-        const verdict = libraryResult(mode, fixture.agent, reads, view, atView);
+        const evidence = libraryResult(mode, fixture.agent, reads, view, atView);
+        const verdict = mode === 'available' && !followed && evidence === 'PASS' ? 'BLOCKED' : evidence;
         console.log('F18.02 proof library=' + (mode ?? 'unknown') + ' reads=' + reads.length + ' status=' + verdict.toLowerCase());
-        if (verdict === 'BLOCKED') block('recovery', 'Missing catalog, fresh hint or original library read');
-        else assert.equal(verdict, 'PASS');
+        assert.notEqual(verdict, 'FAIL');
+        if (verdict === 'BLOCKED') {
+          block('recovery', 'Missing catalog, fresh hint, original library read or verified settings navigation');
+        }
       });
     } finally {
       try {

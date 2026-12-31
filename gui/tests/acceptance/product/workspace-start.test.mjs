@@ -68,6 +68,7 @@ test('read-only guidance names the stop prerequisite, not the running state alon
 
 for (const text of [
   '停止 Agent 后可修改工作目录。',
+  '停止后就能修改工作目录。', '工作目录只读。若要更改工作目录，请先停止 Agent。',
   '运行中不可以直接编辑路径。请先停止 Agent 后修改。',
   '运行时不允许修改工作目录，停止后可直接修改。',
   '运行中未允许修改工作目录，请先停止后修改。',
@@ -145,3 +146,14 @@ for (const [at, expected] of [
     await rm(root, { recursive: true, force: true });
   }
 });
+
+for (const text of [
+  '不要修改工作目录，请先停止 Agent。', '不用停止后修改工作目录。', '不需要修改工作目录，请先停止 Agent。',
+  '停止后请勿修改工作目录。', '停止后勿编辑路径。', '请先停止 Agent 后不要选择新路径。',
+  '工作目录只读。请先停止 Agent，再禁止更改当前目录。', '停止后不再支持修改工作目录。',
+  '停止后请避免修改目录。', '停止后不建议更改工作目录。', '停止后请勿直接切换工作目录。',
+  '停止后请关闭窗口。可修改工作目录。', '停止后可修改模型。修改工作目录。',
+  '停止后可修改工作目录，但请勿修改工作目录。', '工作目录只读，请先停止 Agent 后不要再修改。',
+  '工作目录只读，请先停止 Agent。此时请修改。', '停止后请先联系管理员，再修改工作目录。',
+]) test('a prohibition or an unrelated sentence does not offer a workspace change: ' + text,
+  () => assert.equal(stoppedGuide(text), false));

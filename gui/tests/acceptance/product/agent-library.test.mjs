@@ -19,7 +19,7 @@ vi.mock('../support/home.mjs', () => ({ delay: async () => run.tick?.() }));
 
 async function inspect(available, first, later, {
   missing, unknownDaemon, loading, transition, combined, hidden, disabled, link, navigation, message,
-  emptyTitle = '暂无资料，请在运行设置中选择资料库。', split,
+  emptyTitle = '暂无资料，请在运行设置中选择资料库。', split, outside, displaced,
 } = {}) {
   const name = 'agent.library.list';
   const agent = { agentId: 'original', uri: 'agent:owner:device:original' };
@@ -174,7 +174,7 @@ async function inspect(available, first, later, {
     context: () => ({ newCDPSession: async () => session }),
     page: () => page, url: () => root, mainFrame: () => frame,
     panel: () => { describe('panel'); first.forEach(emit); return page; },
-    evaluate: async fn => {
+    evaluate: async (fn, input) => {
       assert.ok(clicked && !left);
       const doc = document.implementation.createHTMLDocument();
       const info = doc.createElement('aside');
@@ -201,21 +201,31 @@ async function inspect(available, first, later, {
               split.separate ? info : group).hidden = !!split.hidden;
             if (split.duplicate) add('p', '请在运行设置中选择资料库。', {}, group);
           }
-          add('button', '运行设置', {}, split?.outside ? info : group).disabled = !!disabled;
+          const elsewhere = outside || (displaced && input === 'settings');
+          const container = elsewhere === 'nested' ? add('section', '', { role: 'status' }, group)
+            : elsewhere === 'another' ? add('div', '', { class: 'ui-state' }) : elsewhere || split?.outside ? info : group;
+          add('button', '运行设置', {}, container).disabled = !!disabled;
         }
       } else {
         const host = add('div', '', { class: 'toast-host' }, doc.body);
         add('div', '资料库暂不可用。', { class: 'toast-text' }, host);
       }
-      const frame = fn(info);
+      const frame = fn(info, input);
       if (transition) loading = false;
       return frame;
     },
     locator, getByText: locator, getByRole: locator, control: locator,
-    evaluateHandle: async () => ({
-      evaluate: fn => fn({ exposed: () => false, stop: () => { stopped = true; } }),
-      dispose: async () => link?.onDispose?.(),
-    }),
+    evaluateHandle: async (fn, input) => {
+      if (input === 'settings') {
+        const target = await page.evaluate(fn, input);
+        const result = target?.tagName === 'BUTTON' ? locator(target.textContent) : null;
+        return { asElement: () => result, dispose: async () => {} };
+      }
+      return {
+        evaluate: fn => fn({ exposed: () => false, stop: () => { stopped = true; } }),
+        dispose: async () => link?.onDispose?.(),
+      };
+    },
   });
   run.browser = {
     fixture: { agent, reference: { cellId: saved.cellId, revision: saved.revision } },
@@ -249,7 +259,7 @@ async function inspect(available, first, later, {
     },
   }).finally(() => { delete run.tick; });
   assert.equal(page.listenerCount('request'), 0);
-  assert.ok(left && stopped);
+  assert.ok((left || displaced) && stopped);
   assert.equal(session.listenerCount('Network.requestWillBeSent'), 0);
   assert.equal(session.listenerCount('Performance.metrics'), 0);
   assert.equal(results.action, 'PASS');
@@ -366,7 +376,7 @@ for (const [label, before, after, state, expected] of [
   ['a completed prefetch is valid', ['original'], [], {}, 'PASS'],
   ['the first response cannot confirm a screen left earlier', [delayed], [], {}, 'BLOCKED'],
   ['a failure after leaving keeps priority', [{ ...delayed, onLeave: 'error' }], [], {}, 'FAIL'],
-  ['a valid prefetch and a late valid refresh', ['original', delayed], [], {}, 'PASS'],
+  ['a refresh after leaving cannot prove the settings link', ['original', delayed], [], {}, 'BLOCKED'],
   ['still loading the original body', [pending], [], { loading: true }, 'BLOCKED'],
   ['full response but stuck loading', ['original'], [], { loading: true }, 'FAIL'],
   ['known HTTP failure while loading', [pending, { status: 503 }], [], { loading: true }, 'FAIL'],
@@ -544,3 +554,46 @@ for (const kind of [undefined, 'pi']) {
     }
   });
 }
+
+for (const split of [undefined, {}]) {
+  const label = split ? 'split' : 'single';
+  for (const outside of [true, 'another', 'nested']) {
+    test('F18.02 refuses a settings action outside its ' + label + ' empty state: ' + outside, async () => {
+      const navigation = { clicks: [] };
+      const result = await inspect(true, ['original'], [], { navigation, split, outside });
+      assert.equal(result.recovery, 'FAIL');
+      assert.ok(!navigation.clicks.includes('运行设置'));
+    });
+  }
+
+  test('F18.02 does not switch to a different button after inspecting the ' + label + ' state', async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, ['original'], [], { navigation, split, displaced: true });
+    assert.notEqual(result.recovery, 'PASS');
+    assert.ok(!navigation.clicks.includes('运行设置'));
+  });
+
+  for (const [timing, refresh, verdict] of [
+    ['on page', { status: 200, slow: true }, 'PASS'],
+    ['on leave', delayed, 'BLOCKED'],
+    ['unresolved', pending, 'BLOCKED'],
+    ['late error', { status: 200, onLeave: 'error' }, 'FAIL'],
+  ]) test('F18.02 ' + label + ' prefetch and refresh ' + timing, async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, ['original', refresh], [], { navigation, split });
+    assert.equal(result.recovery, verdict);
+    assert.equal(result.outcome, 'PASS');
+    assert.deepEqual(navigation.clicks, verdict === 'PASS' ? ['资料库', '运行设置', '平台接入']
+      : ['资料库', '设置', '编辑资料', '运行', '平台接入']);
+  });
+}
+
+for (const stage of ['panel', 'edit']) test('F18.02 records a ' + stage + ' binding conflict on the empty path', async () => {
+  const finalRead = vi.fn();
+  const link = { finalRead, change: (scope, cell) => { if (scope === stage) cell.revision++; } };
+  const navigation = { clicks: [] };
+  const result = await inspect(true, ['original'], [], { navigation, link, split: {} });
+  assert.equal(result.outcome, 'FAIL');
+  assert.equal(result.recovery, 'FAIL');
+  assert.equal(finalRead.mock.calls.length, 0);
+});
