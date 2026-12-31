@@ -461,6 +461,10 @@ function useChatProjection({
   const unaddressable = capabilities.chatTargets !== undefined && directSelected && state.status === 'ready'
     ? directReadonlyReason(directSelected, state.targets, state.listing, capabilities.hostLink !== undefined)
     : null;
+  const serviceUnavailableNotice = directSelected?.startsWith('agent:')
+    && directEntry?.conversationId
+    && unaddressable === '这个 Agent 已不在目录中，只能查看。'
+    ? '原服务不可用，请核对账号和组织。' : null;
   const sendable = !directEntry?.historyRevoked && capabilities.chatSend !== undefined && trusted && unaddressable === null
     && (capabilities.chatTargets !== undefined
       || Boolean(verified.row && verified.row.uri === directSelected)
@@ -601,6 +605,7 @@ function useChatProjection({
     notice: !controller
       ? '当前连接不能读取对话。'
       : ([state.recoveryPending ? null : (duplicateFailure ? state.notice : directEntry?.notice ?? state.notice),
+        serviceUnavailableNotice,
         opening ? undefined : verified.error, state.directoryNotice,
         capabilities.chatDrafts?.store.notice].filter(Boolean).join(' ') || null),
     recovery: state.recoveryPending

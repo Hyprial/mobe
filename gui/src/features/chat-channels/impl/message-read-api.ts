@@ -173,7 +173,8 @@ async function readHistory(
   }
   for (const raw of result.entries) {
     const entry = object(raw);
-    if (!ENTRY_KINDS.includes(entry.kind as string) || !nonempty(entry.messageId) || typeof entry.conversationId !== 'string' ||
+    if (!ENTRY_KINDS.includes(entry.kind as string) || !nonempty(entry.messageId) || !['request', 'reply'].includes(entry.intent as string)
+        || typeof entry.conversationId !== 'string' ||
         typeof entry.from !== 'string' || typeof entry.to !== 'string' || typeof entry.message !== 'string' ||
         typeof entry.createdAtMs !== 'number' || !Number.isFinite(entry.createdAtMs) || !isObject(entry.origin) ||
         (entry.messageClass !== undefined && !MESSAGE_CLASSES.includes(entry.messageClass as string)) ||

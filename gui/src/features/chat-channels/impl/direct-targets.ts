@@ -130,13 +130,38 @@ function authorOf(
   return ownerAlias && from.startsWith('user:u.') && to === peer ? 'user' : 'assistant';
 }
 
+function samePrincipal(left: string, right: string): boolean {
+  return left === right || userAddress(left) === userAddress(right);
+}
+
+function localPrincipal(value: string, reader: Reader): boolean {
+  return [reader.identity, reader.participant, reader.localUser]
+    .filter((candidate): candidate is string => typeof candidate === 'string')
+    .some(candidate => samePrincipal(value, candidate));
+}
+
+function replyReferenceOf(
+  entry: HistoryPage['entries'][number], targetId: string, reader: Reader,
+): ConversationMessage['replyTo'] | undefined {
+  const reference = entry.replyTo;
+  if (entry.intent !== 'reply' || !reference || !samePrincipal(reference.from, entry.to)
+    || !samePrincipal(entry.from, targetId) || !localPrincipal(entry.to, reader)) return undefined;
+  return {
+    messageId: reference.messageId,
+    authorName: localPrincipal(reference.from, reader) ? '我' : '对方',
+    excerpt: reference.excerpt,
+  };
+}
+
 function messageOf(entry: HistoryPage['entries'][number], targetId: string, reader: Reader): ConversationMessage {
   const sender = typeof entry.author === 'string' && entry.author.length > 0 ? entry.author : entry.from;
   const system = entry.messageClass === 'system';
+  const replyTo = system ? undefined : replyReferenceOf(entry, targetId, reader);
   return {
     id: entry.messageId, targetId, author: system ? 'system' : authorOf({ ...entry, from: sender }, targetId, reader),
     text: entry.message, createdAt: new Date(entry.createdAtMs).toISOString(),
     ...(system ? {} : { authorId: sender }), ...(entry.bodyOmitted === undefined ? {} : { bodyNotRecorded: true }),
+    ...(replyTo === undefined ? {} : { replyTo }),
     ...(entry.deliveryReceipt && entry.to === targetId && isCanonicalUserUri(targetId)
       && entry.from === sender && entry.kind === 'message' && !system && !entry.bodyOmitted
       && entry.editedAtMs === undefined
