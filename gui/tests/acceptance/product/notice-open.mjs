@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { delay, waitFor } from '../support/home.mjs';
 import { observedProduct } from './daily-result.mjs';
-import { finalAttempts, offlineReceipt, onlineReceipt, openReceipt, previewReceipt, recoverVisit, visitorIdentity, visitorRefusal, watchMember } from './notice-receipt.mjs';
+import { finalAttempts, offlineReceipt, onlineReceipt, openReceipt, previewReceipt, recoverVisit, visitorIdentity, visitorRefusal, watchMember, trackConfirmations } from './notice-receipt.mjs';
 import { badge, dismiss, joinedNotices, list, noticeDesk, popup, row, settle, show, status, visitMember } from './notices.mjs';
 
 function observe(page, space) {
@@ -38,7 +38,6 @@ async function presentation(page, item, target) {
   const endpoint = new URL(page.url()).origin + '/daemon/request/notifications.seen';
   const prefix = 'notice-' + randomUUID() + '-';
   const opening = { changes: [], dispatch: [] };
-  let sentId;
   let tracker;
   const stop = async () => {
     try {
@@ -55,14 +54,7 @@ async function presentation(page, item, target) {
     const { frameTree } = await session.send('Page.getFrameTree');
     await session.send('Network.enable');
     await session.send('Performance.enable');
-    session.on('Network.requestWillBeSent', ({ requestId, frameId, request, timestamp }) => {
-      if (frameId !== frameTree.frame.id || request.method !== 'POST' || request.url !== endpoint) return;
-      sentId = requestId;
-      opening.sent = timestamp;
-    });
-    session.on('Network.responseReceived', ({ requestId, response }) => {
-      if (requestId === sentId) opening.status = response.status;
-    });
+    opening.network = trackConfirmations(session, frameTree.frame.id, endpoint);
     session.on('Performance.metrics', ({ title, metrics }) => {
       if (!title.startsWith(prefix)) return;
       const time = metrics.find(entry => entry.name === 'Timestamp')?.value;

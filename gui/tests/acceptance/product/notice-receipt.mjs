@@ -13,13 +13,40 @@ export function offlineReceipt({ events: [a, b], failed, visible, offline, offli
   assert.deepEqual(offlineWrites, []);
 }
 
+export function trackConfirmations(session, frame, endpoint) {
+  const network = [];
+  session.on('Network.requestWillBeSent', ({ requestId, frameId, request, timestamp }) => {
+    if (request.method !== 'POST' || request.url !== endpoint) return;
+    network.push({ id: requestId, main: frameId === frame, sent: timestamp, responses: [] });
+  });
+  session.on('Network.responseReceived', ({ requestId, response }) => {
+    network.find(item => item.id === requestId)?.responses.push(response.status);
+  });
+  session.on('Network.loadingFailed', ({ requestId }) => {
+    const item = network.find(write => write.id === requestId);
+    if (item) item.failed = true;
+  });
+  return network;
+}
+
+function confirmation({ network }) {
+  assert.ok(Array.isArray(network) && network.length <= 1, 'Expected at most one confirmation request');
+  const [write] = network;
+  if (write) {
+    assert.ok(write.main && typeof write.id === 'string' && write.id && Number.isFinite(write.sent));
+    assert.ok(!write.failed && Array.isArray(write.responses));
+    if (write.responses.length) assert.deepEqual(write.responses, [200]);
+  }
+  return write;
+}
+
 export async function recoverVisit({ events: [a, b], opening }, { sample, writes, reveal, retry, wait }) {
   let applied = false;
   const requested = () => {
     const attempts = writes();
     if (attempts.length) assert.deepEqual(attempts, [{ eventId: b.id }]);
-    if (opening.status !== undefined) assert.equal(opening.status, 200);
-    return attempts.length === 1 || Number.isFinite(opening.sent);
+    const write = confirmation(opening);
+    return attempts.length === 1 || !!write;
   };
   const inspect = async () => {
     const { items, count } = await sample();
@@ -30,7 +57,7 @@ export async function recoverVisit({ events: [a, b], opening }, { sample, writes
     if (applied) assert.ok(seen);
     applied = seen;
     const issued = requested();
-    if (seen && writes().length === 1 && Number.isFinite(opening.sent) && opening.status === 200) return 'complete';
+    if (seen && writes().length === 1 && confirmation(opening)?.responses.length === 1) return 'complete';
     return issued || seen || count === 1 ? 'pending' : 'unread';
   };
   if (await inspect() === 'unread' && !requested()) {
@@ -42,7 +69,7 @@ export async function recoverVisit({ events: [a, b], opening }, { sample, writes
     }
   }
   await wait(async () => await inspect() === 'complete', 'one confirmed member notification after reconnect', 8500);
-  return opening.retried === undefined || opening.sent < opening.retried;
+  return opening.retried === undefined || confirmation(opening).sent < opening.retried;
 }
 
 export async function finalAttempts(expected, { writes, count, badge, stable }) {
@@ -63,14 +90,16 @@ export function openReceipt(receipt) {
 
 export function onlineReceipt(receipt) {
   previewReceipt(receipt);
-  const { clicked, online, changes, dispatch, sent, status } = receipt.opening;
+  const { clicked, online, changes, dispatch } = receipt.opening;
+  const write = confirmation(receipt.opening);
+  assert.ok(write && write.responses.length === 1);
+  const { sent } = write;
   assert.ok(Number.isFinite(clicked) && Number.isFinite(sent) && clicked > 0 && sent > clicked);
   assert.ok(dispatch?.length === 1 && dispatch[0][1] === true &&
     Number.isFinite(dispatch[0][0]) && dispatch[0][0] < sent, 'Member not visible at confirmation dispatch');
   const last = changes.filter(([at]) => at <= dispatch[0][0]).at(-1);
   assert.ok(last && last[1] === true && last[0] > Math.max(clicked, online ?? clicked),
     'Expected the target member to be presented before confirming the notification');
-  assert.equal(status, 200);
   const { reply } = receipt;
   assert.ok(reply?.method === 'notifications.seen' && reply.schemaVersion === 1 &&
     reply.ok === true && reply.dispatch === 'dispatched' && reply.result?.unseenCount === 1);

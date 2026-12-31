@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { test, vi } from 'vitest';
-import { finalAttempts, watchMember, recoverVisit, onlineReceipt, openReceipt, visitorIdentity, visitorRefusal } from './notice-receipt.mjs';
+import { trackConfirmations, finalAttempts, watchMember, recoverVisit, onlineReceipt, openReceipt, visitorIdentity, visitorRefusal } from './notice-receipt.mjs';
 
 const events = [{ id: 'a', seq: 4, unseen: true }, { id: 'b', seq: 7, unseen: true }];
 const before = [['b', true], ['a', true]];
 const after = [['b', false], ['a', true]];
 const one = [{ eventId: 'b' }];
-const opening = { clicked: 1, online: 2, changes: [[3, true]], dispatch: [[3.5, true]], sent: 4, status: 200 };
+const networkRequest = { id: 'write', main: true, sent: 4, responses: [200] };
+const network = change => [{ ...networkRequest, ...change }];
+const opening = { clicked: 1, online: 2, changes: [[3, true]], dispatch: [[3.5, true]], network: network() };
 const reply = { schemaVersion: 1, method: 'notifications.seen', ok: true, dispatch: 'dispatched', result: { unseenCount: 1 } };
 const good = {
   opening, reply,
@@ -27,12 +30,12 @@ for (const [name, patch] of Object.entries({
   'click after recovery': { clicked: 2.5 },
   'bell alone': { changes: [] },
   'before recovery': { changes: [[1.5, true]] },
-  'before the member is shown': { sent: 2.1 },
-  'same instant with no established order': { sent: 3 },
+  'before the member is shown': { network: network({ sent: 2.1 }) },
+  'same instant with no established order': { network: network({ sent: 3 }) },
   'target disappeared': { changes: [[3, true], [3.3, false], [5, true]] },
-  'non-main frame or missing timing': { sent: undefined },
-  'refused write': { status: 403 },
-  'missing reply': { status: undefined },
+  'non-main frame or missing timing': { network: network({ sent: undefined }) },
+  'refused write': { network: network({ responses: [403] }) },
+  'missing reply': { network: network({ responses: [] }) },
 })) test('rejects a correct final count with ' + name, () => {
   assert.throws(() => openReceipt({ ...good, opening: { ...opening, ...patch } }), assert.AssertionError);
 });
@@ -112,7 +115,8 @@ async function reconnect(readings, duringRetry) {
   let value;
   const sample = async () => {
     value = states.shift() ?? value;
-    Object.assign(clock, { sent: value.sent, status: value.status });
+    clock.network = value.sent === undefined ? [] :
+      network({ sent: value.sent, responses: value.status === undefined ? [] : [value.status] });
     return value;
   };
   const receipt = { events, opening: clock };
@@ -196,8 +200,8 @@ for (const change of ['scroll', 'resize', 'transition']) {
       refresh();
       assert.deepEqual(changes, ['test-shown', 'test-hidden', 'test-shown']);
       const timing = { ...opening, dispatch: [[5.2, true]], changes: changes.map((name, i) => [3 + i, name === 'test-shown']) };
-      assert.throws(() => openReceipt({ ...good, opening: { ...timing, dispatch: [[4.3, true]], sent: 4.5 } }), assert.AssertionError);
-      openReceipt({ ...good, opening: { ...timing, sent: 5.5 } });
+      assert.throws(() => openReceipt({ ...good, opening: { ...timing, dispatch: [[4.3, true]], network: network({ sent: 4.5 }) } }), assert.AssertionError);
+      openReceipt({ ...good, opening: { ...timing, network: network({ sent: 5.5 }) } });
       tracker.stop();
       tracker = undefined;
       assert.equal(frame, undefined);
@@ -315,4 +319,52 @@ test('a matching badge cannot mask a second attempt while confirming the final s
     else await assert.rejects(finish, assert.AssertionError);
     assert.deepEqual(order, ['badge', 'snapshot']);
   }
+});
+
+
+for (const [reason, network] of [
+  ['a repeated request after 200', [networkRequest, { ...networkRequest, id: 'late', responses: [] }]],
+  ['a second 200', [networkRequest, { ...networkRequest, id: 'other' }]],
+  ['a repeated request ID', [networkRequest, networkRequest]],
+  ['two responses for one attempt', [{ ...networkRequest, responses: [403, 200] }]],
+  ['a refused request', [{ ...networkRequest, responses: [403] }]],
+  ['a subframe request', [{ ...networkRequest, main: false }]],
+  ['a missing request ID', [{ ...networkRequest, id: undefined }]],
+  ['a missing timestamp', [{ ...networkRequest, sent: undefined }]],
+  ['a lost response', [{ ...networkRequest, responses: [] }]],
+  ['a request that failed after headers', [{ ...networkRequest, failed: true }]],
+  ['an empty network trace', []],
+]) test('a single browser write and a correct badge cannot mask ' + reason, async () => {
+  const trace = { ...opening, network };
+  const receipt = { ...good, opening: trace };
+  assert.throws(() => onlineReceipt(receipt), assert.AssertionError);
+  await assert.rejects(recoverVisit(receipt, {
+    sample: async () => done, writes: () => one,
+    reveal: vi.fn(), retry: vi.fn(), wait: async ready => assert.ok(await ready()),
+  }), assert.AssertionError);
+});
+
+test('network observations keep each attempt and only its own response', () => {
+  const endpoint = 'seen';
+  const session = new EventEmitter();
+  const network = trackConfirmations(session, 'top', endpoint);
+  const request = (requestId, frameId, url, timestamp) => session.emit('Network.requestWillBeSent',
+    { requestId, frameId, request: { method: 'POST', url }, timestamp });
+  const respond = (requestId, status) => session.emit('Network.responseReceived', { requestId, response: { status } });
+  request('other', 'top', 'list', 3.8);
+  request('write', 'top', 'seen', 4);
+  respond('other', 200);
+  assert.throws(() => openReceipt({ ...good, opening: { ...opening, network } }), assert.AssertionError);
+  respond('write', 200);
+  openReceipt({ ...good, opening: { ...opening, network } });
+  request('late', 'top', 'seen', 4.2);
+  assert.equal(network.length, 2);
+  assert.deepEqual(network[1].responses, []);
+  assert.throws(() => openReceipt({ ...good, opening: { ...opening, network } }), assert.AssertionError);
+  respond('late', 403);
+  assert.deepEqual(network.map(item => item.responses), [[200], [403]]);
+  session.emit('Network.loadingFailed', { requestId: 'late' });
+  assert.ok(network[1].failed && !network[0].failed);
+  request('foreign', 'elsewhere', 'seen', 5);
+  assert.equal(network[2].main, false);
 });

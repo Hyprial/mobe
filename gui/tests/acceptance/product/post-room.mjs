@@ -72,18 +72,33 @@ export async function quoted(page, message, parent, body, source) {
   assert.ok((await target.innerText()).includes(body));
 }
 
-export async function preserved(session, { parent, child }) {
-  const { page, posts: [ref] } = session;
+export async function verifyThread(session, { parent, child }, published) {
+  const { posts: [ref] } = session;
   const rows = await history(session);
-  const original = uniqueMessage(rows, ref.blockId);
+  const source = uniqueMessage(rows, ref.blockId);
   const comment = uniqueMessage(rows, parent);
   const reply = uniqueMessage(rows, child);
-  assert.equal(original.message, authorText);
-  assert.equal(original.published, false);
+  for (const message of [source, comment, reply]) {
+    assert.equal(message.conversationId, ref.conversationId);
+    assert.equal(message.from, from);
+  }
+  assert.equal(source.kind, 'recap');
+  assert.equal(source.author, from);
+  assert.equal(source.published, published);
+  if (published) assert.equal(source.publishedBy, from);
+  assert.equal(source.message, authorText);
   assert.equal(comment.message, followUp);
   assert.equal(reply.message, answer);
-  assert.equal(comment.replyTo?.messageId, ref.blockId);
-  assert.equal(reply.replyTo?.messageId, parent);
+  for (const [message, target] of [[comment, source], [reply, comment]]) {
+    assert.equal(message.replyTo?.messageId, target.messageId);
+    assert.equal(message.replyTo?.from, target.from);
+    assert.equal(message.replyTo?.excerpt, target.message);
+  }
+}
+
+export async function preserved(session, { parent, child }) {
+  const { page, posts: [ref] } = session;
+  await verifyThread(session, { parent, child }, false);
   await session.chat();
   const source = item(page, ref.blockId);
   await source.getByRole('article').waitFor();

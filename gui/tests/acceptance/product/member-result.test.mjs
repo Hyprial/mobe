@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test, vi } from 'vitest';
 import { MOBE } from '../support/home.mjs';
 import { observedProduct, runObservedSteps } from './daily-result.mjs';
-import { answer, authorText, followUp, preserved } from './post-room.mjs';
+import { answer, authorText, followUp, preserved, verifyThread } from './post-room.mjs';
 import { from } from './journey.mjs';
 import * as notices from './notices.mjs';
 
@@ -111,17 +111,25 @@ for (const [name, message, outcome] of [
 for (const index of [0, 1, 2]) test('missing or ambiguous withdrawal history fails outcome at depth ' + index, async () => {
   const ids = { parent: 'p', child: 'c' };
   const rows = [
-    { messageId: 'source', message: authorText, published: false },
-    { messageId: 'p', message: followUp, replyTo: { messageId: 'source' } },
-    { messageId: 'c', message: answer, replyTo: { messageId: 'p' } },
-  ];
+    { messageId: 'source', message: authorText, author: from, kind: 'recap', published: false },
+    { messageId: 'p', message: followUp, replyTo: { messageId: 'source', from, excerpt: authorText } },
+    { messageId: 'c', message: answer, replyTo: { messageId: 'p', from, excerpt: followUp } },
+  ].map(row => ({ ...row, from, conversationId: 'g.room' }));
+  const posts = [{ conversationId: 'g.room', blockId: 'source' }];
+  const session = { posts, call: async () => ({ entries: rows }), chat: unavailable };
+  await verifyThread(session, ids, false);
+  await verifyThread({ posts, call: async () => ({ entries: [{ ...rows[0], published: true, publishedBy: from }, ...rows.slice(1)] }) }, ids, true);
   const replace = change => rows.map((row, i) => i === index ? { ...row, ...change } : row);
   const samples = [rows.filter((_, i) => i !== index), rows.concat(rows[index]), replace({ message: 'other' }), null];
-  if (index) for (const replyTo of [undefined, null, {}, { messageId: 'other' }]) samples.push(replace({ replyTo }));
+  samples.push(replace({ from: 'user:other' }), replace({ conversationId: 'g.other' }));
+  if (index) {
+    const original = rows[index].replyTo;
+    for (const replyTo of [undefined, null, {}, { ...original, messageId: 'other' },
+      { ...original, from: 'user:other' }, { ...original, excerpt: 'misquoted' }]) samples.push(replace({ replyTo }));
+  } else samples.push(replace({ author: 'user:other' }), replace({ published: true }), replace({ kind: 'chat' }));
   for (const entries of samples) {
-    const session = { posts: [{ conversationId: 'g.room', blockId: 'source' }],
-      call: async () => ({ entries }), chat: unavailable };
-    assert.equal(await run(({ check }) => check('outcome', () => preserved(session, ids))), 'PFP');
+    const changed = { ...session, call: async () => ({ entries }) };
+    assert.equal(await run(({ check }) => check('outcome', () => preserved(changed, ids))), 'PFP');
   }
 });
 
@@ -130,8 +138,8 @@ for (const depth of [0, 1, 2]) {
     const dir = await mkdtemp(join(tmpdir(), 'quote-link-'));
     const code = 'F26.02';
     const rows = [
-      { message: followUp, messageId: 'p', replyTo: { messageId: 'source' } },
-      { message: answer, messageId: 'c', replyTo: { messageId: 'p' } },
+      { message: followUp, messageId: 'p', replyTo: { messageId: 'source', from, excerpt: authorText } },
+      { message: answer, messageId: 'c', replyTo: { messageId: 'p', from, excerpt: followUp } },
       { message: authorText, messageId: 'source', author: from, publishedBy: from, kind: 'recap', published: true },
     ].map(row => ({ ...row, from, conversationId: 'g.thread' }));
     const original = rows[depth];
@@ -155,7 +163,8 @@ for (const depth of [0, 1, 2]) {
       const changes = [
         { message: 'wrong' }, { from: 'user:other' }, { conversationId: 'g.other' },
         ...(depth === 2 ? [{ author: 'user:other' }, { publishedBy: 'user:other' }, { kind: 'chat' }, { published: false }]
-          : [{ replyTo: undefined }, { replyTo: { messageId: 'other' } }]),
+          : [{ replyTo: undefined }, { replyTo: { ...original.replyTo, messageId: 'other' } },
+            { replyTo: { ...original.replyTo, from: 'user:other' } }, { replyTo: { ...original.replyTo, excerpt: 'misquoted' } }]),
       ];
       const samples = [others, rows.concat({ ...original, message: 'unrelated' }), rows.concat(original),
         ...changes.map(change => others.concat({ ...original, ...change }))];
