@@ -49,6 +49,8 @@ class RecapPlugin:
         if not ctx.config.enabled:
             return
         existing = ctx.own_block(RECAP_BLOCK_KIND)
+        if existing is not None and existing.published:
+            return
         messages = ctx.new_visible_messages()
         if not messages:
             return
