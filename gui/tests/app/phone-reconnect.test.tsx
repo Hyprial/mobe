@@ -273,21 +273,38 @@ function limitedPhone(generation = '1:1', stream = false) {
   };
 }
 
-it.each(['wake', 'stream end'])('holds a scoped draft when status is disabled on %s until a fresh handshake', async reason => {
+it.each(['wake', 'stream end'].flatMap(reason => [
+  { reason, order: 'known', code: '' },
+  { reason, order: 'snapshot first', code: 'VERSION_MISMATCH' },
+  { reason, order: 'snapshot first', code: 'METHOD_INCOMPATIBLE' },
+  { reason, order: 'error first', code: 'VERSION_MISMATCH' },
+  { reason, order: 'error first', code: 'METHOD_INCOMPATIBLE' },
+]))('holds a scoped draft when status is disabled on $reason ($order $code) until a fresh handshake', async ({ reason, order, code }) => {
   let finish!: () => void;
   const end = new Promise<null>(resolve => { finish = () => resolve(null); });
   const streamRead = vi.fn(() => new Promise<null>(() => {})).mockReturnValueOnce(end);
-  const shell = launch(limitedPhone('1:1', true), {
-    streamRead, streamOpen: async () => 'handle', streamClose: vi.fn(async () => {}),
+  const limited = limitedPhone('1:1', true);
+  const initial = !code ? limited : {
+    ...connected(),
+    descriptor: { ...limited.descriptor, methods: [...api, limited.descriptor.methods.at(-1)!] },
+  };
+  const shellState = vi.fn<MobileShellBridge['shellState']>().mockResolvedValueOnce(initial);
+  let release!: () => void;
+  if (order === 'error first') {
+    shellState.mockReturnValueOnce(new Promise(resolve => { release = () => resolve(limitedPhone('local')); }));
+  } else shellState.mockResolvedValueOnce(limitedPhone('local'));
+  const shell = launch(initial, {
+    shellState, streamRead, streamOpen: async () => 'handle', streamClose: vi.fn(async () => {}),
   });
   await waitFor(() => expect(streamRead).toHaveBeenCalled());
   const before = shell.active().connection;
+  shell.active().onRouteChange?.({ page: 'chat', conversationId: group });
   const old = shell.getStore();
   old.groupAccess(group, 'join-1', true);
   old.confirmConversation(address, 'team', group);
   old.save(address, pending);
   expect(old.read(address)?.text).toBe(pending);
-  shell.set(limitedPhone('local'));
+  if (code) shell.invoke.mockRejectedValueOnce({ ...offline.error, code });
   vi.useFakeTimers();
   await act(async () => {
     if (reason === 'wake') wake();
@@ -296,10 +313,14 @@ it.each(['wake', 'stream end'])('holds a scoped draft when status is disabled on
   expect(screen.getByRole('alert')).toHaveTextContent('请重新连接以核实配对');
   expect(screen.queryByText('1:1')).toBeNull();
   expect(screen.queryByText('local')).toBeNull();
+  expect(shell.invoke).toHaveBeenCalledTimes(code ? 1 : 0);
+  expect(shellState).toHaveBeenCalledTimes(2);
   expect(old.read(address)).toBeUndefined();
   await expect(before.client.conversations.post({
     conversationId: group, message: pending, summary: pending, idempotencyKey: 'attempt',
   })).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED', dispatch: 'not-dispatched' });
+  if (order === 'error first') await act(async () => { release(); });
+  expect(screen.queryByText('local')).toBeNull();
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
   expect(shell.connectHost).not.toHaveBeenCalled();
   await act(async () => { wake(); });
@@ -310,6 +331,7 @@ it.each(['wake', 'stream end'])('holds a scoped draft when status is disabled on
   fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
   await screen.findByText('2:2');
   await waitFor(() => expect(streamRead).toHaveBeenCalledTimes(2));
+  expect(shell.active().initialRoute).toEqual({ page: 'chat', conversationId: group });
   const current = shell.getStore();
   current.groupAccess(group, 'join-1', true);
   expect(current.read(address)).toBeUndefined();
@@ -324,6 +346,30 @@ it.each(['wake', 'stream end'])('holds a scoped draft when status is disabled on
   await chat.send(group, chat.getSnapshot().drafts[group]);
   expect(shell.posted).toEqual([expect.objectContaining({ message: pending })]);
   expect(shell.connectHost).toHaveBeenCalledExactlyOnceWith(host.targetHost);
+});
+
+it.each([
+  { code: 'CALLER_NOT_AUTHORIZED', revoked: true },
+  { code: 'VERSION_MISMATCH', revoked: true },
+  { code: 'VERSION_MISMATCH', versionMismatch: { clientVersion: 1, daemonVersion: 2, upgradeSide: 'mobile' } },
+])('clears the draft on confirmed loss of access or protocol conflict at the first status probe (%j)', async failure => {
+  const shell = launch();
+  await screen.findByText('1:1');
+  const old = shell.getStore();
+  old.confirmConversation(peer, 'team', 'c.1');
+  old.save(peer, pending);
+  expect(old.read(peer)?.text).toBe(pending);
+  shell.invoke.mockRejectedValueOnce({ ...offline.error, ...failure });
+  await act(async () => { wake(); });
+  expect(old.read(peer)).toBeUndefined();
+  if (failure.versionMismatch) expect(screen.getByText('协议主版本不兼容')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '管理或配对电脑' }));
+  fireEvent.click(screen.getByRole('button', { name: '连接' }));
+  await screen.findByText('2:2');
+  const current = shell.getStore();
+  current.confirmConversation(peer, 'team', 'c.1');
+  expect(current.read(peer)).toBeUndefined();
+  expect(shell.posted).toEqual([]);
 });
 
 it('refuses to restore a local intro snapshot when status is disabled', async () => {

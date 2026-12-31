@@ -177,6 +177,7 @@ export interface MobileShellBridge {
 export interface MobileTransportOptions {
   readonly bridge: MobileShellBridge;
   readonly macRemote?: boolean;
+  readonly verifyPhoneStatus?: boolean;
   readonly targetHost: string;
   readonly descriptor: MobilePublicDescriptor;
   readonly onRetire: (error: MobileBridgeError) => void;
@@ -350,6 +351,7 @@ function normalizeShellState(next: MobileShellState): MobileShellState {
 export function createMobileTransport({
   bridge,
   macRemote = false,
+  verifyPhoneStatus = false,
   targetHost,
   descriptor,
   onRetire,
@@ -375,7 +377,10 @@ export function createMobileTransport({
         const bridgeError = normalizeBridgeError(rawError);
         const bridgeTransportFailure = bridgeError.code === 'HOST_BRIDGE_TRANSPORT_ERROR'
           && bridgeError.dispatch === 'not-dispatched';
-        if (
+        if (verifyPhoneStatus && method === 'daemon.status'
+          && (bridgeError.code === 'VERSION_MISMATCH' || bridgeError.code === 'METHOD_INCOMPATIBLE')) {
+          onRetire(bridgeError.versionMismatch || lostBinding(bridgeError) ? bridgeError : phoneStatusUnavailable);
+        } else if (
           mustRetire(bridgeError)
           || bridgeTransportFailure
           || bridgeError.code === 'IPC_TIMEOUT'
@@ -693,6 +698,7 @@ export function MobileShellRoot({
       createMobileTransport({
         bridge,
         macRemote,
+        verifyPhoneStatus: !!phone && !!state.bindingScope,
         targetHost,
         descriptor,
         onRetire: error => {
