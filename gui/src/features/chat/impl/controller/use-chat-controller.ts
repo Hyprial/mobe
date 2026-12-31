@@ -245,17 +245,32 @@ function useChatProjection({
     [route.conversationId, foundId, route.targetUri, recipient, draftId]);
   const recentMember = capabilities.chatTargets && !capabilities.hostLink && isCanonicalUserUri(listed)
     ? listed : undefined;
-  const checkTarget = recentMember ?? (draftId ? undefined : agent);
+  const listedAgent = listed?.startsWith('agent:') ? listed : undefined;
+  const checkTarget = recentMember ?? (draftId ? undefined : agent ?? listedAgent);
   const attempted = useRef<string | null>(null);
   useEffect(() => {
     if (!checkTarget) {
       attempted.current = null;
       return;
     }
-    if (!controller || state.status !== 'ready' || attempted.current === checkTarget || state.targetRefresh?.status === 'loading') return;
-    attempted.current = checkTarget;
-    if (!state.targets.some(row => row.id === checkTarget)) void controller.refreshTargets();
-  }, [controller, checkTarget, state.status, state.targetRefresh, state.targets]);
+    if (!controller || state.status !== 'ready' || state.targetRefresh?.status === 'loading') return;
+    const routeKey = chatRouteKey(ref);
+    const attemptKey = `${checkTarget}:${routeKey}`;
+    if (attempted.current === attemptKey) return;
+    attempted.current = attemptKey;
+    if (!state.targets.some(row => row.id === checkTarget) || checkTarget.startsWith('agent:')) {
+      void controller.refreshTargets();
+    }
+  }, [controller, checkTarget, ref, state.status, state.targetRefresh, state.targets]);
+  useEffect(() => {
+    if (!controller || !checkTarget?.startsWith('agent:')) return undefined;
+    const recheck = () => {
+      attempted.current = null;
+      void controller.refreshTargets();
+    };
+    window.addEventListener('online', recheck);
+    return () => window.removeEventListener('online', recheck);
+  }, [controller, checkTarget]);
   const listRead = state.status === 'ready' && !state.groupsUnknown;
   const routedGroupId = route.conversationId && (groupState.entries[route.conversationId]
     || (groupController && listRead && route.conversationId.startsWith('g.'))) ? route.conversationId : null;
