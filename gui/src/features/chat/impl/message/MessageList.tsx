@@ -10,7 +10,7 @@
  *   until it appears. When the history has no older page, or a page adds nothing, the stream returns to the
  *   newest message and says 找不到这条消息 in place. The route is not changed.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../../../../components/primitives';
 import { firstTaskReply, type TaskHintProps } from '../assistant/TaskHint';
 import { MessageDetails, MessageSearch, readable } from './MessageTools';
@@ -32,11 +32,17 @@ export interface MessageListProps {
   readonly loadingOlder: boolean;
   readonly historyNotice: string | null;
   readonly onLoadOlder?: () => void;
+  readonly latestReadableId?: string;
   readonly onLatestVisible?: () => void;
   readonly onOpenReference: (ref: string) => void;
   readonly onQuote?: (messageId: string) => void;
+  readonly focusRequest?: object;
   readonly focusMessageId?: string | null;
   readonly recapActions: RecapActions;
+}
+
+function bottomDistance(node: HTMLElement): number {
+  return node.scrollHeight - node.scrollTop - node.clientHeight;
 }
 
 function rowOf(root: HTMLElement | null, messageId: string): HTMLElement | undefined {
@@ -45,9 +51,19 @@ function rowOf(root: HTMLElement | null, messageId: string): HTMLElement | undef
     .find(node => node.getAttribute('data-message-id') === messageId);
 }
 
+function latestVisible(node: HTMLElement, id: string | undefined): boolean {
+  if (!id || node.clientHeight <= 0) return false;
+  const row = rowOf(node, id);
+  if (!row) return false;
+  const viewport = node.getBoundingClientRect();
+  const bounds = row.getBoundingClientRect();
+  if (!bounds.height || !viewport.height) return node.scrollHeight - node.scrollTop - node.clientHeight <= 1;
+  return bounds.bottom <= viewport.bottom + 1 && bounds.top >= viewport.top - 1;
+}
+
 export function MessageList({
   items, topic, scope, canLoadOlder, loadingOlder, historyNotice, onLoadOlder, onLatestVisible, onOpenReference, onQuote,
-  focusMessageId, recapActions, assistantOwner, onCreateAssistant,
+  latestReadableId, focusRequest, focusMessageId, recapActions, assistantOwner, onCreateAssistant,
 }: MessageListProps) {
   const [inspected, inspect] = useState<{ id: string; scope?: string } | null>(null);
   const close = useCallback(() => inspect(null), []);
@@ -60,6 +76,7 @@ export function MessageList({
   const scroller = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const pinned = useRef(true);
+  const pendingFocus = useRef(false);
   const lastViewport = useRef<{ height: number; top: number } | null>(null);
   const askedAt = useRef<number | null>(null);
   const [locating, setLocating] = useState<string | null>(null);
@@ -73,6 +90,17 @@ export function MessageList({
     if (node && pinned.current) node.scrollTop = node.scrollHeight;
   }, [lastId]);
 
+  function reportVisible() {
+    const node = scroller.current;
+    if (!node || !onLatestVisible || pendingFocus.current || locating || document.visibilityState === 'hidden') return;
+    if (focusMessageId ? latestVisible(node, latestReadableId) : pinned.current) onLatestVisible();
+  }
+
+  const onResize = useEffectEvent((node: HTMLElement) => {
+    if (!pendingFocus.current && !locating && node.clientHeight > 0 && bottomDistance(node) <= 1) pinned.current = true;
+    if (focusMessageId) reportVisible();
+  });
+
   useLayoutEffect(() => {
     const node = scroller.current;
     const rows = list.current;
@@ -80,6 +108,7 @@ export function MessageList({
     const observer = new ResizeObserver(() => {
       if (pinned.current) node.scrollTop = node.scrollHeight;
       lastViewport.current = { height: node.clientHeight, top: node.scrollTop };
+      onResize(node);
     });
     observer.observe(node);
     observer.observe(rows);
@@ -88,6 +117,9 @@ export function MessageList({
 
   const locate = useCallback((messageId: string) => {
     askedAt.current = null;
+    pinned.current = false;
+    pendingFocus.current = true;
+    setHighlight(null);
     setMissing(false);
     setHighlight(null);
     setLocating(messageId);
@@ -95,13 +127,15 @@ export function MessageList({
 
   useEffect(() => {
     if (focusMessageId) locate(focusMessageId);
-  }, [focusMessageId, locate]);
+  }, [focusMessageId, focusRequest, locate]);
 
   useEffect(() => {
     if (!locating) return;
+    pendingFocus.current = false;
     if (items.some(item => item.kind === 'message' && item.id === locating)) {
-      pinned.current = false;
-      rowOf(scroller.current, locating)?.scrollIntoView?.({ block: 'center' });
+      const node = scroller.current;
+      rowOf(node, locating)?.scrollIntoView?.({ block: 'center' });
+      pinned.current = !!node && bottomDistance(node) <= 1;
       setHighlight(locating);
       setLocating(null);
       return;
@@ -120,14 +154,11 @@ export function MessageList({
   }, [locating, items, loadingOlder, loadOlder]);
 
   useEffect(() => {
-    if (!onLatestVisible || focusMessageId || locating) return;
-    const visible = () => {
-      if (pinned.current && document.visibilityState !== 'hidden') onLatestVisible();
-    };
-    visible();
-    document.addEventListener('visibilitychange', visible);
-    return () => document.removeEventListener('visibilitychange', visible);
-  }, [focusMessageId, lastId, locating, onLatestVisible]);
+    if (!onLatestVisible || locating) return;
+    reportVisible();
+    document.addEventListener('visibilitychange', reportVisible);
+    return () => document.removeEventListener('visibilitychange', reportVisible);
+  }, [focusMessageId, focusRequest, lastId, latestReadableId, locating, onLatestVisible]);
 
   useEffect(() => {
     if (!highlight) return undefined;
@@ -149,8 +180,8 @@ export function MessageList({
             node.scrollTop = node.scrollHeight;
           }
           lastViewport.current = { height: node.clientHeight, top: node.scrollTop };
-          pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight <= NEAR_BOTTOM_PX;
-          if (pinned.current && !locating && document.visibilityState !== 'hidden') onLatestVisible?.();
+          pinned.current = bottomDistance(node) <= (focusMessageId ? 1 : NEAR_BOTTOM_PX);
+          reportVisible();
           if (node.scrollTop <= NEAR_TOP_PX && loadOlder && !loadingOlder) loadOlder();
         }}
       >

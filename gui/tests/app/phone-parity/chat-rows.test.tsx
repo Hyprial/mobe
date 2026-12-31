@@ -73,7 +73,7 @@ describe('phone chat with the full method table', () => {
     expect(document.body.textContent?.includes(CONTACT)).toBe(shown);
   });
 
-  it('row 26: shows the conversations of the group and creates one', async () => {
+  it('row 26: F14.01 #3440 shows existing titles and creates one after correcting a duplicate', async () => {
     const phone = await mountPhone();
     await openConversation(GROUP);
     const tabs = within(await screen.findByRole('tablist', { name: 'release 的对话' }));
@@ -85,7 +85,10 @@ describe('phone chat with the full method table', () => {
     const dialog = within(await screen.findByRole('dialog', { name: '新建群内对话' }));
     fireEvent.change(dialog.getByLabelText('对话标题'), { target: { value: 'planning' } });
     fireEvent.click(dialog.getByRole('button', { name: '创建对话' }));
-    await phone.expectCall('conversations.group.create', { groupId: GROUP, title: 'planning' });
+    expect(dialog.getByRole('alert')).toHaveTextContent('同名');
+    fireEvent.change(dialog.getByLabelText('对话标题'), { target: { value: 'retrospective' } });
+    fireEvent.click(dialog.getByRole('button', { name: '创建对话' }));
+    await phone.expectCall('conversations.group.create', { groupId: GROUP, title: 'retrospective' });
   });
 
   it('row 27: publishes and unpublishes a recap', async () => {

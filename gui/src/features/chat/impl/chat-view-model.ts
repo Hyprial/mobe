@@ -87,7 +87,7 @@ export interface ComposerSendOptions {
 }
 
 export interface ChatTabs {
-  readonly items: readonly { id: string; label: string }[];
+  readonly items: readonly { id: string; label: string; title?: string }[];
   readonly selected: string;
   readonly select: (id: string) => void;
   readonly add?: () => void;
@@ -107,6 +107,7 @@ export interface ChatActions extends RecapActions {
   readonly onDraftChange: (draft: string, caret?: number, replaced?: readonly [number, number]) => void;
   readonly onRecapDraftChange?: (draft: RecapDraft) => void;
   readonly onLoadOlder?: () => void;
+  readonly latestReadableId?: string;
   readonly onLatestVisible?: () => void;
   readonly onRetryRead?: () => void;
   /** The organisation's contacts, offered to a reader who was removed from the group. */
