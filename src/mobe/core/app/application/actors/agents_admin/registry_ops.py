@@ -278,6 +278,32 @@ class _AgentRegistryOpsMixin:
                 existing = self.agents.current(name)
                 if resume_token is not None and (existing is None or existing.entity_token != resume_token):
                     raise DaemonRequestError(ipc_errors.AGENT_INCARNATION_MISMATCH, "Agent changed during resume preflight.")
+                fence_requested = any(key in params for key in ("expectedAgent", "expectedCwd", "expectedStopped"))
+                if fence_requested and existing is None:
+                    raise DaemonRequestError(ipc_errors.AGENT_NOT_FOUND, "Expected Agent no longer exists.")
+                expected_agent = params.get("expectedAgent")
+                if expected_agent is not None and (
+                    expected_agent.get("uri") != existing.uri
+                    or expected_agent.get("actor") != existing.actor
+                    or expected_agent.get("createdAtMs") != existing.created_at_ms
+                ):
+                    raise DaemonRequestError(ipc_errors.AGENT_VERSION_CONFLICT, "Agent changed before create/update.")
+                if "expectedCwd" in params and params.get("expectedCwd") != existing.cwd:
+                    raise DaemonRequestError(ipc_errors.AGENT_VERSION_CONFLICT, "Agent working directory changed before create/update.")
+                if params.get("expectedStopped") is True:
+                    member_name = params.get("member") or name
+                    member_state = next(
+                        (
+                            item.status
+                            for item in self.desired_state.load().harnesses
+                            if item.name == name and (item.member or name) == member_name
+                        ),
+                        None,
+                    )
+                    if member_state not in (None, "stopped"):
+                        code = "AGENT_ALREADY_RUNNING" if member_state == "running" else ipc_errors.AGENT_VERSION_CONFLICT
+                        message = "Agent member is already running" if member_state == "running" else "Agent member is not stopped"
+                        raise DaemonRequestError(code, message)
                 if existing is not None and not reuse:
                     raise DaemonRequestError(
                         ipc_errors.AGENT_EXISTS,
@@ -361,7 +387,7 @@ class _AgentRegistryOpsMixin:
                         raise DaemonRequestError(ipc_errors.AGENT_INCARNATION_MISMATCH, "Agent changed before resume registration.")
                     agent = self._ensure_agent(
                         agent.uri, harness=harness_name,
-                        expected_agent=resume_before if resume_token is not None else None,
+                        expected_agent=(resume_before if resume_token is not None else existing if fence_requested else None),
                         cwd=effective_cwd,
                         prepare_existing_home=True,
                         provider=_optional_string_param(

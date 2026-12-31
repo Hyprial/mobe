@@ -125,7 +125,7 @@ describe('agent edit view model', () => {
       'lead → helper · 完成后交给',
     ]);
     expect(model.basics.responsibility).toBe('整理周报');
-    expect(model.run).toEqual({ cwd: '~/work/research', cwdEditable: false, startAfterCreate: null, runState: '运行中 · 本机' });
+    expect(model.run).toEqual({ cwd: '~/work/research', cwdVisible: true, cwdEditable: false, sessionRef: null, observedCwd: null, observedCellRevision: null, startAfterCreate: null, runState: '运行中 · 本机' });
   });
 
   it('marks the registered harness as the default display name', () => {
@@ -334,6 +334,12 @@ describe('agent edit view model', () => {
     expect(buildAgentEditViewModel(source({ displayName: 'Research 2' })).dirty).toBe(true);
   });
 
+  it('does not make an unchanged stopped directory dirty just by showing its launch mode', () => {
+    const model = buildAgentEditViewModel(source({ cwd: '/work/old', baseCwd: '/work/old', cwdEditable: true, sessionRef: 'session-1', review: true }));
+    expect(model.review).toEqual({ kind: 'no-change', revision: 4 });
+    expect(model.dirty).toBe(false);
+  });
+
   it('names the first create harness as the default harness', () => {
     const model = buildAgentEditViewModel(source({
       mode: { kind: 'create' },
@@ -362,7 +368,7 @@ describe('agent edit view model', () => {
     expect(empty.title).toBe('创建 Agent');
     expect(empty.revision).toBeNull();
     expect(empty.dirty).toBe(false);
-    expect(empty.run).toEqual({ cwd: '', cwdEditable: true, startAfterCreate: null, runState: null });
+    expect(empty.run).toEqual({ cwd: '', cwdVisible: true, cwdEditable: true, sessionRef: null, observedCwd: null, observedCellRevision: null, startAfterCreate: null, runState: null });
     const named = create({ displayName: 'Ops', draft: draftFromCell(cell()), review: true });
     expect(named.run.startAfterCreate).toBe(true);
     expect(named.review).toMatchObject({ kind: 'diff', from: null });
