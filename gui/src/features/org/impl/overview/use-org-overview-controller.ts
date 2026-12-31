@@ -99,12 +99,13 @@ export function useViewedOrgDetail(
   useEffect(() => {
     if (visit.current?.scope === scope && visit.current.tab === tab) return;
     if (listed && loaded && snapshot.status === 'loading') return;
+    const firstListing = visit.current?.scope.gateway === gateway && !visit.current.scope.listed;
     visit.current = { scope, tab };
     setMembersRead({ scope, status: 'loading' });
     if (!listed || !loaded || viewedId === null || snapshot.status !== 'ready') return;
     const tabName = tab as string | undefined;
     if (tabName !== 'overview' && tabName !== 'members' && tabName !== 'machines' && tabName !== 'roster' && tabName !== 'contacts') return;
-    if (tabName === 'contacts') return;
+    if (tabName === 'contacts' && firstListing) return;
     void gateway.refresh(viewedId, { requireApplied: true }).then(result => {
       if (visit.current?.scope === scope) setMembersRead({ scope, status: result.kind === 'ok' ? 'ready' : 'error' });
     });
