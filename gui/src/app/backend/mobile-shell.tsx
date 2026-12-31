@@ -6,6 +6,9 @@
  *   `WebSocket`, `HttpTransport`) or daemon request path literals, and never
  *   switches on daemon method names. Every invocation forwards verbatim to the
  *   pinned `(targetHost, generation)` Rust bridge command.
+ * - A scoped phone passes the same empty request object through the generated
+ *   client for wake and stream verification. Only that probe suspends drafts
+ *   on method skew, before a local snapshot can replace the active connection.
  * - Switching hosts, disconnecting, or encountering revocation calls
  *   `connection.retire()` on the previous `ManagedBackendConnection` before
  *   mounting the next generation so late responses cannot bleed across PCs.
@@ -177,7 +180,6 @@ export interface MobileShellBridge {
 export interface MobileTransportOptions {
   readonly bridge: MobileShellBridge;
   readonly macRemote?: boolean;
-  readonly verifyPhoneStatus?: boolean;
   readonly targetHost: string;
   readonly descriptor: MobilePublicDescriptor;
   readonly onRetire: (error: MobileBridgeError) => void;
@@ -348,10 +350,11 @@ function normalizeShellState(next: MobileShellState): MobileShellState {
   };
 }
 
+const phoneVerificationRequest = Object.freeze({});
+
 export function createMobileTransport({
   bridge,
   macRemote = false,
-  verifyPhoneStatus = false,
   targetHost,
   descriptor,
   onRetire,
@@ -377,7 +380,7 @@ export function createMobileTransport({
         const bridgeError = normalizeBridgeError(rawError);
         const bridgeTransportFailure = bridgeError.code === 'HOST_BRIDGE_TRANSPORT_ERROR'
           && bridgeError.dispatch === 'not-dispatched';
-        if (verifyPhoneStatus && method === 'daemon.status'
+        if (params === phoneVerificationRequest
           && (bridgeError.code === 'VERSION_MISMATCH' || bridgeError.code === 'METHOD_INCOMPATIBLE')) {
           onRetire(bridgeError.versionMismatch || lostBinding(bridgeError) ? bridgeError : phoneStatusUnavailable);
         } else if (
@@ -698,7 +701,6 @@ export function MobileShellRoot({
       createMobileTransport({
         bridge,
         macRemote,
-        verifyPhoneStatus: !!phone && !!state.bindingScope,
         targetHost,
         descriptor,
         onRetire: error => {
@@ -908,7 +910,8 @@ export function MobileShellRoot({
           void refreshState();
           return Promise.resolve(false);
         }
-        reading = connection.client.daemon.status({}).then(async status => {
+        const request = state.bindingScope ? phoneVerificationRequest : {};
+        reading = connection.client.daemon.status(request).then(async status => {
           if (!current() || typeof status.running !== 'boolean') return false;
           if (!status.running) return unavailable({
             code: 'HOST_BRIDGE_TRANSPORT_ERROR', dispatch: 'not-dispatched', message: '未能核实电脑状态，请重新连接。',

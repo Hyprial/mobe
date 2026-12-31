@@ -273,6 +273,22 @@ function limitedPhone(generation = '1:1', stream = false) {
   };
 }
 
+it('refreshes the catalog for an ordinary status read outside phone verification', async () => {
+  const shell = launch();
+  await screen.findByText('1:1');
+  const before = shell.active().connection;
+  shell.set(limitedPhone('updated'));
+  const mismatch = { ...offline.error, code: 'VERSION_MISMATCH' };
+  shell.invoke.mockRejectedValueOnce(mismatch);
+  await act(async () => {
+    await expect(before.client.daemon.status({})).rejects.toMatchObject(mismatch);
+  });
+  await screen.findByText('updated');
+  expect(shell.active().connection.methodAccess('daemon.status', {}).available).toBe(false);
+  expect(shell.connectHost).not.toHaveBeenCalled();
+  expect(shell.posted).toEqual([]);
+});
+
 it.each(['wake', 'stream end'].flatMap(reason => [
   { reason, order: 'known', code: '' },
   { reason, order: 'snapshot first', code: 'VERSION_MISMATCH' },
