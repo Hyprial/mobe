@@ -6,10 +6,9 @@
  * - In liked/saved lists (`asLink`), an accessible `role="link"` control opens the block in the full feed;
  *   otherwise blank-area clicks open the source conversation at the live block.
  */
-import { useCallback, useRef, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Avatar } from '../../../../../components/avatar';
-import { WithdrawPostButton } from '../../../../../components/WithdrawPostButton';
-import { Button, Icon, cx } from '../../../../../components/primitives';
+import { Button, ConfirmDialog, Icon, cx, type MenuItem } from '../../../../../components/primitives';
 import { FEED_COPY } from '../feed-blocks-outcomes';
 import type { FeedActions, FeedCardViewModel } from '../feed-blocks-view-model';
 import { useFullVisibility } from '../../model/read-dwell';
@@ -31,6 +30,7 @@ function stopAnd(callback: () => void) {
 
 export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCardProps) {
   const actions: FeedActions = card.remoteOnly ? { onTag: available.onTag } : available;
+  const [unpublishOpen, setUnpublishOpen] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const handleVisible = useCallback(
     (visible: boolean) => {
@@ -45,6 +45,7 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
   const canOpenBlock = card.asLink && Boolean(actions.onOpenBlock);
   const canClickCard = canOpenBlock || (!card.asLink && canOpenSource);
   const canUnpublish = card.canUnpublish && Boolean(actions.onUnpublish);
+  useEffect(() => setUnpublishOpen(false), [card.blockKey, canUnpublish]);
 
   const handleCardClick = (event: MouseEvent<HTMLElement>) => {
     if (!canClickCard || event.defaultPrevented) return;
@@ -65,13 +66,17 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
     actions.onOpenBlock?.(card.blockKey);
   };
 
-  const hasActions = Boolean(
-    actions.onToggleReplies
-    || actions.onShare
-    || actions.onToggleLike
-    || actions.onToggleSave
-    || canUnpublish,
-  );
+  const hasActions = Boolean(actions.onToggleReplies || actions.onShare || actions.onToggleLike || actions.onToggleSave || canUnpublish);
+  const menuItems: MenuItem[] = [
+    ...(actions.onToggleSave ? [{
+      id: 'save', icon: 'bookmark' as const, label: card.saved ? '取消收藏' : '收藏',
+      onSelect: () => { actions.onToggleSave?.(card.blockKey); },
+    }] : []),
+    ...(canUnpublish ? [{
+      id: 'unpublish', icon: 'trash' as const, label: '下架',
+      onSelect: () => { setUnpublishOpen(true); },
+    }] : []),
+  ];
 
   return (
     <article
@@ -232,21 +237,30 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
               </Button>
             ) : null}
 
-            {actions.onToggleSave ? (
-              <FeedMenu key={card.blockKey} label="动态菜单" bookmark={{ saved: card.saved, pending: card.pending.save }}
-                items={[{
-                  id: 'save', icon: 'bookmark', label: card.saved ? '取消收藏' : '收藏',
-                  onSelect: () => actions.onToggleSave?.(card.blockKey),
-                }]} />
-            ) : null}
-
-            {canUnpublish ? (
-              <WithdrawPostButton key={card.blockKey} compact className="feed-card__action"
-                busy={card.pending.unpublish} onConfirm={() => actions.onUnpublish?.(card.blockKey)} />
+            {menuItems.length > 0 ? (
+              <FeedMenu key={card.blockKey} label="动态菜单"
+                bookmark={actions.onToggleSave ? { saved: card.saved, pending: card.pending.save || card.pending.unpublish } : undefined}
+                items={menuItems} />
             ) : null}
           </div>
         ) : null}
       </div>
+
+      {unpublishOpen && canUnpublish ? (
+        <ConfirmDialog
+          open
+          title="下架这条动态？"
+          body="下架后，动态列表将不再显示这条内容。聊天里的原文和引用仍可见。"
+          confirmLabel="确认下架"
+          tone="danger"
+          confirmDisabled={card.pending.unpublish}
+          onCancel={() => setUnpublishOpen(false)}
+          onConfirm={() => {
+            setUnpublishOpen(false);
+            if (!card.pending.unpublish) actions.onUnpublish?.(card.blockKey);
+          }}
+        />
+      ) : null}
 
       {card.replies !== null ? (
         <FeedBlockReplies blockKey={card.blockKey} replies={card.replies} actions={actions} />
