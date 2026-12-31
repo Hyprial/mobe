@@ -103,6 +103,28 @@ it('retries a lost post only by hand, with the same key after checking the origi
   expect(publish).toHaveBeenCalledTimes(1);
 });
 
+it('keeps the original key when a manual retry is not dispatched', async () => {
+  const { dialog, open, post, publish, history, write, confirm } = setup();
+  post.mockResolvedValueOnce({ status: 'unknown', operationKey: key, reason: 'dispatch-unknown', notice: '' });
+  history.mockResolvedValue({ entries: [], nextCursor: null });
+  open(); write(); await confirm();
+
+  post.mockResolvedValueOnce({ status: 'not-started', reason: 'capability-unavailable', notice: '发送未开始：HTTP_415。' });
+  history.mockResolvedValue({ entries: [entry], nextCursor: null });
+  await confirm();
+
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(post.mock.calls[1][1]?.retryKey).toBe(key);
+  expect(dialog().text).toBe('草稿');
+
+  post.mockResolvedValueOnce(accepted);
+  await confirm();
+  expect(post).toHaveBeenCalledTimes(3);
+  expect(post.mock.calls[2][1]?.retryKey).toBe(key);
+  expect(publish).toHaveBeenCalledExactlyOnceWith({ conversationId: group, blockId: 'block', published: true });
+  expect(dialog()).toBeUndefined();
+});
+
 it('does not publish a late chat reply after a switch or clear another draft', async () => {
   const { input, hook, dialog, open, post, publish, write } = setup();
   let finish!: (result: typeof accepted) => void;

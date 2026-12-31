@@ -143,6 +143,10 @@ export function usePublication(input: PublicationInput) {
           if (active()) await inspect(input, choice);
           return;
         }
+        if (result.status === 'not-started') {
+          draft.notice = 'notice' in result && result.notice ? result.notice : VERIFY;
+          return;
+        }
         if (result.status !== 'accepted' || result.conversationId !== group) {
           draft.retryKey = undefined;
           draft.notice = '未能发送小结，草稿已保留。请核对权限后再试。';
