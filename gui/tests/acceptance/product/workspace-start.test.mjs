@@ -204,3 +204,20 @@ for (const text of [
   '停止后可以修改工作目录。其他服务无需停止。', '停止后可修改工作目录。其他 Agent 不用停止。',
   '请先停止 Agent 后再修改工作目录；无需停止其他服务。',
 ]) test('non-target notices are independent: ' + text, () => assert.equal(stoppedGuide(text), true));
+
+const changeDirectory = '请先停止 Agent 后再修改工作目录。';
+for (const [extra, valid] of [
+  ['当前 Agent 不用停即可', false], ['停止 Agent 不是必须的', false],
+  ['当前 Agent 可以不停', false], ['当前 Agent 不用停', false],
+  ['当前 Agent 不停也行', false], ['停下当前 Agent 是可选的', false],
+  ['停止本 Agent 并非必要', false], ['当前 Agent 可以继续运行', false],
+  ['其他服务不用停', true], ['其他服务无需停', true], ['不用停其他服务', true],
+  ['其他进程不必停下', true], ['无须停掉其它 Agent', true], ['其他服务可以不停', true],
+  ['无需停止其他服务', true], ['当前 Agent 运行中', true],
+]) {
+  for (const text of [extra + '。' + changeDirectory, changeDirectory + extra + '。']) {
+    test('the stop requirement applies to this Agent: ' + text, () => {
+      assert.equal(stoppedGuide(text), valid);
+    });
+  }
+}

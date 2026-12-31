@@ -42,15 +42,15 @@ export function savedWorkspace(agent, cwd, rows, running) {
 const stopInstruction = /先\s*停止|停止\s*(?:运行\s*)?(?:Agent\s*)?[之以]?后/u;
 
 const anotherService = '(?:其他|其它|其余|别的)(?:服务|进程|Agent)';
-const optionalStop = '(?:无需|无须|不必|不用|不需要?)';
+const optionalStop = '(?:无需|无须|不必|不用|不需要?|(?:可(?:以)?)?不)';
+const stopVerb = '停(?:止|掉|下)?';
 const unrelatedStop = new RegExp(
-  '^(?:' + optionalStop + '停止' + anotherService + '|' + anotherService + optionalStop + '停止)$', 'iu',
+  '^(?:' + optionalStop + stopVerb + anotherService + '|' + anotherService + optionalStop + stopVerb + ')$', 'iu',
 );
 
-function deniesRequiredStop(clause) {
-  if (unrelatedStop.test(clause)) return false;
-  return /(?:无需|无须|不必|不用|不需要?|没(?:有)?必要|无法|未能|不可|不能|勿|不要|禁止|不得|不应|不建议).*停(?:止|掉|下|$)/u.test(clause) ||
-    /不(?:停止|停掉)/u.test(clause);
+function conflictingAdvice(part) {
+  if (unrelatedStop.test(part)) return false;
+  return /停|(?:可(?:以)?|允许|能|照常)(?:继续|保持|照常)运行/u.test(part);
 }
 
 export function stoppedGuide(text) {
@@ -60,7 +60,7 @@ export function stoppedGuide(text) {
   if (!stop) return false;
   const before = value.slice(0, stop.index);
   if (/(?<![不未]|无法|禁止)(?:可(?:以)?|能(?:够)?|允许|支持)(?:直接|立即|马上)?(?:修改|更改|编辑|调整|切换|选择)/u.test(before)) return false;
-  if (/(?:无需|不必|不用|无须|无法|未能|不可|不需|不能|勿|不要|禁止|不得)[^，,。；;！!]*停止/u.test(before)) return false;
+  if (before.split(/[，,。；;！!]/u).some(conflictingAdvice)) return false;
   const context = before.split(/[，,。；;！!]/u).at(-1);
   const request = /^(?:若要|若需|如需|如果要|如果需要|要|想要)(?:修改|更改|编辑|调整|切换|选择)(?:当前)?(?:工作)?(?:目录|路径)$/u;
   if (!/^(?:请您?|需(?:要)?|必须|只有|仅在|在|应当?|须|Agent|工作目录只读)?$/u.test(context) && !request.test(context)) return false;
@@ -72,7 +72,7 @@ export function stoppedGuide(text) {
   const [actionClause, ...rest] = next.split(/[。！!]/u);
   const step = actionClause.split(/[，,；;]/u).filter(part => !unrelatedStop.test(part)).join('，');
   if (rest.some(part => /(?:目录|路径|修改|更改|编辑|调整|切换|选择)/u.test(part) ||
-    part.split(/[，,；;]/u).some(deniesRequiredStop))) return false;
+    part.split(/[，,；;]/u).some(conflictingAdvice))) return false;
   const instruction = step
     .replace(/^(?:运行)?(?:Agent)?(?:[之以]?后)?[，,；;]?(?:然后)?(?:请)?/u, '')
     .replace(/^(?:才|就|仍|方|即)?(?:能(?:够)?|可(?:以)?|允许)?(?:再)?(?:直接)?/u, '');
