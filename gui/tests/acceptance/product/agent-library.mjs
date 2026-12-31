@@ -212,10 +212,22 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       assert.ok(accessNames(expected, { title, route, summary }));
       await safe();
       const editorConfirmed = await confirmed(editor.matches);
-      const final = await ipc('agent.cell.get', { name: fixture.agent.uri });
-      assert.ok(final?.ok === true && originalAccess(fixture, expected, final.cell));
+      assert.ok(!receipts.includes(false));
+      let final, unavailable = false;
+      try {
+        final = await ipc('agent.cell.get', { name: fixture.agent.uri });
+      } catch (error) {
+        if (error instanceof assert.AssertionError) throw error;
+        unavailable = true;
+      }
+      assert.ok(!receipts.includes(false));
+      if (!unavailable) assert.ok(final?.ok === true && originalAccess(fixture, expected, final.cell));
       await safe();
       assert.ok(!receipts.includes(false));
+      if (unavailable) {
+        block('outcome', 'Final binding read unavailable');
+        return;
+      }
       if (!panelConfirmed || !editorConfirmed || !editor.matches(receipts.length) || receipts.includes(null)) {
         block('outcome', 'Missing original binding evidence from the panel or editor');
         return;

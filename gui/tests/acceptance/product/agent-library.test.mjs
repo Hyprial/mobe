@@ -33,7 +33,7 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
   const frame = {};
   let count = 0, clicked = false, left = false, stopped = false;
   const onLeave = [];
-  let finishRead, finishCell;
+  let finishRead, finishCell, finishDuringFinal;
   let ticks = 0;
   run.tick = () => { if (++ticks === 2) finishRead?.(); finishCell?.(); };
   const emptyPage = { schemaVersion: 1, method: name, requestId: 'first-read', dispatch: 'dispatched', ok: true, result: { items: [], nextCursor: null } };
@@ -101,6 +101,7 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
           if (link?.pending === scope) return new Promise(() => {});
           if (link?.slow === scope) await new Promise(done => { finishCell = done; });
           if (link?.afterPanel === scope) await new Promise(done => onLeave.push(done));
+          if (link?.duringFinal === scope) await new Promise(done => { finishDuringFinal = done; });
           const receipt = { ...emptyPage, method: get, result: { ok: true, cell: cell(scope) } };
           if (link?.wrongMethod === scope) receipt.method = 'agent.list';
           return receipt;
@@ -204,6 +205,11 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
       if (method === 'daemon.catalog') return unknownDaemon ? null : catalog;
       assert.equal(method, 'agent.cell.get');
       assert.deepEqual(params, { name: agent.uri });
+      if (finishDuringFinal) {
+        finishDuringFinal();
+        await new Promise(done => setImmediate(done));
+      }
+      if (link?.finalRead) return link.finalRead();
       return { ok: !link?.failedFinal, cell: cell('final') };
     },
     page, initialSession: { catalog: missing ? null : catalog },
@@ -357,6 +363,34 @@ for (const [label, link, verdict] of [
   ['wrong method with a pending read', { wrongMethod: 'edit', pending: 'panel' }, 'FAIL'],
 ]) test('F18.02 separate views: ' + label, async () => {
   assert.equal(await inspect(false, [], [], { link }), verdict);
+});
+
+for (const stage of ['panel', 'edit']) {
+  for (const timing of ['before', 'during']) {
+    test('F18.02 retains the ' + stage + ' conflict ' + timing + ' a rejected final read', async () => {
+      const finalRead = vi.fn().mockRejectedValue(new Error('IPC unavailable'));
+      const link = {
+        finalRead, duringFinal: timing === 'during' ? stage : undefined,
+        change: (scope, c) => { if (scope === stage) c.revision += 1; },
+      };
+      assert.equal(await inspect(false, [], [], { link }), 'FAIL');
+      assert.equal(finalRead.mock.calls.length, timing === 'during' ? 1 : 0);
+    });
+  }
+}
+
+for (const [label, state] of [
+  ['matching reads', {}],
+  ['pending read', { pending: 'edit' }],
+  ['late matching read', { duringFinal: 'panel' }],
+]) test('F18.02 blocks on final read rejection with ' + label, async () => {
+  const finalRead = vi.fn().mockRejectedValue(new Error('IPC unavailable'));
+  assert.equal(await inspect(false, [], [], { link: { ...state, finalRead } }), 'BLOCKED');
+  assert.equal(finalRead.mock.calls.length, 1);
+});
+
+test('F18.02 a missing result in a completed final read is a failure', async () => {
+  assert.equal(await inspect(false, [], [], { link: { finalRead: async () => undefined } }), 'FAIL');
 });
 
 for (const stage of ['panel', 'edit', 'final']) {
