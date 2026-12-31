@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import { button, product } from './journey.mjs';
 import { item, openPublished } from './publication.mjs';
 import { authorText, commentCount, room, withdraw } from './post-room.mjs';
+import { openActions } from './publication-actions.mjs';
+import { memberFeed } from './member-feed.mjs';
+import { joinedAccounts } from './notices.mjs';
 
-await product('F25.01', async ({ check }) => {
+async function author({ check }) {
   await room(async session => {
     const { page, posts: [ref], call } = session;
     const card = await openPublished(page, ref);
@@ -26,10 +29,8 @@ await product('F25.01', async ({ check }) => {
       assert.equal(await commentCount(card).innerText(), '0');
       assert.equal(await button(card, /^(喜欢|点赞)/).locator('.feed-card__count').innerText(), '0');
       assert.ok(await button(card, /^分享/).isVisible());
-      const more = button(card, /更多|动态菜单/);
-      assert.ok(await more.isVisible());
-      await more.click();
-      await page.getByRole('menuitem', { name: '收藏', exact: true }).waitFor();
+      const menu = await openActions(card, 'data-block-key', ref.conversationId + '/' + ref.blockId);
+      await menu.getByRole('menuitem', { name: '收藏', exact: true }).waitFor();
     });
     await check('recovery', async () => {
       await page.keyboard.press('Escape');
@@ -49,4 +50,12 @@ await product('F25.01', async ({ check }) => {
       assert.deepEqual(remaining[0].tags, ['进度']);
     });
   }, { startInChat: true });
+}
+
+await product('F25.01', async steps => {
+  try {
+    await author(steps);
+  } finally {
+    await joinedAccounts(steps, memberFeed);
+  }
 });
