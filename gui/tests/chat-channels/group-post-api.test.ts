@@ -89,6 +89,27 @@ describe('createGroupPostApiFromClient', () => {
     getItemSpy.mockRestore();
   });
 
+  it('reuses a caller-supplied key without exposing the internal field on the wire', async () => {
+    const operationKey = 'r'.repeat(43);
+    const { calls, api } = makeClient(async (_method, params) => acceptedReply(params));
+
+    const outcome = await api.post({ conversationId: GROUP_ID, message: 'retry unchanged', operationKey });
+
+    expect(outcome).toMatchObject({ status: 'accepted', operationKey });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.params).toMatchObject({ conversationId: GROUP_ID, message: 'retry unchanged', idempotencyKey: operationKey });
+    expect(calls[0]?.params).not.toHaveProperty('operationKey');
+  });
+
+  it('rejects a malformed retry key before dispatch', async () => {
+    const { calls, api } = makeClient(async (_method, params) => acceptedReply(params));
+
+    await expect(api.post({ conversationId: GROUP_ID, message: 'retry', operationKey: 'bad-key' })).resolves.toMatchObject({
+      status: 'not-started', reason: 'invalid-intent',
+    });
+    expect(calls).toHaveLength(0);
+  });
+
   it('keeps the feed anchor on nested replies and refuses invalid anchors before sending', async () => {
     const { calls, api } = makeClient(async (_method, params) => acceptedReply(params));
     const base = { conversationId: GROUP_ID, message: 'continue', feedBlockId: 'root' };
