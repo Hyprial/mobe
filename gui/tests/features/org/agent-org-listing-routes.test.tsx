@@ -15,7 +15,8 @@ import { orgModule } from '../../../src/app/routes/org';
 import { connectContractMock, contractExamples } from '../../../src/dev/contract-mock';
 import { appReducer, createEmptyState } from '../../../src/state/appReducer';
 import { AUTHENTICATED_TEST_CAPABILITIES } from '../../support/demo-baseline';
-import { agentTarget, domainError, harnessShell, notServed, orgList, orgPortDouble, renderOrgShell } from '../../support/org/shell-harness';
+import { agentTarget, domainError, harnessShell, renderOrgShell } from '../../support/org/shell-harness';
+import { backend as contactsBackend } from '../account/contacts/contacts-harness';
 
 const SAVED = '已保存。其他成员的设备同步后更新。';
 const OWN = `a.${'o'.repeat(26)}`;
@@ -61,6 +62,38 @@ function olderConnection(hasOrganizations: boolean) {
   return { capabilities: createConnectedGuiCapabilities(connection), calls };
 }
 
+it('identifies a local Agent by the account of its own directory entry', async () => {
+  const { capabilities } = olderConnection(true);
+  const panel = await openAgentPanel(capabilities, 'a.workeraaaaaaaaaaaaaaaaaaaa');
+  expect(await panel.findByText('所属账号 · @acme')).toBeVisible();
+});
+
+it.each(['duplicate', 'wrong-owner', 'wrong-host', 'wrong-key', 'opaque', 'alias-conflict'] as const)(
+  'omits an unverified account for %s local Agent data',
+  async issue => {
+    const { capabilities } = olderConnection(true);
+    const rows = await capabilities.agents!.list!();
+    const selected = rows.find(row => row.actor === 'worker')!;
+    const other = { ...selected, owner: 'other', uri: 'agent:other:node-1:worker' };
+    const variants = {
+      duplicate: [selected, other],
+      'alias-conflict': [selected, {
+        ...other, agentId: 'a.anotheraaaaaaaaaaaaaaaaaaa', actor: selected.agentId!,
+        uri: 'agent:other:node-1:a.anotheraaaaaaaaaaaaaaaaaaa',
+      }],
+      'wrong-owner': [{ ...selected, owner: 'other' }],
+      'wrong-host': [{ ...selected, host: 'node-2' }],
+      'wrong-key': [{ ...selected, uri: 'agent:acme:node-1:other' }],
+      opaque: [{ ...selected, owner: 'u.ou_1234567890abcdef', uri: 'agent:u.ou_1234567890abcdef:node-1:worker' }],
+    };
+    const panel = await openAgentPanel({
+      ...capabilities, agents: { ...capabilities.agents!, list: async () => variants[issue] },
+    }, selected.agentId!);
+    await panel.findByRole('region', { name: '所属组织' });
+    expect(panel.queryByText(/所属账号/)).toBeNull();
+  },
+);
+
 it('lists memberships read-only when the connected catalogue has no listing methods', async () => {
   const { capabilities, calls } = olderConnection(true);
   expect(capabilities.orgSource).toBeDefined();
@@ -97,17 +130,9 @@ it('shows the listing on the Contacts card of an own remote Agent and hides it f
     const uri = `agent:${owner}:node-b:${agentId}`;
     return { ...agentTarget(agentId, ['group-acme']), targetUri: uri, actor: uri, displayName };
   };
-  const port = orgPortDouble((method) => {
-    switch (method) {
-      case 'org.list':
-        return orgList([{ org: 'group-acme', role: 'owner', current: true }]);
-      case 'targets':
-        return { targets: [remote(OWN, 'me', 'Own agent'), remote(FOREIGN, 'bob', 'Foreign agent')] };
-      case 'agent.org.list':
-        throw domainError('AGENT_NOT_ON_THIS_DEVICE', method, 'dispatched');
-      default:
-        return notServed(method);
-    }
+  const port = contactsBackend({
+    targets: () => ({ targets: [remote(OWN, 'me', 'Own agent'), remote(FOREIGN, 'bob', 'Foreign agent')] }),
+    'agent.org.list': method => { throw domainError('AGENT_NOT_ON_THIS_DEVICE', method, 'dispatched'); },
   });
   await renderOrgShell(port, {
     capabilities: {

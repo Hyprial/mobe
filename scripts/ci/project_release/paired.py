@@ -145,6 +145,8 @@ def receipt(case: Case, info: dict, evidence: dict, role: str) -> dict:
     result = {"status": status, "checks": checks}
     if status != "PASS":
         return result
+    if info.get("managed") and case.code in WITH_PHONE:
+        return {"status": "BLOCKED", "reason": BLOCKED["phone"]}
     start, end = item.get("started"), item.get("ended")
     if type(start) is not int or type(end) is not int or not 0 < start < end:
         return {"status": "BLOCKED", "reason": "操作时段无效"}

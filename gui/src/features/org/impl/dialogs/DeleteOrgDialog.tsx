@@ -15,6 +15,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Dialog, Field, Notice } from '../../../../components/primitives';
 import { useOrgDomain } from '../domain/context';
 import { ORG_COPY } from '../domain/copy';
+import { canDeleteSubOrg } from '../domain/roster/access';
 import type { OrgDeletePreview } from '../domain/types';
 import './org-dialogs.css';
 
@@ -74,6 +75,10 @@ export function DeleteOrgDialog({ orgId, orgName, target, onDeleted, onClose }: 
 
   const confirm = async () => {
     if (inFlight.current || preview === null || !matches) return;
+    if (target === 'sub-org' && !canDeleteSubOrg(domain.currentSnapshot(), orgId, orgName)) {
+      onClose();
+      return;
+    }
     inFlight.current = true;
     setBusy(true);
     try {

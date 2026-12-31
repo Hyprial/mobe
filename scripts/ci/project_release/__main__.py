@@ -49,12 +49,18 @@ def plan(work: Path) -> None:
     requested = os.environ.get("TARGET_SHA", "")
     if managed.requested():
         managed.check_dispatch()
-        if suite not in managed.SUITES or not source.SHA.fullmatch(requested):
-            raise ValueError("managed pairing requires a pinned desktop module")
+        managed.check_selection(suite, requested)
         info["managed"] = True
     info.update(source.select_target(os.environ["GITHUB_SHA"], requested))
     save(folder / "identity.json", info)
     refs = source.parse_manifest(os.environ.get("PRODUCT_MANIFEST", ""))
+    if info.get("managed") and managed.daily():
+        if refs:
+            raise ValueError("scheduled pair cannot accept a supplied manifest")
+        if pin := os.environ.get("PAIR_PUBLICATION"):
+            refs = source.daily_manifest(info["sha"], info["version"])
+            if not refs or refs["pointer"]["sha256"] != pin:
+                raise ValueError("daily publication changed after admission")
     if info.get("managed") and not refs:
         refs = {"track": "diagnostic"}
     if refs and not requested:
