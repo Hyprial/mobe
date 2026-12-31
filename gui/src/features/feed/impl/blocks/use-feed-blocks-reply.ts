@@ -171,32 +171,27 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     const blockKey = feedBlockKey(block);
     const existing = threadsRef.current.get(blockKey);
     const saved = drafts.load(blockKey);
+    const nextComposer = existing
+      ? {
+        ...existing.composer,
+        replyTo,
+        operationKey: sameReplyTarget(existing.composer.replyTo, replyTo) ? existing.composer.operationKey : null,
+      }
+      : (() => {
+        const nextReplyTo = replyTo ?? saved.replyTo;
+        return {
+          ...saved,
+          replyTo: nextReplyTo,
+          operationKey: sameReplyTarget(saved.replyTo, nextReplyTo) ? saved.operationKey : null,
+        };
+      })();
+    drafts.save(blockKey, nextComposer);
     setThreads((current) => {
       const next = new Map(current);
       const thread = current.get(blockKey);
       next.set(blockKey, thread
-        ? {
-          ...thread,
-          composer: {
-            ...thread.composer,
-            replyTo,
-            operationKey: sameReplyTarget(thread.composer.replyTo, replyTo) ? thread.composer.operationKey : null,
-          },
-        }
-        : (() => {
-          const nextReplyTo = replyTo ?? saved.replyTo;
-          return {
-            block,
-            status: 'loading' as const,
-            refused: false,
-            replies: [],
-            composer: {
-              ...saved,
-              replyTo: nextReplyTo,
-              operationKey: sameReplyTarget(saved.replyTo, nextReplyTo) ? saved.operationKey : null,
-            },
-          };
-        })());
+        ? { ...thread, composer: nextComposer }
+        : { block, status: 'loading', refused: false, replies: [], composer: nextComposer });
       return next;
     });
     if (!existing) void load(block);
