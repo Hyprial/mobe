@@ -230,8 +230,10 @@ function createStore(port: NotificationsPort): NotificationsStore {
     const { items, nextCursor } = outcome.value;
     const visible = visibleItems(items, unseenOnly);
     const unseenIds = new Set(visible.filter((item) => item.unseen).map((item) => item.id));
+    const visibleById = new Map(visible.map((item) => [item.id, item] as const));
     for (const id of presentationTokens.keys()) {
-      if (!unseenIds.has(id)) presentationTokens.delete(id);
+      const item = visibleById.get(id);
+      if (item && !item.unseen) presentationTokens.delete(id);
     }
     for (const id of unseenIds) {
       if (!presentationTokens.has(id)) presentationTokens.set(id, nextPresentationToken++);
@@ -297,7 +299,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     }
     if (state.status !== 'ready') return;
     const item = state.items.find((candidate) => candidate.id === eventId);
-    if (!item?.unseen) return;
+    if (!item?.unseen && !presentationTokens.has(eventId)) return;
     const operation = (async () => {
       const mutation = ++seenMutationGeneration;
       const generation = ++listGeneration;
@@ -359,7 +361,6 @@ function createStore(port: NotificationsPort): NotificationsStore {
   const isPresentationTokenCurrent = (token: number, eventId: string): boolean => (
     token === presentationTokens.get(eventId)
     && state.status === 'ready'
-    && state.items.some((item) => item.id === eventId && item.unseen)
   );
 
   function drainPendingSeen(): void {

@@ -291,6 +291,30 @@ describe('notifications adapter and store', () => {
     expect(seen).toHaveBeenCalledWith({ eventId: THREE[0].id });
   });
 
+  it('keeps a presented later-page notification bound when a first-page reload omits it', async () => {
+    const seen = vi.fn(async () => ({ status: 'ok' as const, value: { unseenCount: 0 } }));
+    let first = true;
+    const port: NotificationsPort = {
+      list: async () => ({
+        status: 'ok' as const,
+        value: { items: first ? THREE : THREE.slice(1), nextCursor: null },
+      }),
+      seen,
+      status: async () => ({ status: 'ok' as const, value: { unseenCount: THREE.length } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    const token = store.presentationToken(THREE[0].id);
+    expect(token).not.toBeNull();
+    first = false;
+    await store.load(true);
+    store.markSeenWhenReady(THREE[0].id, () => (
+      token !== null && store.isPresentationTokenCurrent(token, THREE[0].id)
+    ));
+    await Promise.resolve();
+    expect(seen).toHaveBeenCalledWith({ eventId: THREE[0].id });
+  });
+
   it('does not resend or clear when marking the loaded snapshot fails', async () => {
     const seen = vi.fn(async () => ({ status: 'error' as const, code: 'DAEMON_UNAVAILABLE' }));
     const port: NotificationsPort = {
