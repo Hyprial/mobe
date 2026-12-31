@@ -10,9 +10,10 @@
  *   until it appears. When the history has no older page, or a page adds nothing, the stream returns to the
  *   newest message and says 找不到这条消息 in place. The route is not changed.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../../../../components/primitives';
 import { firstTaskReply, type TaskHintProps } from '../assistant/TaskHint';
+import { MessageDetails, MessageSearch, readable } from './MessageTools';
 import { MessageRow } from './MessageRow';
 import type { ChatItem } from './message-view-model';
 import type { RecapActions } from './recap-model';
@@ -22,6 +23,8 @@ const NEAR_TOP_PX = 24;
 const HIGHLIGHT_MS = 2400;
 
 export interface MessageListProps {
+  readonly topic?: string;
+  readonly scope?: string;
   readonly assistantOwner?: string;
   readonly onCreateAssistant?: TaskHintProps['create'];
   readonly items: readonly ChatItem[];
@@ -43,9 +46,16 @@ function rowOf(root: HTMLElement | null, messageId: string): HTMLElement | undef
 }
 
 export function MessageList({
-  items, canLoadOlder, loadingOlder, historyNotice, onLoadOlder, onLatestVisible, onOpenReference, onQuote,
+  items, topic, scope, canLoadOlder, loadingOlder, historyNotice, onLoadOlder, onLatestVisible, onOpenReference, onQuote,
   focusMessageId, recapActions, assistantOwner, onCreateAssistant,
 }: MessageListProps) {
+  const [inspected, inspect] = useState<{ id: string; scope?: string } | null>(null);
+  const close = useCallback(() => inspect(null), []);
+  const target = topic && inspected && inspected.scope === scope
+    ? items.find(item => item.id === inspected.id) : undefined;
+  useLayoutEffect(() => {
+    if (inspected && (!target || !readable(target))) close();
+  }, [target, inspected, close]);
   const hint = assistantOwner && onCreateAssistant ? firstTaskReply(items) : null;
   const scroller = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
@@ -76,15 +86,15 @@ export function MessageList({
     return () => observer.disconnect();
   }, []);
 
-  function locate(messageId: string): void {
+  const locate = useCallback((messageId: string) => {
     askedAt.current = null;
     setMissing(false);
     setLocating(messageId);
-  }
+  }, []);
 
   useEffect(() => {
     if (focusMessageId) locate(focusMessageId);
-  }, [focusMessageId]);
+  }, [focusMessageId, locate]);
 
   useEffect(() => {
     if (!locating) return;
@@ -125,48 +135,52 @@ export function MessageList({
   }, [highlight]);
 
   return (
-    <div
-      ref={scroller}
-      className="chat-stream"
-      onScroll={(event) => {
-        const node = event.currentTarget;
-        const previous = lastViewport.current;
-        if (pinned.current && previous && node.clientHeight < previous.height && node.scrollTop >= previous.top) {
-          node.scrollTop = node.scrollHeight;
-        }
-        lastViewport.current = { height: node.clientHeight, top: node.scrollTop };
-        pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight <= NEAR_BOTTOM_PX;
-        if (pinned.current && !locating && document.visibilityState !== 'hidden') onLatestVisible?.();
-        if (node.scrollTop <= NEAR_TOP_PX && loadOlder && !loadingOlder) loadOlder();
-      }}
-    >
-      {loadOlder && (
-        <div className="chat-stream__older">
-          <Button variant="ghost" size="sm" loading={loadingOlder} disabled={loadingOlder} onClick={loadOlder}>
-            加载更多消息
-          </Button>
-        </div>
-      )}
-      {historyNotice && <p className="chat-stream__notice" role="status">{historyNotice}</p>}
-      <ol ref={list} className="chat-stream__list" aria-label="消息">
-        {items.map(item => {
-          if (item.kind === 'time') {
-            return <li key={item.id} className="chat-stream__time" role="separator" aria-label={item.label}>{item.label}</li>;
+    <>
+      {topic && <MessageSearch key={scope} items={items} locate={locate} older={loadOlder} busy={loadingOlder} />}
+      {topic && target && readable(target) && <MessageDetails item={target} topic={topic} close={close} />}
+      <div
+        ref={scroller}
+        className="chat-stream"
+        onScroll={(event) => {
+          const node = event.currentTarget;
+          const previous = lastViewport.current;
+          if (pinned.current && previous && node.clientHeight < previous.height && node.scrollTop >= previous.top) {
+            node.scrollTop = node.scrollHeight;
           }
-          if (item.kind === 'event') {
-            return <li key={item.id} className="chat-stream__event" data-message-id={item.id}>
-              {item.bodyNotRecorded ? '这条消息没有保存正文。' : item.text}
-            </li>;
-          }
-          return (
-            <MessageRow key={item.id} item={item}
-              hint={hint?.id === item.id && assistantOwner && onCreateAssistant
-                ? { owner: assistantOwner, create: onCreateAssistant, task: hint.task } : undefined} onOpenReference={onOpenReference} onQuote={onQuote}
-              onLocate={locate} highlighted={highlight === item.id} recapActions={recapActions} />
-          );
-        })}
-      </ol>
-      {missing && <p className="chat-stream__locate" role="status">找不到这条消息</p>}
-    </div>
+          lastViewport.current = { height: node.clientHeight, top: node.scrollTop };
+          pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight <= NEAR_BOTTOM_PX;
+          if (pinned.current && !locating && document.visibilityState !== 'hidden') onLatestVisible?.();
+          if (node.scrollTop <= NEAR_TOP_PX && loadOlder && !loadingOlder) loadOlder();
+        }}
+      >
+        {loadOlder && (
+          <div className="chat-stream__older">
+            <Button variant="ghost" size="sm" loading={loadingOlder} disabled={loadingOlder} onClick={loadOlder}>
+              加载更多消息
+            </Button>
+          </div>
+        )}
+        {historyNotice && <p className="chat-stream__notice" role="status">{historyNotice}</p>}
+        <ol ref={list} className="chat-stream__list" aria-label="消息">
+          {items.map(item => {
+            if (item.kind === 'time') {
+              return <li key={item.id} className="chat-stream__time" role="separator" aria-label={item.label}>{item.label}</li>;
+            }
+            if (item.kind === 'event') {
+              return <li key={item.id} className="chat-stream__event" data-message-id={item.id}>
+                {item.bodyNotRecorded ? '这条消息没有保存正文。' : item.text}
+              </li>;
+            }
+            return (
+              <MessageRow key={item.id} item={item} onInspect={topic && readable(item) ? id => inspect({ id, scope }) : undefined}
+                hint={hint?.id === item.id && assistantOwner && onCreateAssistant
+                  ? { owner: assistantOwner, create: onCreateAssistant, task: hint.task } : undefined} onOpenReference={onOpenReference} onQuote={onQuote}
+                onLocate={locate} highlighted={highlight === item.id} recapActions={recapActions} />
+            );
+          })}
+        </ol>
+        {missing && <p className="chat-stream__locate" role="status">找不到这条消息</p>}
+      </div>
+    </>
   );
 }
