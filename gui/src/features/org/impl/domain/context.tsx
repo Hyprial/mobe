@@ -178,9 +178,9 @@ export function OrgDomainProvider({
       }
     };
     const beginBackoff = () => schedule();
-    const recover = () => {
-      if (!active || refreshing || document.visibilityState === 'hidden') return;
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const recover = (force = false) => {
+      if (!active || refreshing || (!force && document.visibilityState === 'hidden')) return;
+      if (!force && typeof navigator !== 'undefined' && navigator.onLine === false) {
         beginBackoff();
         return;
       }
@@ -196,7 +196,7 @@ export function OrgDomainProvider({
       recoveryController?.abort();
       recoveryController = new AbortController();
       const reads: Promise<unknown>[] = [];
-      if (listNeedsRecovery) reads.push(gateway.refresh(null));
+      if (listNeedsRecovery) reads.push(gateway.refreshShared ? gateway.refreshShared(null) : gateway.refresh(null));
       for (const { orgId, detail } of detailReads) {
         const roster = detail.pendingRoster ?? detail.rosterScope;
         reads.push(roster
@@ -207,17 +207,19 @@ export function OrgDomainProvider({
         refreshing = false;
       });
     };
-    window.addEventListener('online', recover);
-    window.addEventListener('focus', recover);
-    document.addEventListener('visibilitychange', recover);
+    const recoverOnline = () => recover(true);
+    const recoverPassive = () => recover();
+    window.addEventListener('online', recoverOnline);
+    window.addEventListener('focus', recoverPassive);
+    document.addEventListener('visibilitychange', recoverPassive);
     window.addEventListener('offline', beginBackoff);
     return () => {
       active = false;
       recoveryController?.abort();
       clearTimeout(timer);
-      window.removeEventListener('online', recover);
-      window.removeEventListener('focus', recover);
-      document.removeEventListener('visibilitychange', recover);
+      window.removeEventListener('online', recoverOnline);
+      window.removeEventListener('focus', recoverPassive);
+      document.removeEventListener('visibilitychange', recoverPassive);
       window.removeEventListener('offline', beginBackoff);
     };
   }, [gateway, source.autoload]);

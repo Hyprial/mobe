@@ -569,13 +569,14 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         listReadGeneration = undefined;
       }
 
-      function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly requireApplied?: boolean; readonly receipt?: OrgSummary }): Promise<OrgResult> {
+      function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly requireApplied?: boolean; readonly receipt?: OrgSummary; readonly shared?: boolean }): Promise<OrgResult> {
         if (!options?.checkEmpty || options.receipt) {
           const key = orgId ?? store.get().currentOrgId;
-          if (!options?.receipt && activeListRead && activeListRead.key === key) return activeListRead.promise;
+          if (options?.shared && activeListRead && activeListRead.key === key) return activeListRead.promise;
+          if (!options?.shared) activeListRead = undefined;
           membershipRead = undefined;
           const read = readList(orgId, false, options?.listOnly, options?.receipt);
-          if (!options?.receipt) {
+          if (options?.shared && !options?.receipt) {
             const tracked = read.finally(() => {
               if (activeListRead?.promise === tracked) activeListRead = undefined;
             });
@@ -820,6 +821,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
 
       return {
         refresh,
+        refreshShared: (orgId: string | null) => refresh(orgId, { shared: true }),
         ...requestActions,
         async verifyMembership(org, owner, isCurrent = () => true) {
           const refusal = orgMethodRefusal(access, 'verifyMembership');

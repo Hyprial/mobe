@@ -200,6 +200,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
   const batchBlockedIds = new Set<string>();
   const activeBatchIds = new Set<string>();
   const pendingSeen = new Map<string, { readonly generation: number; readonly isLive: () => boolean }>();
+  const knownSeqById = new Map<string, number>();
 
   const applySeenBoundary = (items: readonly NoticeItem[]): readonly NoticeItem[] => (
     seenThroughSeq === null
@@ -225,7 +226,8 @@ function createStore(port: NotificationsPort): NotificationsStore {
     if (generation !== statusGeneration) return;
     if (outcome.status === 'ok') {
       lastAppliedStatusMutation = Math.max(lastAppliedStatusMutation, mutationAtStart);
-      set({ unseenCount: Math.max(outcome.value.unseenCount, postMutationListObserved ? localUnseenCount() : 0) });
+      const localFloor = state.status === 'error' ? 0 : postMutationListObserved ? localUnseenCount() : 0;
+      set({ unseenCount: Math.max(outcome.value.unseenCount, localFloor) });
     }
   };
 
@@ -254,6 +256,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
       return false;
     }
     const { items, nextCursor } = outcome.value;
+    for (const item of items) knownSeqById.set(item.id, item.seq);
     const visible = visibleItems(items, unseenOnly);
     const unseenIds = new Set(visible.filter((item) => item.unseen).map((item) => item.id));
     const visibleById = new Map(visible.map((item) => [item.id, item] as const));
@@ -297,6 +300,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
       return outcome;
     }
     const known = new Set(state.items.map((item) => item.id));
+    for (const item of outcome.value.items) knownSeqById.set(item.id, item.seq);
     const added = visibleItems(outcome.value.items).filter((item) => !known.has(item.id));
     for (const item of added) {
       if (item.unseen && !presentationTokens.has(item.id)) presentationTokens.set(item.id, nextPresentationToken++);
@@ -327,6 +331,10 @@ function createStore(port: NotificationsPort): NotificationsStore {
     }
     if (state.status !== 'ready') return;
     const item = state.items.find((candidate) => candidate.id === eventId);
+    if (seenThroughSeq !== null && (knownSeqById.get(eventId) ?? Number.POSITIVE_INFINITY) <= seenThroughSeq) {
+      presentationTokens.delete(eventId);
+      return;
+    }
     if (!item?.unseen && !presentationTokens.has(eventId)) return;
     const operation = (async () => {
       const mutation = ++seenMutationGeneration;
@@ -346,7 +354,9 @@ function createStore(port: NotificationsPort): NotificationsStore {
             set({ items, status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status });
           }
         } else if (state.status === 'ready') {
-          set({ items, unseenCount: items.filter((candidate) => candidate.unseen).length });
+          const localCount = items.filter((candidate) => candidate.unseen).length;
+          const unseenCount = Math.max(outcome.value.unseenCount, localCount);
+          set({ items, unseenCount });
         }
         return;
       }
@@ -420,13 +430,20 @@ function createStore(port: NotificationsPort): NotificationsStore {
     const outcome = await port.seen({ throughSeq });
     for (const id of ids) activeBatchIds.delete(id);
     if (outcome.status !== 'ok') {
-      for (const id of ids) batchBlockedIds.delete(id);
+      for (const id of ids) {
+        batchBlockedIds.delete(id);
+        const item = state.items.find((candidate) => candidate.id === id);
+        if (item?.unseen && !presentationTokens.has(id)) presentationTokens.set(id, nextPresentationToken++);
+      }
       await refreshStatus();
       set({ markingAllSeen: false });
       return;
     }
     seenThroughSeq = Math.max(seenThroughSeq ?? 0, throughSeq);
     for (const id of ids) confirmedSeenIds.add(id);
+    for (const [id, seq] of knownSeqById) {
+      if (seq <= seenThroughSeq) presentationTokens.delete(id);
+    }
     if (mutation !== seenMutationGeneration || listGeneration !== generation) {
       const items = state.unseenOnly
         ? applyConfirmedSeen(state.items).filter((item) => item.unseen)
