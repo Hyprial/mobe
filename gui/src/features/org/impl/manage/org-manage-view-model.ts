@@ -149,7 +149,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
 
   const isSub = chain.length > 1;
   const rosterIssue = input.detailError ?? detail.identityIssue;
-  const people = rosterIssue ? detail.previousRoster ?? null : detail.people;
+  const people = rosterIssue ? detail.presentationRoster ?? detail.previousRoster ?? null : detail.people;
   const rosterWritable = !rosterIssue && !listError && !!rosterAuthority(snapshot, summary.id);
   const children = childOrgs(orgs, summary.id);
   const tabs: OrgManageTab[] = ['basics'];

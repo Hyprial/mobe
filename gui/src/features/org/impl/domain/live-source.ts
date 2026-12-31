@@ -427,6 +427,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       const agentsByOrg = new Map<string, readonly OrgAgentRecord[] | null>();
       const rosterAccess = createRosterAccess(agentsByOrg);
       const detailLoadGeneration = new Map<string, symbol>();
+      const detailReadPending = new Set<string>();
       const confirmedPolicyByOrg = new Map<string, { accept: boolean; write: symbol | undefined }>();
       let listReadGeneration: symbol | undefined;
       let joinInFlight = false;
@@ -677,7 +678,9 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
               nextAgentsByOrg.get(target) ?? null,
               nextSpaceByOrg.get(target) ?? null,
             );
-            if (detailLoadGeneration.get(target) === detailGeneration) accepted = read;
+            if (detailLoadGeneration.get(target) === detailGeneration) {
+              accepted = read;
+            }
           }
           if (listReadGeneration !== generation) return stale;
           spaceByOrg.clear();
@@ -852,6 +855,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           const stale: OrgResult = recheck?.requireApplied
             ? { kind: 'skipped', message: '' } : { kind: 'ok', value: undefined };
           const generation = beginDetailRead(orgId);
+          detailReadPending.add(orgId);
           store.update((state) => {
             const detail = state.details[orgId];
             return detail ? { ...state, details: { ...state.details, [orgId]: { ...detail, membersStatus: 'loading' } } } : state;
@@ -861,6 +865,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             if (detailLoadGeneration.get(orgId) !== generation) {
               return stale;
             }
+            detailReadPending.delete(orgId);
             store.update((state) => rosterAccess.visible({
               ...state,
               details: { ...state.details, [orgId]: confirmedDetail(orgId, read, state.details[orgId]) },
@@ -868,6 +873,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             return { kind: 'ok', value: undefined };
           } catch (error) {
             if (detailLoadGeneration.get(orgId) !== generation) return stale;
+            detailReadPending.delete(orgId);
             store.update((state) => {
               const detail = state.details[orgId];
               return detail
@@ -876,6 +882,9 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             });
             return withMessage(failed(error), ORG_COPY.refreshFailed(reasonFor(error)));
           }
+        },
+        isDetailReadPending(orgId) {
+          return detailReadPending.has(orgId);
         },
         async createOrg(name, parent, requestedSpaceId) {
           invalidateMembershipCheck();

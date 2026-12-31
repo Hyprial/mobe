@@ -14,6 +14,7 @@ export function canDeleteSubOrg(snapshot: OrgDomainSnapshot, id: string, name: s
   const [child] = matches;
   return !!child.parentId && child.name === name && child.role === 'owner'
     && !snapshot.leftOrgs?.includes(id) && !snapshot.details[id]?.identityIssue
+    && !snapshot.details[id]?.seatConflict
     && !membershipRevoked(snapshot.details[id]) && !membershipRevoked(snapshot.details[child.parentId]);
 }
 
@@ -33,7 +34,7 @@ function redacted(detail: OrgDetail, seatConflict: boolean): OrgDetail {
     identityError: detail.identityError,
     identityIssue: detail.identityError === 'ORG_ACTION_NOT_AUTHORIZED'
       ? '你已无权查看这个组织。请联系组织所有者核对成员状态。' : detail.identityIssue,
-    people: null, presentationRoster: detail.people ?? undefined, agents: null, machines: null, network: null, spaces: null,
+    people: null, agents: null, machines: null, network: null, spaces: null,
     files: {}, trash: {}, config: null, routes: null, stats: null, updatedAt: detail.updatedAt,
   };
 }

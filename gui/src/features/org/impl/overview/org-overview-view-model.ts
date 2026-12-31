@@ -260,8 +260,7 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
 
   const directory = snapshot.orgAgentDirectory?.[summary.id] ?? null;
   const rosterIssue = input.detailError ?? detail.identityIssue;
-  const people = detail.people ?? detail.presentationRoster ?? detail.previousRoster ?? null;
-  console.error('DEBUG_MODEL', summary.id, people?.map(person => person.account), detail.identityIssue, detail.presentationRoster?.length);
+  const people = rosterIssue ? detail.presentationRoster ?? detail.previousRoster ?? null : detail.people;
   const children = childOrgs(orgs, summary.id);
   const root = ancestry(orgs, summary)[0]!;
   const isSub = summary.parentId !== null && root.id !== summary.id;

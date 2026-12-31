@@ -570,6 +570,7 @@ export interface OrgGateway {
    * 切换查看对象时由页面显式调用，绝不自动调用 org.fetch。
    */
   loadOrgDetail(orgId: string, recheck?: { readonly roster: PendingRoster; readonly signal: AbortSignal } | { readonly requireApplied: true }): Promise<OrgResult>;
+  isDetailReadPending?(orgId: string): boolean;
   previewRemoveMember(orgId: string, personId: string): Promise<OrgResult<RemovalPreview>>;
   removeMember(orgId: string, personId: string, revision: number): Promise<OrgResult>;
   previewLeave(orgId: string): Promise<OrgResult<LeavePreview>>;
