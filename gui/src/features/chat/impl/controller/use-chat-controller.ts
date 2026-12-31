@@ -445,6 +445,7 @@ function useChatProjection({
     && unaddressable === '这个 Agent 已不在目录中，只能查看。'
     ? CHAT_ORIGINAL_SERVICE_UNAVAILABLE : null;
   const sendable = !directEntry?.historyRevoked && capabilities.chatSend !== undefined && trusted && unaddressable === null
+    && serviceUnavailableNotice === null
     && (capabilities.chatTargets !== undefined
       || Boolean(verified.row && verified.row.uri === directSelected)
       || (selection.kind === 'session' && confirmed && isCanonicalAgentUri(selection.peer)));
