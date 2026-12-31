@@ -67,7 +67,7 @@ def start_profile(peer, name):
     return str(work), target
 
 
-def local_daemon(binary, root, stack, model, tools, mode, owner=E2E_TEST_OWNER):
+def local_daemon(binary, root, stack, model, tools, mode, owner=E2E_TEST_OWNER, *, configure=None):
     ready = prepare_ready_home(root / "home", state_dir=root / "state", owner=owner,
                                user_id=paired_user_id(owner), issuer=E2E_TEST_ISSUER)
     peer = IsolatedDaemon(binary, root, ready.node_id, committed_test_identity=owner == E2E_TEST_OWNER)
@@ -88,6 +88,8 @@ def local_daemon(binary, root, stack, model, tools, mode, owner=E2E_TEST_OWNER):
         if mode != "draft":
             add_local_provider(magpie, model.openai_base_url, "local-product-test-only")
             magpie.require_safe()
+            if configure:
+                configure(magpie, model)
     if mode == "create":
         enable_proposals(model)
         peer.use_test_org_registry()
