@@ -234,6 +234,9 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       }
       console.log('F18.02 proof platform=matched model=matched credential=masked together=' + together);
     });
+  } catch (error) {
+    if (receipts.includes(false)) await check('outcome', () => assert.fail('Original binding receipt rejected'));
+    throw error;
   } finally {
     page.off('request', listen);
     try {

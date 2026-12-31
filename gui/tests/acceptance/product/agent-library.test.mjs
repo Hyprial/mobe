@@ -129,6 +129,10 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
     isVisible: async () => available && label === (loading ? '正在读取资料' : '运行设置'),
     getAttribute: async () => String((label === '资料库') === (available && !left)),
     click: async () => {
+      if (link?.interrupt?.label === label) {
+        await new Promise(resolve => setImmediate(resolve));
+        throw link.interrupt.error;
+      }
       if (label === '编辑资料') {
         if (link?.before) describe(link.before);
         if (!link?.noClick) session.emit('Performance.metrics', {
@@ -215,7 +219,7 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
     page, initialSession: { catalog: missing ? null : catalog },
     count: key => key === name ? count : 0,
   };
-  const results = {};
+  const results = link?.results ?? {};
   await run.exercise({
     block: key => { if (results[key] !== 'FAIL') results[key] = 'BLOCKED'; },
     check: async (key, fn) => {
@@ -229,8 +233,7 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
         return false;
       }
     },
-  });
-  delete run.tick;
+  }).finally(() => { delete run.tick; });
   assert.equal(page.listenerCount('request'), 0);
   assert.ok(left && stopped);
   assert.equal(session.listenerCount('Network.requestWillBeSent'), 0);
@@ -364,6 +367,22 @@ for (const [label, link, verdict] of [
 ]) test('F18.02 separate views: ' + label, async () => {
   assert.equal(await inspect(false, [], [], { link }), verdict);
 });
+
+for (const [label, stage] of [['资料库', 'panel'], ['编辑资料', 'panel'], ['运行', 'edit']]) {
+  for (const conflict of [true, false]) {
+    test('F18.02 interrupts at ' + label + (conflict ? ' after a revision conflict' : ' without a conflict'), async () => {
+      const results = {};
+      const finalRead = vi.fn();
+      const interrupt = { label, error: new Error('page closed') };
+      const change = (scope, c) => { if (conflict && scope === stage) c.revision += 1; };
+      const link = { change, interrupt, results, finalRead };
+      await assert.rejects(inspect(false, [], [], { link }), error => error === interrupt.error);
+      assert.equal(results.outcome, conflict ? 'FAIL' : undefined);
+      assert.equal(finalRead.mock.calls.length, 0);
+      assert.equal(run.browser.page.listenerCount('request'), 0);
+    });
+  }
+}
 
 for (const stage of ['panel', 'edit']) {
   for (const timing of ['before', 'during']) {
