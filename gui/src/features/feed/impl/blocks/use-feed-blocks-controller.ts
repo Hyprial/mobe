@@ -620,7 +620,8 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   const openSource = useCallback((blockKey: string) => {
     const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
     if (!item || item.remoteOnly) return;
-    navigate({ page: 'chat', conversationId: item.conversationId, focusMessageId: item.blockId });
+    navigate({ page: 'chat', conversationId: item.conversationId, focusMessageId: item.blockId,
+      ...(item.org ? { orgId: item.org } : {}) });
   }, [navigate]);
 
   const nowMs = now();

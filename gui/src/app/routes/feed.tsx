@@ -9,6 +9,7 @@
  * - The route and badge follow the organisation switcher. A pending organisation list cannot trigger an unscoped read.
  * - The read dwell stops while any shell popover or modal is open (`state.shell.popover`).
  */
+import { useCallback } from 'react';
 import { ErrorState, LoadingState } from '../../components/primitives';
 import { ShellPage } from '../../components/shell';
 import { useNotifyUnavailable } from '../../components/notifications';
@@ -43,8 +44,9 @@ type FeedContext = RouteContext<FeedPorts>;
 type FeedPageRoute = Extract<GuiRoute, { page: 'feed' }>;
 
 /** The organisation the feed asks the daemon about. */
-export function viewedOrg(ctx: FeedContext, snapshot?: OrgDomainSnapshot): string | null | undefined {
+export function viewedOrg(ctx: FeedContext, snapshot?: OrgDomainSnapshot, requestedOrgId?: string): string | null | undefined {
   const resolved = snapshot ?? useOrgDomain().snapshot;
+  if (requestedOrgId !== undefined) return typeof requestedOrgId === 'string' && requestedOrgId.trim() ? requestedOrgId : undefined;
   if (resolved.status === 'unwired') return ctx.shell.currentOrgId;
   if (resolved.orgs === null) return undefined;
   return resolveViewedOrgId(ctx.shell.currentOrgId, resolved);
@@ -60,13 +62,15 @@ function servedNotifications(ctx: Pick<FeedContext, 'ports' | 'canCall'>): Notif
 
 function FeedGate({ ctx, route }: { readonly ctx: FeedContext; readonly route: FeedPageRoute }) {
   const { snapshot, gateway } = useOrgDomain();
-  const org = viewedOrg(ctx, snapshot);
+  const org = viewedOrg(ctx, snapshot, route.orgId);
   if (org === undefined) {
     return (
       <ShellPage title="动态">
-        {snapshot.status === 'error'
-          ? <ErrorState message="无法读取当前组织。" retryable onRetry={() => void gateway.refresh(null)} />
-          : <LoadingState />}
+        {route.orgId !== undefined
+          ? <ErrorState message="无法识别这条动态的来源组织。" />
+          : snapshot.status === 'error'
+            ? <ErrorState message="无法读取当前组织。" retryable onRetry={() => void gateway.refresh(null)} />
+            : <LoadingState />}
       </ShellPage>
     );
   }
@@ -76,6 +80,12 @@ function FeedGate({ ctx, route }: { readonly ctx: FeedContext; readonly route: F
 function FeedPage({ ctx, route, org }: { ctx: FeedContext; route: FeedPageRoute; org: string | null }) {
   const notifyUnavailable = useNotifyUnavailable();
   const feed = servedFeed(ctx);
+  const { navigate: open } = ctx.shell;
+  const navigate = useCallback((next: GuiRoute) => {
+    if (next.page === 'feed' && next.orgId === undefined && route.orgId !== undefined) {
+      open({ ...next, orgId: route.orgId });
+    } else open(next);
+  }, [open, route.orgId]);
   const { model, actions } = useFeedController({
     feed,
     draftOwner: ctx.state.sessionIdentity,
@@ -85,14 +95,14 @@ function FeedPage({ ctx, route, org }: { ctx: FeedContext; route: FeedPageRoute;
     route,
     viewedOrg: org,
     popoverOpen: (ctx.state.shell?.popover ?? null) !== null,
-    navigate: ctx.shell.navigate,
+    navigate,
     toast: ctx.shell.toast,
     notifyUnavailable,
   });
   const declined = () => notifyUnavailable('动态');
   return <FeedView model={model} actions={feed ? actions : {
     onSelectList: declined,
-    onClearFilter: () => ctx.shell.navigate({ page: 'feed' }),
+    onClearFilter: () => navigate({ page: 'feed' }),
     onRetry: declined,
   }} />;
 }
