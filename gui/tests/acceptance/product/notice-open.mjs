@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { waitFor } from '../support/home.mjs';
 import { observedProduct } from './daily-result.mjs';
-import { offlineReceipt, onlineReceipt, openReceipt, previewReceipt } from './notice-receipt.mjs';
+import { offlineReceipt, onlineReceipt, openReceipt, previewReceipt, visitorIdentity, visitorRefusal } from './notice-receipt.mjs';
 import { badge, joinedNotices, noticeDesk, popup, row, settle, show, visitMember } from './notices.mjs';
 
 function observe(page, space) {
@@ -10,7 +10,9 @@ function observe(page, space) {
   const failed = new Set();
   const endpoint = new URL(page.url()).origin + '/daemon/request/';
   const request = r => {
-    if (r.method() === 'POST' && r.url() === endpoint + 'notifications.seen') writes.push(r.postDataJSON());
+    if (r.method() === 'POST' && r.url() === endpoint + 'notifications.seen') {
+      writes.push(r.frame() === page.mainFrame() ? r.postDataJSON() : null);
+    }
   };
   const refused = r => {
     if (r.method() !== 'POST' || r.frame() !== page.mainFrame() || !r.url().startsWith(endpoint)) return;
@@ -59,24 +61,21 @@ async function unavailableTarget(session, { check }) {
     const { space } = orgs[1];
     const peer = 'visitor-1@example.invalid';
     const members = (await ipc('orgfs.members', { spaceId: space })).members;
-    const visitors = members.filter(m => m.user === 'user:' + peer);
-    assert.equal(visitors.length, 1);
+    visitorIdentity(members, space, peer);
     assert.equal(b.target.org, orgs[1].org);
     await show(page, b);
     const before = [[b.id, true], [a.id, true]];
     assert.deepEqual(await settle(session), before);
     assert.equal(session.count('notifications.seen'), 0);
-    await visitMember(page, b);
-    if (visitors[0].uidRef) {
-      await member(page, peer).first().waitFor();
-      assert.deepEqual(await settle(session), [[b.id, false], [a.id, true]]);
-      assert.equal(session.count('notifications.seen'), 1);
-      await badge(page, 1);
-      return;
-    }
-    await roster(page).getByText(/失败|重试|无法|未能确认/u).first().waitFor();
+    await row(page, b).getByRole('button').click();
+    await popup(page).waitFor({ state: 'hidden' });
+    const view = page.locator('.org-overview');
+    const refusal = view.getByText(visitorRefusal).filter({ visible: true }).first();
+    await refusal.waitFor();
     assert.deepEqual(await settle(session), before);
-    assert.equal(await member(page, peer).count(), 0);
+    assert.ok(await refusal.isVisible());
+    assert.equal(await view.getByText(peer, { exact: true }).count(), 0);
+    visitorIdentity((await ipc('orgfs.members', { spaceId: space })).members, space, peer);
     assert.equal(session.count('notifications.seen'), 0);
     await badge(page, 2);
     console.log('unverified membership refused, both notifications retained');

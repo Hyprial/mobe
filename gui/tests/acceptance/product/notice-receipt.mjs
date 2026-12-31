@@ -31,3 +31,12 @@ export function onlineReceipt(receipt) {
   assert.deepEqual(repeated, after);
   assert.deepEqual([dots, aUnread], [1, 1]);
 }
+
+export function visitorIdentity(members, space, peer) {
+  const matches = members.filter(member => member.user === 'user:' + peer);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].space_id, space);
+  assert.ok(!Object.hasOwn(matches[0], 'uidRef'));
+}
+
+export const visitorRefusal = /(?:成员|组织)读取失败|(?:成员身份|名册).{0,15}(?:无法核验|未核验|未能确认|未通过|尚未通过)|请确认双方选中了同一组织，?再重新读取名册/u;

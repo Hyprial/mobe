@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { beforeClick, groupSnapshot, matchesWindow, received } from './member-unread.mjs';
+import { beforeClick, controlMember, groupSnapshot, matchesWindow, received } from './member-unread.mjs';
 
 const a = { address: 'user:u.a' }, b = { address: 'user:u.b' };
 const ref = { conversationId: 'direct', legacyConversationId: 'thread', peer: b.address };
@@ -129,5 +129,25 @@ test('an incorrect sidebar total fails its phase without preventing later indepe
       assert.equal(await initialDirect(check, phase, { ...view, ...patch }, 'direct'), false);
       assert.deepEqual(record.splice(0), [phase]);
     }
+  }
+});
+
+test('only wait for membership while the new control group propagates', async () => {
+  const actor = { from: 'b', call: async () => {
+    throw new Error(JSON.stringify({ code }));
+  } };
+  let code = 'CONVERSATION_NOT_FOUND';
+  const probe = () => controlMember(actor, 'g.control', 'a');
+  assert.equal(await probe(), false);
+  code = 'CONVERSATION_NOT_MEMBER';
+  assert.equal(await probe(), false);
+  code = 'ORG_SPACE_NOT_JOINED';
+  await assert.rejects(probe, /ORG_SPACE_NOT_JOINED/u);
+  const group = { self: 'b', createdBy: 'a', conversationId: 'g.control' };
+  actor.call = async () => group;
+  assert.equal(await probe(), true);
+  for (const key of Object.keys(group)) {
+    actor.call = async () => ({ ...group, [key]: 'wrong' });
+    await assert.rejects(probe, assert.AssertionError);
   }
 });

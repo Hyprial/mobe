@@ -15,6 +15,19 @@ import { bell, snapshot } from './notices.mjs';
 import { field, item, select } from './publication.mjs';
 import { assertSidebar, sidebarCounts } from './unread-state.mjs';
 
+export async function controlMember(actor, conversationId, creator) {
+  try {
+    const view = await actor.call('conversations.get', { conversationId });
+    assert.equal(view.self, actor.from);
+    assert.equal(view.createdBy, creator);
+    assert.equal(view.conversationId, conversationId);
+    return true;
+  } catch (error) {
+    if (['CONVERSATION_NOT_FOUND', 'CONVERSATION_NOT_MEMBER'].includes(applicationCode(error))) return false;
+    throw error;
+  }
+}
+
 async function seedControl(a, b, org) {
   const { agent } = await a.ipc('agent.create', { name: 'control-bot' });
   const { conversationId } = await a.call('conversations.create', {
@@ -27,17 +40,7 @@ async function seedControl(a, b, org) {
   await a.call('conversations.post', {
     conversationId, message: '群内起始', summary: '群内起始', idempotencyKey: randomUUID(),
   });
-  await waitFor(async () => {
-    try {
-      const view = await b.call('conversations.get', { conversationId });
-      assert.equal(view.self, b.from);
-      assert.equal(view.createdBy, a.from);
-      return view.conversationId === conversationId;
-    } catch (error) {
-      if (applicationCode(error) === 'CONVERSATION_NOT_FOUND') return false;
-      throw error;
-    }
-  }, 'other member in control group', 45000);
+  await waitFor(() => controlMember(b, conversationId, a.from), 'other member in control group', 45000);
   const message = '群内保留' + randomUUID().slice(0, 5);
   const result = await b.call('conversations.post', {
     conversationId, message, summary: message, idempotencyKey: randomUUID(),

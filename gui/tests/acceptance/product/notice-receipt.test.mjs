@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { onlineReceipt, openReceipt } from './notice-receipt.mjs';
+import { onlineReceipt, openReceipt, visitorIdentity, visitorRefusal } from './notice-receipt.mjs';
 
 const events = [{ id: 'a', seq: 4, unseen: true }, { id: 'b', seq: 7, unseen: true }];
 const before = [['b', true], ['a', true]];
@@ -45,3 +45,28 @@ test('a successful online control cannot satisfy recovery of the original window
     assert.throws(() => onlineReceipt({ ...online, ...patch }), assert.AssertionError);
   }
 });
+
+const guest = { space_id: 'east', user: 'user:visitor-1@example.invalid' };
+const verify = rows => visitorIdentity(rows, 'east', 'visitor-1@example.invalid');
+test('the unauthenticated fixture never switches to a successful visit when given an identity', () => {
+  verify([guest]);
+  for (const variant of [{ uidRef: 'u.other' }, { uidRef: '' }, { space_id: 'west' }]) {
+    assert.throws(() => verify([{ ...guest, ...variant }]), assert.AssertionError);
+  }
+  assert.throws(() => verify([]), assert.AssertionError);
+  assert.throws(() => verify([guest, guest]), assert.AssertionError);
+});
+
+for (const text of [
+  '成员名册无法核验。组织网络尚未就绪。请稍后重试。',
+  '请确认双方选中了同一组织，再重新读取名册。若入组时只登记了设备，请联系组织所有者核对账号。',
+  '成员名册尚未通过当前账号、组织和空间核验，请重新读取。',
+  '已更新名册，仍有成员身份未核验。',
+  '成员名册未能确认，请重新读取。',
+  '成员读取失败',
+  '组织读取失败',
+]) test('accepts an explicit refusal: ' + text, () => assert.match(text, visitorRefusal));
+
+for (const text of [
+  '重新读取成员身份', '重新读取名册', '正在核对组织名册，请稍候。', '成员身份已核验', '重新读取', '创建失败', '重试', '无法私聊', '其他消息读取失败',
+]) test('unrelated or pending feedback cannot confirm refusal: ' + text, () => assert.doesNotMatch(text, visitorRefusal));
