@@ -5,7 +5,7 @@
  * later configuration step fails. Only an explicitly selected harness can start after creation.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { keepCreatedEntry, useDirectoryApproval } from '../launch/prepare';
+import { keepCreatedEntry, prepareLaunch, useDirectoryApproval } from '../launch/prepare';
 import { useFirstStart } from '../launch/first-start';
 import { identifyAgent, startCreatedAgent, type CreatedAgent, type CreationResult } from '../launch/creation';
 import { writeNavigationValue } from '../../../../lib/navigation-state';
@@ -27,6 +27,7 @@ import {
   RESPONSIBILITY_TOO_LONG_TEXT,
   cellUpdateFailureMessage,
   methodFailureMessage,
+  startFailureMessage,
   toAgentRequestError,
   type AgentRequestError,
   type AgentStartOptions,
@@ -159,6 +160,12 @@ interface EditState {
   readonly modelStatus: Readonly<Partial<Record<string, AgentModelStatus>>>;
   readonly actor: string | null;
   readonly cwd: string;
+  readonly sessionRef: string | null;
+  readonly observedCwd: string | null;
+  readonly observedCell: CellDocument | null;
+  readonly cwdVisible: boolean;
+  readonly baseCwd: string;
+  readonly cwdEditable: boolean;
   readonly startAfterCreate: boolean;
   readonly runState: string | null;
   readonly adapters: readonly AdapterInfo[] | null;
@@ -204,6 +211,12 @@ function initialState(mode: AgentEditMode, drafts: AgentDraftStore | undefined, 
     modelStatus: {},
     actor: null,
     cwd: stored?.cwd ?? '',
+    sessionRef: null,
+    observedCwd: null,
+    observedCell: null,
+    cwdVisible: mode.kind === 'create',
+    baseCwd: '',
+    cwdEditable: mode.kind === 'create',
     startAfterCreate: stored?.startAfterCreate ?? true,
     runState: null,
     adapters: null,
@@ -227,7 +240,7 @@ function retainedDraft(state: EditState): AgentEditDraft {
     ...(Object.keys(state.modelEdits).length === 0 ? {} : { modelEdits: state.modelEdits }),
     ...(state.overlaps.length > 0 ? { overlaps: state.overlaps } : {}),
     ...(state.base === null && state.publish.state === 'unknown' ? { createUnknown: true } : {}),
-    cwd: state.cwd, startAfterCreate: state.startAfterCreate, tab: state.tab,
+    cwd: state.cwd, baseCwd: state.baseCwd, startAfterCreate: state.startAfterCreate, tab: state.tab,
   };
 }
 
@@ -299,6 +312,35 @@ function runStateOf(row: AgentDirectoryRow | null): string | null {
   return row.runState.noProcess ? '未运行' : '已停止';
 }
 
+function principalOf(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  return trimmed.startsWith('user:') ? trimmed.slice(5) : trimmed;
+}
+
+function cwdEditableOf(row: AgentDirectoryRow | null, sessionIdentity: string | null | undefined): boolean {
+  return cwdVisibleOf(row, sessionIdentity) && row?.runState.runtime === 'offline';
+}
+
+function cwdVisibleOf(row: AgentDirectoryRow | null, sessionIdentity: string | null | undefined): boolean {
+  if (!row || !row.agentId || !row.owner || !principalOf(sessionIdentity)) return false;
+  if (row.deleting || !row.host || row.host === UNKNOWN_AGENT_HOST) return false;
+  if (row.runState.runtime !== 'offline') return false;
+  return principalOf(row.owner) === principalOf(sessionIdentity);
+}
+
+function validSelectedCwd(value: string): boolean {
+  return value.startsWith('/') && !value.includes('\u0000');
+}
+
+function restoreErrorOf(error: AgentRequestError): string | null {
+  if (!error.data || typeof error.data !== 'object') return null;
+  const restoreError = (error.data as { restoreError?: unknown }).restoreError;
+  if (!restoreError || typeof restoreError !== 'object') return null;
+  const message = (restoreError as { message?: unknown }).message;
+  return typeof message === 'string' && message.trim() ? message.trim() : '会话恢复失败';
+}
+
 function adapterOf(draft: CellDraft, ref: string): string | null {
   const value = draft.members.find((member) => member.ref === ref)?.data?.adapter;
   return typeof value === 'string' && value !== '' ? value : null;
@@ -332,7 +374,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     setState((s) => ({ ...s, draft: change(s.draft) }));
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (ignoreDraft = false) => {
     const read = inputRef.current.ports;
     if (agentId === null || !active.current) return;
     if (!read?.cellGet) {
@@ -354,13 +396,17 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     }
     if (seq !== loadSeq.current) return;
     const row = directoryRow(rows, agentId);
-    const stored = inputRef.current.drafts?.get(draftKey(agentId, inputRef.current.sessionIdentity));
+    const stored = ignoreDraft ? undefined : inputRef.current.drafts?.get(draftKey(agentId, inputRef.current.sessionIdentity));
     const rebased = stored && stored.base?.revision !== got.cell.revision
       ? rebaseDraft(stored.base ?? EMPTY_CELL, stored.draft, got.cell)
       : null;
     const draft = rebased?.draft ?? stored?.draft ?? draftFromCell(got.cell);
     const overlaps = [...new Set([...(stored?.overlaps ?? []), ...(rebased?.overlaps ?? [])])];
     const baseDisplayName = row ? row.displayName : null;
+    const cwdEditable = cwdEditableOf(row, inputRef.current.sessionIdentity);
+    const cwdVisible = cwdVisibleOf(row, inputRef.current.sessionIdentity);
+    const baseCwd = cwdEditable ? stored?.baseCwd ?? row?.cwd ?? '' : row?.cwd ?? '';
+    const cwd = cwdEditable ? stored?.cwd ?? row?.cwd ?? '' : row?.cwd ?? '';
     patch((s) => ({
       status: 'ready',
       error: null,
@@ -378,7 +424,13 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       ...(stored?.pendingModel ? { review: true, publish: { state: 'unknown', message: MODEL_READBACK_REQUIRED } } : {}),
       actor: row?.actor ?? null,
       agentDirectory: rows,
-      cwd: row?.cwd ?? '',
+      cwd,
+      sessionRef: row?.sessionRef ?? null,
+      observedCwd: row?.cwd ?? null,
+      observedCell: got.cell,
+      cwdVisible,
+      baseCwd,
+      cwdEditable,
       runState: runStateOf(row), ...(s.base === null ? modelChoiceEditor(inputRef.current.mode, row) : {}),
       tab: s.base === null ? modeTab ?? stored?.tab ?? s.tab : s.tab,
     }));
@@ -563,6 +615,191 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     }
   }, [agentId, key, load, modelInputsValid, patch, publishFailed, rejectTooLong]);
 
+  const startEdited = useCallback(async () => {
+    const current = inputRef.current;
+    const write = current.ports;
+    const s = stateRef.current;
+    const shell = current.shell;
+    const selected = s.cwd.trim();
+    if (!active.current || agentId === null || !s.cwdEditable || !write?.start || !write.list || !write.cellGet
+        || publishing.current || s.publish.state !== 'idle') return;
+    if (s.base === null || !draftUnchanged(s.base, s.draft) || Object.keys(s.modelEdits).length > 0 || pendingName(s) !== null) {
+      shell.notify({ tone: 'warning', text: '工作目录需单独保存并启动，请先处理其他草稿改动。' });
+      return;
+    }
+    if (!validSelectedCwd(selected)) {
+      shell.notify({ tone: 'warning', text: '工作目录必须是非空的绝对路径。' });
+      return;
+    }
+    publishing.current = true;
+    patch({ publish: { state: 'busy' } });
+    const liveStart = () => active.current
+      && inputRef.current.ports === write
+      && inputRef.current.sessionIdentity === current.sessionIdentity
+      && inputRef.current.mode.kind === 'edit'
+      && inputRef.current.mode.agentId === agentId
+      && stateRef.current.actor === s.actor;
+    const resetStaleStart = () => {
+      if (!active.current) return;
+      if (inputRef.current.mode.kind !== 'edit' || inputRef.current.mode.agentId !== agentId) return;
+      patch({ publish: IDLE });
+    };
+    try {
+      const listedBefore = await write.list();
+      if (!liveStart()) { resetStaleStart(); return; }
+      const before = directoryRow(listedBefore, agentId);
+      const original = directoryRow(s.agentDirectory, agentId);
+      if (!before || !original || before.uri !== original.uri || before.actor !== s.actor || !cwdEditableOf(before, current.sessionIdentity)
+          || (before.cwd ?? '').trim() !== s.baseCwd.trim() || (before.cwd ?? null) !== (original.cwd ?? null)
+          || (before.sessionRef ?? null) !== s.sessionRef || (before.sessionRef ?? null) !== (original.sessionRef ?? null)
+          || before.hasLastSessionId !== original.hasLastSessionId
+          || before.createdAtMs !== original.createdAtMs || before.host !== original.host) {
+        current.drafts?.clear(key);
+        patch({ publish: IDLE, review: false });
+        shell.notify({ tone: 'warning', text: 'Agent 状态或工作目录已变化，草稿已作废，请重新打开后再试。' });
+        await load();
+        return;
+      }
+      if (!current.modelPorts?.readMember || !s.base) {
+        patch({ publish: IDLE });
+        shell.notify({ tone: 'warning', text: '未能读取当前 harness 设置，工作目录没有保存。' });
+        return;
+      }
+      const launch = await prepareLaunch({
+        agent: {
+          actor: before.actor,
+          agentId: before.agentId,
+          uri: before.uri,
+          cwd: selected,
+          harness: before.harness,
+          lastHarness: before.lastHarness,
+        },
+        name: agentId,
+        cell: s.base,
+        readMember: current.modelPorts.readMember,
+        readCell: write.cellGet,
+        approve,
+        active: () => active.current,
+      });
+      if (!liveStart()) { resetStaleStart(); return; }
+      if ('reason' in launch) {
+        patch({ publish: IDLE });
+        shell.notify({ tone: 'warning', text: launch.reason });
+        return;
+      }
+      const listedConfirmed = await write.list();
+      if (!liveStart()) { resetStaleStart(); return; }
+      const confirmed = directoryRow(listedConfirmed, agentId);
+      if (!confirmed || confirmed.uri !== before.uri || confirmed.actor !== before.actor
+          || !cwdEditableOf(confirmed, current.sessionIdentity)
+          || (confirmed.cwd ?? '').trim() !== s.baseCwd.trim() || (confirmed.cwd ?? null) !== (before.cwd ?? null)
+          || (confirmed.sessionRef ?? null) !== (before.sessionRef ?? null)
+          || confirmed.hasLastSessionId !== before.hasLastSessionId
+          || confirmed.createdAtMs !== before.createdAtMs || confirmed.host !== before.host) {
+        current.drafts?.clear(key);
+        patch({ publish: IDLE, review: false });
+        shell.notify({ tone: 'warning', text: '批准后 Agent 状态或工作目录已变化，草稿已作废，请重新打开后再试。' });
+        await load();
+        return;
+      }
+      const sessionRef = before.sessionRef ?? undefined;
+      const expectedAgent = typeof before.createdAtMs === 'number'
+        ? { uri: before.uri, actor: before.actor, createdAtMs: before.createdAtMs }
+        : undefined;
+      const options: AgentStartOptions = {
+        ...launch.options,
+        cwd: selected,
+        ...(sessionRef ? { sessionRef } : {}),
+        ...(expectedAgent ? { expectedAgent } : {}),
+        expectedCwd: before.cwd ?? null,
+        expectedStopped: true,
+      };
+      const readback = async (): Promise<{ readonly row: AgentDirectoryRow; readonly cell: CellDocument | null } | null> => {
+        try {
+          const observed = directoryRow(await write.list!(), agentId);
+          const cell = await write.cellGet!(agentId).catch(() => null);
+          if (!observed || observed.uri !== before.uri || observed.actor !== before.actor) return null;
+          return { row: observed, cell: cell?.cell ?? null };
+        } catch {
+          return null;
+        }
+      };
+      let outcome: AgentStartOutcome;
+      try {
+        outcome = await write.start(agentId, options);
+      } catch (error) {
+        if (!liveStart()) { resetStaleStart(); return; }
+        const failure = toAgentRequestError(error);
+        const restoreError = restoreErrorOf(failure);
+        const result = await readback();
+        if (!liveStart()) { resetStaleStart(); return; }
+        const observed = result?.row ?? null;
+        const runtime = observed ? runStateOf(observed) ?? '状态未确认' : '状态未确认';
+        const stopped = runtime === '未运行' || runtime === '已停止';
+        const observedCwd = observed?.cwd ?? null;
+        patch({ runState: runtime, observedCwd, observedCell: result?.cell ?? null });
+        const restoredOriginal = restoreError === null && before.hasLastSessionId === true
+          && sessionRef !== undefined && failure.dispatch !== 'unknown' && observedCwd !== null
+          && observedCwd.trim() === (before.cwd ?? '').trim() && stopped;
+        const savedNewDirectory = restoreError === null && failure.dispatch !== 'unknown'
+          && observedCwd !== null && observedCwd.trim() === selected.trim() && stopped;
+        const text = restoredOriginal
+          ? `会话恢复失败，已恢复原目录：${observedCwd}。${startFailureMessage(failure).text}`
+          : savedNewDirectory
+            ? `新目录 ${selected} 已保留，但启动失败：${startFailureMessage(failure).text}当前运行状态：${runtime}，实际目录：${observedCwd}。`
+            : `启动结果待核实。当前运行状态：${runtime}，实际目录：${observedCwd ?? '未知'}。`;
+        patch({ publish: { state: 'unknown', message: text }, review: true });
+        shell.notify({ tone: restoredOriginal || savedNewDirectory ? 'error' : 'warning', text });
+        return;
+      }
+      if (!liveStart()) { resetStaleStart(); return; }
+      if (!outcome.accepted) {
+        const result = await readback();
+        if (!liveStart()) { resetStaleStart(); return; }
+        patch({
+          observedCwd: result?.row.cwd ?? null,
+          observedCell: result?.cell ?? null,
+          publish: IDLE,
+        });
+        shell.notify({ tone: 'warning', text: '启动请求未受理，工作目录草稿仍保留。' });
+        return;
+      }
+      const afterResult = await readback();
+      if (!liveStart()) { resetStaleStart(); return; }
+      const after = afterResult?.row ?? null;
+      const sessionLost = before.hasLastSessionId === true && (!after || after.hasLastSessionId !== true || after.newSession === true
+        || (sessionRef !== undefined && after.sessionRef !== sessionRef));
+      if (!after || afterResult?.cell === null || (after.cwd ?? '').trim() !== selected || after.startupFailure || sessionLost) {
+        const reason = after?.startupFailure?.message ?? (sessionLost ? '已有会话未能保留' : afterResult?.cell === null ? 'cell 回读未确认' : '工作目录回读未确认');
+        const runtime = after ? runStateOf(after) ?? '状态未确认' : '状态未确认';
+        const message = sessionLost
+          ? `启动结果待核实。已有会话未能保留：${reason}当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。`
+          : after?.startupFailure
+            && (after.cwd ?? '').trim() === selected.trim()
+            ? `新目录 ${after.cwd ?? selected} 已保留，但启动失败：${reason}当前运行状态：${runtime}，实际目录：${after.cwd ?? '未知'}。`
+            : `启动结果待核实。当前运行状态：${runtime}，实际目录：${after?.cwd ?? '未知'}。`;
+        patch({
+          runState: runtime,
+          observedCwd: after?.cwd ?? null,
+          observedCell: afterResult?.cell ?? null,
+          publish: { state: 'unknown', message },
+          review: true,
+        });
+        return;
+      }
+      patch({ observedCwd: after.cwd ?? null, observedCell: afterResult?.cell ?? null });
+      current.drafts?.clear(key);
+      patch({ publish: IDLE, review: false, editor: null, responsibilityError: null });
+      shell.toast('工作目录已保存，Agent 已受理启动。');
+      shell.navigate(current.chatAfterStart?.(after.uri) ?? { page: 'chat', targetUri: after.uri });
+    } catch (error) {
+      if (!liveStart()) { resetStaleStart(); return; }
+      patch({ publish: { state: 'unknown', message: `启动结果未知，请刷新核对工作目录和运行状态。${String(error)}` } });
+    } finally {
+      publishing.current = false;
+    }
+  }, [agentId, approve, key, load, patch]);
+
   const refresh = useCallback(async () => {
     const read = inputRef.current.ports;
     const s = stateRef.current;
@@ -572,6 +809,32 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     refreshing.current = seq;
     const { shell } = inputRef.current;
     try {
+      if (s.pendingModel === null && s.cwdEditable && s.cwd.trim() !== s.baseCwd.trim() && read.list) {
+        const rows = await read.list().catch(() => null);
+        const cell = await read.cellGet(agentId).catch(() => null);
+        if (seq !== loadSeq.current) return;
+        const observed = directoryRow(rows, agentId);
+        const runtime = observed ? runStateOf(observed) ?? '状态未确认' : '状态未确认';
+        if (observed && observed.actor === s.actor && cwdEditableOf(observed, inputRef.current.sessionIdentity)
+            && (observed.cwd ?? '').trim() === s.cwd.trim()) {
+          patch({
+            runState: runtime,
+            observedCwd: observed.cwd ?? null,
+            observedCell: cell?.cell ?? null,
+            publish: { state: 'unknown', message: `启动结果待核实。当前保留目录：${observed.cwd ?? '未知'}，运行状态：${runtime}。` },
+            review: true,
+          });
+        } else {
+          patch({
+            runState: runtime,
+            observedCwd: observed?.cwd ?? null,
+            observedCell: cell?.cell ?? null,
+            publish: { state: 'unknown', message: `启动结果待核实。目录回读为 ${observed?.cwd ?? '未知'}，当前目录：${observed?.cwd ?? '未知'}，运行状态：${runtime}。` },
+            review: true,
+          });
+        }
+        return;
+      }
       if (s.pendingModel !== null) {
         const request = s.pendingModel;
         const { name, member, operationId } = request;
@@ -813,14 +1076,16 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       draft: draftFromCell(s.base),
       overlaps: [],
       modelEdits: {},
+      cwd: s.baseCwd,
       displayName: s.baseDisplayName ?? '',
       review: false,
       editor: null,
       responsibilityError: null,
       publish: IDLE,
     });
+    void load(true);
     inputRef.current.shell.toast('已放弃改动');
-  }, [key, patch]);
+  }, [key, load, patch]);
 
   const addAdapter = useCallback(() => {
     const s = stateRef.current;
@@ -890,6 +1155,12 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     agentDirectory: state.agentDirectory,
     routes: state.routes,
     cwd: state.cwd,
+    sessionRef: state.sessionRef,
+    observedCwd: state.observedCwd,
+    observedCell: state.observedCell,
+    cwdVisible: state.cwdVisible,
+    baseCwd: state.baseCwd,
+    cwdEditable: state.cwdEditable,
     startAfterCreate: state.startAfterCreate,
     runState: state.runState,
     editor: state.editor,
@@ -906,6 +1177,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
   };
 
   const canRename = creating || Boolean(ports?.rename && ports.cellUpdate && state.baseDisplayName !== null && !state.readOnlyStructure);
+  const cwdPending = !creating && state.cwdEditable && state.cwd.trim() !== state.baseCwd.trim();
   const firstStart = useFirstStart(input, state, approve, load);
   const actions: AgentEditActions = {
     ...firstStart.actions,
@@ -961,11 +1233,14 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       onCwd: (value: string) => patch({ cwd: value }),
       onStartAfterCreate: (on: boolean) => patch({ startAfterCreate: on }),
     } : {}),
+    ...(!creating && state.cwdEditable ? { onCwd: (value: string) => patch({ cwd: value }) } : {}),
     ...(!creating && ports?.cellUpdate ? {
       ...(!state.readOnlyStructure ? {
         onReview: () => patch({ review: true, editor: null }),
-        onPublish: () => { void publish(); },
-        ...(state.review && firstStart.offer ? {
+        ...(!cwdPending ? { onPublish: () => { void publish(); } } : {}),
+        ...(state.review && cwdPending ? {
+          onPublishAndStart: () => { if (stateRef.current === state) void startEdited(); },
+        } : state.review && firstStart.offer ? {
           onPublishAndStart: () => { if (stateRef.current === state) void publish(firstStart.offer); },
         } : {}),
       } : {}),

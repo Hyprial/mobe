@@ -368,4 +368,22 @@ describe('主 Agent 首次保存并启动', () => {
     expect(start).not.toHaveBeenCalled();
     expect(shell.navigate).not.toHaveBeenCalled();
   });
+
+  it('aborts Pi start when the model binding changes during approval', async () => {
+    const { result, readMember, start, shell, launch } = await setup({}, 'pi');
+    await launch();
+    expect(result.current.directoryDialog?.title).toContain('允许 Pi');
+    readMember.mockResolvedValueOnce({
+      ...unbound,
+      binding: {
+        bindingRef: 'changed', bindingRevision: 2,
+        configuration: { harness: 'pi', model: 'group/changed', schemaVersion: 2, intentDigest: 'changed' },
+      },
+      cell: { revision: 4, intentMatches: true },
+    });
+    await act(async () => { result.current.directoryDialog?.onConfirm(); });
+    expect(start).not.toHaveBeenCalled();
+    expect(shell.navigate).not.toHaveBeenCalled();
+    expect(result.current.model.firstStart?.state).toBe('changed');
+  });
 });

@@ -205,7 +205,11 @@ export interface AgentEditViewModel {
   readonly flow: { readonly connections: readonly ConnectionRow[]; readonly emptyHint: string };
   readonly run: {
     readonly cwd: string;
+    readonly observedCwd: string | null;
+    readonly observedCellRevision: number | null;
+    readonly cwdVisible: boolean;
     readonly cwdEditable: boolean;
+    readonly sessionRef: string | null;
     readonly startAfterCreate: boolean | null;
     readonly runState: string | null;
   };
@@ -287,6 +291,13 @@ export interface AgentEditSource {
   readonly agentDirectory?: readonly AgentDirectoryRow[] | null;
   readonly routes: Readonly<Record<string, readonly string[]>>;
   readonly cwd: string;
+  readonly sessionRef?: string | null;
+  readonly hasLastSessionId?: boolean | null;
+  readonly observedCwd?: string | null;
+  readonly observedCell?: CellDocument | null;
+  readonly cwdVisible?: boolean;
+  readonly baseCwd?: string;
+  readonly cwdEditable?: boolean;
   readonly startAfterCreate: boolean;
   readonly runState: string | null;
   readonly editor: EditorTarget | null;
@@ -494,13 +505,24 @@ function reviewOf(source: AgentEditSource): AgentEditReview {
 
 function diffExtra(source: AgentEditSource): DiffExtra {
   const selfRef = directoryAgent(source)?.uri ?? null;
+  const directory = directoryAgent(source);
   const baseLook = source.baseLook ?? null;
   const create = source.mode.kind === 'create';
   return {
     name: [source.baseDisplayName ?? '', source.displayName],
     look: baseLook !== null && source.look !== null ? [baseLook, source.look] : undefined,
     image: source.imageChange,
-    cwd: create ? ['', source.cwd.trim()] : undefined,
+    cwd: create || (source.cwdEditable ?? false)
+      ? [create ? '' : source.baseCwd ?? '', source.cwd.trim()]
+      : undefined,
+    session: !create && source.cwdEditable && source.cwd.trim() !== (source.baseCwd ?? '').trim()
+      ? {
+        label: '启动方式',
+        value: source.sessionRef
+          ? `恢复现有会话 · ${source.sessionRef}`
+          : directory?.hasLastSessionId === true ? '恢复保留会话 · 启动时由 daemon 核实' : '普通启动（新会话）',
+      }
+      : undefined,
     models: Object.entries(source.modelEdits ?? {}).flatMap(([ref, selection]) => selection ? [{
       label: ref === selfRef ? '默认 harness 的模型' : `成员 ${ref} 的模型`,
       value: `${harnessKindLabel(selection.harness)} · ${selection.model.trim() || '未填写'}`,
@@ -586,7 +608,11 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
     },
     run: {
       cwd: source.cwd,
-      cwdEditable: create,
+      observedCwd: source.observedCwd ?? null,
+      observedCellRevision: source.observedCell?.revision ?? null,
+      cwdVisible: source.cwdVisible ?? true,
+      cwdEditable: source.cwdEditable ?? create,
+      sessionRef: create ? null : source.sessionRef ?? null,
       startAfterCreate: create && refs.length > 0 ? source.startAfterCreate : null,
       runState: create ? null : source.runState,
     },
