@@ -174,10 +174,13 @@ for (const mode of ['one', 'at prompt', 'at cancel', 'two', 'wrong post', 'no im
     }, async () => {
       journal.push('read');
       if (mode === 'write during read') send();
+    }, async control => {
+      assert.ok(opened && await control.isVisible());
+      journal.push('armed');
     });
     if (mode === 'one') {
       assert.deepEqual(await run(), { prompted: true, copy: true, cancelled: true });
-      assert.deepEqual(journal, ['prompt', 'read', '取消', 'read', 'prompt', 'read', '确认下架']);
+      assert.deepEqual(journal, ['prompt', 'read', '取消', 'read', 'prompt', 'read', 'armed', '确认下架']);
       assert.equal(writes, 1);
     } else {
       await assert.rejects(run(), assert.AssertionError);

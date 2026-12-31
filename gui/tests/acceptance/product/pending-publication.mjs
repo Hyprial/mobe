@@ -1,4 +1,8 @@
-/** Hold an actual pre-withdrawal response. Neither the request nor its contents are replaced. */
+/**
+ * Hold an unmodified pre-withdrawal response. For a completed read, Chrome's loadingFinished
+ * timestamp can predate the pause. Compare responseReceived to the trusted confirmation
+ * on the same CDP clock and require completion of that same request.
+ */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -106,6 +110,12 @@ export function observeRemoval(key) {
   };
 }
 
+export function crossesConfirmation(clicks, end) {
+  const [at] = clicks;
+  const delivered = end?.kind === 'finished' ? end.received : end?.kind === 'cancelled' ? end.at : null;
+  return clicks.length === 1 && Number.isFinite(at) && at > 0 && Number.isFinite(delivered) && delivered > at;
+}
+
 export async function whileRefreshing(session, remove, block) {
   const { page, cards: [card, other] } = session;
   const posts = await originals(session);
@@ -114,8 +124,18 @@ export async function whileRefreshing(session, remove, block) {
   let pending;
   let inspecting;
   let error;
-  let finished = false;
-  let cancelled = false;
+  const marker = 'withdraw-' + randomUUID();
+  const clicks = [];
+  let end;
+  const complete = (event, kind) => {
+    if (event.requestId === inspecting?.networkId) inspecting.ended = true;
+    if (event.requestId === pending?.networkId) end ??= { kind, at: event.timestamp, received: pending.received };
+  };
+  const arm = control => control.evaluate((button, marker) => {
+    button.addEventListener('click', event => {
+      if (event.isTrusted) console.timeStamp(marker);
+    }, { once: true, capture: true });
+  }, marker);
   const resume = requestId => cdp.send('Fetch.continueRequest', { requestId });
   const capture = async event => {
     const { requestId, request, responseStatusCode, networkId } = event;
@@ -135,14 +155,17 @@ export async function whileRefreshing(session, remove, block) {
     await resume(requestId);
   };
   try {
-    cdp.on('Network.loadingFinished', event => {
-      if (event.requestId === inspecting?.networkId) inspecting.ended = true;
-      if (event.requestId === pending?.networkId) finished = true;
+    cdp.on('Network.responseReceived', ({ requestId, response, timestamp }) => {
+      if (requestId === pending?.networkId && response.url === url && response.status === 200) {
+        pending.received ??= timestamp;
+      }
     });
-    cdp.on('Network.loadingFailed', event => {
-      if (event.requestId === inspecting?.networkId) inspecting.ended = true;
-      if (event.requestId === pending?.networkId) cancelled = event.canceled === true;
+    cdp.on('Network.loadingFinished', event => complete(event, 'finished'));
+    cdp.on('Network.loadingFailed', event => complete(event, event.canceled === true ? 'cancelled' : 'failed'));
+    cdp.on('Performance.metrics', ({ title, metrics }) => {
+      if (title === marker) clicks.push(metrics.find(item => item.name === 'Timestamp')?.value);
     });
+    await cdp.send('Performance.enable');
     cdp.on('Fetch.requestPaused', event => { capture(event).catch(reason => { error = reason; }); });
     await cdp.send('Network.enable');
     await cdp.send('Fetch.enable', { patterns: [{ urlPattern: url, requestStage: 'Response' }] });
@@ -152,17 +175,23 @@ export async function whileRefreshing(session, remove, block) {
     } catch (reason) {
       if (reason.message !== 'timed out waiting for ' + label) throw reason;
     }
-    if (!pending || error || cancelled || finished) {
+    if (!pending || error || end) {
       block('recovery', 'No verified outstanding feed response before withdrawal');
       await cdp.send('Fetch.disable');
       return { withdrawal: await remove(session), observed: false };
     }
-    const result = await remove(session);
+    const result = await remove(session, arm);
     const [target] = posts;
     const watcher = await page.evaluateHandle(observeRemoval, target.conversationId + '/' + target.blockId);
     try {
-      if (!cancelled) await resume(pending.requestId).catch(reason => { if (!cancelled) throw reason; });
-      await waitFor(() => finished || cancelled || error, 'delayed feed response completion', 5000);
+      if (!end) await resume(pending.requestId).catch(reason => { if (!end) error = reason; });
+      const label = 'delayed feed response completion';
+      try {
+        await waitFor(() => end || error, label, 5000);
+      } catch (reason) {
+        if (reason.message !== 'timed out waiting for ' + label) throw reason;
+        error = reason;
+      }
       await delay(1000);
       assert.equal(await card.count(), 0);
       assert.ok(await other.isVisible());
@@ -176,10 +205,10 @@ export async function whileRefreshing(session, remove, block) {
     } finally {
       const returned = await watcher.evaluate(value => value.stop());
       await watcher.dispose();
-      console.log('post-withdrawal old list', { returned, finished, cancelled });
+      console.log('post-withdrawal old list', { returned, end: end?.kind, crossed: crossesConfirmation(clicks, end) });
       assert.equal(returned, false);
     }
-    return { withdrawal: result, observed: !error && (finished || cancelled) };
+    return { withdrawal: result, observed: !error && crossesConfirmation(clicks, end) };
   } finally {
     await cdp.detach();
   }

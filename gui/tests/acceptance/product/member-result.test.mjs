@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test, vi } from 'vitest';
 import { MOBE } from '../support/home.mjs';
 import { observedProduct, runObservedSteps } from './daily-result.mjs';
+import { answer, authorText, followUp, preserved } from './post-room.mjs';
 import * as notices from './notices.mjs';
 
 const steps = ['action', 'outcome', 'recovery'];
@@ -103,5 +104,22 @@ for (const [name, message, outcome] of [
   } finally {
     vi.unstubAllEnvs();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+for (const index of [0, 1, 2]) test('missing or ambiguous withdrawal history fails outcome at depth ' + index, async () => {
+  const ids = { parent: 'p', child: 'c' };
+  const rows = [
+    { messageId: 'source', message: authorText, published: false },
+    { messageId: 'p', message: followUp, replyTo: { messageId: 'source' } },
+    { messageId: 'c', message: answer, replyTo: { messageId: 'p' } },
+  ];
+  const replace = change => rows.map((row, i) => i === index ? { ...row, ...change } : row);
+  const samples = [rows.filter((_, i) => i !== index), rows.concat(rows[index]), replace({ message: 'other' }), null];
+  if (index) for (const replyTo of [undefined, null, {}, { messageId: 'other' }]) samples.push(replace({ replyTo }));
+  for (const entries of samples) {
+    const session = { posts: [{ conversationId: 'g.room', blockId: 'source' }],
+      call: async () => ({ entries }), chat: unavailable };
+    assert.equal(await run(({ check }) => check('outcome', () => preserved(session, ids))), 'PFP');
   }
 });

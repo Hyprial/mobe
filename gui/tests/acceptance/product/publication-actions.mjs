@@ -88,7 +88,7 @@ export function confirmsWithdrawal(ref, writes) {
     body.schemaVersion === 1 && body.method === method && body.dispatch === 'dispatched' && same(body.result);
 }
 
-export async function confirmWithdrawal(session, ref, ask, unchanged) {
+export async function confirmWithdrawal(session, ref, ask, unchanged, armConfirmation) {
   const { page, count } = session;
   const dialog = page.getByRole('dialog').filter({ hasText: '下架' });
   const notice = '下架后，动态列表将不再显示这条内容。聊天里的原文和引用仍可见。';
@@ -120,7 +120,9 @@ export async function confirmWithdrawal(session, ref, ask, unchanged) {
       noWrites();
       await unchanged();
       noWrites();
-      await button(dialog, decision).click();
+      const choice = button(dialog, decision);
+      if (decision === '确认下架') await armConfirmation?.(choice);
+      await choice.click();
       await dialog.waitFor({ state: 'hidden' });
       if (decision === '取消') {
         await unchanged();

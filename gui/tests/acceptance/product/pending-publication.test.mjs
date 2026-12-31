@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'vitest';
-import { freshList, observeRemoval, previousList } from './pending-publication.mjs';
+import { crossesConfirmation, freshList, observeRemoval, previousList } from './pending-publication.mjs';
 
 const user = { id: 'user:author', kind: 'user', displayName: '甲' };
 const source = { author: user, publishedBy: user, org: null, conversationKind: 'group', conversationTitle: '群',
@@ -90,3 +90,23 @@ test('ignoring a stale response cannot stop accepting valid new data for this gr
     assert.equal(freshList([first, second], extra, { ...fresh, ...change }), false);
   }
 });
+
+for (const kind of ['cancelled', 'finished']) {
+  test('a stale response ' + kind + ' must span the trusted final confirmation', () => {
+    const confirmed = [5];
+    const completion = at => kind === 'finished' ? { kind, received: at, at: 1 } : { kind, at };
+    assert.equal(crossesConfirmation(confirmed, completion(5.1)), true);
+    for (const at of [undefined, NaN, 1, 4.99, 5]) {
+      assert.equal(crossesConfirmation(confirmed, completion(at)), false);
+    }
+    if (kind === 'finished') {
+      assert.equal(crossesConfirmation(confirmed, { kind, at: 9 }), false);
+      assert.equal(crossesConfirmation(confirmed, { kind, at: 9, received: 3 }), false);
+    }
+    for (const click of [[], [undefined], [0], [5, 6], [NaN], [Infinity]]) {
+      assert.equal(crossesConfirmation(click, completion(8)), false);
+    }
+    assert.equal(crossesConfirmation(confirmed, undefined), false);
+    assert.equal(crossesConfirmation(confirmed, { kind: 'failed', at: 8 }), false);
+  });
+}
