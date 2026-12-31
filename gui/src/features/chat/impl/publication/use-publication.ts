@@ -152,8 +152,12 @@ export function usePublication(input: PublicationInput) {
           draft.notice = '未能发送小结，草稿已保留。请核对权限后再试。';
           return;
         }
+        if (draft.retryKey !== undefined && result.operationKey !== draft.retryKey) {
+          draft.notice = VERIFY;
+          return;
+        }
+        draft.retryKey = result.operationKey;
         draft.block = result.messageId;
-        draft.retryKey = undefined;
         input.refresh();
         if (!active()) return;
         const status = await inspect(input, choice);

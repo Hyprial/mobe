@@ -194,13 +194,13 @@ function createStore(port: NotificationsPort): NotificationsStore {
   };
 
   const load = async (unseenOnly = state.unseenOnly) => {
-    const previousGeneration = listGeneration;
     const preservePresentation = unseenOnly === state.unseenOnly;
-    if (!preservePresentation) ++listGeneration;
+    const previousGeneration = listGeneration;
+    ++listGeneration;
     const requestGeneration = ++loadGeneration;
     const mutationAtStart = seenMutationGeneration;
     statusGeneration += 1;
-    if (previousGeneration > 0 && !preservePresentation) pendingSeen.clear();
+    if (previousGeneration > 0 || !preservePresentation) pendingSeen.clear();
     set({ status: 'loading', refusal: null, unseenOnly });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, ...(unseenOnly ? { unseenOnly: true } : {}) });
     if (requestGeneration !== loadGeneration) return false;

@@ -92,6 +92,12 @@ interface ReplyInFlight {
 }
 
 const REPLY_IN_FLIGHT = new Map<string, ReplyInFlight>();
+const REPLY_LISTENERS = new Map<string, Set<() => void>>();
+const REPLY_UNCERTAIN_MESSAGES = new Map<string, string>();
+
+function notifyReplyListeners(key: string): void {
+  for (const listener of REPLY_LISTENERS.get(key) ?? []) listener();
+}
 
 function sameReplyTarget(left: ReplyTarget | null, right: ReplyTarget | null): boolean {
   return left?.messageId === right?.messageId && left?.author === right?.author;
@@ -125,22 +131,39 @@ function replyDrafts(scope?: string) {
       const flight = REPLY_IN_FLIGHT.get(operationKey(id));
       if (!flight || flight.token !== token) return false;
       flight.operationKey = value;
+      notifyReplyListeners(operationKey(id));
       return true;
     },
     clearInFlight(id: string, token: symbol): void {
       const key = operationKey(id);
-      if (REPLY_IN_FLIGHT.get(key)?.token === token) REPLY_IN_FLIGHT.delete(key);
+      if (REPLY_IN_FLIGHT.get(key)?.token === token) {
+        REPLY_IN_FLIGHT.delete(key);
+        notifyReplyListeners(key);
+      }
     },
     invalidate(id: string): void {
       REPLY_IN_FLIGHT.delete(operationKey(id));
+    },
+    subscribe(id: string, listener: () => void): () => void {
+      const key = operationKey(id);
+      const listeners = REPLY_LISTENERS.get(key) ?? new Set<() => void>();
+      listeners.add(listener);
+      REPLY_LISTENERS.set(key, listeners);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) REPLY_LISTENERS.delete(key);
+      };
     },
     save(id: string, value: ComposerState) {
       const keep = value.draft.length > 0 && !value.busy;
       if (keep) memory.set(id, value);
       else memory.delete(id);
       if (scope) {
-        if (value.operationKey === null) REPLY_OPERATION_KEYS.delete(operationKey(id));
-        else REPLY_OPERATION_KEYS.set(operationKey(id), value.operationKey);
+        if (value.operationKey === null) {
+          REPLY_OPERATION_KEYS.delete(operationKey(id));
+        } else {
+          REPLY_OPERATION_KEYS.set(operationKey(id), value.operationKey);
+        }
       }
       if (!scope) return;
       writeNavigationValue(key(id), keep ? [value.draft, value.replyTo, value.notice !== null] : undefined);
@@ -192,6 +215,16 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
       return next;
     });
   }, []);
+
+  useEffect(() => {
+    const unsubscribers = [...threads.keys()].map((blockKey) => drafts.subscribe(blockKey, () => {
+      const settled = drafts.load(blockKey);
+      update(blockKey, (thread) => thread.composer.busy && !settled.busy
+        ? { ...thread, composer: settled }
+        : thread);
+    }));
+    return () => { for (const unsubscribe of unsubscribers) unsubscribe(); };
+  }, [drafts, threads, update]);
 
   const load = useCallback(async (block: FeedBlockRef) => {
     if (!feed) return;
@@ -264,6 +297,7 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     const composer = threadsRef.current.get(blockKey)?.composer;
     if (!composer || composer.busy) return;
     const unchanged = sameReplyTarget(composer.replyTo, target);
+    if (!unchanged && composer.operationKey !== null) REPLY_UNCERTAIN_MESSAGES.delete(composer.operationKey);
     const next = { ...composer, replyTo: target, operationKey: unchanged ? composer.operationKey : null };
     drafts.save(blockKey, next);
     update(blockKey, (thread) => ({ ...thread, composer: next }));
@@ -272,6 +306,7 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
   const setDraft = useCallback((blockKey: string, text: string) => {
     const composer = threadsRef.current.get(blockKey)?.composer;
     if (!composer || composer.busy) return;
+    if (composer.draft !== text && composer.operationKey !== null) REPLY_UNCERTAIN_MESSAGES.delete(composer.operationKey);
     const next = { ...composer, draft: text, operationKey: composer.draft === text ? composer.operationKey : null };
     drafts.save(blockKey, next);
     update(blockKey, (thread) => ({ ...thread, composer: next }));
@@ -282,6 +317,10 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     const blockKey = feedBlockKey(block);
     const thread = threadsRef.current.get(blockKey);
     if (!port || !thread || thread.composer.busy || target.conversationKind !== 'group' || !target.canReply) return;
+    const uncertainMessage = thread.composer.operationKey === null
+      ? undefined
+      : REPLY_UNCERTAIN_MESSAGES.get(thread.composer.operationKey);
+    if (uncertainMessage !== undefined && uncertainMessage === thread.composer.draft) return;
     const message = thread.composer.draft;
     if (message.trim() === '') return;
     const replyToId = thread.composer.replyTo?.messageId ?? target.blockId;
@@ -300,6 +339,11 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
       const nextOperationKey = outcome.status === 'unknown'
         ? (outcome.operationKey ?? operationKey ?? null)
         : outcome.status === 'not-started' ? (operationKey ?? null) : null;
+      if (outcome.status === 'unknown' && nextOperationKey !== null) {
+        REPLY_UNCERTAIN_MESSAGES.set(nextOperationKey, message);
+      } else if (nextOperationKey === null && operationKey !== undefined) {
+        REPLY_UNCERTAIN_MESSAGES.delete(operationKey);
+      }
       drafts.setOperation(blockKey, flight, nextOperationKey);
       if (drafts.load(blockKey).draft === message) {
         drafts.save(blockKey, outcome.status === 'accepted' ? EMPTY_COMPOSER : {
