@@ -6,7 +6,7 @@
  *   refreshes.
  * - An answered `SUBMIT_OUTCOME_UNKNOWN` (#1550) is an unknown edit, not a refusal: history is read again.
  */
-import { useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { DomainError, methodRefusal } from '../../../../client';
 import type { UnavailableDetail } from '../../../../components/notifications';
 import type { NoticeAction } from '../../../../state/types';
@@ -17,7 +17,7 @@ type Report = (subject: string, detail: UnavailableDetail) => void;
 
 const EMPTY_OVERLAYS: ReadonlyMap<string, RecapBlockOverlay> = new Map();
 const sessions = new WeakMap<RecapPorts, Map<string, RecapSession>>();
-const noSubscription = () => () => {};
+const noSubscription = () => {};
 const emptySnapshot = () => EMPTY_OVERLAYS;
 
 const EDIT_REFUSALS: Readonly<Record<string, string>> = {
@@ -37,15 +37,21 @@ const PUBLISH_REFUSALS: Readonly<Record<string, string>> = {
   INVALID_ARGUMENT: '发布参数无效。',
 };
 
+interface PublicationView {
+  readonly identity?: string;
+  readonly generation?: string;
+  readonly rereadGroup?: (conversationId: string) => Promise<void> | undefined;
+}
+
 class RecapSession {
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Map<() => void, PublicationView>();
   private visit = 0;
   private overlays: ReadonlyMap<string, RecapBlockOverlay> = EMPTY_OVERLAYS;
 
   constructor(readonly ports: RecapPorts, readonly conversationId: string) {}
 
-  subscribe = (fn: () => void) => {
-    this.listeners.add(fn);
+  subscribe(fn: () => void, view: PublicationView) {
+    this.listeners.set(fn, view);
     return () => {
       this.listeners.delete(fn);
       if (this.listeners.size > 0) return;
@@ -57,7 +63,7 @@ class RecapSession {
       }
       this.overlays = retained;
     };
-  };
+  }
 
   getSnapshot = () => this.overlays;
 
@@ -66,7 +72,7 @@ class RecapSession {
     const current = next.get(blockId) ?? {};
     next.set(blockId, { ...current, ...changes });
     this.overlays = next;
-    this.listeners.forEach(fn => fn());
+    this.listeners.forEach((_, fn) => fn());
   }
 
   async editBlock(
@@ -125,7 +131,17 @@ class RecapSession {
       published,
     });
     if (visit !== this.visit) {
-      this.patch(blockId, { operation: undefined });
+      try {
+        if (outcome.status === 'unknown' || (outcome.status === 'accepted'
+          && outcome.value.conversationId === this.conversationId && outcome.value.blockId === blockId
+          && outcome.value.published === published)) {
+          const current = [...this.listeners.values()].find(view =>
+            view.identity === input.identity && view.generation === input.generation);
+          await current?.rereadGroup?.(this.conversationId);
+        }
+      } finally {
+        this.patch(blockId, { operation: undefined });
+      }
       return;
     }
     if (outcome.status === 'accepted') {
@@ -164,10 +180,9 @@ class RecapSession {
   }
 }
 
-interface RecapInput {
+interface RecapInput extends PublicationView {
   readonly ports?: RecapPorts;
   readonly conversationId: string | null;
-  readonly identity?: string;
   readonly report: Report;
   readonly toast?: (message: string, action?: NoticeAction) => void;
   readonly viewBlock: (blockId: string) => void;
@@ -190,7 +205,11 @@ export function useRecapController(input: RecapInput): {
 } {
   const { ports, conversationId, report, viewBlock, onMutated } = input;
   const session = useMemo(() => (ports && conversationId ? sessionFor(ports, conversationId) : null), [ports, conversationId]);
-  const overlays = useSyncExternalStore(session?.subscribe ?? noSubscription, session?.getSnapshot ?? emptySnapshot);
+  const { identity, generation, rereadGroup } = input;
+  const subscribe = useCallback((fn: () => void) => (
+    session?.subscribe(fn, { identity, generation, rereadGroup }) ?? noSubscription
+  ), [session, identity, generation, rereadGroup]);
+  const overlays = useSyncExternalStore(subscribe, session?.getSnapshot ?? emptySnapshot);
   return {
     overlays,
     actions: session ? {

@@ -36,19 +36,21 @@ const FIRST = 'g.aaaaaaaaaaaaaaaaaaaaaaaaaa';
 const SECOND = 'g.bbbbbbbbbbbbbbbbbbbbbbbbbb';
 const OWNER = 'user:alice';
 
-function publication(status: 'accepted' | 'unknown' | 'refused' = 'accepted') {
+type Publish = NonNullable<RecapPorts['setPublished']>;
+
+function publication(status: 'accepted' | 'unknown' | 'refused' = 'accepted', receipt: Partial<Parameters<Publish>[0]> = {}) {
   const navigate = vi.fn();
   const toast = vi.fn<NonNullable<Parameters<typeof useChatController>[0]['toast']>>();
   let finish!: () => void;
   const pending = new Promise<void>(resolve => { finish = resolve; });
   let publishedGroup: string | undefined;
-  const setPublished = vi.fn<NonNullable<RecapPorts['setPublished']>>(async params => {
+  const setPublished = vi.fn<Publish>(async params => {
     await pending;
     if (status === 'refused') return { status, code: 'CALLER_NOT_AUTHORIZED' };
     publishedGroup = params.conversationId;
     if (status === 'unknown') return { status };
     return {
-      status, value: { ...params, publishedBy: { id: OWNER, kind: 'user', displayName: 'Alice' }, publishedAtMs: 3000 },
+      status, value: { ...params, ...receipt, publishedBy: { id: OWNER, kind: 'user', displayName: 'Alice' }, publishedAtMs: 3000 },
     };
   });
   const recap = { setPublished };
@@ -134,8 +136,12 @@ it.each(['accepted', 'unknown'] as const)('rereads the original block once after
   expect(toast).not.toHaveBeenCalled();
 });
 
-it.each(['other group', 'changed actor', 'new session', 'refused'] as const)('ignores a late publication for %s', async reason => {
-  const { show, finish, toast, history, setPublished } = publication(reason === 'refused' ? 'refused' : 'accepted');
+it.each([
+  ['other group', {}], ['changed actor', {}], ['new session', {}], ['refused', {}],
+  ['wrong receipt group', { conversationId: SECOND }], ['wrong block', { blockId: 'b.different' }],
+  ['wrong state', { published: false }],
+] as const)('ignores a late publication for %s', async (reason, receipt) => {
+  const { show, finish, toast, history, setPublished } = publication(reason === 'refused' ? 'refused' : 'accepted', receipt);
   fireEvent.click(await screen.findByRole('button', { name: '发布到动态' }));
   show(SECOND);
   await screen.findByText('乙群小结');

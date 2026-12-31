@@ -478,10 +478,18 @@ function useChatProjection({
     if (groupSelected) void groupController?.refresh();
     else if (directSelected) void controller?.refresh();
   }, [controller, directSelected, groupController, groupSelected]);
+  const rereadGroup = useCallback((origin: string) => {
+    if (!activeGroupReader) return;
+    const { activeGroupId, entries } = activeGroupReader.getSnapshot();
+    if (activeGroupId !== origin || !entries[origin] || entries[origin].membershipStatus) return;
+    return activeGroupReader.reconcile();
+  }, [activeGroupReader]);
   const recaps = useRecapController({
     ports: recap,
     conversationId,
     identity: participant,
+    generation: capabilities.chatSession?.generation,
+    rereadGroup,
     toast,
     report: reportUnavailable,
     viewBlock: (blockId) => {
