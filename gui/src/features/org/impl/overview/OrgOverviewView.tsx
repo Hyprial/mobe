@@ -198,15 +198,12 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
   const memberPresentationIssue = notificationTarget
     && model.status === 'ready'
     && model.tab === 'members'
-    && model.membersReadStatus === 'ready'
-    && model.people !== null
     && !memberPresentationIsVerified
-    && controller.identityIssue === undefined
-    ? '成员名册尚未通过当前账号、组织和空间核验，请重新读取。'
+    ? controller.identityIssue
+      ? `成员名册无法核验。${controller.identityIssue}`
+      : '成员名册尚未通过当前账号、组织和空间核验，请重新读取。'
     : undefined;
-  const people = memberPresentationIssue
-    ? model.people?.map((person) => ({ ...person, target: undefined }))
-    : model.people;
+  const people = notificationTarget && model.tab === 'members' && !memberPresentationIsVerified ? [] : model.people;
   const presentationLive = useRef(true);
   useEffect(() => {
     presentationLive.current = true;

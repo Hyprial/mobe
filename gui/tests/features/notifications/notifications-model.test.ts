@@ -280,7 +280,7 @@ describe('notifications adapter and store', () => {
       status: async () => ({ status: 'ok', value: { unseenCount: THREE.length } }),
     };
     const store = notificationsStoreFor(port);
-    await store.load();
+    await store.load(true);
     const token = store.presentationToken(THREE[0].id);
     expect(token).not.toBeNull();
     await store.load(true);
@@ -303,7 +303,7 @@ describe('notifications adapter and store', () => {
       status: async () => ({ status: 'ok' as const, value: { unseenCount: THREE.length } }),
     };
     const store = notificationsStoreFor(port);
-    await store.load();
+    await store.load(true);
     const token = store.presentationToken(THREE[0].id);
     expect(token).not.toBeNull();
     first = false;
@@ -313,6 +313,47 @@ describe('notifications adapter and store', () => {
     ));
     await Promise.resolve();
     expect(seen).toHaveBeenCalledWith({ eventId: THREE[0].id });
+  });
+
+  it('cancels a presentation binding when the unread filter changes', async () => {
+    const seen = vi.fn(async () => ({ status: 'ok' as const, value: { unseenCount: 0 } }));
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok', value: { items: THREE, nextCursor: null } }),
+      seen,
+      status: async () => ({ status: 'ok', value: { unseenCount: THREE.length } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load(true);
+    const token = store.presentationToken(THREE[0].id);
+    expect(token).not.toBeNull();
+    await store.load(false);
+    store.markSeenWhenReady(THREE[0].id, () => (
+      token !== null && store.isPresentationTokenCurrent(token, THREE[0].id)
+    ));
+    await Promise.resolve();
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it('does not send a single seen request after a batch already covers the row', async () => {
+    let releaseBatch: () => void = () => {};
+    const batchGate = new Promise<void>((resolve) => { releaseBatch = resolve; });
+    const seen = vi.fn(async (params: { readonly eventId?: string; readonly throughSeq?: number }) => {
+      if (params.throughSeq !== undefined) await batchGate;
+      return { status: 'ok' as const, value: { unseenCount: 0 } };
+    });
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok', value: { items: THREE, nextCursor: null } }),
+      seen,
+      status: async () => ({ status: 'ok', value: { unseenCount: THREE.length } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load(true);
+    const batch = store.markAllSeen();
+    await Promise.resolve();
+    await store.markSeen(THREE[0].id);
+    expect(seen).toHaveBeenCalledTimes(1);
+    releaseBatch();
+    await batch;
   });
 
   it('does not resend or clear when marking the loaded snapshot fails', async () => {
@@ -345,6 +386,65 @@ describe('notifications adapter and store', () => {
     await store.markAllSeen();
     expect(store.get().unseenCount).toBe(3);
     expect(store.get().items.some((item) => item.unseen)).toBe(true);
+  });
+
+  it('clears the batch busy state after a late success while a list is in error', async () => {
+    let releaseSeen: () => void = () => {};
+    const seenGate = new Promise<void>((resolve) => { releaseSeen = resolve; });
+    let failList = false;
+    const port: NotificationsPort = {
+      list: async () => failList
+        ? { status: 'error' as const, code: 'DAEMON_UNAVAILABLE' }
+        : { status: 'ok' as const, value: { items: THREE, nextCursor: null } },
+      seen: async () => {
+        await seenGate;
+        return { status: 'ok' as const, value: { unseenCount: 0 } };
+      },
+      status: async () => ({ status: 'ok' as const, value: { unseenCount: 0 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load(true);
+    const marking = store.markAllSeen();
+    failList = true;
+    await store.load(true);
+    expect(store.get().status).toBe('error');
+    releaseSeen();
+    await marking;
+    expect(store.get().status).toBe('error');
+    expect(store.get().markingAllSeen).toBe(false);
+  });
+
+  it('counts unread rows added from a later page', async () => {
+    const later = { ...THREE[1], id: 'later-unread', seq: THREE[1].seq - 1, unseen: true };
+    const port: NotificationsPort = {
+      list: async params => params.cursor === undefined
+        ? { status: 'ok' as const, value: { items: [THREE[0]], nextCursor: 'next' } }
+        : { status: 'ok' as const, value: { items: [later], nextCursor: null } },
+      seen: async () => ({ status: 'ok' as const, value: { unseenCount: 2 } }),
+      status: async () => ({ status: 'ok' as const, value: { unseenCount: 2 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load(true);
+    expect(store.get().unseenCount).toBe(1);
+    await store.loadMore();
+    expect(store.get().items).toHaveLength(2);
+    expect(store.get().unseenCount).toBe(2);
+  });
+
+  it('drops a stale badge count when a final reload returns no rows', async () => {
+    let empty = false;
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok' as const, value: { items: empty ? [] : THREE, nextCursor: null } }),
+      seen: async () => ({ status: 'ok' as const, value: { unseenCount: 0 } }),
+      status: async () => ({ status: 'ok' as const, value: { unseenCount: THREE.length } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load(true);
+    expect(store.get().unseenCount).toBe(THREE.filter((item) => item.unseen).length);
+    empty = true;
+    await store.load(true);
+    expect(store.get().status).toBe('empty');
+    expect(store.get().unseenCount).toBe(0);
   });
 
   it('fences an in-flight older page after a successful all-read boundary', async () => {

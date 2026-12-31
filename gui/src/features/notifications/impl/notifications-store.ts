@@ -178,6 +178,8 @@ function createStore(port: NotificationsPort): NotificationsStore {
   let postMutationListObserved = false;
   let lastAppliedStatusMutation = -1;
   const inFlightSeen = new Map<string, Promise<void>>();
+  const batchBlockedIds = new Set<string>();
+  const activeBatchIds = new Set<string>();
   const pendingSeen = new Map<string, { readonly generation: number; readonly isLive: () => boolean }>();
 
   const applySeenBoundary = (items: readonly NoticeItem[]): readonly NoticeItem[] => (
@@ -209,9 +211,14 @@ function createStore(port: NotificationsPort): NotificationsStore {
   };
 
   const load = async (unseenOnly = state.unseenOnly) => {
+    const filterChanged = state.unseenOnly !== unseenOnly;
     const generation = ++listGeneration;
     const mutationAtStart = seenMutationGeneration;
     statusGeneration += 1;
+    if (filterChanged) {
+      pendingSeen.clear();
+      presentationTokens.clear();
+    }
     set({ status: 'loading', refusal: null, unseenOnly });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, ...(unseenOnly ? { unseenOnly: true } : {}) });
     if (generation !== listGeneration) return false;
@@ -238,6 +245,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     for (const id of unseenIds) {
       if (!presentationTokens.has(id)) presentationTokens.set(id, nextPresentationToken++);
     }
+    if (activeBatchIds.size === 0) batchBlockedIds.clear();
     if (mutationAtStart > lastListedMutationGeneration) {
       lastListedMutationGeneration = mutationAtStart;
       postMutationListObserved = true;
@@ -247,7 +255,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
       status: visible.length === 0 && nextCursor === null ? 'empty' : 'ready',
       items: visible,
       nextCursor,
-      unseenCount: Math.max(state.unseenCount, localCount),
+      unseenCount: visible.length === 0 && nextCursor === null ? 0 : Math.max(state.unseenCount, localCount),
     });
     drainPendingSeen();
     return true;
@@ -292,6 +300,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
 
   const markSeen = async (eventId: string) => {
     pendingSeen.delete(eventId);
+    if (batchBlockedIds.has(eventId)) return;
     const existing = inFlightSeen.get(eventId);
     if (existing) {
       await existing;
@@ -379,11 +388,18 @@ function createStore(port: NotificationsPort): NotificationsStore {
     const throughSeq = Math.max(...state.items.map((item) => item.seq));
     if (!Number.isSafeInteger(throughSeq)) return;
     const ids = new Set(snapshot.map((item) => item.id));
+    for (const id of ids) {
+      batchBlockedIds.add(id);
+      activeBatchIds.add(id);
+      pendingSeen.delete(id);
+      presentationTokens.delete(id);
+    }
     const mutation = ++seenMutationGeneration;
     const generation = ++listGeneration;
     statusGeneration += 1;
     set({ markingAllSeen: true });
     const outcome = await port.seen({ throughSeq });
+    for (const id of ids) activeBatchIds.delete(id);
     if (outcome.status !== 'ok') {
       await refreshStatus();
       set({ markingAllSeen: false });
@@ -407,6 +423,8 @@ function createStore(port: NotificationsPort): NotificationsStore {
           items,
           unseenCount: items.filter((candidate) => candidate.unseen).length,
         });
+      } else {
+        set({ markingAllSeen: false });
       }
       return;
     }
