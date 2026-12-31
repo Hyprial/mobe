@@ -162,12 +162,20 @@ export function useChatController(input: ChatControllerInput): ChatController {
   const reporter = useRef(notifyUnavailable);
   reporter.current = notifyUnavailable;
   const reportUnavailable = useCallback<Reporter>((subject, detail) => reporter.current(subject, detail), []);
+  const navigate = useCallback((next: GuiRoute) => {
+    const orgId = input.route.orgId;
+    if (orgId !== undefined && (next.page === 'chat' || next.page === 'feed') && next.orgId === undefined) {
+      input.navigate({ ...next, orgId });
+    } else {
+      input.navigate(next);
+    }
+  }, [input.navigate, input.route.orgId]);
   const controller = useSharedConnectedChat(input.capabilities, reportUnavailable);
-  const chat = useChatProjection({ ...input, controller, reportUnavailable });
+  const chat = useChatProjection({ ...input, navigate, controller, reportUnavailable });
   const routeTarget = input.route.conversationId ? undefined : input.route.targetUri;
   const waiting = useWaitingMembers(chat.model, { capabilities: input.capabilities, controller, routeTarget, report: reportUnavailable });
   return useMainAgentChat({ ...chat, waiting }, {
-    capabilities: input.capabilities, controller, navigate: input.navigate, routeTarget, openPanel: input.openPanel,
+    capabilities: input.capabilities, controller, navigate, routeTarget, openPanel: input.openPanel,
   });
 }
 
@@ -484,14 +492,22 @@ function useChatProjection({
   const conversationId = groupEntry?.membershipStatus || directEntry?.historyRevoked
     ? null : groupSelected ?? (confirmed ? subject?.id ?? null : null);
   const entry = groupEntry ?? directEntry;
-  const refreshActiveHistory = useCallback(() => {
-    if (groupSelected) void groupController?.refresh();
-    else if (directSelected) void controller?.refresh();
+  const refreshActiveHistory = useCallback(async () => {
+    if (groupSelected) await groupController?.refresh();
+    else if (directSelected) await controller?.refresh();
   }, [controller, directSelected, groupController, groupSelected]);
+  const rereadGroup = useCallback((origin: string) => {
+    if (!activeGroupReader) return;
+    const { activeGroupId, entries } = activeGroupReader.getSnapshot();
+    if (activeGroupId !== origin || !entries[origin] || entries[origin].membershipStatus) return;
+    return activeGroupReader.reconcile();
+  }, [activeGroupReader]);
   const recaps = useRecapController({
     ports: recap,
     conversationId,
     identity: participant,
+    generation: capabilities.chatSession?.generation,
+    rereadGroup,
     toast,
     report: reportUnavailable,
     viewBlock: (blockId) => {

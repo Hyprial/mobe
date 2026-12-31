@@ -385,10 +385,10 @@
   right: 0;
   top: calc(100% + var(--ui-space-1));
   min-width: 180px;
-  border: 1px solid var(--ui-line-2);
+  border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-md);
-  background: var(--ui-surface-1);
-  box-shadow: var(--ui-shadow-md);
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow-popover);
 }
 
 .chat-message__delivery--failed {

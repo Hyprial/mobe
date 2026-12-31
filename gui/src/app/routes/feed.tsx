@@ -9,7 +9,7 @@
  * - The route and badge follow the organisation switcher. A pending organisation list cannot trigger an unscoped read.
  * - The read dwell stops while any shell popover or modal is open (`state.shell.popover`).
  */
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { ErrorState, LoadingState } from '../../components/primitives';
 import { ShellPage } from '../../components/shell';
 import { useNotifyUnavailable } from '../../components/notifications';
@@ -140,6 +140,10 @@ function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode
       return org ? { spaceId: org.spaceId ?? null } : undefined;
     },
   });
+  useEffect(() => {
+    if (mode !== 'popover' || !notice || ordinary.status !== 'ready' || !ordinary.hasUnseen) return;
+    connected.onMarkAllSeen?.();
+  }, [connected, mode, notice, ordinary.hasUnseen, ordinary.status]);
   const original = port ? connected : {
     onRetry: () => notifyUnavailable('通知'),
     onShowAll: () => {

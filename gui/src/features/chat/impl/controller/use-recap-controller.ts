@@ -41,6 +41,7 @@ interface PublicationView {
   readonly identity?: string;
   readonly generation?: string;
   readonly rereadGroup?: (conversationId: string) => Promise<void> | undefined;
+  readonly onMutated?: () => void | Promise<void>;
 }
 
 class RecapSession {
@@ -137,7 +138,8 @@ class RecapSession {
           && outcome.value.published === published)) {
           const current = [...this.listeners.values()].find(view =>
             view.identity === input.identity && view.generation === input.generation);
-          await current?.rereadGroup?.(this.conversationId);
+          if (current?.rereadGroup) await current.rereadGroup(this.conversationId);
+          else await current?.onMutated?.();
         }
       } finally {
         this.patch(blockId, { operation: undefined });
@@ -186,7 +188,7 @@ interface RecapInput extends PublicationView {
   readonly report: Report;
   readonly toast?: (message: string, action?: NoticeAction) => void;
   readonly viewBlock: (blockId: string) => void;
-  readonly onMutated?: () => void;
+  readonly onMutated?: () => void | Promise<void>;
 }
 
 function sessionFor(ports: RecapPorts, conversationId: string): RecapSession {
@@ -207,8 +209,8 @@ export function useRecapController(input: RecapInput): {
   const session = useMemo(() => (ports && conversationId ? sessionFor(ports, conversationId) : null), [ports, conversationId]);
   const { identity, generation, rereadGroup } = input;
   const subscribe = useCallback((fn: () => void) => (
-    session?.subscribe(fn, { identity, generation, rereadGroup }) ?? noSubscription
-  ), [session, identity, generation, rereadGroup]);
+    session?.subscribe(fn, { identity, generation, rereadGroup, onMutated }) ?? noSubscription
+  ), [session, identity, generation, rereadGroup, onMutated]);
   const overlays = useSyncExternalStore(subscribe, session?.getSnapshot ?? emptySnapshot);
   return {
     overlays,
