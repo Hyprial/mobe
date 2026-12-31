@@ -107,7 +107,7 @@ if subprocess.check_output([str(hc), "--version"], text=True, timeout=10).strip(
 
 def prepare(work: Path, suite: str) -> None:
     requests = []
-    if suite in {"all", "3175"}:
+    if suite in {"all", "3175", "3178", "3179", "3180"}:
         requests.append(("hc", _hc))
     if suite in {"all", "3176", "3177", "3180", "3181"}:
         requests.append(("mobe-tailcat-labrelay", partial(_relay, work=work)))
