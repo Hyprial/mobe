@@ -163,19 +163,51 @@ export function OrgDomainProvider({
     if (!source.autoload) return undefined;
     let active = true;
     let refreshing = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const delays = [1_000, 2_000, 5_000, 10_000, 20_000];
+    const schedule = () => {
+      if (timer !== undefined) return;
+      const delay = delays.shift();
+      if (active && delay !== undefined) {
+        timer = setTimeout(() => {
+          timer = undefined;
+          recover();
+          schedule();
+        }, delay);
+      }
+    };
+    const beginBackoff = () => schedule();
     const recover = () => {
       if (!active || refreshing || document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        beginBackoff();
+        return;
+      }
       const current = snapshotRef.current;
-      if (current.status !== 'error' && current.status !== 'unwired') return;
+      const detailIds = Object.entries(current.details)
+        .filter(([, detail]) => detail.membersStatus === 'error')
+        .map(([orgId]) => orgId);
+      const listNeedsRecovery = current.status === 'error' || current.status === 'unwired';
+      if (!listNeedsRecovery && detailIds.length === 0) return;
       refreshing = true;
-      void gateway.refresh(null).finally(() => {
+      const reads: Promise<unknown>[] = [];
+      if (listNeedsRecovery) reads.push(gateway.refresh(null));
+      for (const orgId of detailIds) reads.push(gateway.loadOrgDetail(orgId, { requireApplied: true }));
+      void Promise.allSettled(reads).finally(() => {
         refreshing = false;
       });
     };
     window.addEventListener('online', recover);
+    window.addEventListener('focus', recover);
+    document.addEventListener('visibilitychange', recover);
+    window.addEventListener('offline', beginBackoff);
     return () => {
       active = false;
+      clearTimeout(timer);
       window.removeEventListener('online', recover);
+      window.removeEventListener('focus', recover);
+      document.removeEventListener('visibilitychange', recover);
+      window.removeEventListener('offline', beginBackoff);
     };
   }, [gateway, source.autoload]);
   const waitingForMembership = source.autoload && needsMembershipCheck(snapshot);

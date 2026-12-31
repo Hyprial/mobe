@@ -190,6 +190,34 @@ describe('viewed organisation detail', () => {
     expect(refresh).toHaveBeenCalledWith(null);
   });
 
+  it('rechecks a failed member detail when the visible shell regains focus', async () => {
+    const refresh = vi.fn<OrgGateway['refresh']>().mockResolvedValue({ kind: 'ok', value: undefined });
+    const loadOrgDetail = vi.fn<OrgGateway['loadOrgDetail']>().mockResolvedValue({ kind: 'ok', value: undefined });
+    const org: OrgSummary = {
+      id: 'group-a', name: 'group-a', kind: 'work', role: 'member', lifecycle: 'active', ownerLabel: null,
+      authorityDevice: null, deviceCount: 1, parentId: null, tailnetId: null, spaceId: 'space-a',
+    };
+    const source = {
+      autoload: true,
+      initial: {
+        ...UNWIRED_SNAPSHOT,
+        status: 'ready' as const,
+        orgs: [org],
+        details: {
+          'group-a': {
+            membersStatus: 'error' as const, people: null, agents: null, machines: null, spaces: null,
+            files: {}, trash: {}, config: null, routes: null, stats: null, updatedAt: null,
+          },
+        },
+      },
+      createGateway: () => ({ ...createUnwiredGateway(), refresh, loadOrgDetail }),
+    };
+    render(<OrgDomainProvider source={source}><div /></OrgDomainProvider>);
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(loadOrgDetail).toHaveBeenCalledWith('group-a', { requireApplied: true }));
+  });
+
   it('keeps a cached members page unconfirmed until the current navigation refresh succeeds', async () => {
     let finish!: (result: OrgResult) => void;
     const refresh = vi.fn<OrgGateway['refresh']>().mockImplementation(() => new Promise<OrgResult>(resolve => { finish = resolve; }));
