@@ -204,7 +204,7 @@ function useChatProjection({
   reportUnavailable,
 }: ProjectionInput): ChatController {
   const navigate = useCallback((next: GuiRoute) => {
-    if (next.page === 'chat' && next.orgId === undefined && route.orgId !== undefined) {
+    if ((next.page === 'chat' || next.page === 'feed') && next.orgId === undefined && route.orgId !== undefined) {
       open({ ...next, orgId: route.orgId });
     } else open(next);
   }, [open, route.orgId]);
@@ -491,7 +491,7 @@ function useChatProjection({
     toast,
     report: reportUnavailable,
     viewBlock: (blockId) => {
-      if (conversationId) navigate({ page: 'feed', ...(route.orgId === undefined ? {} : { orgId: route.orgId }), block: { conversationId, blockId } });
+      if (conversationId) navigate({ page: 'feed', block: { conversationId, blockId } });
     },
     onMutated: refreshActiveHistory,
   });

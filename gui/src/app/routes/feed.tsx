@@ -9,6 +9,7 @@
  * - The route and badge follow the organisation switcher. A pending organisation list cannot trigger an unscoped read.
  * - The read dwell stops while any shell popover or modal is open (`state.shell.popover`).
  */
+import { useCallback } from 'react';
 import { ErrorState, LoadingState } from '../../components/primitives';
 import { ShellPage } from '../../components/shell';
 import { useNotifyUnavailable } from '../../components/notifications';
@@ -79,6 +80,12 @@ function FeedGate({ ctx, route }: { readonly ctx: FeedContext; readonly route: F
 function FeedPage({ ctx, route, org }: { ctx: FeedContext; route: FeedPageRoute; org: string | null }) {
   const notifyUnavailable = useNotifyUnavailable();
   const feed = servedFeed(ctx);
+  const { navigate: open } = ctx.shell;
+  const navigate = useCallback((next: GuiRoute) => {
+    if (next.page === 'feed' && next.orgId === undefined && route.orgId !== undefined) {
+      open({ ...next, orgId: route.orgId });
+    } else open(next);
+  }, [open, route.orgId]);
   const { model, actions } = useFeedController({
     feed,
     draftOwner: ctx.state.sessionIdentity,
@@ -88,14 +95,14 @@ function FeedPage({ ctx, route, org }: { ctx: FeedContext; route: FeedPageRoute;
     route,
     viewedOrg: org,
     popoverOpen: (ctx.state.shell?.popover ?? null) !== null,
-    navigate: ctx.shell.navigate,
+    navigate,
     toast: ctx.shell.toast,
     notifyUnavailable,
   });
   const declined = () => notifyUnavailable('动态');
   return <FeedView model={model} actions={feed ? actions : {
     onSelectList: declined,
-    onClearFilter: () => ctx.shell.navigate({ page: 'feed' }),
+    onClearFilter: () => navigate({ page: 'feed' }),
     onRetry: declined,
   }} />;
 }
