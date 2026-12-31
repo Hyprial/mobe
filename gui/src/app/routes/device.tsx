@@ -254,7 +254,8 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
   });
   const sub = model.section !== 'list';
   const search = !sub && ctx.authenticated && ctx.capabilities.messageRead ? (
-    <MessageLookup key={JSON.stringify([owner, ctx.shell.currentOrgId, ctx.capabilities.chatSession?.generation])}
+    <MessageLookup key={JSON.stringify([owner, ctx.shell.currentOrgId, ctx.shell.lookupMemory?.scopeKey,
+      ctx.capabilities.chatSession?.generation])}
       read={ctx.capabilities.messageRead} groups={ctx.capabilities.groupChatRead} watch={ctx.capabilities.watchGroupList}
       memory={ctx.shell.lookupMemory} onOpen={(conversationId, focusMessageId) => ctx.shell.navigate({ page: 'chat', conversationId, focusMessageId })} />
   ) : null;

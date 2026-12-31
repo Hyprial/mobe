@@ -269,7 +269,8 @@ function ShellBody({
   const openPanel = useCallback((subject: ObjectPanelSubject | null) => dispatch({ type: 'shell-panel', subject }), [dispatch]);
   const notify = useCallback((input: Parameters<ShellApi['notify']>[0]) => dispatch({ type: 'push-notice', ...input }), [dispatch]);
 
-  const lookupMemory = useMemo(() => ({}), [shellState.currentOrgId, capabilities.chatSession?.actor,
+  const lookupScope = JSON.stringify([viewed, space, generation]);
+  const lookupMemory = useMemo(() => ({ scopeKey: lookupScope }), [lookupScope, scope, capabilities.chatSession?.actor,
     capabilities.chatSession?.generation, capabilities.account]);
   const shell = useMemo<ShellApi>(() => ({
     route,

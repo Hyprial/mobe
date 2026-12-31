@@ -5,6 +5,7 @@ import type { GroupChatReadApi, HistoryPage, MessageReadApi } from '../../chat-c
 type Filter = '全部' | '私聊' | '群聊';
 type Criteria = { query: string; filter: Filter };
 export interface LookupMemory {
+  readonly scopeKey?: string;
   destination?: { id: string; messageId: string; groupId?: string };
   settings?: Criteria;
   group?: Criteria & { id: string };

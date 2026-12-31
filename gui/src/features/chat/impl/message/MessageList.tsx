@@ -102,6 +102,7 @@ export function MessageList({
     if (!node || !rows || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       if (pinned.current) node.scrollTop = node.scrollHeight;
+      else if (node.clientHeight > 0 && node.scrollHeight <= node.clientHeight) pinned.current = true;
       lastViewport.current = { height: node.clientHeight, top: node.scrollTop };
       onResize();
     });

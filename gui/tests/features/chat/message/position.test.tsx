@@ -37,12 +37,13 @@ function locate(bottom: number) {
     unobserve() {}
   });
   let height = 400;
+  let contentHeight = 1600;
   const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
     configurable: true, value(this: HTMLElement) {
       const node = this.closest<HTMLElement>('.chat-stream');
       if (!node) return;
-      Object.defineProperties(node, { clientHeight: { get: () => height }, scrollHeight: { value: 1600 } });
+      Object.defineProperties(node, { clientHeight: { get: () => height }, scrollHeight: { get: () => contentHeight } });
       node.getBoundingClientRect = () => new DOMRect(0, 0, 360, height);
       const last = node.querySelector<HTMLElement>('[data-message-id="last"]')!;
       last.getBoundingClientRect = () => new DOMRect(0, bottom - 40, 320, 40);
@@ -60,10 +61,12 @@ function locate(bottom: number) {
   expect(node.scrollTop).toBe(280);
   expect(node.querySelectorAll('.chat-stream__event')).toHaveLength(6);
   return {
-    node, mark, append: () => view.rerender(page(true)),
-    resize(size: number, edge: number) {
+    node, mark, append: () => { contentHeight += 900; view.rerender(page(true)); },
+    resize(size: number, edge: number, content = contentHeight) {
       height = size;
       bottom = edge;
+      contentHeight = content;
+      node.scrollTop = Math.min(node.scrollTop, Math.max(0, contentHeight - height));
       act(() => observers.forEach(notify => notify()));
     },
   };
@@ -75,6 +78,22 @@ it.each([[500, 480], [400, 385]])('marks a newly visible row after resizing or r
   resize(height, edge);
   expect(node.scrollTop).toBe(280);
   expect(mark).toHaveBeenCalled();
+});
+
+it.each([[1600, 1600], [400, 400]])('resumes following when the whole stream fits without a scroll event (%i, %i)', (height, content) => {
+  const { node, resize, append } = locate(480);
+  resize(height, 360, content);
+  expect(node.scrollTop).toBe(0);
+  append();
+  expect(node.scrollTop).toBeGreaterThanOrEqual(node.scrollHeight - node.clientHeight);
+});
+
+it('keeps the reading position after resize when only the trailing events overflow', () => {
+  const { node, mark, resize, append } = locate(480);
+  resize(500, 480);
+  expect(mark).toHaveBeenCalled();
+  append();
+  expect(node.scrollTop).toBe(280);
 });
 
 it('rechecks the focused row when a hidden window returns without following the bottom', () => {
