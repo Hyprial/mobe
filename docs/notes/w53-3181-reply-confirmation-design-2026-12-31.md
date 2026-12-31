@@ -17,3 +17,11 @@
 ## 实施顺序
 
 设计合入后先补 daemon 操作记录、请求目录、生成契约和兼容测试，再在 GUI 层接入核对结果。#3508 只实现会话内操作键和父回复切换围栏，不提前发送新契约字段。旧 daemon、权限失效、过期键、跨群键、冲突正文和迟到回包均有失败回归。
+
+## 修订 2026-12-31-r2
+
+复审指出原记录未明确完整浏览器重载与 SPA 路由重挂载的边界，本修订仅追加澄清。完整浏览器重载丢失内存操作键时，不发起权威核对，也不允许原样提交，始终保留 `unknown`。产品验收中的“重载后核对”仅指同一 GUI 会话控制器仍在的 SPA 路由卸载与重挂载。
+
+核对请求的 `pendingOperationKey` 复用 `conversations.post.idempotencyKey` 的 22–128 字符范围，GUI 生成的内部键仍为 43 字符。`expectedReplyTo` 与 `confirmedReply.replyTo` 为 `string|null`，根评论为 `null`。请求在带键时还必须携带 `sourceOrgId`、`sourceSpaceId`、`expectedReplyTo` 和 `expectedBodyDigest`。响应新增封闭的 `confirmationStatus` 枚举与可空 `confirmedReply`，只有 `confirmed` 可以返回完整对象。
+
+操作记录由 daemon 根据成功发送时的 conversation placement、根群空间、认证 principal 和 session 固定组织与空间归属，客户端字段只用于逐项比对。方法目录通过 `reply-confirm-v1` 能力对象声明完整请求字段与响应字段集合。缺少能力、旧 daemon 拒绝字段、目标/权限不匹配、过期、取消和未知分别映射到结果矩阵中的封闭状态，均不得回显正文、清理草稿或自动重放。实现顺序保持为操作记录与契约先行，再接 GUI 核对和兼容回归。
