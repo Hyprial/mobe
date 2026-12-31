@@ -1,4 +1,4 @@
-"""Project-release prerequisites for #3180 and #3181."""
+"""Project-release prerequisites for the supported product journeys."""
 
 import hashlib
 from pathlib import Path
@@ -28,14 +28,14 @@ def test_existing_wheel_can_also_build_the_test_relay():
     assert setup["uses"].startswith("actions/setup-go@")
     assert setup["with"]["go-version-file"] == "sidecar/mobe-tailcat/go.mod"
     assert "steps.plan.outputs.build == 'false'" in setup["if"]
-    for option in ("3180", "3181", "all"):
+    for option in ("3176", "3177", "3180", "3181", "all"):
         assert option in setup["if"]
     assert "schedule" in setup["if"]
     install = next(step for step in steps if "project_release install" in step.get("run", ""))
     assert steps.index(setup) < steps.index(install)
 
 
-@pytest.mark.parametrize("suite", ["all", "3180", "3181", "3182"])
+@pytest.mark.parametrize("suite", ["all", "3175", "3176", "3177", "3180", "3181", "3182"])
 def test_install_keeps_fixture_tools_out_of_the_batch(tmp_path, monkeypatch, suite):
     (tmp_path / "report").mkdir()
     path = tmp_path / "report/identity.json"
@@ -47,9 +47,19 @@ def test_install_keeps_fixture_tools_out_of_the_batch(tmp_path, monkeypatch, sui
     monkeypatch.setattr(fixtures.platform, "machine", lambda: "arm64")
     content = b"test binary"
     monkeypatch.setitem(fixtures.MAGPIE, "arm64", (len(content), hashlib.sha256(content).hexdigest()))
+    monkeypatch.setenv("GH_TOKEN", "private")
+    monkeypatch.setenv("MOBE_E2E_HC", "/not-a-test-binary")
     commands = []
 
     def invoke(args, **kwargs):
+        if args[0] == str(ROOT / ".venv/bin/python"):
+            commands.append("hc")
+            assert "-I" in args and "ensure_pinned_hc_installed" in " ".join(args)
+            assert not {"GH_TOKEN", "MOBE_E2E_HC"}.intersection(kwargs["env"])
+            home = Path(kwargs["env"]["HOME"])
+            assert home.is_relative_to(tmp_path / "test-tools")
+            (home / "hc").write_bytes(content)
+            return subprocess.CompletedProcess(args, 0)
         commands.append(args[0])
         if args[0] == "go":
             assert Path(kwargs["cwd"]) == ROOT / "sidecar/mobe-tailcat"
@@ -76,9 +86,17 @@ def test_install_keeps_fixture_tools_out_of_the_batch(tmp_path, monkeypatch, sui
     if suite == "3182":
         assert not commands and not tools.exists()
         return
-    assert commands == (["go"] if suite == "3181" else ["go", "curl"])
-    assert (tools / "mobe-tailcat-labrelay").read_bytes() == content
-    assert (tools / "magpie").exists() == (suite != "3181")
+    expected = []
+    if suite in {"all", "3175"}:
+        expected.append("hc")
+    if suite != "3175":
+        expected.append("go")
+        assert (tools / "mobe-tailcat-labrelay").read_bytes() == content
+    if suite in {"all", "3175", "3180"}:
+        expected.append("curl")
+    assert commands == expected
+    assert (tools / "hc").exists() == ("hc" in expected)
+    assert (tools / "magpie").exists() == ("curl" in expected)
     assert not list((tmp_path / "report").glob("*magpie*"))
     for binary in tools.iterdir():
         assert binary.stat().st_mode & 0o777 == 0o700

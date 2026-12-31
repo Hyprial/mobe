@@ -183,19 +183,19 @@
           {"id": "G38", "name": "从提及通知定位原话", "test": null}
         ]},
         {"section": "消息与输入", "cases": [
-          {"id": "F12.01", "name": "保留编辑中的消息", "test": null},
+          {"id": "F12.01", "name": "保留编辑中的消息", "test": "gui/tests/acceptance/product/message-drafts.mjs", "also": ["isolation", "account-switch", "no-send"]},
           {"id": "F12.02", "name": "发送与重试文字", "test": "gui/tests/acceptance/product/send-recovery.mjs", "also": ["before-write"]},
           {"id": "F12.03", "name": "引用原消息", "test": "gui/tests/acceptance/product/quote-reply.mjs", "also": ["target", "cancel", "replace", "manual"]},
           {"id": "F12.04", "name": "区分文字和真正提及", "test": "gui/tests/acceptance/product/selected-mention.mjs", "also": ["literal"]},
           {"id": "F12.05", "name": "添加或移除附件", "test": null},
           {"id": "F12.08", "name": "保存与取消保存消息", "test": null},
           {"id": "F12.09", "name": "复制单条消息", "test": null},
-          {"id": "F12.10", "name": "让多个 Agent 分别接收任务", "test": null}
+          {"id": "F12.10", "name": "让多个 Agent 分别接收任务", "test": "gui/tests/acceptance/product/multi-mention.mjs", "also": ["single-reply", "unavailable"]}
         ]},
         {"section": "搜索、失权与话题", "cases": [
           {"id": "F13.01", "name": "搜索会话", "test": "gui/tests/acceptance/product/search-conversations.mjs", "also": ["empty"]},
           {"id": "F13.02", "name": "按消息查上下文", "test": null},
-          {"id": "F13.03", "name": "核对失权后的搜索", "test": null},
+          {"id": "F13.03", "name": "核对失权后的搜索", "test": "gui/tests/acceptance/product/revoked-search.mjs", "also": ["preview", "saved", "history"]},
           {"id": "F13.05", "name": "集中找回草稿", "test": null},
           {"id": "F13.06", "name": "按发言人搜索", "test": null},
           {"id": "F14.01", "name": "建立群内新对话", "test": "gui/tests/acceptance/product/new-group-topic.mjs", "also": ["cancel"]},
