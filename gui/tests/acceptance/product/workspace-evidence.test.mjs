@@ -68,8 +68,8 @@ function layout(root) {
     if (!pseudo) return computed(node);
     if (pseudo !== node.dataset.mask) return { content: 'none' };
     return {
-      content: '""', position: 'absolute', pointerEvents: 'none', zIndex: '5',
-      left: '14px', top: (node.dataset.top ?? '0') + 'px', width: '12px', height: '18px',
+      content: '""', position: 'absolute', pointerEvents: node.dataset.hit ? 'auto' : 'none', zIndex: '5',
+      left: (node.dataset.left ?? '14') + 'px', top: (node.dataset.top ?? '0') + 'px', width: '12px', height: '18px',
       marginTop: (node.dataset.margin ?? '0') + 'px',
       translate: node.dataset.move ? '0px ' + (Number(node.dataset.move) / 18 * 100) + '%' : 'none',
       transform: node.dataset.shift ? 'matrix(1, 0, 0, 1, 0, ' + node.dataset.shift + ')' : 'none',
@@ -87,15 +87,19 @@ function layout(root) {
       if (node.style.pointerEvents !== 'none') boxes.set(node, node.getBoundingClientRect());
       continue;
     }
-    const part = node.parentElement.matches('.agent-panel__path,dd') && node.localName === 'span';
+    const outer = node.matches('.agent-panel__path-row');
+    const part = !outer && node.parentElement.matches('.agent-panel__path,dd') && node.localName === 'span';
     const index = [...root.querySelectorAll('label,dt,input,dd')].indexOf(node);
-    const left = part ? next : (index + 1) * 135;
+    const left = part || outer ? next : (index + 1) * 135;
     if (part) next += 42;
     const width = node.matches('.zero') ? 0 : part ? 40 : 120;
     node.getBoundingClientRect = () => ({
       width, height: 18, left, right: left + width, top: 0, bottom: 18,
     });
     if (part || index >= 0 && !node.querySelector('.agent-panel__path')) boxes.set(node, node.getBoundingClientRect());
+  }
+  for (const node of root.querySelectorAll('[data-hit]')) {
+    boxes.set(node, root.querySelector('.agent-panel__path-tail').getBoundingClientRect());
   }
   const path = root.querySelector('.agent-panel__path,dd.reverse');
   if (path?.classList.contains('reverse')) {
@@ -298,16 +302,73 @@ test.each([
 test('a partial glyph on the ellipsis boundary can round into the next span', () => {
   const html = panel.replace('/local', '/local/extralong').replace('<span>/local',
     '<span class="agent-panel__path-head cropped rounded" style="overflow-x:hidden;text-overflow:ellipsis;white-space:nowrap">/local')
-    .replace('<span>/work', '<span class="agent-panel__path-tail">/work');
-  assert.equal(shown(html, { details: true, expected: '/local/extralong/work' }), true);
-  assert.equal(shown(html.replace('path-tail', 'path-tail clipped'), { details: true, expected: '/local/extralong/work' }), false);
+    .replace('<span>/work', '<span class="agent-panel__path-tail">/tmp/work');
+  assert.equal(shown(html, { details: true, expected: '/local/extralong/tmp/work' }), true);
+  assert.equal(shown(html.replace('path-tail', 'path-tail clipped'), { details: true, expected: '/local/extralong/tmp/work' }), false);
 });
 
 test('only the designated panel head can be ellipsized', () => {
   const shortened = panel.replace('<span>/local', '<span class="agent-panel__path-head cropped" style="overflow-x:hidden;text-overflow:ellipsis;white-space:nowrap">/local')
-    .replace('<span>/work', '<span class="agent-panel__path-tail">/work');
-  assert.equal(shown(shortened, { details: true }), true);
-  assert.equal(shown(shortened.replace('path-tail', 'path-tail cropped'), { details: true }), false);
+    .replace('<span>/work', '<span class="agent-panel__path-tail">/tmp/work');
+  const expected = '/local/tmp/work';
+  assert.equal(shown(shortened, { details: true, expected }), true);
+  assert.equal(shown(shortened.replace('path-tail', 'path-tail cropped'), { details: true, expected }), false);
+});
+
+function detailLine(extra = '', row = '') {
+  return '<dl><div><dt>工作目录</dt><dd class="agent-panel__path-cell">' +
+    '<span class="agent-panel__path-row" ' + row + '><span class="agent-panel__path">' +
+    '<span class="agent-panel__path-head">/local</span><span class="agent-panel__path-tail">/work</span>' +
+    '</span><button aria-label="复制工作目录"></button>' + extra + '</span></dd></div></dl>';
+}
+
+test.each(['::before', '::after'])('the outer path row can paint over the tail with %s', pseudo => {
+  const row = 'data-mask="' + pseudo + '" data-left="48" style="position:relative;background:white"';
+  assert.equal(shown(detailLine('', row), { details: true }), false);
+  assert.equal(shown(detailLine('', row + ' data-move="18"'), { details: true }), true);
+});
+
+test.each(['::before', '::after'])('a transparent %s on the path row may receive a pointer over the text', pseudo => {
+  const row = 'data-mask="' + pseudo + '" data-hit="yes" data-left="48" style="position:relative;background:transparent"';
+  assert.equal(shown(detailLine('', row), { details: true }), true);
+  assert.equal(shown(detailLine('', row.replace('transparent', 'white')), { details: true }), false);
+  const clipped = detailLine('', row).replace('path-tail"', 'path-tail clipped"');
+  assert.equal(shown(clipped, { details: true }), false);
+});
+
+test.each(['none', 'auto'])('sibling decoration on the original path row with pointer events %s', events => {
+  const mask = '<i style="position:absolute;left:42px;width:40px;background:white;pointer-events:' + events + '"></i>';
+  assert.equal(shown(detailLine(mask), { details: true }), false);
+  assert.equal(shown(detailLine(mask.replace('42px', '420px')), { details: true }), true);
+  assert.equal(shown(detailLine(mask.replace('white', 'transparent')), { details: true }), true);
+});
+
+test.each(['none', 'auto'])('paint on a transparent layer still hides text with pointer events %s', events => {
+  for (const details of [false, true]) {
+    const decorate = paint => (details ? panel : readout).replace('/work', '/work' +
+      '<i style="position:absolute;left:14px;width:12px;background:transparent;pointer-events:' + events + ';' + paint + '"></i>');
+    for (const paint of ['border-left:8px solid white', 'box-shadow:inset 0 0 0 9px white']) {
+      assert.equal(shown(decorate(paint), { details }), false, paint);
+      assert.equal(shown(decorate(paint.replace('white', 'transparent')), { details }), true);
+      assert.equal(shown(decorate(paint).replace('14px', '420px'), { details }), true);
+    }
+  }
+});
+
+test.each(['none', 'auto'])('inset shadows cannot borrow a clear background with pointer events %s', events => {
+  const overlay = '<i style="position:absolute;left:14px;width:12px;background:transparent;pointer-events:' + events +
+    ';box-shadow:0px 0px 0px 1px transparent, inset 12px 0 white"></i>';
+  assert.equal(shown(readout.replace('/work', '/work' + overlay)), false);
+});
+
+test.each(['/work', 'cal/work', 'l/work'])('the ellipsis must leave both final segments intact (%s)', tail => {
+  const expected = '/storage/long/local/work';
+  const head = expected.slice(0, -tail.length);
+  const html = panel.replace('<span>/local</span>', '<span class="agent-panel__path-head cropped" ' +
+    'style="overflow-x:hidden;text-overflow:ellipsis;white-space:nowrap">' + head + '</span>')
+    .replace('<span>/work', '<span class="agent-panel__path-tail">' + tail);
+  assert.equal(shown(html, { expected, details: true }), false);
+  assert.equal(shown(html.replace(' cropped', ''), { expected, details: true }), true);
 });
 
 test.each(['', 'e', 'space', 'rivate-workspace'])('a shortened directory name cannot be hidden in an ellipsized head (%s)', tail => {
