@@ -427,7 +427,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       const agentsByOrg = new Map<string, readonly OrgAgentRecord[] | null>();
       const rosterAccess = createRosterAccess(agentsByOrg);
       const detailLoadGeneration = new Map<string, symbol>();
-      const detailReadPending = new Set<string>();
+      const detailReadPending = new Map<string, symbol>();
       const confirmedPolicyByOrg = new Map<string, { accept: boolean; write: symbol | undefined }>();
       let listReadGeneration: symbol | undefined;
       let joinInFlight = false;
@@ -855,7 +855,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           const stale: OrgResult = recheck?.requireApplied
             ? { kind: 'skipped', message: '' } : { kind: 'ok', value: undefined };
           const generation = beginDetailRead(orgId);
-          detailReadPending.add(orgId);
+          detailReadPending.set(orgId, generation);
           store.update((state) => {
             const detail = state.details[orgId];
             return detail ? { ...state, details: { ...state.details, [orgId]: { ...detail, membersStatus: 'loading' } } } : state;
@@ -863,17 +863,21 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           try {
             const read = await loadDetail(orgId, agentsByOrg.get(orgId) ?? null);
             if (detailLoadGeneration.get(orgId) !== generation) {
+              if (detailReadPending.get(orgId) === generation) detailReadPending.delete(orgId);
               return stale;
             }
-            detailReadPending.delete(orgId);
+            if (detailReadPending.get(orgId) === generation) detailReadPending.delete(orgId);
             store.update((state) => rosterAccess.visible({
               ...state,
               details: { ...state.details, [orgId]: confirmedDetail(orgId, read, state.details[orgId]) },
             }));
             return { kind: 'ok', value: undefined };
           } catch (error) {
-            if (detailLoadGeneration.get(orgId) !== generation) return stale;
-            detailReadPending.delete(orgId);
+            if (detailLoadGeneration.get(orgId) !== generation) {
+              if (detailReadPending.get(orgId) === generation) detailReadPending.delete(orgId);
+              return stale;
+            }
+            if (detailReadPending.get(orgId) === generation) detailReadPending.delete(orgId);
             store.update((state) => {
               const detail = state.details[orgId];
               return detail

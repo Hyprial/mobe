@@ -272,7 +272,7 @@ describe('notifications adapter and store', () => {
     expect(seen).not.toHaveBeenCalled();
   });
 
-  it('does not mark a ready item after its presentation token is replaced', async () => {
+  it('keeps the original presentation binding across a successful list refresh', async () => {
     const seen = vi.fn(async () => ({ status: 'ok' as const, value: { unseenCount: 0 } }));
     const port: NotificationsPort = {
       list: async () => ({ status: 'ok', value: { items: THREE, nextCursor: null } }),
@@ -288,7 +288,7 @@ describe('notifications adapter and store', () => {
       token !== null && store.isPresentationTokenCurrent(token, THREE[0].id)
     ));
     await Promise.resolve();
-    expect(seen).not.toHaveBeenCalled();
+    expect(seen).toHaveBeenCalledWith({ eventId: THREE[0].id });
   });
 
   it('does not resend or clear when marking the loaded snapshot fails', async () => {

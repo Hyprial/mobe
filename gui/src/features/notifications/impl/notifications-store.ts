@@ -103,6 +103,20 @@ export function registerPendingNotification(
   });
 }
 
+export function hasPendingNotification(
+  sessionIdentity: string | null | undefined,
+  navigationInstance: number,
+  route: string,
+  sessionGeneration?: string | null,
+): boolean {
+  if (!sessionIdentity) return false;
+  const pending = pendingBySession.get(pendingSessionKey(sessionIdentity, sessionGeneration));
+  return pending?.sessionIdentity === sessionIdentity
+    && pending.sessionGeneration === (sessionGeneration ?? '')
+    && pending.navigationInstance === navigationInstance
+    && pending.route === route;
+}
+
 export interface MemberPresentationProof {
   readonly orgId: string;
   readonly spaceId: string;
@@ -157,6 +171,8 @@ function createStore(port: NotificationsPort): NotificationsStore {
 
   let seenThroughSeq: number | null = null;
   const confirmedSeenIds = new Set<string>();
+  let nextPresentationToken = 1;
+  const presentationTokens = new Map<string, number>();
   let seenMutationGeneration = 0;
   let lastListedMutationGeneration = 0;
   let postMutationListObserved = false;
@@ -193,26 +209,33 @@ function createStore(port: NotificationsPort): NotificationsStore {
   };
 
   const load = async (unseenOnly = state.unseenOnly) => {
-    const previousGeneration = listGeneration;
     const generation = ++listGeneration;
     const mutationAtStart = seenMutationGeneration;
     statusGeneration += 1;
-    if (previousGeneration > 0) pendingSeen.clear();
     set({ status: 'loading', refusal: null, unseenOnly });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, ...(unseenOnly ? { unseenOnly: true } : {}) });
     if (generation !== listGeneration) return false;
     if (outcome.status === 'method-refused') {
       pendingSeen.clear();
+      presentationTokens.clear();
       set({ status: 'unavailable', items: [], nextCursor: null, refusal: { code: outcome.code, source: outcome.source } });
       return false;
     }
     if (outcome.status === 'error') {
       pendingSeen.clear();
+      presentationTokens.clear();
       set({ status: 'error' });
       return false;
     }
     const { items, nextCursor } = outcome.value;
     const visible = visibleItems(items, unseenOnly);
+    const unseenIds = new Set(visible.filter((item) => item.unseen).map((item) => item.id));
+    for (const id of presentationTokens.keys()) {
+      if (!unseenIds.has(id)) presentationTokens.delete(id);
+    }
+    for (const id of unseenIds) {
+      if (!presentationTokens.has(id)) presentationTokens.set(id, nextPresentationToken++);
+    }
     if (mutationAtStart > lastListedMutationGeneration) {
       lastListedMutationGeneration = mutationAtStart;
       postMutationListObserved = true;
@@ -246,6 +269,9 @@ function createStore(port: NotificationsPort): NotificationsStore {
     }
     const known = new Set(state.items.map((item) => item.id));
     const added = visibleItems(outcome.value.items).filter((item) => !known.has(item.id));
+    for (const item of added) {
+      if (item.unseen && !presentationTokens.has(item.id)) presentationTokens.set(item.id, nextPresentationToken++);
+    }
     if (mutationAtStart > lastListedMutationGeneration) {
       lastListedMutationGeneration = mutationAtStart;
       postMutationListObserved = true;
@@ -274,7 +300,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     if (!item?.unseen) return;
     const operation = (async () => {
       const mutation = ++seenMutationGeneration;
-      listGeneration += 1;
+      const generation = ++listGeneration;
       statusGeneration += 1;
       const outcome = await port.seen({ eventId });
       if (outcome.status !== 'ok') {
@@ -282,11 +308,18 @@ function createStore(port: NotificationsPort): NotificationsStore {
         return;
       }
       confirmedSeenIds.add(eventId);
-      if (mutation !== seenMutationGeneration) {
+      if (mutation !== seenMutationGeneration || listGeneration !== generation) {
         const items = visibleItems(state.items);
-        set({ items, status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status });
+        if (mutation !== seenMutationGeneration) {
+          if (state.status === 'ready') {
+            set({ items, status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status });
+          }
+        } else if (state.status === 'ready') {
+          set({ items, unseenCount: items.filter((candidate) => candidate.unseen).length });
+        }
         return;
       }
+      presentationTokens.delete(eventId);
       statusGeneration += 1;
       const items = visibleItems(state.items);
       const localFloor = postMutationListObserved ? items.filter((item) => item.unseen).length : 0;
@@ -320,11 +353,11 @@ function createStore(port: NotificationsPort): NotificationsStore {
 
   const presentationToken = (eventId: string): number | null => {
     if (state.status !== 'ready' || !state.items.some((item) => item.id === eventId && item.unseen)) return null;
-    return listGeneration;
+    return presentationTokens.get(eventId) ?? null;
   };
 
   const isPresentationTokenCurrent = (token: number, eventId: string): boolean => (
-    token === listGeneration
+    token === presentationTokens.get(eventId)
     && state.status === 'ready'
     && state.items.some((item) => item.id === eventId && item.unseen)
   );
@@ -346,7 +379,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     if (!Number.isSafeInteger(throughSeq)) return;
     const ids = new Set(snapshot.map((item) => item.id));
     const mutation = ++seenMutationGeneration;
-    listGeneration += 1;
+    const generation = ++listGeneration;
     statusGeneration += 1;
     set({ markingAllSeen: true });
     const outcome = await port.seen({ throughSeq });
@@ -357,17 +390,26 @@ function createStore(port: NotificationsPort): NotificationsStore {
     }
     seenThroughSeq = Math.max(seenThroughSeq ?? 0, throughSeq);
     for (const id of ids) confirmedSeenIds.add(id);
-    if (mutation !== seenMutationGeneration) {
+    if (mutation !== seenMutationGeneration || listGeneration !== generation) {
       const items = state.unseenOnly
         ? applyConfirmedSeen(state.items).filter((item) => item.unseen)
         : applyConfirmedSeen(state.items);
-      set({
-        markingAllSeen: false,
-        status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status,
-        items,
-      });
+      if (mutation !== seenMutationGeneration) {
+        set({
+          markingAllSeen: false,
+          status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status,
+          items,
+        });
+      } else if (state.status === 'ready') {
+        set({
+          markingAllSeen: false,
+          items,
+          unseenCount: items.filter((candidate) => candidate.unseen).length,
+        });
+      }
       return;
     }
+    for (const id of ids) presentationTokens.delete(id);
     statusGeneration += 1;
     const items = state.unseenOnly
       ? applyConfirmedSeen(state.items).filter((item) => item.unseen)
