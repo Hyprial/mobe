@@ -115,6 +115,26 @@ _START_PARAMS = {
         },
         "member": _STRING,
         "sessionRef": _STRING,
+        "expectedAgent": {
+            "type": "object",
+            "properties": {
+                "uri": _STRING,
+                "actor": _STRING,
+                "createdAtMs": {"type": "integer", "minimum": 0},
+            },
+            "required": ["uri", "actor", "createdAtMs"],
+            "additionalProperties": False,
+            "description": "Optional incarnation fence read from agent.list before this start.",
+        },
+        "expectedCwd": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "description": "Optional prior working-directory fence; null means no prior directory.",
+        },
+        "expectedStopped": {
+            "type": "boolean",
+            "description": "Require the selected member to still be stopped before mutation.",
+        },
         "args": {"type": "array", "items": {"type": "string"}},
         "effort": _STRING,
         "nickname": _STRING,

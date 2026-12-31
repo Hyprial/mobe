@@ -149,6 +149,20 @@ local controls from the eight signed member actions on the fixed communication
 program. The host keeps execution and wake authority. No production host has passed
 admission yet. Old external registration remains retired.
 
+`agent.start` may carry the optional `expectedAgent`, `expectedCwd` and
+`expectedStopped` fences when a directory editor is starting a row it just read.
+The daemon validates these values against the current Agent incarnation, working
+directory and stopped state before it mutates durable launch intent. A stale
+incarnation or directory returns `AGENT_VERSION_CONFLICT`; a running member
+returns `AGENT_ALREADY_RUNNING`. Omitting the fields preserves the existing
+start semantics. The fences are preconditions for the exact row read by the
+caller and do not grant launch authority.
+
+If a stopped retained member has a saved session and the caller omits
+`sessionRef`, the daemon checks that the saved session is still usable and
+requires the lifecycle receipt to return the same session reference. It refuses
+an unusable or replaced session rather than silently opening a new one.
+
 ### Agent visibility in an organization
 
 `agent.org.list {name}` returns the Agent ID and the owner's active organizations
