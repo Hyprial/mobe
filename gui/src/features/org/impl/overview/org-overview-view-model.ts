@@ -17,6 +17,7 @@
  */
 import { MACHINE_STATUS_LABELS, ORG_COPY } from '../domain/copy';
 import { childOrgs } from '../domain/selectors';
+import { membershipRevoked } from '../domain/roster/access';
 import type {
   OrgAgentRecord,
   OrgDetail,
@@ -26,7 +27,7 @@ import type {
 } from '../domain/types';
 import type { OrgTab } from '../../../../state/routes';
 
-export type OrgOverviewStatus = 'loading' | 'error' | 'empty' | 'missing' | 'ready';
+export type OrgOverviewStatus = 'loading' | 'error' | 'empty' | 'missing' | 'ready' | 'revoked';
 
 export interface OverviewOrg {
   readonly id: string;
@@ -118,6 +119,7 @@ export interface OrgOverviewInput {
   readonly requestedTab: OrgTab | undefined;
   readonly detailError: string | null;
   readonly inviteOffered: boolean;
+  readonly membersRefused?: boolean;
   readonly filesRefused?: boolean;
   readonly membersReadStatus?: 'loading' | 'ready' | 'error';
 }
@@ -244,6 +246,7 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
   if (orgs.length === 0 || viewedId === null) return emptyModel('empty', null, null);
   if (!summary) return emptyModel('missing', null, null);
   const detail = snapshot.details[summary.id];
+  if (membershipRevoked(detail)) return { ...emptyModel('revoked', null, null), tab: 'members', tabs: ['members'] };
   const org: OverviewOrg = {
     id: summary.id,
     name: summary.name,
@@ -256,6 +259,8 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
   }
 
   const directory = snapshot.orgAgentDirectory?.[summary.id] ?? null;
+  const rosterIssue = input.detailError ?? detail.identityIssue;
+  const people = detail.people ?? detail.presentationRoster ?? detail.previousRoster ?? null;
   const children = childOrgs(orgs, summary.id);
   const root = ancestry(orgs, summary)[0]!;
   const isSub = summary.parentId !== null && root.id !== summary.id;
@@ -270,7 +275,7 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
     ? null
     : directory.filter((agent) => agent.runState === 'running').length;
   const stats: StatCard[] = [
-    card('members', detail.people?.length ?? null, '成员'),
+    card('members', people?.length ?? null, '成员'),
     card('agents', directory?.length ?? null, running === null ? 'Agent' : `Agent · ${running} 运行中`),
     isSub
       ? card('machines', null, '机器在线', `设备在根组织 ${root.name} 管理`)
@@ -280,13 +285,13 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
   const filesRefused = input.filesRefused === true;
   const spaces = filesRefused ? null : spaceRows(detail, summary.name);
   const filesFailed = !filesRefused && detail.spaces !== null && detail.filesStatus === 'error';
-  const invite: InviteModel | null = org.owner ? (input.inviteOffered ? 'owner' : null) : 'owner-only';
+  const invite: InviteModel | null = org.owner ? (input.inviteOffered && !rosterIssue && !listError ? 'owner' : null) : 'owner-only';
   const tabs: OrgTab[] = ['overview'];
-  if (detail.people !== null) tabs.push('members');
+  if (!input.membersRefused && (people !== null || rosterIssue)) tabs.push('members');
   tabs.push('sub-orgs');
   if (machines !== null) tabs.push('machines');
   if (spaces !== null || filesFailed) tabs.push('files');
-  if (invite !== null) tabs.push('invites');
+  if (invite !== null || (org.owner && input.inviteOffered)) tabs.push('invites');
   const tab = input.requestedTab !== undefined && tabs.includes(input.requestedTab) ? input.requestedTab : 'overview';
   return {
     status: 'ready',
@@ -295,7 +300,11 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
     tabs,
     tab,
     stats,
-    people: detail.people?.map(person => ({ ...personRow(person), chatPending: snapshot.status === 'loading' })) ?? null,
+    people: people?.map(person => ({
+      ...personRow(person),
+      ...(rosterIssue && !person.isMe ? { target: undefined } : {}),
+      chatPending: snapshot.status === 'loading',
+    })) ?? null,
     networkOrgIds: detail.network?.orgIds ?? null,
     networkUnavailableOrgs: detail.network?.unavailableOrgs ?? [],
     membersReadStatus: input.membersReadStatus ?? detail.membersStatus ?? 'error',

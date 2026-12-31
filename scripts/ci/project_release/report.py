@@ -34,6 +34,8 @@ def evaluate(
     blockers = []
     if not finished:
         blockers.append("流程未完整执行")
+    if identity.get("pair_unavailable"):
+        blockers.append(identity["pair_unavailable"])
     if identity.get("suite", "all") == "all" and not approved_scope(cases):
         blockers.append("验收编号或范围与 #3139 不符")
     deferred = {c.code: c.issue for c in cases if c.scope == "deferred"}

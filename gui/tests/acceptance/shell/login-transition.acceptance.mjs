@@ -55,6 +55,7 @@ async function checkLogin(rejectFirst) {
         if (method.startsWith('auth.')) requests.push(method);
       });
       await page.goto(gui.launchUrl);
+      await page.getByRole('button', { name: '立即加入', exact: true }).click();
       await page.getByRole('button', { name: '去登录', exact: true }).click();
       const start = page.getByRole('button', { name: '登录 mobe', exact: true });
       await start.waitFor();

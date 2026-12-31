@@ -105,9 +105,9 @@ describe('orgSwitcherRows', () => {
 
   it('lists the tree with role subtitles, the viewed row and owner-only manage', () => {
     expect(orgSwitcherRows(ready(), 'group-acme-design')).toEqual([
-      { id: 'group-acme', name: 'acme', depth: 0, roleLabel: '所有者 · OrgFS 空间', current: false, manageable: true },
-      { id: 'group-acme-design', name: 'acme-design', depth: 1, roleLabel: '成员 · OrgFS 空间', current: true, manageable: false },
-      { id: 'group-beta', name: 'beta', depth: 0, roleLabel: '角色未确认', current: false, manageable: false },
+      { id: 'group-acme', name: 'acme', depth: 0, roleLabel: '所有者 · OrgFS 空间', current: false, manageable: true, viewable: false },
+      { id: 'group-acme-design', name: 'acme-design', depth: 1, roleLabel: '成员 · OrgFS 空间', current: true, manageable: false, viewable: true },
+      { id: 'group-beta', name: 'beta', depth: 0, roleLabel: '角色未确认', current: false, manageable: false, viewable: false },
     ]);
   });
 

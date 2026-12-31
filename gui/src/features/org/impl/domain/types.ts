@@ -364,9 +364,14 @@ export interface PendingRoster {
 /** 一个组织的明细；各字段为 null 时表示来源未提供。 */
 export interface OrgDetail {
   readonly identityIssue?: string;
+  readonly identityError?: string;
+  readonly seatConflict?: boolean;
   readonly pendingRoster?: PendingRoster;
   /** Members data from the current detail read. Cached rows are not proof of a successful current read. */
   readonly membersStatus?: 'loading' | 'ready' | 'error';
+  readonly rosterScope?: PendingRoster & { readonly deviceId: string };
+  readonly presentationRoster?: readonly OrgPerson[];
+  readonly previousRoster?: readonly OrgPerson[];
   readonly people: readonly OrgPerson[] | null;
   readonly agents: readonly OrgAgentRecord[] | null;
   readonly machines: readonly OrgMachineRecord[] | null;
@@ -429,6 +434,7 @@ export interface OrgDomainSnapshot {
   readonly status: OrgReadStatus;
   readonly readError: string | null;
   readonly orgs: readonly OrgSummary[] | null;
+  readonly leftOrgs?: readonly string[];
   readonly currentOrgId: string | null;
   /** 本节点 owner 才能采信配置，与组织角色无关。 */
   readonly nodeOwner: boolean;
@@ -557,7 +563,8 @@ export interface OrgGateway {
   configureAuthorities?(orgId: string, change: AuthorityChange): Promise<OrgResult>;
   setRequestPolicy?(orgId: string, accept: boolean): Promise<OrgResult<OrgRequestPolicyView>>;
   refresh(orgId: string, options: { readonly requireApplied: true; readonly checkEmpty?: false; readonly listOnly?: false }): Promise<OrgResult>;
-  refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean }): Promise<OrgResult>;
+  refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly receipt?: OrgSummary }): Promise<OrgResult>;
+  verifyMembership?(org: OrgSummary | { readonly requestedSpaceId: string }, owner: string, isCurrent?: () => boolean): Promise<OrgResult>;
   /**
    * 只读取指定组织的明细并合并缓存；不改变当前组织或列表。
    * 切换查看对象时由页面显式调用，绝不自动调用 org.fetch。
