@@ -1297,6 +1297,120 @@ it('drops an asynchronous start result after the edit page unmounts', async () =
   expect(shell.toast).not.toHaveBeenCalledWith('工作目录已保存，Agent 已受理启动。');
 });
 
+it('drops a pending first directory list after the edit page unmounts', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  let calls = 0;
+  let resolvePending: ((rows: readonly AgentDirectoryRow[]) => void) | undefined;
+  const list = vi.fn(async () => {
+    calls += 1;
+    if (calls === 1) return [row];
+    return await new Promise<readonly AgentDirectoryRow[]>((resolve) => { resolvePending = resolve; });
+  });
+  const start = vi.fn(async () => ({ accepted: true, running: false, warnings: [] }));
+  const { result, shell, drafts, unmount } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list, start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  act(() => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  unmount();
+  resolvePending?.([row]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(start).not.toHaveBeenCalled();
+  expect(shell.notify).not.toHaveBeenCalled();
+  expect(drafts.get(draftKey('a.lead', 'alice'))).toBeDefined();
+});
+
+it.each(['session switch', 'ports switch'] as const)('drops a pending confirmation list after a %s', async (switchKind) => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  let calls = 0;
+  let resolvePending: ((rows: readonly AgentDirectoryRow[]) => void) | undefined;
+  const list = vi.fn(async () => {
+    calls += 1;
+    if (calls < 3) return [row];
+    return await new Promise<readonly AgentDirectoryRow[]>((resolve) => { resolvePending = resolve; });
+  });
+  const start = vi.fn(async () => ({ accepted: true, running: false, warnings: [] }));
+  const { result, shell, drafts, input, rerender } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list, start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  act(() => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+  if (switchKind === 'session switch') {
+    await act(async () => { rerender({ ...input, sessionIdentity: 'bob' }); });
+  } else {
+    await act(async () => {
+      rerender({ ...input, ports: { ...input.ports!, list: vi.fn(async () => [row]) } });
+    });
+  }
+  resolvePending?.([row]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(start).not.toHaveBeenCalled();
+  expect(shell.notify).not.toHaveBeenCalled();
+  expect(drafts.get(draftKey('a.lead', 'alice'))).toBeDefined();
+});
+
+it('drops a pending confirmation list after the actor and route switch', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    createdAtMs: null,
+    homeMtimeMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  const replacement: AgentDirectoryRow = {
+    ...row, actor: 'other', agentId: 'a.other', uri: 'agent:owner:device:other', displayName: 'Other',
+  };
+  let calls = 0;
+  let resolvePending: ((rows: readonly AgentDirectoryRow[]) => void) | undefined;
+  const list = vi.fn(async () => {
+    calls += 1;
+    if (calls < 3) return [row];
+    return await new Promise<readonly AgentDirectoryRow[]>((resolve) => { resolvePending = resolve; });
+  });
+  const start = vi.fn(async () => ({ accepted: true, running: false, warnings: [] }));
+  const { result, shell, drafts, input, rerender } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list, start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  act(() => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+  const replacementPorts = {
+    ...input.ports!,
+    cellGet: async () => got(cellAt(1)),
+    list: vi.fn(async () => [replacement]),
+  };
+  await act(async () => {
+    rerender({ ...input, mode: { kind: 'edit', agentId: 'a.other' }, ports: replacementPorts });
+  });
+  await waitFor(() => expect(replacementPorts.list).toHaveBeenCalled());
+  resolvePending?.([row]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(start).not.toHaveBeenCalled();
+  expect(shell.notify).not.toHaveBeenCalled();
+  expect(drafts.get(draftKey('a.lead', 'alice'))).toBeDefined();
+});
+
 it('uses the daemon Pi binding and explicit approval instead of row harness hints', async () => {
   const cell = cellAt(1, { 'cell.members': { lead: { kind: 'pi' } } });
   const row: AgentDirectoryRow = {

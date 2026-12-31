@@ -636,9 +636,13 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     const liveStart = () => active.current
       && inputRef.current.ports === write
       && inputRef.current.sessionIdentity === current.sessionIdentity
+      && inputRef.current.mode.kind === 'edit'
+      && inputRef.current.mode.agentId === agentId
       && stateRef.current.actor === s.actor;
     try {
-      const before = directoryRow(await write.list(), agentId);
+      const listedBefore = await write.list();
+      if (!liveStart()) return;
+      const before = directoryRow(listedBefore, agentId);
       const original = directoryRow(s.agentDirectory, agentId);
       if (!before || !original || before.uri !== original.uri || before.actor !== s.actor || !cwdEditableOf(before, current.sessionIdentity)
           || (before.cwd ?? '').trim() !== s.baseCwd.trim() || (before.cwd ?? null) !== (original.cwd ?? null)
@@ -678,7 +682,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         shell.notify({ tone: 'warning', text: launch.reason });
         return;
       }
-      const confirmed = directoryRow(await write.list(), agentId);
+      const listedConfirmed = await write.list();
+      if (!liveStart()) return;
+      const confirmed = directoryRow(listedConfirmed, agentId);
       if (!confirmed || confirmed.uri !== before.uri || confirmed.actor !== before.actor
           || !cwdEditableOf(confirmed, current.sessionIdentity)
           || (confirmed.cwd ?? '').trim() !== s.baseCwd.trim() || (confirmed.cwd ?? null) !== (before.cwd ?? null)
@@ -782,6 +788,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       shell.toast('工作目录已保存，Agent 已受理启动。');
       shell.navigate(current.chatAfterStart?.(after.uri) ?? { page: 'chat', targetUri: after.uri });
     } catch (error) {
+      if (!liveStart()) return;
       patch({ publish: { state: 'unknown', message: `启动结果未知，请刷新核对工作目录和运行状态。${String(error)}` } });
     } finally {
       publishing.current = false;
