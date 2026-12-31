@@ -856,4 +856,6 @@ NATIVE_ORIGINS_PART = {
     "core/app/terminals/notices.py": ("resident", ("new-module: one line for a member when a message arrives (#2464)",)),
     "core/app/terminals/old_codex.py": ("resident", ("new-module: end a Codex from before the update (#2473)",)),
     "core/app/composition/cells/member_rows/start_text.py": ("resident", ("new-module: what a cell member is told at its start about its colleagues (#2467)",)),
+    "core/edge/adapters/provider/magpie/impact/preview.py": ("resident", ("new-module: preview local model account impact (#1885)",)),
+    "core/edge/adapters/provider/magpie/impact/change.py": ("resident", ("new-module: recheck model account impact before mutation (#1885)",)),
 }

@@ -31851,6 +31851,10 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "outcomeUnknown": {
+        "const": true,
+        "type": "boolean"
+       },
        "retryable": {
         "const": true,
         "type": "boolean"
@@ -31861,7 +31865,7 @@
       ],
       "type": "object"
      },
-     "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+     "description": "Read the original listing if outcomeUnknown is true. Otherwise retry when settings are available."
     },
     {
      "code": "ORG_ACTOR_TIMEOUT",
@@ -31877,6 +31881,11 @@
      "code": "AGENT_ERROR",
      "dataSchema": null,
      "description": "The local Agent registry could not be read."
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "The organization selection, original organization, owner or local Agent changed."
     }
    ],
    "httpBinding": {
@@ -31894,6 +31903,29 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
+     "management": {
+      "additionalProperties": false,
+      "properties": {
+       "agentId": {
+        "pattern": "^a\\.[a-z2-7]{26}$",
+        "type": "string"
+       },
+       "orgId": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "selectionRevision": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "orgId",
+       "agentId",
+       "selectionRevision"
+      ],
+      "type": "object"
+     },
      "name": {
       "minLength": 1,
       "type": "string"
@@ -32138,6 +32170,10 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "outcomeUnknown": {
+        "const": true,
+        "type": "boolean"
+       },
        "retryable": {
         "const": true,
         "type": "boolean"
@@ -32148,7 +32184,7 @@
       ],
       "type": "object"
      },
-     "description": "Settings or membership are unavailable, or transferred settings still await adoption. Retry later."
+     "description": "Read the original listing if outcomeUnknown is true. Otherwise retry when settings are available."
     },
     {
      "code": "ORG_ACTOR_TIMEOUT",
@@ -67875,7 +67911,11 @@
    "owner": "daemon.org",
    "paramsSchema": {
     "additionalProperties": false,
-    "properties": {},
+    "properties": {
+     "includeSelectionRevision": {
+      "type": "boolean"
+     }
+    },
     "type": "object"
    },
    "resultSchema": {
@@ -68020,6 +68060,10 @@
        "type": "object"
       },
       "type": "array"
+     },
+     "selectionRevision": {
+      "minLength": 1,
+      "type": "string"
      }
     },
     "required": [
