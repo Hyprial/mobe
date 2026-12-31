@@ -1,0 +1,47 @@
+import type { MessageReadApi } from '../../../chat-channels';
+
+export type RecheckMessage = (id: string, text: string, device?: boolean, signal?: AbortSignal) => Promise<string | null>;
+
+export function messageRecheck(api: Pick<MessageReadApi, 'history'>, documentId: string): RecheckMessage {
+  return async (id, text, device, signal) => {
+    const visited = new Set<string>();
+    let cursor: string | undefined;
+    const replies = new Set<string>();
+    for (let index = 0; index < 60; index++) {
+      if (signal?.aborted) return null;
+      const page = await api.history(documentId, cursor, cursor ? 'older' : 'tail');
+      if (page.recordAvailable !== true || page.pageCompleteness !== 'complete') {
+        return '记录尚不完整，暂时无法核实。';
+      }
+      for (const row of page.entries) {
+        if (row.kind === 'message' && row.replyTo?.messageId === id && !row.bodyOmitted && row.message) {
+          replies.add(row.from);
+        }
+      }
+      const matches = page.entries.filter(row => row.messageId === id);
+      const [row] = matches;
+      if (row) {
+        if (matches.length !== 1 || row.kind !== 'message' || row.bodyOmitted || row.message !== text) return null;
+        const status = ['已写入原对话'];
+        if (device) {
+          const [peer] = row.states ?? [];
+          const state = row.states?.length === 1 && peer?.agent === undefined ? peer?.state : undefined;
+          if (row.editedAtMs !== undefined) status.push('送达未确认');
+          else if (row.states === undefined && row.deliveryReceipt === 'expired') status.push('已过期，送达未确认');
+          else if (state === 'read') status.push('对方已读');
+          else if (state === 'delivered' || (!row.states && row.deliveryReceipt === 'delivered')) status.push('已送达对方设备');
+          else status.push('送达未确认');
+        }
+        if (row.mentions?.length) {
+          status.push(row.mentions.some(member => replies.has(member)) ? '已收到被提及成员的回复' : '暂未核实到回复');
+        }
+        return status.join('，');
+      }
+      if (!page.nextOlderCursor) return null;
+      if (visited.has(page.nextOlderCursor)) break;
+      cursor = page.nextOlderCursor;
+      visited.add(cursor);
+    }
+    return '未在已检查的历史中找到原消息。';
+  };
+}

@@ -3,11 +3,12 @@ import { openOrganisation } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import { bubble, button, input, messages, submit, token } from './support/chat.mjs';
 import { fixtureFor, receipt, Unavailable } from './support/runtime.mjs';
+import { deviceReceipt } from './receipt-progress.mjs';
 import { checkQueries, sameOperation, verifyAttempts, verifyMissingSend } from './delivery-proof.mjs';
 
 const send = 'message.send';
 const read = 'message.send.key_lookup';
-const { fixture } = fixtureFor('3178', [send, read, 'conversations.history']);
+const { fixture } = fixtureFor('3178', [send, read, 'conversations.history', 'conversations.list']);
 const path = method => '**/daemon/request/' + method;
 
 async function open(view, name) {
@@ -97,6 +98,12 @@ export const interrupt = key => ({ step, probe }) => fixture('direct', async ({ 
     const row = messages(page).and(page.locator('[data-message-id="' + id + '"]'));
     await row.waitFor();
     assert.doesNotMatch(await row.innerText(), /已读|任务完成/);
+    const document = calls.findLast(c => c.method === 'conversations.history' &&
+      c.answer?.result?.entries?.some(entry => entry.messageId === id))?.params.conversationId;
+    const snapshot = await control('history');
+    assert.ok(snapshot?.directId);
+    if (document) assert.equal(document, snapshot.directId);
+    await deviceReceipt(sender, snapshot.directId, id, text, reader, info, actual.result);
   });
   await step('recovery', async () => {
     await reader.page.reload({ waitUntil: 'domcontentloaded' });
@@ -108,9 +115,6 @@ export const interrupt = key => ({ step, probe }) => fixture('direct', async ({ 
     assert.deepEqual((await control('history')).direct, [initial.result.messageId, id].sort());
     assert.equal(writes().length, attempts);
     checkQueries(original, queries(offset), expected);
-  });
-  if (key === 'receipt') await probe('device-and-read', () => {
-    throw new Unavailable('No peer device offline control or per-message device, read and mention task evidence');
   });
   if (key === 'lookup') {
     const row = page.locator('li[data-message-id=' + JSON.stringify(id) + ']');

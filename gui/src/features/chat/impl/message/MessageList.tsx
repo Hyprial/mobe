@@ -15,6 +15,7 @@ import { Button } from '../../../../components/primitives';
 import { firstTaskReply, type TaskHintProps } from '../assistant/TaskHint';
 import { MessageDetails, MessageSearch, readable } from './MessageTools';
 import { MessageRow } from './MessageRow';
+import type { RecheckMessage } from './recheck-message';
 import type { ChatItem } from './message-view-model';
 import type { RecapActions } from './recap-model';
 
@@ -24,6 +25,7 @@ const HIGHLIGHT_MS = 2400;
 
 export interface MessageListProps {
   readonly topic?: string;
+  readonly onRecheck?: RecheckMessage;
   readonly scope?: string;
   readonly assistantOwner?: string;
   readonly onCreateAssistant?: TaskHintProps['create'];
@@ -46,7 +48,7 @@ function rowOf(root: HTMLElement | null, messageId: string): HTMLElement | undef
 }
 
 export function MessageList({
-  items, topic, scope, canLoadOlder, loadingOlder, historyNotice, onLoadOlder, onLatestVisible, onOpenReference, onQuote,
+  items, topic, onRecheck, scope, canLoadOlder, loadingOlder, historyNotice, onLoadOlder, onLatestVisible, onOpenReference, onQuote,
   focusMessageId, recapActions, assistantOwner, onCreateAssistant,
 }: MessageListProps) {
   const [inspected, inspect] = useState<{ id: string; scope?: string } | null>(null);
@@ -137,7 +139,7 @@ export function MessageList({
   return (
     <>
       {topic && <MessageSearch key={scope} items={items} locate={locate} older={loadOlder} busy={loadingOlder} />}
-      {topic && target && readable(target) && <MessageDetails item={target} topic={topic} close={close} />}
+      {topic && target && readable(target) && <MessageDetails key={target.id} recheck={onRecheck} item={target} topic={topic} close={close} />}
       <div
         ref={scroller}
         className="chat-stream"
