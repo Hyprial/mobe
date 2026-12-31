@@ -299,6 +299,40 @@ describe('catalog reads, fail-closed null state, legacy fallback and generation 
     await waitFor(() => expect(get().model.catalog).toEqual(DECLARED_CATALOG));
   });
 
+  it.each([false, true])('F16.04 fences failed row catalog reads across refresh (late=%s)', async late => {
+    const directory = contractExamples('user.provider.catalog').find(item => item.name === 'directory')!.result as unknown as UserProviderCatalogResult;
+    const row = directory.directory!.providers[0];
+    const pending = deferred<UserProviderCatalogResult>();
+    const catalog = vi.fn().mockResolvedValueOnce(directory).mockReturnValueOnce(pending.promise).mockResolvedValue(directory);
+    const update = vi.fn();
+    const api = makeApi({ catalog, update });
+    const { get } = mountController(api);
+    await waitFor(() => expect(get().model.catalog).toEqual(directory));
+    act(() => { void get().actions.credentialCheck!.check!(row.provider, { kind: 'key', id: 'sample-key-id' }); });
+    await waitFor(() => expect(catalog).toHaveBeenCalledTimes(2));
+    if (late) {
+      act(() => get().actions.onRefresh());
+      await waitFor(() => expect(catalog).toHaveBeenCalledTimes(3));
+      await waitFor(() => expect(get().model.refreshing).toBe(false));
+    }
+    await act(async () => pending.reject(new ProviderRequestError('SERVICE_UNAVAILABLE', 'catalog', 'dispatched')));
+    expect(get().model.writable).toBe(late);
+    expect(get().model.catalog).toEqual(late ? directory : null);
+    if (late) return;
+    const take = vi.fn(() => 'unused');
+    act(() => {
+      get().actions.onOpenAdd?.();
+      get().actions.onOpenAdd?.({ provider: row.provider, method: 'api-key' });
+      get().actions.onSubmitKey?.(take);
+      get().actions.onUpdate?.({ action: 'save', provider: row.provider, expectedRevision: row.revision,
+        settings: { mode: 'selected', models: ['demo'], fallback: [], unlisted: false } });
+    });
+    expect(get().model.dialog).toBeNull();
+    expect(take).not.toHaveBeenCalled();
+    expect(api.importKey).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it('fences overlapping list+catalog generations and clears catalog on list failure', async () => {
     const firstList = deferred<readonly ProviderEntry[]>();
     const firstCatalog = deferred<UserProviderCatalogResult>();

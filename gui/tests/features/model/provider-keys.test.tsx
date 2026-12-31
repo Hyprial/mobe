@@ -528,7 +528,7 @@ describe('F16.04 检查指定模型账号', () => {
     const { capabilities } = await known();
     return {
       choices: [], capabilities: [{ ...capabilities[0],
-        accounts: [{ accountId: 'acct-1', canSetEnabled: true, canRemove: true }] }],
+        accounts: [{ accountId: 'acct-1', canSetEnabled: false, canRemove: true }] }],
       directory: { presets: [], providers: [{ name: 'openai', provider: 'openai', subscription: true }] },
     };
   };
@@ -549,8 +549,10 @@ describe('F16.04 检查指定模型账号', () => {
     const catalog = vi.fn().mockResolvedValueOnce(await writable()).mockResolvedValue(next);
     await expand(fakeApi([openai], { catalog, setEnabled: vi.fn() }));
     const row = within(screen.getByRole('button', { name: label + ' 操作菜单' }).closest('li')!);
-    expect(row.getByRole('switch')).toBeEnabled();
-    check(label);
+    if (label.startsWith('Key')) expect(row.getByRole('switch')).toBeEnabled();
+    fireEvent.click(row.getByRole('button'));
+    expect(screen.getByRole('menuitem', { name: action })).toBeEnabled();
+    fireEvent.click(screen.getByRole('menuitem', { name: '检查账号连接' }));
     expect(await row.findByText('列表已失效')).toBeVisible();
     expect(row.queryByRole('switch')).toBeNull();
     fireEvent.click(row.getByRole('button'));
@@ -593,6 +595,31 @@ describe('F16.04 检查指定模型账号', () => {
     fireEvent.click(row.getByRole('button', { name: 'Key key-1 操作菜单' }));
     expect(screen.queryByRole('menuitem', { name: '删除 Key' })).toBeNull();
     expect(setEnabled).not.toHaveBeenCalled();
+  });
+
+  it('F16.04 单行目录失败保留列表，暂停详情及全局添加，刷新恢复', async () => {
+    const catalog = vi.fn().mockResolvedValueOnce(await writable())
+      .mockRejectedValueOnce(failure('SERVICE_UNAVAILABLE', 'catalog')).mockResolvedValue(await writable());
+    const update = vi.fn();
+    const api = fakeApi([openai], { catalog, update });
+    await expand(api);
+    expect(screen.getByRole('button', { name: '再添加一把 Key' })).toBeEnabled();
+    check();
+    await screen.findByText(/服务商目录读取失败/);
+    expect(screen.getByText('key-1')).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: '添加供应商' })).toBeNull();
+    for (const name of ['添加', '再添加一把 Key', '再登录一个账号']) {
+      const control = screen.getByRole('button', { name });
+      expect(control).toBeDisabled();
+      fireEvent.click(control);
+    }
+    expect(api.importKey).not.toHaveBeenCalled();
+    expect(api.beginLogin).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '再添加一把 Key' })).toBeEnabled());
+    await waitFor(() => expect(screen.queryByText(/服务商目录读取失败/)).toBeNull());
   });
 
   it('F16.04 目录缺失时区分未确认的 Key 和明确停用的登录账号', async () => {

@@ -25,7 +25,7 @@ function permissions(capability: ReturnType<typeof capabilityFor>, target: Provi
 async function describeCredential(
   entries: readonly ProviderEntry[], provider: string, target: ProviderCredential,
   api: ProviderAccountsApi, signal: AbortSignal, invalidate: (parent?: boolean) => void,
-  previous: readonly ProviderEntry[], currentCatalog: Catalog,
+  previous: readonly ProviderEntry[], currentCatalog: Catalog, catalogFailed: () => void,
 ) {
   const providers = entries.filter(row => row.provider === provider);
   const missing = '找不到此账号，请刷新列表。';
@@ -51,7 +51,7 @@ async function describeCredential(
   try {
     catalog = await api.catalog?.(signal);
   } catch (error) {
-    invalidate(true);
+    if (!signal.aborted) catalogFailed();
     throw error;
   }
   const before = capabilityFor(currentCatalog, provider);
@@ -95,7 +95,10 @@ function identity(provider: string, target: ProviderCredential) {
   return JSON.stringify([provider, target.kind, target.id]);
 }
 
-export function useCredentialCheck(api: ProviderAccountsApi, entries: readonly ProviderEntry[], currentCatalog: Catalog, expanded: ReadonlySet<string>, blocked: boolean) {
+export function useCredentialCheck(
+  api: ProviderAccountsApi, entries: readonly ProviderEntry[], currentCatalog: Catalog,
+  expanded: ReadonlySet<string>, blocked: boolean, catalogFailed: () => void,
+) {
   const [invalid, setInvalid] = useState<ReadonlySet<string>>(new Set());
   const [invalidProviders, setInvalidProviders] = useState<ReadonlySet<string>>(new Set());
   useLayoutEffect(() => {
@@ -125,7 +128,9 @@ export function useCredentialCheck(api: ProviderAccountsApi, entries: readonly P
         if (parent) setInvalidProviders(current => new Set(current).add(provider));
         else setInvalid(current => new Set(current).add(identity(provider, target)));
       };
-      publish(await describeCredential(rows, provider, target, api, controller.signal, invalidate, entries, currentCatalog));
+      publish(await describeCredential(
+        rows, provider, target, api, controller.signal, invalidate, entries, currentCatalog, catalogFailed,
+      ));
     } catch (error) {
       publish(checkFailure(error));
     }

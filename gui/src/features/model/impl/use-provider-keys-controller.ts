@@ -209,7 +209,10 @@ async function directoryRecovery(api: ProviderAccountsApi, listOnly: boolean, fa
   if (refusedReadParameter(failure, 'user.provider.catalog')) {
     return { title: READ_PARAMETER_REFUSAL, hint, retry: PAGE_COPY.recheck };
   }
-  const recovery = await diagnoseGateway(api, failure);
+  return catalogReadFailure(await diagnoseGateway(api, failure));
+}
+
+function catalogReadFailure(recovery?: GatewayRecovery): GatewayRecovery {
   return {
     ...recovery,
     title: '服务商目录读取失败',
@@ -762,7 +765,11 @@ export function useProviderKeysController(
   }, [api, currentCatalog, dialog, entries, expanded, gateway, isSwitchBusy, outcomeUnknown, recovery, refreshing, subscription.login]);
 
   const credentialCheck = useCredentialCheck(api, entries, currentCatalog, expanded,
-    refreshing || gateway !== 'running' || isSwitchBusy || outcomeUnknown || dialog !== null);
+    refreshing || gateway !== 'running' || isSwitchBusy || outcomeUnknown || dialog !== null, () => {
+      if (refreshingRef.current) return;
+      setCatalogState(previous => previous.api === api && previous.value === currentCatalog
+        ? { api, value: null, recovery: catalogReadFailure() } : previous);
+    });
   const actions = useMemo<ProviderKeysActions>(() => ({
     credentialCheck,
     onRefresh: () => {
