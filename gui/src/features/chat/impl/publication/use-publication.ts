@@ -28,6 +28,7 @@ type Draft = {
   retryKey?: string;
   block?: string;
   notice?: string;
+  revision?: number;
 };
 type Book = Map<string, Draft>;
 type Choice = { scope: object; author: string; book: Book; id: string; draft: Draft; source?: string };
@@ -48,7 +49,7 @@ function select(input: PublicationInput, address: Address, author: string, sourc
   }
   const id = JSON.stringify([author, address]);
   const saved = input.store?.read(address);
-  const draft = book.get(id) ?? { address, text: saved?.text ?? '', tags: saved?.recap?.tags ?? '' };
+  const draft = book.get(id) ?? { address, text: saved?.text ?? '', tags: saved?.recap?.tags ?? '', revision: 0 };
   book.set(id, draft);
   return { scope: input.scope, author, book, id, draft, source };
 }
@@ -105,11 +106,13 @@ export function usePublication(input: PublicationInput) {
 
   async function submit(choice: Choice) {
     const { draft, book, id } = choice;
-    const active = () => live.current.choice === choice && live.current.allowed && book.get(id) === draft;
+    const revision = draft.revision ?? 0;
+    const active = () => live.current.choice === choice && live.current.allowed && book.get(id) === draft
+      && (draft.revision ?? 0) === revision;
     if (!active() || !group || !post || !publish || !draft.text.trim() || draft.busy) return;
     const [, , replyTo] = draft.address;
     const finish = () => {
-      if (book.get(id) !== draft) return;
+      if (!active()) return;
       book.delete(id);
       if (live.current.choice === choice) setSelected(undefined);
       input.refresh();
@@ -135,7 +138,7 @@ export function usePublication(input: PublicationInput) {
         }, { retryKey: draft.retryKey, onDispatch: key => { draft.retryKey = key; } });
         settle?.(result.status);
         if (result.status === 'unknown') {
-          draft.retryKey = result.operationKey;
+          draft.retryKey = result.operationKey ?? draft.retryKey;
           draft.notice = VERIFY;
           if (active()) await inspect(input, choice);
           return;
@@ -185,6 +188,7 @@ export function usePublication(input: PublicationInput) {
       if (draft.busy || draft.block || draft.retryKey || live.current.choice !== current || !valid(current, input)) return;
       draft.text = text;
       draft.tags = tags;
+      draft.revision = (draft.revision ?? 0) + 1;
       draft.notice = undefined;
       store?.save(draft.address, text, { enabled: true, tags });
       update();
