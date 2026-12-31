@@ -801,10 +801,10 @@
       "assertions": [
         "a GUI-ready isolated home lists the two locally created organisations with their original names and directory IDs",
         "mobe gui consumes the handoff and the sidebar switcher offers both organisations with one selected",
-        "opening the other organisation's roster loads its org.network and orgfs.members directly and all network reads stay within the two listed IDs",
-        "the switch opens the selected roster without an intervening org.list",
-        "the selected row and title match the second organisation and the members panel shows the signed-in owner",
-        "selecting the top-level 机器 tab refreshes org.list and the target org.network while retaining the selected organisation",
+        "selection checks the target org.network and orgfs.members once each and all network reads stay within the two listed IDs",
+        "selection reads org.list once before checking the target network and members and keeps the current work page",
+        "opening the selected roster rereads its org.network and orgfs.members once each without org.list and shows its title and signed-in owner",
+        "selecting the top-level 机器 tab reads org.list and the target org.network and orgfs.members once each while retaining the selected organisation",
         "the page sends neither org.fetch nor org.use and keeps requests same-origin without authorization headers or grants in URLs",
         "teardown leaves no started process group or reported pid alive, removes the throwaway root and leaves the launchd com.mobe label count unchanged"
       ],

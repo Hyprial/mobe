@@ -269,3 +269,27 @@ it.each(['chat', 'feed'] as const)('retires the previous chat target and panel w
   expect(next.route).toEqual({ page });
   expect(next.shell).toMatchObject({ currentOrgId: target.org, lastChat: null, panel: null });
 });
+
+it('reads the target separately for selection, opening the roster and entering machines', async () => {
+  const switcher = await setup();
+  await switcher.release();
+  await waitFor(() => expect(harnessViewedOrg()).toBe(target.org));
+  switcher.assertNoWrites();
+  let start = 0;
+  function details() {
+    const calls = switcher.calls();
+    const phase = calls.slice(start);
+    start = calls.length;
+    expect(phase.filter(row => row.method === 'org.network').map(row => row.params.org)).toEqual([target.org]);
+    expect(phase.filter(row => row.method === 'orgfs.members').map(row => row.params.spaceId)).toEqual([target.spaceId]);
+    return phase.map(row => row.method).filter(method => ['org.list', 'org.network', 'orgfs.members'].includes(method));
+  }
+  expect(details()).toEqual(['org.list', 'org.network', 'orgfs.members']);
+  fireEvent.click(await pill());
+  const menu = await screen.findByRole('group', { name: '切换组织' });
+  await act(async () => { fireEvent.click(within(menu).getByRole('button', { name: '组织名册 · beta' })); });
+  expect(details().sort()).toEqual(['org.network', 'orgfs.members']);
+  await act(async () => { fireEvent.click(screen.getByRole('tab', { name: '机器' })); });
+  expect(details().sort()).toEqual(['org.list', 'org.network', 'orgfs.members']);
+  expect(harnessViewedOrg()).toBe(target.org);
+});
