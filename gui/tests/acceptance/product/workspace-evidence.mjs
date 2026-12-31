@@ -87,13 +87,18 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
       bottom = Math.min(bottom, rect.bottom - offset(b, height));
     }
     inset(style.clipPath, box);
-    let constrain = false;
+    let clipper = parent;
     for (let node = host; node; node = node.parentElement) {
       const css = getComputedStyle(node);
       if (css.opacity === '0' || css.display === 'none') return null;
-      if (node === parent) constrain = true;
-      const cx = constrain && /^(hidden|auto|scroll|clip)$/.test(css.overflowX || css.overflow);
-      const cy = constrain && /^(hidden|auto|scroll|clip)$/.test(css.overflowY || css.overflow);
+      const constrain = node === clipper;
+      if (constrain) {
+        clipper = css.position === 'absolute' || css.position === 'fixed'
+          ? containingBlock(node.parentElement, css.position === 'fixed') : node.parentElement;
+      }
+      const contained = /\b(paint|strict|content)\b/.test(css.contain);
+      const cx = constrain && (contained || /^(hidden|auto|scroll|clip)$/.test(css.overflowX || css.overflow));
+      const cy = constrain && (contained || /^(hidden|auto|scroll|clip)$/.test(css.overflowY || css.overflow));
       if (!cx && !cy && (!css.clipPath || css.clipPath === 'none')) continue;
       const rect = node.getBoundingClientRect();
       inset(css.clipPath, rect);
@@ -108,8 +113,20 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
     }
     return left < right && top < bottom ? { left, right, top, bottom } : null;
   }
+  function laterTail(path) {
+    const head = path.firstElementChild;
+    const tail = head?.nextElementSibling;
+    if (!head?.matches('.agent-panel__path-head') || !tail?.matches('.agent-panel__path-tail')) return null;
+    const a = getComputedStyle(head);
+    const b = getComputedStyle(tail);
+    if (!/\b(layout|paint|strict|content)\b/.test(a.contain) || b.position !== 'relative' ||
+        !['flex', 'inline-flex'].includes(getComputedStyle(path).display)) return null;
+    const level = (Number(b.zIndex) || 0) - (Number(a.zIndex) || 0);
+    return level > 0 || (level === 0 && Number(b.order) >= Number(a.order)) ? tail : null;
+  }
   function covers(path) {
     const layers = [];
+    const tail = laterTail(path);
     const transparent = new Set();
     const hosts = [];
     const cell = path.closest('dd');
@@ -149,7 +166,8 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
     }
     return (span, x, y) => {
       if (layers.some(({ node, pseudo, box, bounds, painted }) =>
-        (pseudo || !node.contains(span)) && x >= bounds.left && x < bounds.right && y >= bounds.top &&
+        (pseudo || !node.contains(span)) && !(tail?.contains(span) && path.firstElementChild.contains(node)) &&
+        x >= bounds.left && x < bounds.right && y >= bounds.top &&
         y < bounds.bottom && painted(box, x, y))) return false;
       const hit = document.elementFromPoint(x, y);
       if (hit === span) return true;

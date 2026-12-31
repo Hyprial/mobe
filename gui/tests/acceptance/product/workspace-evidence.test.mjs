@@ -411,6 +411,41 @@ test.each(['::before', '::after'])('the %s host and its ancestors limit the visi
   assert.equal(cover('opacity:1', 'clip-path:inset(0)'), false);
 });
 
+function paintedPrefix(style, surface, left = 43) {
+  const attribute = surface === 'host' ? '' :
+    `data-mask="${surface}" data-left="0" data-paint='{"backgroundColor":"white"}'`;
+  const color = surface === 'host' ? 'white' : 'transparent';
+  const mask = `<i ${attribute} style="position:absolute;pointer-events:none;left:${left}px;width:12px;background:${color}"></i>`;
+  return detailLine('', 'style="position:relative"').replace('path-head">/local',
+    `path-head" style="${style}">/local${mask}`);
+}
+
+test.each(['host', '::before', '::after'])('a %s follows the containing block past a static prefix', surface => {
+  for (const overflow of ['hidden', 'clip']) {
+    const prefix = 'overflow-x:' + overflow + ';position:';
+    assert.equal(shown(paintedPrefix(prefix + 'relative', surface), { details: true }), true);
+    assert.equal(shown(paintedPrefix(prefix + 'static', surface), { details: true }), false);
+    assert.equal(shown(paintedPrefix(prefix + 'relative', surface, 12), { details: true }), false);
+  }
+});
+
+test.each(['host', '::before', '::after'])('paint containment clips the %s but layout alone does not', surface => {
+  for (const contain of ['paint', 'content', 'strict', 'layout paint', 'layout']) {
+    const css = 'position:static;overflow:visible;contain:' + contain;
+    assert.equal(shown(paintedPrefix(css, surface), { details: true }), contain !== 'layout', contain);
+    assert.equal(shown(paintedPrefix(css, surface, 12), { details: true }), false, contain);
+  }
+});
+
+test.each(['host', '::before', '::after'])('the %s stays within the prefix stacking context', surface => {
+  const sample = (head, tail) => paintedPrefix('contain:layout;' + head, surface)
+    .replace('class="agent-panel__path"', 'class="agent-panel__path" style="display:flex"')
+    .replace('path-tail"', 'path-tail" style="position:relative;' + tail + '"');
+  assert.equal(shown(sample('', ''), { details: true }), true);
+  assert.equal(shown(sample('z-index:2', 'z-index:1'), { details: true }), false);
+  assert.equal(shown(sample('z-index:1', 'z-index:2'), { details: true }), true);
+});
+
 test.each(['::before', '::after'])('the %s from an ellipsized prefix is clipped at its padding edge', pseudo => {
   const options = { details: true, expected: '/storage/original/abc/work' };
   const html = detailLine().replace('path-head">/local', 'path-head cropped" data-mask="' + pseudo +
