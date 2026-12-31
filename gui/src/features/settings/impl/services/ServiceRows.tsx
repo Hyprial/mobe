@@ -64,13 +64,15 @@ export function ServiceRows({ received, model, actions }: {
       inFlight.current = false;
     }
   }
-  const buttons = (name: string | null, connected: boolean, effective: boolean, guide?: ServiceActions['onGuide']) => <div className="services-actions">
+  const buttons = (name: string | null, connected: boolean, effective: boolean, guide?: ServiceActions['onGuide'], actionable = true,
+    disconnectable = actionable) => <div className="services-actions">
     {connected ? <ServiceAction label="断开" busy={busy} onClick={name && onDisconnect ? () =>
-      confirm({ action: '断开', title: name, submit: () => onDisconnect(name) }) : undefined} />
-      : <ServiceAction label="连接" busy={busy} onClick={name && onConnect ? () => onConnect(name) : undefined} />}
-    {effective && <ServiceAction label="使用说明" busy={busy} onClick={name && guide ? () => guide(name) : undefined} />}
+      disconnectable && confirm({ action: '断开', title: name, submit: () => onDisconnect(name) }) : undefined} />
+      : <ServiceAction label="连接" busy={busy} onClick={name && onConnect && actionable ? () => onConnect(name) : undefined} />}
+    {effective && <ServiceAction label="使用说明" busy={busy} onClick={name && guide && actionable ? () => guide(name) : undefined} />}
   </div>;
-  const mappings = model?.mappings?.filter(row => !model.received?.some(grant => grant.serviceName === row.name));
+  const mappings = model?.mappings?.filter(row => model.grantsUnavailable
+    || !model.received?.some(grant => grant.serviceName === row.name));
   return <>
     <section>
       <h2>{received ? '共享给我的服务' : '我发出的授权'}</h2>
@@ -94,7 +96,11 @@ export function ServiceRows({ received, model, actions }: {
             <p>{orgName(row.org)} · 来自 {row.grantor} · {expiry(row)}</p>
             <p>{row.connected ? '已连接' : '未连接'}{row.service?.kind === 'model-gateway' && ' · 模型网关'}</p>
           </div>
-          {(row.effective || row.connected) && buttons(row.serviceName, row.connected, row.effective, onGuide)}
+          {(row.effective || row.connected) && <>
+            {buttons(row.serviceName, row.connected, row.effective, onGuide,
+              !row.actionReason && !model?.grantsUnavailable, true)}
+            {(row.actionReason || model?.grantsUnavailable) && <p role="note">{row.actionReason ?? '授权状态未确认，不能连接或查看说明。'}</p>}
+          </>}
         </div>)}
       </> : <>
         {complete && model.granted?.length === 0 && <EmptyState title="还没有发出授权" />}

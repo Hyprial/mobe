@@ -137,6 +137,9 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   const librarySource = useMemo(() => ({ agentId, sessionIdentity, port: ports?.library }), [agentId, sessionIdentity, ports?.library]);
   const [libraryRead, setLibraryRead] = useState<{ source: typeof librarySource; state: LibraryState } | null>(null);
   const library = libraryRead?.source === librarySource ? libraryRead.state : initialLibraryState(librarySource.port);
+  const openLibraryMembers = useCallback(() => {
+    if (library?.status === 'ready' && library.items.length === 0) input.onOpenMembers?.();
+  }, [input.onOpenMembers, library?.status]);
   const [toggling, setToggling] = useState<boolean | null>(null);
   const [launchReason, setLaunchReason] = useState<string | null>(null);
   const [rename, setRename] = useState<{ value: string; busy: boolean } | null>(null);
@@ -405,6 +408,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     ...(input.onEdit ? { onEdit: input.onEdit } : {}),
     ...(runtime && ready ? { onToggle: (on: boolean) => { if (toggling === null) void toggle(on); } } : {}),
     ...(input.onOpenMembers && loaded.cell ? { onOpenMembers: input.onOpenMembers } : {}),
+    ...(input.onOpenMembers && loaded.cell ? { onOpenLibraryMembers: openLibraryMembers } : {}),
     ...(input.onOpenCredential ? { onOpenCredential: input.onOpenCredential } : {}),
     ...(input.onOpenRecap ? { onOpenRecap: input.onOpenRecap } : {}),
     ...(renamePort && ready ? { onRenameOpen: () => setRename({ value: title, busy: false }) } : {}),

@@ -390,6 +390,44 @@ describe('shared service grant boundaries', () => {
     expect(within(received).getByRole('button', { name: /使用说明/ })).toBeDisabled();
     expect(within(manual).getByRole('button', { name: /使用说明/ })).toBeEnabled();
   });
+
+  it('keeps an unavailable received mapping identified after a failed grant reread', async () => {
+    const { result, client } = await setup();
+    const name = result.current.model!.received![0].serviceName!;
+    const grant = result.current.model!.granted![0];
+    vi.spyOn(client.service, 'grants').mockRejectedValue(new Error('authorization unavailable'));
+    await act(async () => {
+      expect(await result.current.actions!.onReviewRevoke!(org, grant.grantId)).toBeUndefined();
+    });
+    await act(async () => { result.current.actions!.onRefresh!(); });
+    await waitFor(() => expect(result.current.model?.loading).toBe(false));
+    expect(result.current.model?.received?.[0].serviceName).toBe(name);
+    expect(result.current.model?.grantsUnavailable).toBe(true);
+    expect(result.current.model?.receivedNames).toEqual(new Set([name]));
+    const guide = vi.fn();
+    render(<ServiceRows received model={{ mappings: [{ name, state: 'listening', localPort: 1234, errorCode: null }],
+      receivedNames: result.current.model?.receivedNames }} actions={{ onGuide: guide }} />);
+    const row = screen.getByText(name).closest('.services-row') as HTMLElement;
+    expect(within(row).getByRole('button', { name: /使用说明/ })).toBeDisabled();
+    expect(guide).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['missing service name', { serviceName: null }],
+    ['duplicate service name', { serviceName: 'shared-local' }],
+  ] as const)('disables received actions when the %s is not uniquely verified', async (_, change) => {
+    const { result } = await setup();
+    const received = result.current.model!.received!;
+    const row = { ...received[0], ...change,
+      actionReason: change.serviceName === null ? '服务名称未确认，不能连接或查看说明。' : '同名服务无法区分，不能连接或查看说明。' };
+    const duplicate = change.serviceName === 'shared-local' ? { ...row, grantId: row.grantId + '-2' } : null;
+    const model = { ...result.current.model!, received: duplicate ? [row, duplicate] : [row] };
+    render(<ServiceRows received model={model} actions={{ onConnect: vi.fn(), onGuide: vi.fn(), onDisconnect: vi.fn() }} />);
+    const view = screen.getAllByRole('button', { name: /连接|断开/ })[0]!.closest('.services-row') as HTMLElement;
+    expect(within(view).getByRole('button', { name: /连接|断开/ })).toBeDisabled();
+    expect(within(view).getByRole('button', { name: /使用说明/ })).toBeDisabled();
+    expect(within(view).getByRole('note')).toHaveTextContent(/未确认|同名/);
+  });
 });
 
 describe('shared service cutoff during a request', () => {

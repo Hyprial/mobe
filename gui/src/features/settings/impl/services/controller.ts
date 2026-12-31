@@ -24,6 +24,7 @@ export interface GrantRow {
 export interface ReceivedRow extends GrantRow {
   serviceName: string | null;
   connected: boolean;
+  actionReason?: string;
 }
 
 export interface ServiceModel {
@@ -38,6 +39,7 @@ export interface ServiceModel {
   error?: string;
   notice?: string;
   receivedNames?: ReadonlySet<string>;
+  grantsUnavailable?: boolean;
 }
 
 export interface ServiceActions {
@@ -64,15 +66,17 @@ function failure(error: unknown) {
   return '操作结果未知，请刷新核对，避免重复提交。';
 }
 
-export function useServicesController({ client, methodAccess }: DeviceApisInput, shellOrgId: string | null): ServicesController {
+export function useServicesController({ client, methodAccess }: DeviceApisInput, shellOrgId: string | null,
+  sessionIdentity?: string | null): ServicesController {
   const { provided, snapshot } = useOrgDomain();
   const currentOrgId = provided ? resolveViewedOrgId(shellOrgId, snapshot) : shellOrgId;
   const scope = useMemo(() => ({
     api: createServiceApi({ client, methodAccess }, currentOrgId),
     running: null as AbortController | null,
     snapshot: undefined as Snapshot | undefined,
+    model: {} as ServiceModel,
     mounted: false,
-  }), [client, methodAccess, currentOrgId]);
+  }), [client, methodAccess, currentOrgId, sessionIdentity]);
   const [state, setState] = useState<{ scope: typeof scope; model: ServiceModel; noticeUntil?: number | null }>();
   const { api } = scope;
 
@@ -80,17 +84,19 @@ export function useServicesController({ client, methodAccess }: DeviceApisInput,
     if (!scope.mounted || scope.running) return;
     const task = new AbortController();
     scope.running = task;
-    const previous = scope.snapshot?.model ?? {};
+    const previous = scope.snapshot?.model ?? scope.model;
     setState({ scope, model: { ...previous, loading: true, notice: undefined, error: undefined } });
     try {
       const next = await api.read(task.signal, previous);
       if (task.signal.aborted) return;
       scope.snapshot = next;
+      scope.model = next.model;
       setState({ scope, model: next.model });
     } catch {
       if (task.signal.aborted) return;
       scope.snapshot = undefined;
-      setState({ scope, model: { ...previous, loading: false, partial: true, error: '无法读取服务状态，请刷新。' } });
+      scope.model = { ...previous, loading: false, partial: true, error: '无法读取服务状态，请刷新。' };
+      setState({ scope, model: scope.model });
     } finally {
       if (scope.running === task) scope.running = null;
     }
@@ -134,7 +140,8 @@ export function useServicesController({ client, methodAccess }: DeviceApisInput,
     } catch {
       if (!task.signal.aborted) {
         scope.snapshot = undefined;
-        setState({ scope, model: { ...before.model, partial: true, error: '操作结果未知，请刷新核对。' } });
+        scope.model = { ...before.model, partial: true, error: '操作结果未知，请刷新核对。' };
+        setState({ scope, model: scope.model });
       }
       return false;
     } finally {
@@ -168,9 +175,10 @@ export function useServicesController({ client, methodAccess }: DeviceApisInput,
         const valid = await api.reviewRevoke(task.signal, source).catch(() => false);
         if (task.signal.aborted) return;
         if (!valid) scope.snapshot = undefined;
-        setState({ scope, model: {
+        scope.model = {
           ...before.model, notice: undefined, error: valid ? undefined : '无法核实原授权，请刷新后重试。',
-        } });
+        };
+        setState({ scope, model: scope.model });
         if (valid) return () => run(signal => api.revoke(signal, source));
       } finally {
         if (scope.running === task) scope.running = null;

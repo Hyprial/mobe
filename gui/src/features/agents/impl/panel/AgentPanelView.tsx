@@ -130,7 +130,7 @@ function SettingsBody({ model, actions, orgSections }: Pick<AgentPanelViewProps,
 
 function LibraryBody({ library, onOpenMembers }: {
   readonly library: NonNullable<AgentPanelViewModel['library']>;
-  readonly onOpenMembers?: AgentPanelActions['onOpenMembers'];
+  readonly onOpenMembers?: AgentPanelActions['onOpenLibraryMembers'];
 }) {
   if (library.status === 'loading') return <LoadingState title="正在读取资料" />;
   if (library.status === 'error') return <ErrorState title="资料读取失败" message={library.message ?? ''} />;
@@ -155,7 +155,7 @@ function Body({ model, actions, orgSections }: Pick<AgentPanelViewProps, 'model'
   if (model.status === 'unavailable') return <EmptyState title="这个会话读不到 Agent 列表" />;
   if (model.status === 'gone') return null;
   if (model.tab === 'library' && model.library) {
-    return <LibraryBody library={model.library} onOpenMembers={actions.onOpenMembers} />;
+    return <LibraryBody library={model.library} onOpenMembers={actions.onOpenLibraryMembers} />;
   }
   return <SettingsBody model={model} actions={actions} orgSections={orgSections} />;
 }

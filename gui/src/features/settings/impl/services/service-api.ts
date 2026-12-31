@@ -104,15 +104,29 @@ export function createServiceApi({ client, methodAccess }: DeviceApisInput, org:
       model.mappings = mappings.value.services.map(({ name, state, localPort, errorCode }) => ({ name, state, localPort, errorCode }));
     }
     if (access.status === 'fulfilled') {
+      model.grantsUnavailable = false;
       const receivedNames = new Set(previous.receivedNames);
       access.value.received.forEach(row => {
         if (row.serviceName) receivedNames.add(row.serviceName);
       });
       model.receivedNames = receivedNames;
       model.granted = access.value.granted.map(displayGrant);
+      const nameCounts = new Map<string, number>();
+      access.value.received.forEach(row => {
+        if (row.serviceName) nameCounts.set(row.serviceName, (nameCounts.get(row.serviceName) ?? 0) + 1);
+      });
       model.received = access.value.received.map(row => ({
         ...displayGrant(row), serviceName: row.serviceName, connected: row.connected,
+        ...(row.serviceName === null
+          ? { actionReason: '服务名称未确认，不能连接或查看说明。' }
+          : nameCounts.get(row.serviceName) !== 1
+            ? { actionReason: '同名服务无法区分，不能连接或查看说明。' }
+            : !active(row)
+              ? { actionReason: '授权已失效，不能连接或查看说明。' }
+              : {}),
       }));
+    } else {
+      model.grantsUnavailable = true;
     }
     if (access.status === 'fulfilled' && model.received?.some(row => row.effective && !row.serviceName)) {
       model.notice = '部分服务尚未分配连接名称，请稍后刷新。';

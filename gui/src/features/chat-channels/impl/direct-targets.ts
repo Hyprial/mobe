@@ -64,12 +64,14 @@ export function directReadonlyReason(
   listing: DirectoryListing | undefined,
   phone: boolean,
 ): string | null {
-  if (!listing || targets.some(row => row.id === peer)) return null;
+  if (!listing) return null;
   if (peer.startsWith('user:')) {
     if (listing.users === null) return phone ? '不能从手机给联系人发消息，只能查看。' : '当前连接读不到联系人目录，只能查看。';
-    return listing.users.includes(peer) ? '这位联系人现在不能接收消息，只能查看。' : '这位联系人已不在目录中，只能查看。';
+    if (!listing.users.includes(peer)) return '这位联系人已不在目录中，只能查看。';
+    return targets.some(row => row.id === peer) ? null : '这位联系人现在不能接收消息，只能查看。';
   }
-  return listing.agents.includes(peer) ? '这个 Agent 现在不能接收消息，只能查看。' : '这个 Agent 已不在目录中，只能查看。';
+  if (!listing.agents.includes(peer)) return '这个 Agent 已不在目录中，只能查看。';
+  return targets.some(row => row.id === peer) ? null : '这个 Agent 现在不能接收消息，只能查看。';
 }
 
 export async function readDirectTargets(read: ReadChatTargets, identity?: string) {
