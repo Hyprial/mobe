@@ -40,6 +40,7 @@ import type { AvatarSubject } from '../../../../components/avatar';
 import { useNotifyUnavailable } from '../../../../components/notifications';
 import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
 import type { NoticeAction } from '../../../../state/types';
+import { messageRecheck } from '../message/recheck-message';
 import { avatarKey, useAvatar, type AvatarKey, type AvatarPorts } from '../../../avatar';
 import {
   CONNECTED_CHAT_RECOVERY_PENDING_NOTICE,
@@ -376,6 +377,7 @@ function useChatProjection({
   const activeDirectReader = directSelected && !directEntry?.historyRevoked ? controller : null;
   const activeHistoryReader = activeGroupReader ?? activeDirectReader;
   const historyDocumentId = activeGroupReader ? groupSelected : activeDirectReader ? directEntry?.documentId ?? null : null;
+  const historyApi = activeGroupReader ? capabilities.groupChatRead : capabilities.messageRead;
   const historyInterrupted = useHistorySubscription(
     activeHistoryReader, historyDocumentId, capabilities.watchHistory,
     activeDirectReader && directEntry && !directEntry.conversationId ? directSelected : null,
@@ -670,6 +672,8 @@ function useChatProjection({
         : undefined,
     } : undefined,
     messageScope: JSON.stringify([identity, capabilities.chatSession?.generation, route.orgId]),
+    onRecheck: historyDocumentId && historyApi && activeHistoryReader
+      ? messageRecheck(historyApi, historyDocumentId, activeHistoryReader.observeRecheck(historyDocumentId)) : undefined,
     assistantOwner: identity,
     onCreateAssistant: client && trusted ? task => {
       if (!createShown) {

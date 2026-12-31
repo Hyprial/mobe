@@ -1114,7 +1114,7 @@ describe('当前对话的消息操作', () => {
     return { promise, resolve, reject };
   }
   const text = '  原文  🙂\nhttps://example.test/a?b=c  ';
-  const view = (scope = 'one', body = text, removed = false) => <ChatView model={chatViewModel({
+  const view = (scope = 'one', body = text, removed = false, onRecheck?: ChatActions['onRecheck']) => <ChatView model={chatViewModel({
     subject: SUBJECT, now: NOW, composer: 'ready', draft: '草稿',
     membership: removed ? 'removed' : null,
     history: { status: 'ready', messages: [
@@ -1123,7 +1123,7 @@ describe('当前对话的消息操作', () => {
         replyTo: { messageId: 'first', authorName: '我', excerpt: '别复制引用' } },
       { id: 'missing', author: 'assistant', text: '不可读', bodyNotRecorded: true, targetId: WORKER },
     ] },
-  })} actions={{ ...NOOP, messageScope: scope }} />;
+  })} actions={{ ...NOOP, messageScope: scope, onRecheck }} />;
   const click = (label: string) => fireEvent.click(screen.getByRole('button', { name: label }));
   const inspect = () => fireEvent.click(screen.getAllByRole('button', { name: '消息操作' })[1]!);
   afterEach(() => vi.unstubAllGlobals());
@@ -1188,6 +1188,32 @@ describe('当前对话的消息操作', () => {
     await waitFor(() => expect(hit()).toBe('second'));
     rerender(view('two'));
     expect(screen.queryByLabelText('查找消息')).toBeNull();
+  });
+
+  it('F28.03 只核实选中的消息，失败不保留上次成功，也不会发送', async () => {
+    const read = vi.fn().mockResolvedValueOnce('已写入原对话').mockRejectedValueOnce(new Error('offline'));
+    render(view('one', text, false, read));
+    inspect();
+    click('重新核实');
+    await screen.findByText('已写入原对话');
+    expect(read).toHaveBeenCalledWith('second', text, false, expect.any(AbortSignal));
+    click('重新核实');
+    await screen.findByText('暂时无法核实，请稍后重试。');
+    expect(screen.queryByText('已写入原对话')).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('F28.03 失权后忽略迟到的核实结果', async () => {
+    const pending = deferredWrite();
+    const read = vi.fn(async () => { await pending.promise; return '已写入原对话'; });
+    const { rerender } = render(view('one', text, false, read));
+    inspect();
+    click('重新核实');
+    expect(screen.getByRole('button', { name: '正在核实…' })).toBeDisabled();
+    rerender(view('one', text, true, read));
+    await act(async () => pending.resolve());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('已写入原对话')).toBeNull();
   });
 
   it('F28.05 单条详情显示作者、完整时间与所属对话，撤回时关闭', () => {
