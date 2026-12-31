@@ -104,7 +104,10 @@ async function totals(lab, expected, { before, active, baseline }) {
   const matches = view => before ? pairedCounts(view, expected, before, active) : exactCounts(view, expected, active);
   const view = await until(() => sidebarCounts(page, groups), matches, 11500);
   const valid = matches(view);
-  if (valid && baseline) baseline.view = view;
+  if (baseline) {
+    if (valid) baseline.view = view;
+    else baseline.sidebarMismatch = true;
+  }
   const rows = await read(lab, baseline?.positions);
   const backend = rows.map(row => row.unreadCount);
   console.log('chat totals', lab.pair.role, 'backend', ...backend, 'visible', view?.counts, 'total', view?.total);
@@ -161,8 +164,9 @@ await pairedProduct('F27.02', async lab => {
     const expected = [1, 1];
     const first = await read(lab, initial.positions);
     const positions = first.map(position);
-    const checkFirst = () => {
+    const checkInitial = () => {
       assert.deepEqual(first.map(row => row.unreadCount), expected);
+      assert.ok(!initial.sidebarMismatch);
       positions.forEach((id, i) => {
         assert.notEqual(id, undefined);
         assert.notEqual(id, ids[i]);
@@ -172,10 +176,10 @@ await pairedProduct('F27.02', async lab => {
     try {
       rows = await totals(lab, expected, { baseline: initial });
     } catch (error) {
-      await verifyLater('action', checkFirst);
+      await verifyLater('action', checkInitial);
       throw error;
     }
-    checkFirst();
+    checkInitial();
     assert.deepEqual(rows.map(position), positions);
     complete = true;
     await checkContext(lab, space, before, bellCount);

@@ -33,13 +33,14 @@ async function scenario(role, faults) {
   const marker = 'mobe-pair-' + '3'.repeat(32);
   const pair = role === 'A' ? { role, session, marker } : { role, session };
   run.ready = marker + ' window open';
-  let writes = 0, stage = 'before', samples = 0;
+  let writes = 0, stage = 'before', samples = 0, views = 0;
   const received = { synced: 0, reloaded: 0 };
   const groups = ['first', 'second'];
   const counts = () => stage === 'before' ? [1, 1] : [1, 0];
   const faulty = kind => faults.includes(stage + ' ' + kind);
   const page = {
     sidebar() {
+      views++;
       const main = faulty('main increased') ? 1 : 0;
       const others = faults.includes('extra') ? [[faulty('renamed') ? 'replacement' : 'other', 1]] : [];
       const total = counts()[1] + 1 + main + others.length + (faulty('surplus') ? 2 : 0);
@@ -116,6 +117,7 @@ async function scenario(role, faults) {
   }));
   if (faults.includes('before interrupted')) {
     assert.equal(samples, 2);
+    assert.equal(views, faults.includes('before surplus') ? 2 : 1);
     assert.equal(writes, 0);
     assert.equal(stage, 'before');
   } else {
@@ -179,6 +181,9 @@ for (const role of ['A', 'B']) {
     ['FBF', 'before second missing', 'reloaded miss'],
     ['FFB', 'before missing', 'synced miss'],
     ['BBB', 'before interrupted'],
+    ['FBB', 'before surplus', 'before interrupted'],
+    ['FBB', 'before surplus', 'before initial overcount', 'before interrupted'],
+    ['BBB', 'existing', 'extra', 'before interrupted'],
     ['FBB', 'before initial overcount', 'before interrupted'],
     ['FBB', 'before initial second overcount', 'before interrupted'],
     ['FBB', 'before first malformed', 'before interrupted'],
