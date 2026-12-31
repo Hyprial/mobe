@@ -92,12 +92,18 @@ export function useNotificationsController(input: NotificationsControllerInput):
     onOpenItem: (id) => {
       const route = routes.get(id);
       if (!route) return;
+      const presentationToken = store.presentationToken(id);
       registerPendingNotification(
         input.sessionIdentity,
         (input.navigationInstance ?? 0) + 1,
         JSON.stringify(route),
         id,
-        (eventId, isLive) => { store.markSeenWhenReady(eventId, isLive); },
+        (eventId, isLive) => {
+          const live = () => (isLive?.() ?? true)
+            && presentationToken !== null
+            && store.isPresentationTokenCurrent(presentationToken, eventId);
+          store.markSeenWhenReady(eventId, live);
+        },
         route.page === 'org' && route.orgId
           ? { orgId: route.orgId, spaceId: input.resolveOrgTarget?.(route.orgId)?.spaceId ?? null }
           : undefined,

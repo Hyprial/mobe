@@ -248,6 +248,30 @@ describe('notifications adapter and store', () => {
     expect(unmountedSeen).not.toHaveBeenCalled();
   });
 
+  it('invalidates a presented target when its notification list generation is replaced', async () => {
+    let fail = false;
+    const seen = vi.fn(async () => ({ status: 'ok' as const, value: { unseenCount: 0 } }));
+    const port: NotificationsPort = {
+      list: async () => fail
+        ? { status: 'error' as const, code: 'DAEMON_UNAVAILABLE' }
+        : { status: 'ok' as const, value: { items: THREE, nextCursor: null } },
+      seen,
+      status: async () => ({ status: 'ok' as const, value: { unseenCount: THREE.length } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    const token = store.presentationToken(THREE[0].id);
+    expect(token).not.toBeNull();
+    fail = true;
+    const loading = store.load(true);
+    store.markSeenWhenReady(THREE[0].id, () => (
+      token !== null && store.isPresentationTokenCurrent(token, THREE[0].id)
+    ));
+    await loading;
+    expect(store.get().status).toBe('error');
+    expect(seen).not.toHaveBeenCalled();
+  });
+
   it('does not resend or clear when marking the loaded snapshot fails', async () => {
     const seen = vi.fn(async () => ({ status: 'error' as const, code: 'DAEMON_UNAVAILABLE' }));
     const port: NotificationsPort = {

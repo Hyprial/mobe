@@ -79,6 +79,7 @@ async function openMemberNotification(options: { readonly networkSelfOwner?: str
   expect(seen()).toEqual([]);
   fireEvent.click(row);
   await waitFor(() => expect(port.calls).toContainEqual({ method: 'orgfs.members', params: { spaceId } }));
+  expect(screen.queryByText(/test@example\.invalid/)).toBeNull();
   expect(seen()).toEqual([]);
   return { show, fail, seen };
 }

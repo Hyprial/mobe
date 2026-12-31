@@ -45,6 +45,11 @@ function TabBody({ controller }: { readonly controller: OrgOverviewController })
   const { model, avatars } = controller;
   switch (model.tab) {
     case 'members':
+      if (model.membersReadStatus !== 'ready') {
+        return model.membersReadStatus === 'loading'
+          ? <LoadingState title="正在读取成员" />
+          : <ErrorState title="成员读取失败" message="成员名册未能确认，请重新读取。" retryable retryLabel="重新读取" onRetry={controller.onRetry} />;
+      }
       return (
         <MembersTab
           people={model.people ?? []}

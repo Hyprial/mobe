@@ -41,6 +41,8 @@ export interface NotificationsStore {
   readonly loadMore: () => Promise<NotificationsOutcome<unknown> | null>;
   readonly markSeen: (eventId: string) => Promise<void>;
   readonly markSeenWhenReady: (eventId: string, isLive?: () => boolean) => void;
+  readonly presentationToken: (eventId: string) => number | null;
+  readonly isPresentationTokenCurrent: (token: number, eventId: string) => boolean;
   readonly markAllSeen: () => Promise<void>;
   readonly refreshStatus: () => Promise<void>;
   readonly watchBadge: () => () => void;
@@ -160,7 +162,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
   let postMutationListObserved = false;
   let lastAppliedStatusMutation = -1;
   const inFlightSeen = new Map<string, Promise<void>>();
-  const pendingSeen = new Map<string, () => boolean>();
+  const pendingSeen = new Map<string, { readonly generation: number; readonly isLive: () => boolean }>();
 
   const applySeenBoundary = (items: readonly NoticeItem[]): readonly NoticeItem[] => (
     seenThroughSeq === null
@@ -191,17 +193,21 @@ function createStore(port: NotificationsPort): NotificationsStore {
   };
 
   const load = async (unseenOnly = state.unseenOnly) => {
+    const previousGeneration = listGeneration;
     const generation = ++listGeneration;
     const mutationAtStart = seenMutationGeneration;
     statusGeneration += 1;
+    if (previousGeneration > 0) pendingSeen.clear();
     set({ status: 'loading', refusal: null, unseenOnly });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, ...(unseenOnly ? { unseenOnly: true } : {}) });
     if (generation !== listGeneration) return false;
     if (outcome.status === 'method-refused') {
+      pendingSeen.clear();
       set({ status: 'unavailable', items: [], nextCursor: null, refusal: { code: outcome.code, source: outcome.source } });
       return false;
     }
     if (outcome.status === 'error') {
+      pendingSeen.clear();
       set({ status: 'error' });
       return false;
     }
@@ -308,15 +314,26 @@ function createStore(port: NotificationsPort): NotificationsStore {
       return;
     }
     if (!isLive()) return;
-    pendingSeen.set(eventId, isLive);
+    pendingSeen.set(eventId, { generation: listGeneration, isLive });
   };
+
+  const presentationToken = (eventId: string): number | null => {
+    if (state.status !== 'ready' || !state.items.some((item) => item.id === eventId && item.unseen)) return null;
+    return listGeneration;
+  };
+
+  const isPresentationTokenCurrent = (token: number, eventId: string): boolean => (
+    token === listGeneration
+    && state.status === 'ready'
+    && state.items.some((item) => item.id === eventId && item.unseen)
+  );
 
   function drainPendingSeen(): void {
     if (state.status !== 'ready' || pendingSeen.size === 0) return;
     const queued = [...pendingSeen.entries()];
     pendingSeen.clear();
-    for (const [eventId, isLive] of queued) {
-      if (isLive()) void markSeen(eventId);
+    for (const [eventId, pending] of queued) {
+      if (pending.isLive()) void markSeen(eventId);
     }
   }
 
@@ -394,6 +411,8 @@ function createStore(port: NotificationsPort): NotificationsStore {
     loadMore,
     markSeen,
     markSeenWhenReady,
+    presentationToken,
+    isPresentationTokenCurrent,
     markAllSeen,
     refreshStatus,
     watchBadge() {
