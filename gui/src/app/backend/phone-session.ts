@@ -7,6 +7,11 @@ import type { MobileShellState } from './mobile-shell';
 type Connected = Extract<MobileShellState, { status: 'connected' }>;
 type Offline = Extract<MobileShellState, { status: 'disconnected' }>;
 
+export const phoneStatusUnavailable = {
+  code: 'PHONE_STATUS_UNAVAILABLE', dispatch: 'not-dispatched',
+  message: '状态查询暂不可用，请重新连接以核实配对。核实前不能发送消息。',
+} as const;
+
 function identity(state: Connected) {
   const { targetHost, bindingScope, descriptor } = state;
   if (!bindingScope?.trim() || !descriptor.ownerScope.trim()
@@ -14,9 +19,10 @@ function identity(state: Connected) {
   return JSON.stringify([targetHost, descriptor.ownerScope, bindingScope]);
 }
 
-function transient(state: Offline) {
+function canHoldDrafts(state: Offline) {
   return !state.versionMismatch && !state.error.versionMismatch && !lostBinding(state.error)
-    && ['IPC_TIMEOUT', 'HOST_BRIDGE_TRANSPORT_ERROR', 'BACKEND_CONNECTION_RETIRED'].includes(state.error.code);
+    && ['IPC_TIMEOUT', 'HOST_BRIDGE_TRANSPORT_ERROR', 'BACKEND_CONNECTION_RETIRED', phoneStatusUnavailable.code]
+      .includes(state.error.code);
 }
 
 export class PhoneSession {
@@ -65,7 +71,7 @@ export class PhoneSession {
   accept(next: MobileShellState) {
     this.current = next;
     if (next.status !== 'connected') {
-      if (next.status === 'disconnected' && transient(next) && this.target === next.targetHost
+      if (next.status === 'disconnected' && canHoldDrafts(next) && this.target === next.targetHost
         && next.hosts.some(host => host.targetHost === this.target && host.paired)) {
         this.drafts?.store.suspend();
       } else this.clear();
@@ -100,9 +106,13 @@ export class PhoneSession {
     return next.status === 'connected' && !!this.scope && identity(next) === this.scope;
   }
 
+  get needsVerification() {
+    return this.current?.status === 'disconnected' && this.current.error.code === phoneStatusUnavailable.code;
+  }
+
   get retry() {
     const next = this.current;
-    if (!this.scope || next?.status !== 'disconnected' || !transient(next) || !next.targetHost
+    if (!this.scope || next?.status !== 'disconnected' || !canHoldDrafts(next) || this.needsVerification || !next.targetHost
       || next.targetHost !== this.target || next.hosts.filter(host => host.paired).length !== 1) return;
     return { target: next.targetHost, delay: Math.min(30_000, 3000 * 2 ** this.attempt) };
   }

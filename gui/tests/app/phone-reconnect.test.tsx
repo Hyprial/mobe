@@ -258,6 +258,133 @@ it('checks the live connection on wake, serializes retries with backoff and neve
   expect(shell.posted).toEqual([]);
 });
 
+function limitedPhone(generation = '1:1', stream = false) {
+  const session = connected(generation);
+  return {
+    ...session,
+    descriptor: {
+      ...session.descriptor, capabilities: stream ? ['server-stream'] : [],
+      methods: [
+        ...api.map(method => method.name === 'daemon.status' ? { ...method, state: 'incompatible', callable: false } : method),
+        { name: 'daemon.subscribe', state: 'available', callable: true, mutates: false, mode: 'server-stream' as const },
+      ],
+    },
+    skewNotice: { kind: 'method-incompatible', disabledMethods: ['daemon.status'], message: '状态查询暂不可用' },
+  };
+}
+
+it.each(['wake', 'stream end'])('holds a scoped draft when status is disabled on %s until a fresh handshake', async reason => {
+  let finish!: () => void;
+  const end = new Promise<null>(resolve => { finish = () => resolve(null); });
+  const streamRead = vi.fn(() => new Promise<null>(() => {})).mockReturnValueOnce(end);
+  const shell = launch(limitedPhone('1:1', true), {
+    streamRead, streamOpen: async () => 'handle', streamClose: vi.fn(async () => {}),
+  });
+  await waitFor(() => expect(streamRead).toHaveBeenCalled());
+  const before = shell.active().connection;
+  const old = shell.getStore();
+  old.groupAccess(group, 'join-1', true);
+  old.confirmConversation(address, 'team', group);
+  old.save(address, pending);
+  expect(old.read(address)?.text).toBe(pending);
+  shell.set(limitedPhone('local'));
+  vi.useFakeTimers();
+  await act(async () => {
+    if (reason === 'wake') wake();
+    else finish();
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent('请重新连接以核实配对');
+  expect(screen.queryByText('1:1')).toBeNull();
+  expect(screen.queryByText('local')).toBeNull();
+  expect(old.read(address)).toBeUndefined();
+  await expect(before.client.conversations.post({
+    conversationId: group, message: pending, summary: pending, idempotencyKey: 'attempt',
+  })).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED', dispatch: 'not-dispatched' });
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(shell.connectHost).not.toHaveBeenCalled();
+  await act(async () => { wake(); });
+  expect(shell.connectHost).not.toHaveBeenCalled();
+  expect(shell.posted).toEqual([]);
+  vi.useRealTimers();
+  shell.connectHost.mockResolvedValueOnce(limitedPhone('2:2', true));
+  fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
+  await screen.findByText('2:2');
+  await waitFor(() => expect(streamRead).toHaveBeenCalledTimes(2));
+  const current = shell.getStore();
+  current.groupAccess(group, 'join-1', true);
+  expect(current.read(address)).toBeUndefined();
+  current.confirmConversation(address, 'team', group);
+  expect(current.read(address)?.text).toBe(pending);
+  const chat = new GroupSendController({
+    draftStore: current, identity: 'user:alice',
+    post: createGroupPostApiFromClient(shell.active().connection.client),
+  });
+  chat.restore(group);
+  expect(shell.posted).toEqual([]);
+  await chat.send(group, chat.getSnapshot().drafts[group]);
+  expect(shell.posted).toEqual([expect.objectContaining({ message: pending })]);
+  expect(shell.connectHost).toHaveBeenCalledExactlyOnceWith(host.targetHost);
+});
+
+it('refuses to restore a local intro snapshot when status is disabled', async () => {
+  const importIntro = vi.fn(async () => limitedPhone('local'));
+  const shell = launch(limitedPhone(), { importIntro });
+  await screen.findByText('1:1');
+  const old = shell.getStore();
+  old.confirmConversation(peer, 'team', 'c.1');
+  old.save(peer, pending);
+  expect(old.read(peer)?.text).toBe(pending);
+  await act(async () => { wake(); });
+  fireEvent.click(screen.getByRole('button', { name: '管理或配对电脑' }));
+  fireEvent.click(screen.getByText('手动配对'));
+  fireEvent.change(screen.getByLabelText('引介码 JSON'), { target: { value: '{"v":1}' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '导入引介码' })); });
+  expect(importIntro).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('button', { name: '返回当前会话' })).toBeNull();
+  expect(shell.connectHost).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '连接' }));
+  await screen.findByText('2:2');
+  const current = shell.getStore();
+  current.confirmConversation(peer, 'team', 'c.1');
+  expect(current.read(peer)?.text).toBe(pending);
+  expect(shell.posted).toEqual([]);
+});
+
+it.each(['binding', 'owner', 'revoked', 'snapshot'])('clears a held phone draft when status is disabled and %s changes', async reason => {
+  const shell = launch(limitedPhone());
+  await screen.findByText('1:1');
+  const old = shell.getStore();
+  old.confirmConversation(peer, 'team', 'c.1');
+  old.save(peer, pending);
+  expect(old.read(peer)?.text).toBe(pending);
+  if (reason === 'snapshot') shell.set(connected('local', undefined, 'other'));
+  await act(async () => { wake(); });
+  if (reason === 'snapshot') {
+    await screen.findByText('配对并连接目标电脑');
+    expect(screen.queryByText('local')).toBeNull();
+  } else {
+    await screen.findByRole('alert');
+    if (reason === 'revoked') {
+      shell.connectHost.mockRejectedValueOnce({ ...offline.error, code: 'CALLER_NOT_AUTHORIZED', revoked: true });
+    } else {
+      shell.connectHost.mockResolvedValueOnce(connected('2:2', reason === 'owner' ? 'user:b' : undefined,
+        reason === 'binding' ? 'other' : undefined));
+    }
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新连接' })); });
+    if (reason !== 'revoked') {
+      await screen.findByText('2:2');
+      await shell.lose();
+    }
+  }
+  shell.connectHost.mockResolvedValueOnce(connected('3:3'));
+  fireEvent.click(screen.getByRole('button', { name: reason === 'snapshot' ? '连接' : '重新连接' }));
+  await screen.findByText('3:3');
+  const current = shell.getStore();
+  current.confirmConversation(peer, 'team', 'c.1');
+  expect(current.read(peer)).toBeUndefined();
+  expect(shell.posted).toEqual([]);
+});
+
 it('checks a closed subscription against the computer before waiting to reconnect', async () => {
   let finish!: () => void;
   const end = new Promise<null>(resolve => { finish = () => resolve(null); });
