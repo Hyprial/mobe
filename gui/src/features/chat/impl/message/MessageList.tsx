@@ -123,7 +123,6 @@ export function MessageList({
     pendingFocus.current = true;
     setHighlight(null);
     setMissing(false);
-    setHighlight(null);
     setLocating(messageId);
   }, []);
 
