@@ -167,47 +167,47 @@
       "sections": [
         {"section": "私聊与最近会话", "cases": [
           {"id": "F07.03", "name": "从名册发私聊", "test": "gui/tests/acceptance/product/direct.mjs", "also": ["no-refresh", "draft", "roundtrip", "roster", "add-member", "group-exchange", "history-before", "denial", "zero-writes", "history-kept"]},
-          {"id": "F10.01", "name": "从最近会话返回", "test": null},
+          {"id": "F10.01", "name": "从最近会话返回", "test": "gui/tests/acceptance/product/agent-chats.mjs", "also": ["aggregate"]},
           {"id": "F10.02", "name": "新建真人私聊", "test": "gui/tests/acceptance/product/private-reply.mjs", "also": ["cancel", "roundtrip", "isolation"]},
-          {"id": "F10.03", "name": "给指定 Agent 发消息", "test": null},
-          {"id": "F10.04", "name": "再开一个对话", "test": null},
+          {"id": "F10.03", "name": "给指定 Agent 发消息", "test": "gui/tests/acceptance/product/agent-choice.mjs", "also": ["target"]},
+          {"id": "F10.04", "name": "再开一个对话", "test": "gui/tests/acceptance/product/agent-chats.mjs", "also": ["drafts"]},
           {"id": "F10.07", "name": "置顶与取消置顶", "test": null},
           {"id": "F10.08", "name": "标为未读以便稍后处理", "test": "gui/tests/acceptance/product/group-read.mjs", "also": ["visible", "independent"]}
         ]},
         {"section": "群内问答和定位", "cases": [
-          {"id": "G11", "name": "双向发送普通消息", "test": null},
+          {"id": "G11", "name": "双向发送普通消息", "test": "gui/tests/acceptance/product/group-exchange.mjs", "also": ["authors"]},
           {"id": "G12", "name": "提及指定 Agent", "test": "gui/tests/acceptance/product/questions.mjs", "also": ["plain-text", "agent"]},
           {"id": "G13", "name": "换序追问", "test": "gui/tests/acceptance/product/questions.mjs", "also": ["fresh"]},
-          {"id": "G14", "name": "切换群内对话", "test": null},
-          {"id": "G15", "name": "从动态回到群聊", "test": null},
+          {"id": "G14", "name": "切换群内对话", "test": "gui/tests/acceptance/product/group-topics.mjs", "also": ["drafts"]},
+          {"id": "G15", "name": "从动态回到群聊", "test": "gui/tests/acceptance/product/feed-return.mjs", "also": ["highlight"]},
           {"id": "G38", "name": "从提及通知定位原话", "test": null}
         ]},
         {"section": "消息与输入", "cases": [
           {"id": "F12.01", "name": "保留编辑中的消息", "test": "gui/tests/acceptance/product/message-drafts.mjs", "also": ["isolation", "account-switch", "no-send"]},
-          {"id": "F12.02", "name": "发送与重试文字", "test": null},
+          {"id": "F12.02", "name": "发送与重试文字", "test": "gui/tests/acceptance/product/send-recovery.mjs", "also": ["before-write"]},
           {"id": "F12.03", "name": "引用原消息", "test": "gui/tests/acceptance/product/quote-reply.mjs", "also": ["target", "cancel", "replace", "manual"]},
-          {"id": "F12.04", "name": "区分文字和真正提及", "test": null},
+          {"id": "F12.04", "name": "区分文字和真正提及", "test": "gui/tests/acceptance/product/selected-mention.mjs", "also": ["literal"]},
           {"id": "F12.05", "name": "添加或移除附件", "test": null},
           {"id": "F12.08", "name": "保存与取消保存消息", "test": null},
           {"id": "F12.09", "name": "复制单条消息", "test": "gui/tests/acceptance/product/message-tools.mjs", "also": ["no-send"]},
           {"id": "F12.10", "name": "让多个 Agent 分别接收任务", "test": "gui/tests/acceptance/product/multi-mention.mjs", "also": ["single-reply", "unavailable"]}
         ]},
         {"section": "搜索、失权与话题", "cases": [
-          {"id": "F13.01", "name": "搜索会话", "test": null},
+          {"id": "F13.01", "name": "搜索会话", "test": "gui/tests/acceptance/product/search-conversations.mjs", "also": ["empty"]},
           {"id": "F13.02", "name": "按消息查上下文", "test": "gui/tests/acceptance/product/message-tools.mjs", "also": ["no-send"]},
           {"id": "F13.03", "name": "核对失权后的搜索", "test": "gui/tests/acceptance/product/revoked-search.mjs", "also": ["preview", "saved", "history"]},
           {"id": "F13.05", "name": "集中找回草稿", "test": null},
           {"id": "F13.06", "name": "按发言人搜索", "test": null},
-          {"id": "F14.01", "name": "建立群内新对话", "test": null},
-          {"id": "F14.02", "name": "切换并返回标签", "test": null},
+          {"id": "F14.01", "name": "建立群内新对话", "test": "gui/tests/acceptance/product/new-group-topic.mjs", "also": ["cancel"]},
+          {"id": "F14.02", "name": "切换并返回标签", "test": "gui/tests/acceptance/product/group-topics.mjs", "also": ["late"]},
           {"id": "F14.04", "name": "跨对话找回消息", "test": null}
         ]},
         {"section": "历史、回执与断线", "cases": [
-          {"id": "F28.01", "name": "翻阅历史", "test": null},
+          {"id": "F28.01", "name": "翻阅历史", "test": "gui/tests/acceptance/product/history-pages.mjs", "also": ["paging"]},
           {"id": "F28.02", "name": "核对多人问答", "test": "gui/tests/acceptance/product/questions.mjs", "also": ["member", "owner", "new-topic", "rejoin", "reverse-order", "membership-history"]},
-          {"id": "F28.03", "name": "检查提交后的回执", "test": null},
+          {"id": "F28.03", "name": "检查提交后的回执", "test": "gui/tests/acceptance/product/send-recovery.mjs", "also": ["receipt", "device-and-read"]},
           {"id": "F28.05", "name": "核对单条消息详情", "test": "gui/tests/acceptance/product/message-tools.mjs", "also": ["no-send"]},
-          {"id": "F29.01", "name": "恢复中断的消息流", "test": null}
+          {"id": "F29.01", "name": "恢复中断的消息流", "test": "gui/tests/acceptance/product/stream-restore.mjs", "also": ["lookup", "detail-recheck", "detail-revoke"]}
         ]}
     ]},
     {"issue": 3179, "name": "本机 Agent",
