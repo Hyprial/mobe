@@ -9,6 +9,7 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { launchBrowser } from '../support/browser.mjs';
+import { ipcCall } from '../support/daemon.mjs';
 import { cleanEnvironment, delay, PYTHON, REPO_ROOT, run, waitFor } from '../support/home.mjs';
 import { bar, button, daemonVisit, desktop, inBrowser } from './journey.mjs';
 
@@ -71,7 +72,7 @@ export async function joinedNotices(visit) {
   try {
     const line = await lines[Symbol.asyncIterator]().next();
     if (line.done) throw new Error('Isolated group membership prerequisite unavailable');
-    const { root, org, peers } = JSON.parse(line.value);
+    const { root, org, peers, peerRoots } = JSON.parse(line.value);
     const browser = await launchBrowser();
     try {
       await inBrowser({
@@ -91,7 +92,10 @@ export async function joinedNotices(visit) {
           assert.equal(await status(session.ipc), 2);
           await badge(session.page, 2);
           console.log('verified two independent member joins in one organisation');
-          return visit({ ...session, fixture: { events } }, peers[1]);
+          assert.equal(new Set([root, ...peerRoots]).size, 3);
+          const clients = peerRoots.map(dir => (method, params = {}) =>
+            ipcCall(join(dir, 'state', 'daemon.sock'), method, params));
+          return visit({ ...session, fixture: { events, org, clients, peers } }, peers[1]);
         },
       });
     } finally {

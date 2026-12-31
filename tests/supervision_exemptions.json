@@ -380,52 +380,12 @@
       "reason": "止血前就存在的主监管器:自建 start timeout / backoff / 失败预算全套。迁移到 actor_runtime 的 start+ready 契约。"
     },
     {
-      "path": "src/mobe/core/edge/adapters/harness/agent_sdk/__init__.py",
-      "symbol": "startup_timeout_seconds",
-      "kind": "parameter",
-      "owner": "mobe-developer",
-      "card": "5c8743093ff5",
-      "reason": "harness 家族自建 startup_timeout_seconds。整个 harnesses/ 家族是 hq-adjutant 手工清单完全未覆盖的第六簇。"
-    },
-    {
       "path": "src/mobe/core/edge/adapters/harness/codex/app_server.py",
       "symbol": "startup_timeout_seconds",
       "kind": "parameter",
       "owner": "mobe-developer",
       "card": "5c8743093ff5",
       "reason": "harness 家族自建 startup_timeout_seconds。同上。"
-    },
-    {
-      "path": "src/mobe/core/runtime/harness/runtime/launcher.py",
-      "symbol": "codex_startup_timeout_seconds",
-      "kind": "parameter",
-      "owner": "mobe-developer",
-      "card": "5c8743093ff5",
-      "reason": "startup_probe_seconds + codex_startup_timeout_seconds:两个并存的启动预算。同上。"
-    },
-    {
-      "path": "src/mobe/core/edge/adapters/harness/pi/rpc_client.py",
-      "symbol": "settle_grace_seconds",
-      "kind": "parameter",
-      "owner": "mobe-developer",
-      "card": "5c8743093ff5",
-      "reason": "startup_timeout_seconds + settle_grace_seconds。同上。"
-    },
-    {
-      "path": "src/mobe/core/edge/adapters/harness/pi/rpc_client.py",
-      "symbol": "startup_timeout_seconds",
-      "kind": "parameter",
-      "owner": "mobe-developer",
-      "card": "5c8743093ff5",
-      "reason": "startup_timeout_seconds + settle_grace_seconds。同上。"
-    },
-    {
-      "path": "src/mobe/core/edge/adapters/harness/pi/rpc_process.py",
-      "symbol": "PI_RPC_STARTUP_TIMEOUT_SECONDS_DEFAULT",
-      "kind": "module constant",
-      "owner": "mobe-developer",
-      "card": "pi-p2-launch-trust",
-      "reason": "P2 pi launcher 的声明式启动预算:与 codex app_server/python-worker 同构,launcher 等 ready 再返回,否则 actor 在 pump spawn 之前捕获身份(pid 恒 null),且 trust 之外的异步启动失败会被当成成功。取 30s 覆盖 SDK bridge 的 get_state ready 往返与冷启动;actor_runtime 只有 stop/drain/shutdown timeout 与重启预算,没有请求级 deadline/ready 原语,组合不出来。"
     },
     {
       "path": "src/mobe/core/runtime/harness/streaming/process.py",
@@ -463,14 +423,6 @@
       "path": "src/mobe/core/edge/adapters/harness/codex/app_server.py",
       "symbol": "THREAD_START_TIMEOUT_SECONDS_DEFAULT",
       "kind": "module constant",
-      "owner": "alicesmith",
-      "card": "54158b16",
-      "reason": "thread/start、thread/resume 是 codex app-server 的 session start,hq 实测 9–43s(2026-09-05/06 每轮三样本,卡 54158b16),而同一客户端里的普通 RPC 仍该 15s 兜住 ⇒ 需要「同一客户端内按方法不同的请求上限」。为何组合不了(2026-09-06 读 src/mobe/actor_runtime):它的超时面只有 stop/drain/shutdown 的 timeout 与 SupervisionPolicy 的重启预算(max_restarts/restart_window/backoff),没有请求级 deadline 原语,表达不了一次 RPC 的上限。"
-    },
-    {
-      "path": "src/mobe/core/edge/adapters/harness/codex/client.py",
-      "symbol": "thread_start_timeout_seconds",
-      "kind": "parameter",
       "owner": "alicesmith",
       "card": "54158b16",
       "reason": "thread/start、thread/resume 是 codex app-server 的 session start,hq 实测 9–43s(2026-09-05/06 每轮三样本,卡 54158b16),而同一客户端里的普通 RPC 仍该 15s 兜住 ⇒ 需要「同一客户端内按方法不同的请求上限」。为何组合不了(2026-09-06 读 src/mobe/actor_runtime):它的超时面只有 stop/drain/shutdown 的 timeout 与 SupervisionPolicy 的重启预算(max_restarts/restart_window/backoff),没有请求级 deadline 原语,表达不了一次 RPC 的上限。"

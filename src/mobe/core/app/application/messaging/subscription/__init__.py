@@ -146,6 +146,11 @@ class _SubscriptionMixin:
 
         from ..inbox_surface.history import _thread_key, conversation_authority
 
+        connector = getattr(self, "_member_terminal_connector", None)
+        if connector is not None:
+            linked = connector.communication(message.recipient)
+            if linked is not None:
+                linked.prompts.hint(message.message_id)
         restore_on_message(self, message.recipient)
         if is_group_id_segment(message.conversation_id):
             return
@@ -154,6 +159,10 @@ class _SubscriptionMixin:
             document = conversation_cell_id(conversation_authority(self), thread, message.conversation_id)
             direct = frozenset((message.sender, message.recipient)) if message.direct_user and not message.agent_direct else None
             self._subscriptions.history(document, reset=True, direct=direct)
+
+    def _notify_member_terminal(self: Any, recipient: str) -> None:
+        if (connector := getattr(self, "_member_terminal_connector", None)) is not None:
+            connector.message_arrived(recipient)
 
     def _notify_replicated_history(self: Any, path: str) -> None:
         from mobe.core.domain.messaging.interface import block_path

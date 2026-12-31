@@ -432,6 +432,50 @@ describe('contacts', () => {
     expect(research).toBeVisible();
   });
 
+  it('says which Agent stands at its own question and how to open it, until the question is answered', async () => {
+    const row = LOCAL_AGENTS[0]!;
+    const standing = (waiting: string) => ({ ...row, runState: { runtime: 'online', summaryState: 'abnormal', waiting } }) as AgentDirectoryRow;
+    let current = standing('trust');
+    const { agents, notifyChange } = watchedAgentDirectory(async () => [current]);
+    Object.assign(agents, { cellGet: async () => ({ ok: true, snapshot: null, cell: { cellId: 'c.1', revision: 1,
+      members: [{ ref: 'lead', role: 'harness' }], params: { 'cell.entry': 'lead' } } }) });
+    const agentGroup = within(group(await openContacts(backend(), { agents }), 'agents'));
+    const notices = () => agentGroup.queryAllByRole('status').map((node) => node.textContent);
+    await waitFor(() => expect(notices()).toContain(
+      `等你在终端里确认是否信任这个文件夹。请在运行它的电脑上执行 mobe agent tui attach ${row.actor} --member lead`));
+    expect(agentGroup.queryByText(/运行中/)).toBeNull();
+
+    current = standing('starting');
+    act(() => notifyChange());
+    expect(await agentGroup.findByText(/正在启动/)).toBeVisible();
+    expect(agentGroup.queryByText(/请在运行它的电脑上|请到运行它的电脑上/)).toBeNull();
+
+    current = row;
+    act(() => notifyChange());
+    expect(await agentGroup.findByText(/运行中/)).toBeVisible();
+    expect(agentGroup.queryByText(/正在启动|是否信任/)).toBeNull();
+  });
+
+  it.each([false, true])('opens the choice of the model from the line in the list (phone layout: %s)', async (compact) => {
+    const row = { ...LOCAL_AGENTS[0]!, runState: { runtime: 'offline', waiting: 'model' } } as AgentDirectoryRow;
+    const cellGet = vi.fn();
+    const agents = { list: async () => [row], cellGet } as unknown as AgentsApi;
+    const agentGroup = within(group(await openContacts(backend(), { agents, compact }), 'agents'));
+    fireEvent.click(await agentGroup.findByRole('button', { name: '在等选模型' }));
+    expect(shellRecord.routes).toEqual([{ page: 'agent-edit', agentId: WRITER, tab: 'members', chooseModel: true }]);
+    expect(shellRecord.panels).toEqual([]);
+    expect(agentGroup.queryByText(/mobe agent tui attach|运行它的电脑/)).toBeNull();
+    expect(cellGet).not.toHaveBeenCalled();
+  });
+
+  it('only says where to choose the model while the edit page cannot be opened', async () => {
+    const row = { ...LOCAL_AGENTS[0]!, runState: { runtime: 'offline', waiting: 'model' } } as AgentDirectoryRow;
+    const agents = { list: async () => [row] } as unknown as AgentsApi;
+    const agentGroup = within(group(await openContacts(backend(), { agents, agentEdit: false }), 'agents'));
+    expect(await agentGroup.findByText('在等选模型。请打开这个 Agent 的编辑页选择。')).toBeVisible();
+    expect(agentGroup.queryByRole('button', { name: '在等选模型' })).toBeNull();
+  });
+
   it.each(['reload', 'agents notice'] as const)('keeps organisation Agents during a %s after an empty local read', async cause => {
     const refresh = pendingAgentList();
     const list = vi.fn(() => refresh.promise).mockResolvedValueOnce([]);

@@ -17,7 +17,7 @@ from mobe.kernel import StateDatabase
 from mobe.kernel  import (
     MutationProvenance,
 )
-from mobe.kernel import DomainEffectClaim
+from mobe.kernel import DomainEffectClaim, ipc_errors
 
 from .steps import (
     CELL_MEMBER_EFFECT_NAMES,
@@ -619,17 +619,27 @@ class _LifecycleStore:
             ).fetchall()
         return tuple(str(row[0]) for row in rows)
 
+    def timed_out_harnesses(self) -> tuple[tuple[str, str], ...]:
+        """Find the forward fences even when the failed inverse never reached the actor."""
+        with self._state_db.read() as db:
+            rows = db.execute(
+                "SELECT o.operation_id, f.resource_token FROM lifecycle_operations o "
+                "JOIN lifecycle_effects f ON f.operation_id = o.operation_id "
+                "AND f.effect_name = 'harness.ensure' AND f.direction = 'forward' "
+                "WHERE o.state = ? AND o.error_code = ? AND f.status = 'completed' "
+                "AND f.resource_token IS NOT NULL AND NOT EXISTS ("
+                "SELECT 1 FROM lifecycle_effects i WHERE i.operation_id = o.operation_id "
+                "AND i.effect_name = f.effect_name AND i.direction = 'compensation' AND i.status = 'completed')",
+                (LifecycleState.FAILED.value, ipc_errors.LIFECYCLE_COMPENSATION_TIMEOUT),
+            ).fetchall()
+        return tuple((str(operation), str(token)) for operation, token in rows)
+
     def read_start_failures(self):
         failures, _ = self.read_runtime_receipts()
         return failures
 
     def read_runtime_receipts(self):
-        """Latest reservation per actor, so a subsequent start invalidates a stop.
-
-        A refused Pi version keeps its own error code and is a start failure too.
-        """
-        from mobe.core.edge.adapters.harness.pi.interface import OLD_PI_VERSION_TEXT, PI_VERSION_TEXT
-
+        """Latest reservation per actor, so a subsequent start invalidates a stop."""
         with self._state_db.read() as db:
             rows = db.execute(
                 "SELECT request_json, error, updated_at, state FROM ("
@@ -637,10 +647,8 @@ class _LifecycleStore:
                 "json_extract(request_json, '$.target.actor') ORDER BY rowid DESC) AS position "
                 "FROM lifecycle_operations WHERE json_valid(request_json) = 1) WHERE position = 1 "
                 "AND ((state = 'completed' AND json_extract(request_json, '$.kind') = 'deactivate') "
-                "OR (state = 'compensated' AND (error_code = 'HARNESS_START_FAILED' "
-                "OR (error_code = 'MODEL_COMBINATION_UNSUPPORTED' AND (instr(error, ?) OR instr(error, ?)))) "
-                "AND json_extract(request_json, '$.kind') IN ('create', 'resume')))",
-                (PI_VERSION_TEXT, OLD_PI_VERSION_TEXT),
+                "OR (state = 'compensated' AND error_code = 'HARNESS_START_FAILED' "
+                "AND json_extract(request_json, '$.kind') IN ('create', 'resume')))"
             ).fetchall()
             result = {}
             stops = {}

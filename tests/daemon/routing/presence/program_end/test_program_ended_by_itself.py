@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from mobe.core.app.terminals import members
+from mobe.kernel import write_private_file_atomic
 
-from ..restart_world import SETTLE_SECONDS, World, stand_in_for_the_codex_pair
+from ..restart_world import SETTLE_SECONDS, World
 
 PROGRAMS = ("claude", "pi", "codex")
 SOON = 0.3
@@ -35,10 +36,9 @@ def make_world(tmp_path_factory, monkeypatch):
     def make(harness: str = "claude", *, final_after: float = NEVER) -> World:
         monkeypatch.setattr(members, "END_IS_FINAL_SECONDS", final_after, raising=False)
         older = set(threading.enumerate())
-        world = World(tmp_path_factory.mktemp("hc"), "editor", harness)
+        world = World(tmp_path_factory.mktemp("hc"), "editor", harness, save_models=True)
         world.older_threads = older
         built.append(world)
-        stand_in_for_the_codex_pair(monkeypatch, world)
         world.start_host()
         world.restart_daemon(watch=True)
         assert world.running() and world.stored() == "running", world.measure("before the case")
@@ -119,7 +119,7 @@ def test_a_changed_model_does_not_change_what_an_end_means(make_world, outlived)
     world = make_world(final_after=SETTLE_SECONDS if outlived else NEVER)
     _ended(world)
     row = next(row for row in world.app.desired_state.load().harnesses if row.member == world.member)
-    world.app.desired_state.upsert_harness(replace(row, model="opus"))
+    world.app.desired_state.upsert_harness(world.with_model(row, "group/other"))
     assert world.stored() == "stopped", world.measure("the saved launch was changed")
     if outlived:
         assert world.wait(lambda: _clocks_over(world)), world.measure("the end did not become final")
@@ -216,6 +216,55 @@ def test_a_start_by_hand_is_not_touched_when_the_old_end_becomes_final(make_worl
 
 
 @pytest.mark.parametrize("harness", PROGRAMS)
+@pytest.mark.parametrize("gone", ["before the command", "while it starts"])
+def test_a_program_file_that_vanishes_during_a_start_is_named(make_world, monkeypatch, gone, harness) -> None:
+    """The file vanishes after preflight. The receiving host may be new if the old one went idle."""
+    world = make_world(harness)
+    _ended(world)
+    if harness == "codex":
+        context = world.app._agent_session_domains.agent.prepare_runtime_context(
+            "writer", harness, world.row.cwd, None, legacy_reporter=world.app._report_legacy_agent_home)
+        assert context is not None
+        write_private_file_atomic(
+            context.roots.native_root / "auth.json",
+            b'{"auth_mode":"apikey","OPENAI_API_KEY":"test-only"}',
+            exclusive=True,
+        )
+    program = Path(world.row.command[0])
+    assert program.is_file(), program
+    supervisor = world.app._member_terminal_supervisor
+    run = supervisor.ensure_running_and_run_terminal
+    take = world.host_type._terminal_run
+    received = []
+
+    def run_terminal(*args, **options):
+        program.unlink(missing_ok=True)
+        return run(*args, **options)
+
+    def take_command(host, params):
+        received.append(params)
+        program.unlink(missing_ok=True)
+        host.terminal_run_events = ("finished",)
+        return take(host, params)
+
+    before = len(world.starts())
+    with monkeypatch.context() as patch:
+        if gone == "before the command":
+            patch.setattr(supervisor, "ensure_running_and_run_terminal", run_terminal)
+        else:
+            patch.setattr(world.host_type, "_terminal_run", take_command)
+        answer = world.start_by_hand()
+        time.sleep(SETTLE_SECONDS)
+    seen = world.measure(f"the program file vanished {gone}", answer=answer, received=len(received))
+    assert not program.exists(), seen
+    assert seen["starts"] - before == (gone == "while it starts"), seen
+    if gone == "while it starts":
+        assert seen["received"] == 1, seen
+    assert not answer["ok"] and f"{harness} binary not found" in answer["error"], seen
+    assert not seen["running"] and seen["stored"] != "running", seen
+
+
+@pytest.mark.parametrize("harness", PROGRAMS)
 @pytest.mark.parametrize("record", ["ended", "lost"])
 def test_every_restart_of_the_computer_brings_the_agent_back(make_world, record, harness) -> None:
     """hc keeps the record of an earlier time; a start that worked removes it."""
@@ -225,16 +274,14 @@ def test_every_restart_of_the_computer_brings_the_agent_back(make_world, record,
         world.reopen()
         world.end_programs(record)
         world.restart_daemon(watch=True)
-        live = 2 if harness == "codex" else 1
-        seen = _settled(world, f"restart {time_}, records {record}", records=live)
+        seen = _settled(world, f"restart {time_}, records {record}", records=1)
         assert seen["running"] and seen["stored"] == "running" and seen["starts"] == 1, seen
         assert set(seen["records"]) == {"live"}, seen
 
 
-@pytest.mark.parametrize("harness", ["claude", "pi"])
+@pytest.mark.parametrize("harness", PROGRAMS)
 @pytest.mark.parametrize("record", ["ended", "lost"])
 def test_old_records_that_cannot_be_removed_stop_no_start(make_world, monkeypatch, record, harness) -> None:
-    """Codex runs as a pair and is started only after its old pair is gone, as before."""
     world = make_world(harness)
     for time_ in (1, 2, 3):
         world.app.stop_event.set()

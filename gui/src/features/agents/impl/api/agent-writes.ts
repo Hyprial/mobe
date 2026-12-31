@@ -66,11 +66,9 @@ import { ClientError, DomainError, MethodRefusedError } from '../../../../client
 import type { DispatchState, RequestDiagnostics } from '../../../../client';
 import type { AgentDirectoryRow } from './index';
 import { codexVersionText } from './codex-version';
-import { piVersionText } from './pi-version';
 
 export interface AgentStartOptions {
   readonly member?: string;
-  readonly mode?: 'headless' | 'interactive';
   readonly harness?: string | null;
   readonly provider?: string | null;
   readonly model?: string | null;
@@ -241,9 +239,10 @@ export const STOP_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
 };
 
 const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
+  LOCAL_OPERATOR_REQUIRED: '外部连接需由本机操作者确认，请从本机终端发起。',
   MODEL_SESSION_BUSY: '该会话正在使用或保留占用，启动未完成。请确认运行状态，或新建会话。',
   MODEL_RESUME_MISMATCH: '启动未完成，接不回原来的对话：它保存的模型配置与当前配置不一致，或已没有记录。如果换过模型，换回原来的模型再启动就能接回。要开新对话，请先在终端运行 mobe agent stop <名字> 再启动，之后就接不回原来的对话了。',
-  MODEL_COMBINATION_UNSUPPORTED: '当前运行程序、运行方式与模型连接的组合不受支持，启动未完成。请调整配置。',
+  MODEL_COMBINATION_UNSUPPORTED: '当前运行程序与模型连接的组合不受支持，启动未完成。请调整配置。',
   MODEL_AUTH_UNAVAILABLE: '无法取得所选模型连接的凭据，启动未完成。请检查凭据和授权。',
   HARNESS_BINARY_MISSING: '当前设备未找到所选运行程序，启动未执行。请确认已安装，并检查 daemon 启动时的 PATH。',
   SUBMIT_OUTCOME_UNKNOWN: '启动受理结果未知；请核对运行状态。',
@@ -257,7 +256,7 @@ const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   SHARED_CREDENTIAL_CONFLICT: '共享凭据环境冲突，启动未完成。',
   PROVIDER_UNSAFE_PATH: 'provider 原生目录路径不安全，启动未完成。',
   UNSUPPORTED: '本机不支持该 provider 的原生目录形态，启动未执行。',
-  INTERACTIVE_KEY_CONNECTION_UNSUPPORTED: '交互式运行需要本机登录或网关账号，启动未完成。',
+  INTERACTIVE_KEY_CONNECTION_UNSUPPORTED: '保存的模型密钥不能用于终端里的 Agent，启动未完成。请给它选一个 Magpie 模型，或使用已登录的 Agent。',
   TERMINAL_STILL_FINISHING: '上一个终端仍在退出，启动未完成。请稍后再试。',
   TERMINAL_HOST_UNAVAILABLE: '终端宿主未能承接本次启动，启动未完成。请稍后再试或重启 daemon。',
   TERMINAL_SOCKET_PATH_TOO_LONG: '终端连接路径过长，启动未完成。请缩短 mobe home 的路径。',
@@ -267,6 +266,8 @@ const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   MODEL_CONFIGURATION_INCOMPLETE: '这个 Agent 还没有选模型，启动未完成。',
   MODEL_CONFIGURATION_CONFLICT: '模型配置与当前会话冲突，启动未完成。请在成员页签重新选择模型。',
   MODEL_CONFIGURATION_INVALID: '模型配置无效，启动未完成。请在成员页签重新选择模型。',
+  MODEL_OPERATION_CAPACITY_EXCEEDED: '进行中的模型设置过多，启动未执行。请稍后重试。',
+  ORG_SOURCE_UNREACHABLE: 'OrgFS 已断开，启动未执行。请恢复连接后重试。',
 };
 
 export const START_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
@@ -547,12 +548,6 @@ function asNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
-/** The daemon refused terminal mode (#2772). The code is shared with other refusals; the wording needs no entry in the unavailable-copy ledger, which may not grow. */
-export function terminalUnsupportedText(error: AgentRequestError): string | null {
-  return error.code === 'MODEL_COMBINATION_UNSUPPORTED' && error.message.startsWith('Windows does not support terminal Agents')
-    ? 'Windows 上的 Agent 只能用后台方式运行。请在成员页签把运行方式改成 headless（后台）。' : null;
-}
-
 /**
  * agent.start 的失败文案：声明码专属映射 + AGENT_ALREADY_RUNNING 的运行
  * 绑定结构化透出；dispatch=unknown 一律「结果未知」，绝不自动重试。
@@ -571,10 +566,6 @@ function startFailureOf(error: unknown): AgentStartFailureMessage {
   if (error.dispatch === 'unknown') {
     return { tone: 'error', text: UNKNOWN_OUTCOME_TEXT, dispatch: 'unknown', runningBinding: null };
   }
-  const piVersion = piVersionText(error.message, (error.data as { lastError?: unknown } | null)?.lastError);
-  if (piVersion) {
-    return { tone: 'error', text: piVersion, dispatch: error.dispatch, runningBinding: null };
-  }
   if (error.code === 'HARNESS_START_FAILED') {
     const detail = (error.data as { lastError?: unknown } | null)?.lastError;
     const modelUnavailable = [error.message, detail].some(value => typeof value === 'string' && value.includes('configured Pi model'));
@@ -586,7 +577,7 @@ function startFailureOf(error: unknown): AgentStartFailureMessage {
     declaredErrorText(error, START_DECLARED_ERROR_TEXT, '启动') ??
     TRANSPORT_ERROR_TEXT[error.code];
   const harness = asNonEmptyString((error.data as { harness?: unknown } | null)?.harness);
-  let text = terminalUnsupportedText(error) ?? specific ?? `启动未完成（${error.code}）。`;
+  let text = specific ?? `启动未完成（${error.code}）。`;
   if (harness && error.code === 'HARNESS_CREDENTIAL_MISSING') {
     text = `${harness} 凭据缺失，启动未完成。`;
   } else if (harness && error.code === 'HARNESS_LAUNCH_UNTRUSTED') {

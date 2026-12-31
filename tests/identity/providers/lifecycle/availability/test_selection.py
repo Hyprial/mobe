@@ -15,7 +15,6 @@ from .support import (
 
 
 _SELECTION_SOURCE_MOVES = {
-    "daemon/impl/application/actors/routines.py": "core/app/application/actors/routines.py",
     "daemon/impl/application/workflows.py": "core/app/application/workflows.py",
     "daemon/impl/pac/actors/coordinator/types.py": "core/domain/pac/actors/coordinator/types.py",
     "shell/impl/cli/commands/workflow/internal/dispatch.py": "cli/commands/workflow/internal/dispatch.py",

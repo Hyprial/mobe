@@ -1,7 +1,7 @@
 """agent.start: the forward-launch enumeration, survival and real producer.
 
-``USER_AGENT_IMMUTABLE`` is declared but outside the enumeration: the catalog
-dispatcher raises it before the start walk (UA1b).
+``USER_AGENT_IMMUTABLE`` and ``LOCAL_OPERATOR_REQUIRED`` guard the call
+before the start walk, at catalog dispatch and communication admission.
 
 Decision record (A8, 2026-12-03; owner approved)
 - Two reachable codes are the neutral harness failures (``HARNESS_CREDENTIAL_MISSING``,
@@ -31,25 +31,30 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.restore_round import restore_harnesses
+from tests.support.members.model_binding import MODEL, bind_launch, save_agent_model
+from tests.support.restore_round import empty_terminal_host, restore_harnesses
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+from mobe.kernel import DaemonRequestError, ipc_errors
 
 from .enumeration import (
     _START_METHOD,
+    _START_MODEL_SAVE_ONLY_CODES,
     _TerminalManager,
     _declared_codes,
     _desired_harness,
     _inventory_reachable,
     _wire_af_unix,
 )
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
+from tests.support.providers.codex_login import codex_login as codex_login
 
 _NEUTRAL_HARNESS_CODES = frozenset(
     {"HARNESS_CREDENTIAL_MISSING", "HARNESS_LAUNCH_UNTRUSTED"}
 )
 
 
-@pytest.mark.parametrize(('harness', 'mode'), [('pi', 'headless'), ('claude', 'interactive')])
-def test_member_start_creates_and_routes_the_agent_identity(app, pinned_binary, lifecycle_host, tmp_path, harness, mode):
+@pytest.mark.parametrize('harness', ['pi', 'claude'])
+def test_member_start_creates_and_routes_the_agent_identity(app, pinned_binary, lifecycle_host, tmp_path, harness):
     from contextlib import ExitStack
 
     from mobe.kernel import canonical_agent_uri
@@ -64,12 +69,32 @@ def test_member_start_creates_and_routes_the_agent_identity(app, pinned_binary, 
     launcher = _Launcher()
     lifecycle_host(launcher.start, register_actor=register_actor)
     assert app.agents.get('foo') is None
-    started = app.handle('agent.start', {'name': 'foo', 'harness': harness, 'mode': mode, 'cwd': str(tmp_path)})
+    started = app.handle('agent.start', {'name': 'foo', 'harness': harness, 'cwd': str(tmp_path), 'model': MODEL})
     assert started['running'] and len(launcher.processes) == 1
     agent = app.agents.require('foo')
     assert routes == [agent.uri] == [canonical_agent_uri(app.owner, app.node_id, agent.agent_id)]
     assert agent.cwd == str(tmp_path) and agent.preferred_harness == harness
     assert (app.state_dir / 'agents.sqlite3').is_file()
+
+
+def _wait_for_own_member(app, name):
+    from mobe.core.app.terminals.members import live_terminal_digest
+    from tests.daemon.harnesses.actors.authority.support import WAIT_TIMEOUT_SECONDS, _wait_for
+
+    agent = app.agents.require(name)
+    coordinator = app._cell_reconcile_coordinator
+    assert coordinator is not None
+    digest = live_terminal_digest(app, agent.agent_id, name)
+    assert digest is not None
+
+    def has_adopted_launch():
+        snapshot = coordinator.snapshot(agent.cell_id)
+        return snapshot is not None and any(
+            row.name == agent.uri and row.admitting_work and row.active_digest == digest
+            for row in snapshot.members
+        )
+
+    _wait_for(has_adopted_launch, WAIT_TIMEOUT_SECONDS)
 
 
 def test_member_start_preserves_name_independently_of_harness(app, pinned_binary, lifecycle_host, tmp_path):
@@ -83,10 +108,11 @@ def test_member_start_preserves_name_independently_of_harness(app, pinned_binary
     assert original.uri == canonical_agent_uri(app.owner, app.node_id, original.agent_id)
     assert not hasattr(original, 'harness')
     for name, harness in [('pi-ds4', 'claude'), ('bar', 'pi')]:
-        result = app.handle('agent.start', {'name': name, 'harness': harness, 'mode': 'headless', 'cwd': str(tmp_path)})
+        result = app.handle('agent.start', {'name': name, 'harness': harness, 'cwd': str(tmp_path), 'model': MODEL})
         assert result['running']
         binding = app._agent_liveness.binding(app.agents.require(name).uri)
         assert binding.harness == harness
+        _wait_for_own_member(app, name)
     assert app.agents.require('pi-ds4').uri == original.uri
     other = app.agents.require('bar')
     assert other.agent_id != original.agent_id
@@ -97,12 +123,12 @@ def test_member_start_preserves_name_independently_of_harness(app, pinned_binary
     assert failure.value.code == 'AGENT_EXISTS'
 
 
-def test_headless_start_lists_activity_and_home_hints(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch):
+def test_start_lists_activity_and_home_hints(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch):
     from tests.daemon.harnesses.actors.authority.support import _Launcher
 
     monkeypatch.setattr(app._agent_registry, '_clock', lambda: 123_456)
     lifecycle_host(_Launcher().start)
-    result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path)})
+    result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'cwd': str(tmp_path), 'model': MODEL})
     assert result['running']
     agent, = app.handle('agent.list', {})['agents']
     assert agent['lastActiveAtMs'] == 123_456
@@ -143,7 +169,7 @@ def test_final_routine_removal_keeps_borrowed_agent_and_other_work(
     assert [(row['name'], row['enabled']) for row in remaining] == [('other-duty', True)]
 
     started = app.handle('agent.start', {
-        'name': agent.actor, 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path),
+        'name': agent.actor, 'harness': 'pi', 'cwd': str(tmp_path), 'model': MODEL,
     })
     assert started['ok'] and started['running']
     process, = launcher.processes
@@ -156,39 +182,7 @@ def test_final_routine_removal_keeps_borrowed_agent_and_other_work(
         assert app.handle('routine.status', {'actor': operator, 'name': 'first'})['actor'] == other.uri
 
 
-@pytest.mark.parametrize('incumbent_mode,requested_mode', [
-    ('headless', 'headless'), ('headless', 'interactive'), ('interactive', 'headless'),
-])
 def test_running_member_reports_the_incumbent_remedy(
-    app, pinned_binary, lifecycle_host, tmp_path, incumbent_mode, requested_mode,
-):
-    from mobe.kernel import DaemonRequestError
-    from tests.daemon.harnesses.actors.authority.support import _Launcher
-
-    launcher = _Launcher()
-    lifecycle_host(launcher.start)
-    params = {'name': 'foo', 'cwd': str(tmp_path)}
-    assert app.handle('agent.start', {**params, 'harness': 'pi', 'mode': incumbent_mode})['running']
-    uri = app.agents.require('foo').uri
-    incumbent, = launcher.processes
-    with pytest.raises(DaemonRequestError) as refused:
-        app.handle('agent.start', {**params, 'harness': 'claude', 'mode': requested_mode})
-    assert refused.value.code == 'AGENT_ALREADY_RUNNING'
-    assert launcher.processes == [incumbent] and incumbent.running
-    assert [row.harness for row in app.desired_state.load().harnesses] == ['pi']
-    assert app._agent_liveness.binding(uri).harness == 'pi'
-    message = str(refused.value)
-    if incumbent_mode == 'interactive':
-        assert 'mobe agent tui attach' in message
-    else:
-        assert 'pi' in message
-        assert 'mobe agent stop foo' in message
-        assert 'not a name conflict' in message
-        assert 'one connector' in message
-        assert 'tui attach' not in message
-
-
-def test_headless_member_refuses_duplicate_then_hands_over_after_stop(
     app, pinned_binary, lifecycle_host, tmp_path,
 ):
     from mobe.kernel import DaemonRequestError
@@ -196,7 +190,40 @@ def test_headless_member_refuses_duplicate_then_hands_over_after_stop(
 
     launcher = _Launcher()
     lifecycle_host(launcher.start)
-    params = {'name': 'foo', 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path)}
+    params = {'name': 'foo', 'cwd': str(tmp_path)}
+    assert app.handle('agent.start', {**params, 'harness': 'pi', 'model': MODEL})['running']
+    uri = app.agents.require('foo').uri
+    incumbent, = launcher.processes
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle('agent.start', {**params, 'harness': 'claude'})
+    assert refused.value.code == 'AGENT_ALREADY_RUNNING'
+    assert launcher.processes == [incumbent] and incumbent.running
+    assert [row.harness for row in app.desired_state.load().harnesses] == ['pi']
+    assert app._agent_liveness.binding(uri).harness == 'pi'
+    assert 'mobe agent tui attach' in str(refused.value)
+
+
+def test_a_running_jev_has_no_terminal_to_offer():
+    from types import SimpleNamespace
+
+    from mobe.core.app.application.actors.agent_start.preflight import _running_member_message
+    from mobe.kernel import HarnessLaunchSpec
+
+    row = {'name': 'foo', 'id': 'jev:foo', 'runtime': 'jev', 'running': True}
+    message = _running_member_message(SimpleNamespace(), row, [HarnessLaunchSpec('jev', 'foo')])
+    assert 'jev' in message and 'mobe agent stop foo' in message and 'not a name conflict' in message
+    assert 'tui attach' not in message and 'headless' not in message
+
+
+def test_member_refuses_duplicate_then_hands_over_after_stop(
+    app, pinned_binary, lifecycle_host, tmp_path,
+):
+    from mobe.kernel import DaemonRequestError
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    launcher = _Launcher()
+    lifecycle_host(launcher.start)
+    params = {'name': 'foo', 'harness': 'pi', 'cwd': str(tmp_path), 'model': MODEL}
     assert app.handle('agent.start', params)['running']
     original = app.agents.require('foo')
     incumbent, = launcher.processes
@@ -207,6 +234,7 @@ def test_headless_member_refuses_duplicate_then_hands_over_after_stop(
     assert launcher.processes == [incumbent] and incumbent.running
 
     assert app.handle('agent.stop', {'name': 'foo'})['ok']
+    save_agent_model(app, 'foo', 'claude')
     started = app.handle('agent.start', {**params, 'harness': 'claude'})
     assert started['ok'] and started['running']
     assert not incumbent.running
@@ -223,7 +251,7 @@ def test_headless_member_refuses_duplicate_then_hands_over_after_stop(
 
 
 def test_only_one_connector_runs_for_an_agent_across_harness_changes(
-    app, pinned_binary, lifecycle_host, tmp_path,
+    app, pinned_binary, lifecycle_host, tmp_path, codex_login,
 ):
     """S9 layer F3 (2026-12-09) deleted ``DesiredState.interactive_sessions``.
 
@@ -238,16 +266,17 @@ def test_only_one_connector_runs_for_an_agent_across_harness_changes(
     app.handle('agent.create', {'name': 'foo'})
     original = app.agents.require('foo')
     for count, harness in enumerate(('claude', 'pi', 'codex', 'pi'), start=1):
-        started = app.handle('agent.start', {**params, 'harness': harness, 'mode': 'headless'})
+        save_agent_model(app, 'foo', harness)
+        started = app.handle('agent.start', {**params, 'harness': harness})
         assert started['running']
         incumbent = launcher.processes[-1]
         with pytest.raises(DaemonRequestError) as refused:
-            app.handle('agent.start', {**params, 'harness': 'claude', 'mode': 'interactive'})
+            app.handle('agent.start', {**params, 'harness': 'claude'})
         assert refused.value.code == 'AGENT_ALREADY_RUNNING'
         assert len(launcher.processes) == count
         assert incumbent.running and all(not process.running for process in launcher.processes[:-1])
         desired = app.desired_state.load()
-        assert [(spec.harness, spec.headless) for spec in desired.harnesses] == [(harness, True)]
+        assert [(spec.harness, spec.headless) for spec in desired.harnesses] == [(harness, False)]
         row, = app._harnesses.status()
         assert row['running'] and row['runtime'] == harness
         assert app.agents.local_actors() == (original.uri,)
@@ -271,7 +300,7 @@ def test_late_readiness_preserves_replacement_agent_activity(app, pinned_binary,
         return True
 
     monkeypatch.setattr(app._harnesses, 'wait_ready', replace_before_confirmation)
-    result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path)})
+    result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'cwd': str(tmp_path), 'model': MODEL})
     assert result['running']
     agent, = app.handle('agent.list', {})['agents']
     assert agent['lastActiveAtMs'] is None
@@ -285,7 +314,7 @@ def test_unconfirmed_start_leaves_activity_unknown(app, pinned_binary, lifecycle
             return False
 
     lifecycle_host(lambda spec: StartingProcess())
-    result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path)})
+    result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'cwd': str(tmp_path), 'model': MODEL})
     assert result['accepted'] and not result['running']
     agent, = app.handle('agent.list', {})['agents']
     assert agent['lastActiveAtMs'] is None
@@ -295,8 +324,9 @@ def _change_harness_after_exit(app, launcher, tmp_path, *, replacement_ready=Tru
     from tests.daemon.harnesses.actors.authority.support import WAIT_TIMEOUT_SECONDS, _wait_for
     from tests.identity.agents.registry.entity.support import StubPresence
 
-    result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path)})
+    result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'cwd': str(tmp_path), 'model': MODEL})
     assert result['running']
+    _wait_for_own_member(app, 'foo')
     app._presence = StubPresence()
     uri = app.agents.require('foo').uri
 
@@ -312,18 +342,20 @@ def _change_harness_after_exit(app, launcher, tmp_path, *, replacement_ready=Tru
     _wait_for(lambda: target_status() == 'offline', WAIT_TIMEOUT_SECONDS)
     assert launcher.processes == [process]
 
-    restarted = app.handle('agent.start', {'name': 'foo', 'harness': 'claude', 'mode': 'headless', 'cwd': str(tmp_path)})
+    save_agent_model(app, 'foo', 'claude')
+    restarted = app.handle('agent.start', {'name': 'foo', 'harness': 'claude', 'cwd': str(tmp_path)})
     assert restarted['ok'] and restarted['running'] is replacement_ready
     if not replacement_ready:
         return
     assert app.agents.require('foo').uri == uri
     assert app._agent_liveness.binding(uri).harness == 'claude'
     _wait_for(lambda: target_status() == 'online', WAIT_TIMEOUT_SECONDS)
+    _wait_for_own_member(app, 'foo')
     assert len(launcher.processes) == 2 and launcher.processes[1].running
     assert not process.running
 
 
-def test_headless_target_goes_offline_and_can_change_harness_after_exit(app, pinned_binary, lifecycle_host, tmp_path):
+def test_target_goes_offline_and_can_change_harness_after_exit(app, pinned_binary, lifecycle_host, tmp_path):
     from tests.daemon.harnesses.actors.authority.support import _Launcher
 
     launcher = _Launcher()
@@ -358,11 +390,11 @@ def test_stop_cancels_an_unconfirmed_harness_handover(app, pinned_binary, lifecy
     assert app.desired_state.load().harnesses == ()
 
 
-def test_daemon_restart_restores_only_the_replacement_harness(pinned_binary, managed_lifecycle, tmp_path):
+def test_daemon_restart_restores_only_the_replacement_harness(pinned_binary, managed_lifecycle, tmp_path, tmp_path_factory):
     from tests.daemon.harnesses.actors.authority.support import _Launcher, _Process
     from .enumeration import _application
 
-    home = tmp_path / 'home'
+    home = tmp_path_factory.mktemp('hc') / 'home'
     cwd = tmp_path / 'work'
     home.mkdir(mode=0o700)
     cwd.mkdir()
@@ -379,19 +411,20 @@ def test_daemon_restart_restores_only_the_replacement_harness(pinned_binary, man
 
     with managed_lifecycle(_application(home), launch) as reopened:
         assert reopened.agents.require('foo').entity_token == incarnation
-        restore_harnesses(reopened)
+        with empty_terminal_host():
+            restore_harnesses(reopened)
         assert restored == [('claude', 'foo')]
 
 
 @pytest.mark.parametrize('boundary,expected', [('before_readiness', 'pi'), ('before_retirement', 'claude')])
-def test_restart_during_harness_handover(pinned_binary, managed_lifecycle, tmp_path, monkeypatch, boundary, expected):
+def test_restart_during_harness_handover(pinned_binary, managed_lifecycle, tmp_path, tmp_path_factory, monkeypatch, boundary, expected):
     from tests.daemon.harnesses.actors.authority.support import _Launcher, _Process
     from .enumeration import _application
 
     class Interrupted(BaseException):
         pass
 
-    home = tmp_path / 'home'
+    home = tmp_path_factory.mktemp('hc') / 'home'
     cwd = tmp_path / 'work'
     home.mkdir(mode=0o700)
     cwd.mkdir()
@@ -427,7 +460,8 @@ def test_restart_during_harness_handover(pinned_binary, managed_lifecycle, tmp_p
     reopened._expire_previous_generation_lifecycle_state()
     with managed_lifecycle(reopened, launch):
         assert reopened.agents.require('foo').entity_token == incarnation
-        restore_harnesses(reopened)
+        with empty_terminal_host():
+            restore_harnesses(reopened)
         reopened._harnesses.reconcile()
         assert restored == [(expected, 'foo')]
         state = reopened.desired_state.load()
@@ -451,7 +485,9 @@ def test_inventory_covers_the_start_declaration_exactly() -> None:
     reachable = _inventory_reachable()
     missing = reachable - declared
     assert not missing, f"reachable codes not declared on {_START_METHOD}: {sorted(missing)}"
+    assert "LOCAL_OPERATOR_REQUIRED" in declared
     undeclared_only = declared - reachable - {
+        "LOCAL_OPERATOR_REQUIRED",
         "CALLER_NOT_AUTHORIZED",
         "TARGET_NOT_AUTHORIZED",
         "DAEMON_ERROR",
@@ -490,7 +526,7 @@ def _assert_start_survives(app, error_code: str) -> None:
             {
                 "provider": "claude",
                 "name": "alpha",
-                "headless": True,
+                "headless": False,
                 "args": [],
                 "cwd": str(app.state_dir),
             },
@@ -527,13 +563,39 @@ def _expected_data(error_code: str) -> dict[str, str] | None:
 
 @pytest.mark.parametrize(
     "error_code",
-    sorted(_inventory_reachable() - {"SUBMIT_OUTCOME_UNKNOWN"}),
+    sorted(_inventory_reachable() - _START_MODEL_SAVE_ONLY_CODES - {"SUBMIT_OUTCOME_UNKNOWN"}),
 )
 def test_every_reachable_start_code_survives_legacy_registry_and_ipc(
     app, pinned_binary, error_code: str
 ) -> None:
-    _desired_harness(app)
+    """The save-before-start cases exercise their producers in test_save_before_start."""
+    _desired_harness(app, with_model=True)
     _assert_start_survives(app, error_code)
+
+
+@pytest.mark.parametrize(
+    ("code", "extra", "reason"),
+    [
+        (ipc_errors.TARGET_NOT_FOUND, {"unexpected": True}, "error data violates its declared schema"),
+        (ipc_errors.ROUTINE_LAST_BINDING, {}, "handler raised an undeclared error code"),
+    ],
+    ids=["extra-field", "undeclared-code"],
+)
+def test_start_rejects_errors_outside_the_model_save_contract(
+    app, monkeypatch, code, extra, reason,
+) -> None:
+    def refused(_params):
+        raise DaemonRequestError(
+            code, "model lookup refused", {"phase": "validate", "reason": "model-not-found", **extra},
+        )
+
+    monkeypatch.setattr(app, "start_agent", refused)
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(app, "agent.start", {"name": "alpha", "model": MODEL})
+
+    assert (caught.value.code, str(caught.value), caught.value.data) == (
+        ipc_errors.DAEMON_ERROR, f"agent.start {reason}", None,
+    )
 
 
 def test_start_reservation_outcome_unknown_survives_with_its_operation_id(
@@ -556,7 +618,7 @@ def test_start_reservation_outcome_unknown_survives_with_its_operation_id(
         def drain(self, _timeout: float) -> bool:
             return True
 
-    _desired_harness(app)
+    _desired_harness(app, with_model=True)
     app._lifecycle_manager = _AdmissionUnknown()
     with pytest.raises(Exception) as routed:
         METHOD_REGISTRY.invoke(app, "agent.start", {"name": "alpha"})
@@ -668,7 +730,7 @@ def test_real_missing_cwd_launch_keeps_its_code_across_every_boundary(
     missing = (Path(app.state_dir) / "missing-worktree").resolve()
     app.agents.create("alpha")
     app.desired_state.upsert_harness(
-        HarnessLaunchSpec("claude", "alpha", headless=True, cwd=str(missing))
+        bind_launch(app, HarnessLaunchSpec("claude", "alpha", headless=True, cwd=str(missing)))
     )
     try:
         with pytest.raises(Exception) as routed:

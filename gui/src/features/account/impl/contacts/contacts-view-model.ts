@@ -12,6 +12,7 @@
  */
 import { readableName, unnamedPerson } from '../../../../lib/user-address';
 import { avatarKey, type AvatarKey } from '../../../avatar';
+import type { WaitingAgent } from '../../../agents';
 import type { OrgDetail, OrgDomainSnapshot } from '../../../org';
 import { agentStatusLabel, type ManagedAgentView } from '../../../../state/agent-selectors';
 import type { ObjectPanelSubject } from '../../../../state/routes';
@@ -30,6 +31,7 @@ export interface ContactRow {
   readonly remote?: { readonly orgId: string; readonly orgName: string; readonly device: string; readonly role: string };
   /** null: there is no address to write to; undefined: the address is not confirmed. */
   readonly messageTarget: string | null | undefined;
+  readonly waiting?: WaitingAgent;
 }
 
 export interface ContactsGroup {
@@ -48,6 +50,7 @@ export interface ContactsAgentsInput {
   readonly error: string | null;
   readonly views: readonly ManagedAgentView[];
   readonly targets: AgentTargets;
+  readonly waiting?: readonly WaitingAgent[];
 }
 
 export interface ContactsOrgInput {
@@ -81,7 +84,8 @@ function agentRows(input: ContactsAgentsInput, { snapshot, viewedId, owner }: Co
     const agentId = view.agentId ?? view.id;
     const account = view.ownerLabel.replace(/^user:/, '');
     const shared = viewedId && snapshot.agentOrgs?.[agentId]?.includes(viewedId);
-    const status = agentStatusLabel(view, RUN_LABELS[view.availability] ?? CONTACTS_UNKNOWN);
+    const waiting = view.remote || view.deleting ? undefined : input.waiting?.find((item) => item.agentId === agentId);
+    const runLabel = waiting ? waiting.text : agentStatusLabel(view, RUN_LABELS[view.availability] ?? CONTACTS_UNKNOWN);
     const messageTarget = agentAddress(view, input.targets, availableOrg, owner);
     return {
       id: agentId,
@@ -89,7 +93,7 @@ function agentRows(input: ContactsAgentsInput, { snapshot, viewedId, owner }: Co
       name: view.displayName,
       account,
       subtitle: ['Agent', view.remote || shared ? account && `@${account}` : null,
-        view.remote || shared ? orgName : null, view.role.trim(), status]
+        view.remote || shared ? orgName : null, view.role.trim(), waiting?.needsUser ? null : runLabel]
         .filter(Boolean)
         .join(' · '),
       avatarKey: avatarKey({ kind: 'agent', agentId }),
@@ -101,6 +105,7 @@ function agentRows(input: ContactsAgentsInput, { snapshot, viewedId, owner }: Co
         role: view.role.trim(),
       } } : {}),
       messageTarget: !view.remote && (input.status !== 'ready' || snapshot.status === 'loading') ? undefined : messageTarget,
+      ...(waiting?.needsUser ? { waiting } : {}),
     };
   });
 }

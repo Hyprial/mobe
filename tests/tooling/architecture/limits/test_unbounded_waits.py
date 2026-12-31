@@ -608,12 +608,12 @@ def read(server):
         self.assertEqual(report["status"], "PASS", report["violations"])
         self.assertEqual(report["violations"], [])
         self.assertEqual(report["staleBaseline"], [])
-        self.assertEqual(len(report["grandfathered"]), 56)
+        self.assertEqual(len(report["grandfathered"]), 44)
         headers = {(row["path"], row["method"]): row["matches"] for row in report["headerAllowed"]}
         self.assertEqual(headers[(EFFECTS, "wait")], 1)
         self.assertNotIn((OWN_MEMBER_EFFECTS, "get"), headers)
-        self.assertEqual(len(headers), 12)
-        self.assertEqual(sum(headers.values()), 17)
+        self.assertEqual(len(headers), 7)
+        self.assertEqual(sum(headers.values()), 10)
 
 
 if __name__ == "__main__":

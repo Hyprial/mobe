@@ -14,9 +14,7 @@ from typing import Any
 
 import pytest
 
-from mobe.core.edge.api import invoke_member_report
 from mobe.core.edge.api.ipc.router import _IpcDispatchMixin
-from mobe.core.edge.api.request_catalog.agent import member
 from mobe.core.edge.api.request_catalog.mobile import MobileAdmissionServer, mobile_ingress_socket_path
 from tests.daemon.cells.user.test_profile import app as profile_app  # noqa: F401 - pytest fixture
 
@@ -130,7 +128,7 @@ def test_plain_forwarding_has_no_verified_device(app: PhoneApp, listener: Any) -
     assert app.calls == [] and not app._page_table()._paired
 
 
-def test_a_worker_and_a_member_relay_keep_their_own_origin(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_worker_relay_keeps_its_own_origin() -> None:
     seen: list[str] = []
     worker = SimpleNamespace(
         epoch="e1", _worker_session_ref=lambda _actor: "s1", _fence_interactive_session=lambda actor, _params: actor,
@@ -140,10 +138,7 @@ def test_a_worker_and_a_member_relay_keep_their_own_origin(monkeypatch: pytest.M
         "actor": "agent:alice:node:worker", "sessionRef": "s1", "daemonEpoch": "e1",
         "request": {"version": 1, "id": "1", "method": "targets", "params": {}},
     })
-    monkeypatch.setattr(member, "REPORT_REGISTRY", SimpleNamespace(
-        invoke=lambda *_args, trusted_message_origin: seen.append(trusted_message_origin)))
-    invoke_member_report(object(), "member.report", {})
-    assert seen == ["worker", "member-relay"]
+    assert seen == ["worker"]
 
 
 def _states_local_origin(tree: ast.AST) -> bool:

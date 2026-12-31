@@ -6,6 +6,8 @@
  */
 import { useId } from 'react';
 import { Dialog, Notice, Select, type DialogAction } from '../../../../../components/primitives';
+import { WaitingNotice } from '../../waiting/WaitingNotice';
+import { needsUser } from '../../waiting/waiting-text';
 import { ModelPicker } from '../model/ModelPicker';
 import {
   HARNESS_KINDS,
@@ -15,15 +17,12 @@ import {
   type AgentEditEditor,
 } from '../agent-edit-view-model';
 
-const HEADLESS_MODE = { value: 'headless', label: 'headless' };
-const MODEL_MODES = [HEADLESS_MODE, { value: 'interactive', label: 'interactive' }];
-
 type HarnessEditor = Extract<AgentEditEditor, { kind: 'harness' }>;
 
 export interface HarnessMemberEditorProps {
   readonly editor: HarnessEditor;
   readonly readOnlyStructure: boolean;
-  readonly actions: Pick<AgentEditActions, 'onSetHarnessKind' | 'onSetModel' | 'onSetModelMode' | 'onRemoveMember' | 'onCloseEditor' | 'readModelChoices' | 'providerTools' | 'onOpenDevice'>;
+  readonly actions: Pick<AgentEditActions, 'onSetHarnessKind' | 'onSetModel' | 'onRemoveMember' | 'onCloseEditor' | 'readModelChoices' | 'providerTools' | 'onOpenDevice'>;
 }
 
 function ruleText(allow: number, deny: number | null): string {
@@ -36,7 +35,6 @@ export function HarnessMemberEditor({ editor, readOnlyStructure, actions }: Harn
   const id = useId();
   const setKind = readOnlyStructure ? undefined : actions.onSetHarnessKind;
   const setModel = readOnlyStructure ? undefined : actions.onSetModel;
-  const setMode = readOnlyStructure ? undefined : actions.onSetModelMode;
   const harness = HARNESS_KINDS.find((item) => item.id === editor.harness)?.id ?? '';
   const remove = readOnlyStructure ? undefined : actions.onRemoveMember;
   const dialogActions: DialogAction[] = [
@@ -66,20 +64,6 @@ export function HarnessMemberEditor({ editor, readOnlyStructure, actions }: Harn
         ) : (
           <output id={`${id}-kind`} className="agent-edit__value">{harnessKindLabel(editor.harness)}</output>
         )}
-        {setMode ? (
-          <>
-            <label className="agent-edit__label" htmlFor={`${id}-mode`}>运行方式</label>
-            <Select
-              id={`${id}-mode`}
-              value={editor.mode}
-              options={harness === 'jev' ? [HEADLESS_MODE] : MODEL_MODES}
-              disabled={harness === ''}
-              onValueChange={(value) => {
-                if (value === 'headless' || value === 'interactive') setMode(editor.ref, value);
-              }}
-            />
-          </>
-        ) : null}
         {setModel && harness ? (
           <ModelPicker
             key={`${editor.ref}:${harness}`}
@@ -97,14 +81,23 @@ export function HarnessMemberEditor({ editor, readOnlyStructure, actions }: Harn
           </>
         )}
         {editor.activeModel && setModel ? (
-          <p className="agent-edit__note">{`当前绑定 · ${harnessKindLabel(editor.activeModel.harness)} · ${editor.activeModel.mode} · ${editor.activeModel.model}`}</p>
+          <p className="agent-edit__note">{`当前绑定 · ${harnessKindLabel(editor.activeModel.harness)} · ${editor.activeModel.model}`}</p>
         ) : null}
         {editor.modelSaveBlocked ? <Notice tone="warning" role="status">{editor.modelSaveBlocked}</Notice> : null}
+        {needsUser(editor.waiting) ? (
+          <WaitingNotice text={editor.waiting} command={editor.attachCommand} />
+        ) : null}
         <dl className="agent-edit__facts">
           <div>
             <dt>状态</dt>
-            <dd>{RUNTIME_LABEL[editor.runtime]}{editor.lastError ? ` · ${editor.lastError}` : ''}</dd>
+            <dd>{editor.waiting ?? RUNTIME_LABEL[editor.runtime]}{editor.lastError ? ` · ${editor.lastError}` : ''}</dd>
           </div>
+          {editor.attachCommand ? (
+            <div>
+              <dt>在终端打开</dt>
+              <dd><code>{editor.attachCommand}</code></dd>
+            </div>
+          ) : null}
           <div>
             <dt>权限规则</dt>
             <dd>{ruleText(editor.allow, editor.deny)}</dd>

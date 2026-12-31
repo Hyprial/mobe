@@ -77,6 +77,25 @@ describe('edit controller against the Contract Mock', () => {
     await waitFor(() => expect(result.current.model.members.harness.map(m => m.runtime)).toEqual(['online', 'uncreated']));
   });
 
+  it.each([true, undefined])('opens the member that waits for a model only when the list line asks for it: %s', async (chooseModel) => {
+    const { edit } = await mockPorts({ scenario: 'success' });
+    const [agent] = await edit.list!();
+    const row = { ...agent!, agentId: 'a.lead', waitingForModel: [{ member: 'other' }] };
+    const cell = { ...cellAt(1), members: [{ ref: 'lead', role: 'harness' }, { ref: 'other', role: 'harness' }] };
+    const { result } = harness({
+      mode: { kind: 'edit', agentId: 'a.lead', tab: 'members', ...(chooseModel ? { chooseModel } : {}) },
+      ports: { cellGet: async () => got(cell), list: async () => [row] },
+    });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    if (!chooseModel) {
+      expect(result.current.model.editor).toBeNull();
+      return;
+    }
+    expect(result.current.model.editor).toMatchObject({ kind: 'harness', ref: 'other' });
+    act(() => result.current.actions.onCloseEditor());
+    expect(result.current.model.editor).toBeNull();
+  });
+
   it('keeps the existing harness as entry when adding another harness to a cell without cell.entry', async () => {
     const cell = cellAt(4);
     const { result, drafts } = harness({
@@ -254,7 +273,7 @@ describe('manual model edits', () => {
     const agent = { actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', preferredHarness: null } as never;
     await expect(prepareLaunch({ agent, name: 'a.lead', cell: cell as never, readMember: readMember as never, readCell: undefined,
       approve: async () => true, active: () => true }))
-      .resolves.toEqual({ options: { member: ref, harness: 'claude', mode: 'headless' } });
+      .resolves.toEqual({ options: { member: ref, harness: 'claude' } });
   });
 
   it('sends the trimmed selection only at publish and keeps refused input over the committed cell', async () => {
@@ -274,7 +293,7 @@ describe('manual model edits', () => {
     await act(async () => { result.current.actions.onPublish?.(); });
     expect(configureMember).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       name: 'a.lead', member: 'lead', expectedBindingRevision: 0, expectedCellRevision: 4,
-      configuration: { harness: 'claude', mode: 'headless', model: 'group/missing' },
+      configuration: { harness: 'claude', model: 'group/missing' },
     }));
     expect(cellUpdate).not.toHaveBeenCalled();
     expect(shell.toast).not.toHaveBeenCalled();
@@ -370,7 +389,7 @@ describe('manual model edits', () => {
     expect(cell.params['cell.entry']).toBe(ref);
     expect(drafts.creation?.launch).toBe(enabled ? '启动成功，运行中。' : '未请求启动。');
     if (enabled) {
-      expect(start).toHaveBeenCalledExactlyOnceWith('a.lead', { member: ref, harness: 'claude', mode: 'headless' });
+      expect(start).toHaveBeenCalledExactlyOnceWith('a.lead', { member: ref, harness: 'claude' });
     } else {
       expect(start).not.toHaveBeenCalled();
     }
@@ -398,7 +417,6 @@ describe('manual model edits', () => {
     const ref = (result.current.model.editor as { ref: string }).ref;
     expect(ref).toEqual(added);
     act(() => result.current.actions.onSetHarnessKind?.(ref, 'jev'));
-    act(() => result.current.actions.onSetModelMode?.(ref, 'interactive'));
     act(() => result.current.actions.onSetModel?.(ref, '  typesafe/jev-latest  '));
     await act(async () => {
       result.current.actions.onCreate?.();
@@ -408,13 +426,13 @@ describe('manual model edits', () => {
     expect(cellUpdate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ members: [{ ref, role: 'harness' }] }));
     expect(cellUpdate.mock.calls).toHaveLength(1);
     expect(configureMember).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      expectedCellRevision: 4, configuration: { harness: 'jev', mode: 'headless', model: 'typesafe/jev-latest' },
+      expectedCellRevision: 4, configuration: { harness: 'jev', model: 'typesafe/jev-latest' },
     }));
     expect(start).not.toHaveBeenCalled();
     expect(shell.toast).not.toHaveBeenCalled();
     expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.lead', focusTitle: true });
     expect(drafts.get('agent:a.lead')).toMatchObject({
-      base: { revision: 4 }, modelEdits: { [ref]: { harness: 'jev', mode: 'headless', model: '  typesafe/jev-latest  ' } },
+      base: { revision: 4 }, modelEdits: { [ref]: { harness: 'jev', model: '  typesafe/jev-latest  ' } },
     });
   });
 
@@ -476,7 +494,7 @@ describe('manual model edits', () => {
     expect(cellUpdate).not.toHaveBeenCalled();
     expect(shell.toast).not.toHaveBeenCalled();
     expect(result.current.model.revision).toBe(5);
-    expect(drafts.get('agent:a.lead')?.modelEdits).toEqual({ reviewer: { harness: 'pi', mode: 'headless', model: 'group/missing' } });
+    expect(drafts.get('agent:a.lead')?.modelEdits).toEqual({ reviewer: { harness: 'pi', model: 'group/missing' } });
     expect(drafts.get('agent:a.lead')?.pendingModel).toBeUndefined();
   });
 
@@ -738,13 +756,26 @@ describe('edit controller edge cases on fake ports', () => {
       create: async () => ({ agentId: 'a.builder', actor: 'builder' }),
       cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn().mockResolvedValue({ revision: 2 }), start,
     }, modelPorts: { readMember: async () => ({
-      agentId: 'a.builder', member: 'lead', binding: null, operation: null, cleanupPending: false,
-      cell: { revision: 2, intentMatches: null },
+      agentId: 'a.builder', member: 'lead',
+      binding: { bindingRef: 'binding', bindingRevision: 1, configuration: { harness: 'claude', model: 'group/work', schemaVersion: 2, intentDigest: 'digest' } },
+      operation: null, cleanupPending: false,
+      cell: { revision: 2, intentMatches: true },
     }) } });
     await act(async () => { result.current.actions.onCreate?.(); });
-    expect(start).toHaveBeenCalledExactlyOnceWith('a.builder', { member: 'lead', harness: 'claude', mode: 'headless' });
+    expect(start).toHaveBeenCalledExactlyOnceWith('a.builder', { member: 'lead', harness: 'claude' });
     expect(drafts.creation?.problems).toContain('启动未受理。');
     expect(shell.toast).not.toHaveBeenCalledWith(expect.stringContaining('正在启动'));
+  });
+
+  it.each([true, false])('reports the original directory readback after create (%s)', async listed => {
+    const verifyCreatedListing = vi.fn(async () => listed);
+    const ports: AgentEditPorts = { create: vi.fn(async () => ({ agentId: 'a.ops', actor: 'ops', uri: 'agent:me:dev:a.ops' })) };
+    const { result, drafts } = harness({ mode: { kind: 'create' }, ports, verifyCreatedListing });
+    act(() => result.current.actions.onName?.('Ops'));
+    await act(async () => { result.current.actions.onCreate?.(); });
+    expect(verifyCreatedListing).toHaveBeenCalledWith('a.ops', 'agent:me:dev:a.ops');
+    expect(ports.create).toHaveBeenCalledTimes(1);
+    expect(drafts.creation?.problems.some(text => text.includes('原组织名录'))).toBe(!listed);
   });
 
   it('reports an avatar failure after create through the same edit-page path', async () => {

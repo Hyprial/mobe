@@ -2509,17 +2509,6 @@
               "string",
               "null"
             ]
-          },
-          "runtime": {
-            "description": "The legacy interactive marker; every other value is the headless runtime.",
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null",
-              "array",
-              "object"
-            ]
           }
         },
         "required": [
@@ -2535,8 +2524,7 @@
         "harnessArgs",
         "model",
         "preferredHarness",
-        "provider",
-        "runtime"
+        "provider"
       ],
       "echo": {},
       "mutates": true,
@@ -2698,11 +2686,11 @@
                 "actor": "agent:acme:node-1:worker",
                 "boundAtMs": 1760000000000,
                 "harness": "pi",
-                "runtime": "headless",
+                "runtime": "interactive",
                 "sessionId": null
               },
               "requestedHarness": "claude",
-              "requestedRuntime": "headless"
+              "requestedRuntime": "interactive"
             },
             "message": "agent agent:acme:node-1:worker already has a live connector on pi"
           },
@@ -3649,7 +3637,6 @@
           {
             "configuration": {
               "harness": "pi",
-              "mode": "headless",
               "model": "group/work"
             },
             "expectedBindingRevision": 0,
@@ -3659,12 +3646,8 @@
           },
           {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
-              "mode": "headless",
-              "model": "hy4-flash"
+              "model": "group/work"
             },
             "expectedBindingRevision": 0,
             "expectedCellRevision": 1,
@@ -3673,26 +3656,8 @@
           },
           {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
-              "mode": "headless",
-              "model": "hy4-flash"
-            },
-            "expectedBindingRevision": 0,
-            "expectedCellRevision": 1,
-            "name": "worker",
-            "operationId": "configure-example"
-          },
-          {
-            "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
-              "harness": "pi",
-              "mode": "headless",
-              "model": "hy4-flash"
+              "model": "group/work"
             },
             "expectedBindingRevision": 0,
             "expectedCellRevision": 1,
@@ -3702,104 +3667,27 @@
         ],
         "properties": {
           "configuration": {
-            "oneOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "authKind": {
-                    "const": "connection"
-                  },
-                  "configRevision": {
-                    "maximum": 9007199254740991,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "connectionRef": {
-                    "maxLength": 512,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "harness": {
-                    "enum": [
-                      "pi",
-                      "claude",
-                      "codex"
-                    ]
-                  },
-                  "mode": {
-                    "enum": [
-                      "headless",
-                      "interactive"
-                    ]
-                  },
-                  "model": {
-                    "maxLength": 512,
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "authKind",
-                  "model",
-                  "harness",
-                  "mode",
-                  "connectionRef",
-                  "configRevision"
-                ],
-                "type": "object"
+            "additionalProperties": false,
+            "properties": {
+              "harness": {
+                "enum": [
+                  "pi",
+                  "claude",
+                  "codex",
+                  "jev"
+                ]
               },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "harness": {
-                    "const": "jev"
-                  },
-                  "mode": {
-                    "const": "headless"
-                  },
-                  "model": {
-                    "maxLength": 512,
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "harness",
-                  "mode",
-                  "model"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "harness": {
-                    "enum": [
-                      "pi",
-                      "claude",
-                      "codex"
-                    ]
-                  },
-                  "mode": {
-                    "enum": [
-                      "headless",
-                      "interactive"
-                    ]
-                  },
-                  "model": {
-                    "maxLength": 512,
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "harness",
-                  "mode",
-                  "model"
-                ],
-                "type": "object"
+              "model": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
               }
-            ]
+            },
+            "required": [
+              "harness",
+              "model"
+            ],
+            "type": "object"
           },
           "expectedBindingRevision": {
             "maximum": 9007199254740991,
@@ -3850,13 +3738,12 @@
       },
       "examples": [
         {
-          "description": "A gateway catalog model is saved.",
+          "description": "Synthetic local receipt; process activation is unverified.",
           "kind": "success",
-          "name": "logical-selection",
+          "name": "read-back",
           "params": {
             "configuration": {
               "harness": "pi",
-              "mode": "headless",
               "model": "group/work"
             },
             "expectedBindingRevision": 0,
@@ -3872,63 +3759,8 @@
               "configuration": {
                 "harness": "pi",
                 "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                "mode": "headless",
                 "model": "group/work",
                 "schemaVersion": 2
-              }
-            },
-            "cell": {
-              "cellId": "c.example",
-              "intentMatches": true,
-              "revision": 2
-            },
-            "cleanupPending": false,
-            "member": "member-example",
-            "ok": true,
-            "operation": {
-              "coordinationPhase": "applied",
-              "expectedBindingRevision": 0,
-              "expectedCellRevision": 1,
-              "observedCellRevision": 2,
-              "operationId": "configure-example",
-              "phase": "finalized",
-              "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-              "resultBindingRevision": 1
-            },
-            "runtime": "not-verified"
-          }
-        },
-        {
-          "description": "Synthetic local receipt; process activation is unverified.",
-          "kind": "success",
-          "name": "read-back",
-          "params": {
-            "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
-              "harness": "pi",
-              "mode": "headless",
-              "model": "hy4-flash"
-            },
-            "expectedBindingRevision": 0,
-            "expectedCellRevision": 1,
-            "name": "worker",
-            "operationId": "configure-example"
-          },
-          "result": {
-            "agentId": "a.example",
-            "binding": {
-              "bindingRef": "mb.example",
-              "bindingRevision": 1,
-              "configuration": {
-                "authKind": "connection",
-                "configRevision": 1,
-                "connectionRef": "example-connection",
-                "harness": "pi",
-                "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                "mode": "headless",
-                "model": "hy4-flash"
               }
             },
             "cell": {
@@ -3972,12 +3804,8 @@
           "name": "foreign-caller",
           "params": {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
-              "mode": "headless",
-              "model": "hy4-flash"
+              "model": "group/work"
             },
             "expectedBindingRevision": 0,
             "expectedCellRevision": 1,
@@ -3999,12 +3827,8 @@
           "name": "unreadable-binding",
           "params": {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
-              "mode": "headless",
-              "model": "hy4-flash"
+              "model": "group/work"
             },
             "expectedBindingRevision": 0,
             "expectedCellRevision": 1,
@@ -4019,9 +3843,6 @@
       "paramsSchema": {
         "additionalProperties": false,
         "examples": [
-          {
-            "name": "worker"
-          },
           {
             "name": "worker"
           },
@@ -4065,47 +3886,6 @@
       "mutates": false,
       "gaps": {},
       "examples": [
-        {
-          "description": "Read back the saved logical binding.",
-          "kind": "success",
-          "name": "logical-bound",
-          "params": {
-            "name": "worker"
-          },
-          "result": {
-            "agentId": "a.example",
-            "binding": {
-              "bindingRef": "mb.example",
-              "bindingRevision": 1,
-              "configuration": {
-                "harness": "pi",
-                "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                "mode": "headless",
-                "model": "group/work",
-                "schemaVersion": 2
-              }
-            },
-            "cell": {
-              "cellId": "c.example",
-              "intentMatches": true,
-              "revision": 2
-            },
-            "cleanupPending": false,
-            "member": "member-example",
-            "ok": true,
-            "operation": {
-              "coordinationPhase": "applied",
-              "expectedBindingRevision": 0,
-              "expectedCellRevision": 1,
-              "observedCellRevision": 2,
-              "operationId": "configure-example",
-              "phase": "finalized",
-              "requestDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-              "resultBindingRevision": 1
-            },
-            "runtime": "not-verified"
-          }
-        },
         {
           "description": "Synthetic local receipt; process activation is unverified.",
           "kind": "empty",
@@ -4180,13 +3960,10 @@
               "bindingRef": "mb.example",
               "bindingRevision": 1,
               "configuration": {
-                "authKind": "connection",
-                "configRevision": 1,
-                "connectionRef": "example-connection",
                 "harness": "pi",
                 "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
-                "mode": "headless",
-                "model": "hy4-flash"
+                "model": "group/work",
+                "schemaVersion": 2
               }
             },
             "cell": {
@@ -4239,6 +4016,29 @@
           }
         ],
         "properties": {
+          "management": {
+            "additionalProperties": false,
+            "properties": {
+              "agentId": {
+                "pattern": "^a\\.[a-z2-7]{26}$",
+                "type": "string"
+              },
+              "orgId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "selectionRevision": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "orgId",
+              "agentId",
+              "selectionRevision"
+            ],
+            "type": "object"
+          },
           "name": {
             "minLength": 1,
             "type": "string"
@@ -5898,7 +5698,7 @@
         ],
         "properties": {
           "approve": {
-            "description": "Pi only: true strictly resolves the explicit existing absolute cwd and approves that canonical directory path for this launch and automatic restoration of its saved launch intent. It is not a one-shot permission. The Pi project guard still applies. False refuses before mutation even with stored --approve; omitted preserves existing stored-argument behavior. False does not revoke prior approval; stop removes the running desired intent. Does not edit harnessArgs.",
+            "description": "Pi only: true strictly resolves the explicit existing absolute cwd and approves that canonical directory path for this launch and automatic restoration of its saved launch intent. It is not a one-shot permission. The Pi project guard still applies. False refuses before mutation even with stored --approve and does not revoke prior approval. Omitted approves nothing new: Pi starts without the folder's own extensions, and warnings say how to approve it, unless args hold --approve, this member's saved launch was approved for the same folder and it still leads there, or it is the workspace mobe made for the Agent. agent.stop forgets the approval. An --approve in harnessArgs approves no named folder. Does not edit harnessArgs.",
             "type": "boolean"
           },
           "args": {
@@ -5920,11 +5720,24 @@
             "type": "string"
           },
           "harness": {
-            "description": "Harness to start on; omitted uses the registered preference.",
-            "minLength": 1,
-            "type": [
-              "string",
-              "null"
+            "allOf": [
+              {
+                "description": "Harness to start on; omitted uses the registered preference.",
+                "minLength": 1,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              {
+                "not": {
+                  "const": "external"
+                },
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
             ]
           },
           "ignoreStoredHarnessArgs": {
@@ -5933,14 +5746,6 @@
           },
           "member": {
             "minLength": 1,
-            "type": "string"
-          },
-          "mode": {
-            "default": "headless",
-            "enum": [
-              "headless",
-              "interactive"
-            ],
             "type": "string"
           },
           "model": {
@@ -5977,7 +5782,6 @@
         "type": "object"
       },
       "selectors": [
-        "mode",
         "sessionRef"
       ],
       "echo": {},
@@ -6035,11 +5839,11 @@
                 "actor": "agent:example-owner:example-node:alpha",
                 "boundAtMs": 1760000000000,
                 "harness": "claude",
-                "runtime": "headless",
+                "runtime": "interactive",
                 "sessionId": null
               },
               "requestedHarness": "claude",
-              "requestedRuntime": "headless"
+              "requestedRuntime": "interactive"
             },
             "message": "agent is already being served"
           },
@@ -7110,6 +6914,86 @@
           "params": {
             "operationKey": "opkey-0123456789abcdef"
           }
+        }
+      ]
+    },
+    "autoupdate.check": {
+      "path": "/daemon/request/autoupdate.check",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {},
+          {},
+          {}
+        ],
+        "properties": {},
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "A matching installation and manifest always yield a version decision."
+      },
+      "examples": [
+        {
+          "description": "A newer version is available.",
+          "kind": "success",
+          "name": "upgrade",
+          "params": {},
+          "result": {
+            "availableDecision": "upgrade",
+            "availableVersion": "0.5.8",
+            "currentVersion": "0.5.5.3",
+            "track": "nightly"
+          }
+        },
+        {
+          "description": "The offered wheel is already installed.",
+          "kind": "success",
+          "name": "current",
+          "params": {},
+          "result": {
+            "availableDecision": "current",
+            "availableVersion": "0.5.5.3",
+            "currentVersion": "0.5.5.3",
+            "track": "nightly"
+          }
+        },
+        {
+          "description": "Keep the newer installed version.",
+          "kind": "success",
+          "name": "downgrade",
+          "params": {},
+          "result": {
+            "availableDecision": "downgrade",
+            "availableVersion": "0.5.5.2",
+            "currentVersion": "0.5.5.3",
+            "track": "nightly"
+          }
+        },
+        {
+          "description": "Only the installed track may be checked.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Expected empty parameters."
+          },
+          "kind": "invalid-params",
+          "name": "override",
+          "params": {
+            "track": "stable"
+          }
+        },
+        {
+          "description": "The check could not be completed.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Could not check for updates."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
         }
       ]
     },
@@ -17743,7 +17627,11 @@
           {},
           {}
         ],
-        "properties": {},
+        "properties": {
+          "includeSelectionRevision": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "selectors": [],

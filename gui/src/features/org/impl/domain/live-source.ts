@@ -140,6 +140,7 @@ import {
   type OrgCreateOutcome,
 } from '../api/org-request-api';
 import type { OrgBackendClient } from '../api/backend';
+import { createManagedAgents } from '../api/managed-agents';
 import { createAgentOrgListingApi } from '../api/agent-org-listing';
 import {
   createOrgRequestActions,
@@ -410,6 +411,7 @@ function detailFor(
 export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAccess): OrgDomainSource {
   return {
     initial: { ...UNWIRED_SNAPSHOT, status: 'loading' },
+    managedAgents: createManagedAgents(client, access),
     agentListing: createAgentOrgListingApi(client, access),
     autoload: true,
     refusal: (method, target) => orgMethodRefusal(access, method, target),
@@ -546,10 +548,12 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         listReadGeneration = undefined;
       }
 
-      function refresh(orgId: string | null, options?: Parameters<OrgGateway['refresh']>[1]): Promise<OrgResult> {
+      function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly requireApplied?: boolean; readonly receipt?: OrgSummary }): Promise<OrgResult> {
         if (!options?.checkEmpty || options.receipt) {
           membershipRead = undefined;
-          return readList(orgId, false, options?.listOnly, options?.receipt);
+          const read = readList(orgId, false, options?.listOnly, options?.receipt);
+          if (options?.requireApplied) return read;
+          return read.then<OrgResult>(result => result.kind === 'skipped' ? { kind: 'ok', value: undefined } : result);
         }
         if (membershipRead) return membershipRead;
         const pending = readList(orgId, true).finally(() => {
@@ -564,7 +568,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         if (refusal !== null) return { kind: 'unavailable', refusal };
         const before = store.get();
         if (checkEmpty && !needsMembershipCheck(before)) return { kind: 'skipped', message: '' };
-        const stale: OrgResult = checkEmpty ? { kind: 'skipped', message: '' } : { kind: 'ok', value: undefined };
+        const stale: OrgResult = { kind: 'skipped', message: '' };
         const generation = Symbol();
         listReadGeneration = generation;
         if (!checkEmpty) store.update((state) => ({ ...state, status: 'loading', readError: null }));
@@ -618,6 +622,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
                   ownerLabel: `user:${parts[1] ?? ''}`,
                   machineLabel: parts[2] ?? ORG_COPY.unknown,
                   runState: 'unknown' as const,
+                  ...(row.status === 'online' || row.status === 'offline' ? { presence: row.status } : {}),
                   orgIds: [org.id],
                   chatTargetId: row.targetUri,
                 };
@@ -679,6 +684,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
               details,
             });
           });
+          if (!checkEmpty && target !== null && accepted === null) return stale;
           return { kind: 'ok', value: undefined };
         } catch (error) {
           if (listReadGeneration !== generation) return stale;
@@ -810,12 +816,14 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
         },
         async loadOrgDetail(orgId, recheck) {
-          if (recheck) return recheckRoster(orgId, recheck.roster, recheck.signal);
+          if (recheck && 'roster' in recheck) return recheckRoster(orgId, recheck.roster, recheck.signal);
+          const stale: OrgResult = recheck?.requireApplied
+            ? { kind: 'skipped', message: '' } : { kind: 'ok', value: undefined };
           const generation = beginDetailRead(orgId);
           try {
             const read = await loadDetail(orgId, agentsByOrg.get(orgId) ?? null);
             if (detailLoadGeneration.get(orgId) !== generation) {
-              return { kind: 'ok', value: undefined };
+              return stale;
             }
             store.update((state) => rosterAccess.visible({
               ...state,
@@ -823,7 +831,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             }));
             return { kind: 'ok', value: undefined };
           } catch (error) {
-            if (detailLoadGeneration.get(orgId) !== generation) return { kind: 'ok', value: undefined };
+            if (detailLoadGeneration.get(orgId) !== generation) return stale;
             return withMessage(failed(error), ORG_COPY.refreshFailed(reasonFor(error)));
           }
         },

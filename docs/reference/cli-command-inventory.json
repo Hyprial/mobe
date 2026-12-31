@@ -31,17 +31,17 @@
     "workflow"
   ],
   "counts": {
-    "nodes": 291,
-    "rootInclusiveNodes": 292,
-    "leaves": 230,
-    "groups": 61,
-    "groupsIncludingRoot": 62,
+    "nodes": 295,
+    "rootInclusiveNodes": 296,
+    "leaves": 233,
+    "groups": 62,
+    "groupsIncludingRoot": 63,
     "executableGroups": 4,
-    "entries": 234,
+    "entries": 237,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 230,
+    "visibleEntries": 233,
     "rootParams": 0
   },
   "commands": [
@@ -3840,7 +3840,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "claude, pi, codex, jev, or agy; optional with --tier.",
+          "help": "claude, pi, codex, jev, agy or external. Optional with --tier.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -3876,7 +3876,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Select fast, strong, or super; it chooses harness/provider/model, so it cannot be combined with any of them.",
+          "help": "Select the harness of fast, strong, or super; needs --model and cannot be combined with an explicit harness or --provider.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -3922,7 +3922,7 @@
         },
         {
           "opts": [
-            "--headless"
+            "--detach"
           ],
           "secondaryOpts": [],
           "required": false,
@@ -3930,7 +3930,25 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": null,
+          "help": "Start without entering the screen.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--connector-stdin"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Read an operator-approved connection or handover as JSON from stdin.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -3966,7 +3984,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Resume an existing session by id: interactive claude, pi, and codex, or headless claude, pi, and codex. Interactive Codex requires an existing Agent. jev has no persistent session. A missing session is refused, never replaced with a fresh one.",
+          "help": "Resume an existing session by id: claude, pi, and codex. Codex requires an existing Agent. jev has no persistent session. A missing session is refused, never replaced with a fresh one.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -4002,7 +4020,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Model id.",
+          "help": "Magpie model id (source/name). A start with no saved model saves this model first; required with --tier.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -4074,7 +4092,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.agent.runtime.down",
-      "help": "Stop one agent, or every agent on this machine with --all.\n\nThis is permanent removal from desired state, not a pause: a stopped\nagent runtime will not come back on daemon restart until it is started\nagain.\n\nOnly agents are stopped. Adapters (including the Lark adapter) are\nmanaged separately by 'mobe adapter stop'; 'mobe agent stop' never\naccepts an adapter name. --all does not reach interactive Claude\nsessions started via 'mobe agent start claude --name ...' (no\n--headless); those are tracked separately and are never stopped by this\ncommand. Use 'mobe agent list' to see agents and their real running\nstatus.",
+      "help": "Stop one agent, or every agent on this machine with --all.\n\nThis is permanent removal from desired state, not a pause: a stopped\nagent runtime will not come back on daemon restart until it is started\nagain.\n\nOnly agents are stopped. Adapters (including the Lark adapter) are\nmanaged separately by 'mobe adapter stop'; 'mobe agent stop' never\naccepts an adapter name. --all does not reach a Claude session you\nopened yourself. Use 'mobe agent list' to see agents and their real\nrunning status.",
       "params": [
         {
           "opts": [
@@ -4104,7 +4122,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Stop and permanently deregister every daemon-managed harness connector (from 'mobe agent start --headless') and every started agent runtime. Adapters are NOT touched: stop an adapter with 'mobe adapter stop'. Interactive Claude sessions ('mobe agent start claude --name ...' without --headless) keep running.",
+          "help": "Stop and permanently deregister every daemon-managed harness connector and every started agent runtime. Adapters are NOT touched: stop an adapter with 'mobe adapter stop'. A Claude session you opened yourself keeps running.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -5795,6 +5813,251 @@
       ]
     },
     {
+      "path": "agent connector",
+      "family": "agent",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Manage an approved host's communication connection.",
+      "params": []
+    },
+    {
+      "path": "agent connector prepare",
+      "family": "agent",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.agent.connector",
+      "help": "Check a host proposal from stdin without launching or changing a member.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Existing Agent or the new Agent name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--operation"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Unique operation ID for this binding proposal.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--binding-version"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Current binding if replacing one.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Include the short-lived host challenge.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "agent connector status",
+      "family": "agent",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.agent.connector",
+      "help": "Read the current binding or a previous operation. This never retries a write.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Agent whose connection to inspect.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--operation"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Look up a previous operation by its ID.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Include the local endpoint when available.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "agent connector release",
+      "family": "agent",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.agent.connector",
+      "help": "Revoke the selected binding and stop its communication program, retaining the inbox.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Agent whose communication binding to revoke.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--operation"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Unique ID for this revocation.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--binding-version"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Current binding version from connector status.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Return the revocation result as JSON.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
       "path": "agent org",
       "family": "agent",
       "kind": "group",
@@ -6146,24 +6409,6 @@
           "nargs": 1,
           "metavar": null,
           "default": "pi",
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--mode"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Execution mode to bind.",
-          "nargs": 1,
-          "metavar": null,
-          "default": "headless",
           "choices": [],
           "min": null,
           "max": null

@@ -62,6 +62,7 @@ interface OrgPorts {
 function ContactsRoute({ ctx }: { readonly ctx: RouteContext<OrgPorts> }) {
   const chat = usePageAvailable('chat');
   const agentCreate = usePageAvailable('agent-create');
+  const agentEdit = usePageAvailable('agent-edit');
   const session = useAccountSettings(ctx.capabilities.account);
   const { account, device } = session.snapshot;
   const owner = session.statusLoaded && !session.busy && session.logoutState?.status !== 'unknown'
@@ -72,7 +73,7 @@ function ContactsRoute({ ctx }: { readonly ctx: RouteContext<OrgPorts> }) {
   return (
     <ContactsScreen
       shell={ctx.shell}
-      access={{ chat: canMessage, owner, agentCreate }}
+      access={{ chat: canMessage, owner, agentCreate, agentEdit }}
       agents={ctx.capabilities.agents}
       chatTargets={ctx.capabilities.chatTargets}
       users={ctx.ports?.users}
@@ -85,6 +86,17 @@ function ContactsRoute({ ctx }: { readonly ctx: RouteContext<OrgPorts> }) {
       ) : undefined}
     />
   );
+}
+
+function OrgManageRoute({ ctx, route }: {
+  readonly ctx: RouteContext<OrgPorts>;
+  readonly route: Extract<GuiRoute, { page: 'org-manage' }>;
+}) {
+  const { account } = useAccountSettings(ctx.capabilities.account).snapshot;
+  const createAgent = usePageAvailable('agent-create');
+  const owner = account.status === 'authenticated' ? account.owner?.replace(/^user:/, '') : undefined;
+  return <OrgManageScreen shell={ctx.shell} route={{ orgId: route.orgId, tab: route.tab }} avatarPorts={ctx.ports?.avatar}
+    agentAccess={owner ? { owner, createAgent } : undefined} />;
 }
 
 function OrgOverviewRoute({ ctx, route }: {
@@ -142,9 +154,7 @@ export const orgModule = defineRouteModule<OrgPorts>({
   pages: {
     contacts: (ctx) => <ContactsRoute ctx={ctx} />,
     org: (ctx) => <OrgOverviewRoute ctx={ctx} route={ctx.route} />,
-    'org-manage': (ctx) => (
-      <OrgManageScreen shell={ctx.shell} route={{ orgId: ctx.route.orgId, tab: ctx.route.tab }} avatarPorts={ctx.ports?.avatar} />
-    ),
+    'org-manage': (ctx) => <OrgManageRoute ctx={ctx} route={ctx.route} />,
   },
   available: {
     contacts: ({ capabilities, ports }) => capabilities.agents?.list !== undefined || ports?.users !== undefined,

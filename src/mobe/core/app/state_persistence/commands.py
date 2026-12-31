@@ -38,6 +38,7 @@ class DesiredQuery(StrEnum):
 
 class JournalQuery(StrEnum):
     PENDING = "pending"
+    TIMED_OUT_HARNESSES = "timed_out_harnesses"
     RUNTIME_RECEIPTS = "read_runtime_receipts"
     START_FAILURES = "read_start_failures"
     LOAD = "load"
@@ -170,6 +171,14 @@ class FailHarnessRemoval:
 
 @dataclass(frozen=True, slots=True)
 class MarkHarnessFailed:
+    correlation_id: str
+    harness: str
+    name: str
+    member: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MarkHarnessStopped:
     correlation_id: str
     harness: str
     name: str
@@ -366,6 +375,7 @@ StateCommand = (
     | RollbackHarnessLifecycle
     | FailHarnessRemoval
     | MarkHarnessFailed
+    | MarkHarnessStopped
     | ShelveTerminalLaunch
     | ConfirmTerminalEnd
     | UpsertHarness

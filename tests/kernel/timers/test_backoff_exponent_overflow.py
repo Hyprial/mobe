@@ -28,9 +28,6 @@ from mobe.kernel import (
     MutationProvenance,
 )
 from mobe.kernel import LifecycleMutationRequest
-from mobe.core.edge.adapters.harness import codex
-from mobe.core.edge.adapters.harness.codex import settlement as codex_settlement
-from mobe.core.runtime.harness.carrier.interactive_carrier_runtime import CarrierDeliverySnapshot
 from mobe.core.runtime.harness.streaming.process import StreamingTurnProcess
 
 BIG = 10_000
@@ -77,35 +74,6 @@ def test_supervision_policy_delay_clamps_exponent() -> None:
     assert policy.delay(2, 0.5) == 0.2
     assert policy.delay(6, 0.5) == 2.0
     assert policy.delay(BIG, 0.5) == 2.0
-
-
-def test_codex_settlement_backoff_clamps_exponent(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``codex.py``: persisted settlement_attempts has no upper bound."""
-
-    carrier = object.__new__(codex.CodexInteractiveCarrier)
-    carrier.settlement_retry_seconds = 0.25
-    facts: list[object] = []
-    carrier._submit_carrier_fact = lambda command: facts.append(command) or True  # type: ignore[method-assign]
-    carrier._log = lambda *args, **kwargs: None  # type: ignore[method-assign]
-    monkeypatch.setattr(codex_settlement.time, "monotonic", lambda: 1000.0)
-
-    def delay_for(attempts: int) -> float:
-        state = CarrierDeliverySnapshot(
-            generation=1,
-            version=1,
-            delivery=_delivery(),
-            intent="reply",
-            stage="final_observed",
-            settlement_attempts=attempts - 1,
-        )
-        carrier._defer_settlement(state, method="message.settle_hint", error="boom")
-        fact = facts[-1]
-        return float(fact.next_settlement_at) - 1000.0  # type: ignore[attr-defined]
-
-    assert delay_for(1) == 0.25
-    assert delay_for(2) == 0.5
-    assert delay_for(6) == 5.0
-    assert delay_for(BIG) == 5.0
 
 
 def test_streaming_reconnect_backoff_clamps_exponent() -> None:

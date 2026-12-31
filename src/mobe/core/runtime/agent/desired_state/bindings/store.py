@@ -1,13 +1,15 @@
 """Binding operations share the desired-state lock, database and committed projection."""
 
+from mobe.error import codes
 from . import cleanup, transactions
 from .schema import read
 from .models import (
-    stored_configuration,
     Coordination,
+    LogicalConfiguration,
     Status,
     MODEL_BINDING_OPERATION_LIMIT,
     digest,
+    fail,
     integer,
     text,
 )
@@ -38,6 +40,35 @@ class ModelBindingStore:
             owner.directory_notice()
             return result
 
+    @staticmethod
+    def _prepare_in_tx(
+        db,
+        agent_id,
+        member_id,
+        operation_id,
+        expected_revision,
+        config,
+        operation_limit,
+        coordination,
+        expected_entity_token,
+        incarnation_live,
+    ):
+        if expected_entity_token is not None:
+            if incarnation_live is None or not incarnation_live(
+                agent_id, expected_entity_token
+            ):
+                fail("agent-incarnation-changed", codes.AGENT_INCARNATION_MISMATCH)
+        return transactions.prepare(
+            db,
+            agent_id,
+            member_id,
+            operation_id,
+            expected_revision,
+            config,
+            operation_limit,
+            coordination,
+        )
+
     def prepare(
         self,
         agent_id,
@@ -48,10 +79,12 @@ class ModelBindingStore:
         *,
         operation_limit=MODEL_BINDING_OPERATION_LIMIT,
         coordination=None,
+        expected_entity_token=None,
+        incarnation_live=None,
     ):
-        config = stored_configuration(candidate)
+        config = LogicalConfiguration.from_json(candidate)
         return self._write(
-            transactions.prepare,
+            self._prepare_in_tx,
             text(agent_id),
             text(member_id),
             text(operation_id),
@@ -59,6 +92,8 @@ class ModelBindingStore:
             config,
             operation_limit,
             None if coordination is None else Coordination.from_json(coordination),
+            expected_entity_token,
+            incarnation_live,
         )
 
     def checkpoint(self, agent_id, member_id, operation_id, request_digest,

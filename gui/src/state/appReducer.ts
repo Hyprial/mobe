@@ -576,7 +576,6 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       };
 
     case 'push-notice':
-      if (action.identity && action.identity !== state.sessionIdentity) return state;
       return {
         ...state,
         notices: withNotice(state.notices, {

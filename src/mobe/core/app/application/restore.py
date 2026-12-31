@@ -12,6 +12,7 @@ from typing import Any, TYPE_CHECKING
 from mobe.kernel import AdmissionResult
 from mobe.core.domain.pac.contracts.restore import PacRestoreFacts
 from mobe.core.app.application.messaging.subscription import notify_agent_directory, start_agent_directory
+from mobe.core.app.application.model_binding.waiting import waits_for_model
 from mobe.core.runtime.ports import BoundedCadence
 from mobe.identity import (
     Agent,
@@ -316,12 +317,16 @@ class _RestoreMixin(_RestoreRoundMixin):
 
         merged: list[HarnessLaunchSpec] = []
         for spec in specs:
+            if spec.harness == "external":
+                merged.append(spec)
+                continue
             args, _agent, _stored = self._effective_harness_args(
                 spec.name,
                 spec.harness,
                 spec.args,
                 ignore_stored=False,
                 reject_invalid=False,
+                **({"interactive_cwd": spec.cwd} if spec.harness == "pi" and not spec.headless else {}),
             )
             merged.append(spec if args == spec.args else replace(spec, args=args))
         return tuple(merged)
@@ -510,7 +515,7 @@ class _RestoreMixin(_RestoreRoundMixin):
             (
                 item
                 for item in self.desired_state.load().harnesses
-                if item.name == agent.actor
+                if item.name == agent.actor and item.status != "stopped"
             ),
             None,
         )
@@ -521,6 +526,8 @@ class _RestoreMixin(_RestoreRoundMixin):
                 expected_desired_generation=disposition.desired_generation,
                 expected_disposition_token=disposition.disposition_token,
             )
+            return True
+        if waits_for_model(self, spec):
             return True
         if disposition.desired_generation != desired_generation(spec):
             cleared_stale = self.agents.clear_restore_disposition(
@@ -706,6 +713,7 @@ class _RestoreMixin(_RestoreRoundMixin):
         """
 
         from mobe.core.app.application.model_binding.cleanup import recover_destroyed
+        from mobe.core.app.terminals.members import interrupted_connector, launch_resource_token
 
         recover_destroyed(self)
         state = self.desired_state.load()
@@ -720,6 +728,7 @@ class _RestoreMixin(_RestoreRoundMixin):
             spec
             for spec in state.harnesses
             if spec.status == "running"
+            and (spec.harness != "external" or not interrupted_connector(self, launch_resource_token(state, spec)))
             and ((spec.pinned_owner or self.owner) != self.owner or self.agents.find_destroy_plan(spec.name) is None)
         )
         self._readiness_expected = frozenset(map(_restore_key, targets))
@@ -797,6 +806,10 @@ class _RestoreMixin(_RestoreRoundMixin):
             return
         self._restore_done.set()
         self._announce_ready()
+        if expired := getattr(self, "_expired_connector_stops", ()):
+            from mobe.core.app.application.actors.communications.operator.recovery import verify_expired_stops
+
+            self._restore_worker("connector-stops", lambda: verify_expired_stops(self, expired))
         self._restore_in_background(destroy_plans)
 
     def _announce_ready(self) -> None:
@@ -820,9 +833,12 @@ class _RestoreMixin(_RestoreRoundMixin):
 
         Two wait for the round.  Cell changes and routines may start or restart
         an Agent the round still decides about (#2524 makes that wait per Agent).
+        A Codex left from before the update ends first, so the round finds none (#2473).
         A begun deletion ends the Agent's terminal, which needs a host that
         answers, and it is not tried again before the next daemon start.
         """
+
+        from mobe.core.app.terminals.old_codex import end_all
 
         round_over = threading.Event()
         self._restore_worker("organizations", lambda: self._discover_organizations(round_over))
@@ -831,6 +847,7 @@ class _RestoreMixin(_RestoreRoundMixin):
             "adapters",
             lambda: self._restore_step(self._restore_adapters, DaemonStartupPhase.RESTORE_ADAPTERS),
         )
+        self._restore_step(lambda: end_all(self), DaemonStartupPhase.RESTORE_HARNESSES)
         self._restore_step(self._restore_harnesses, DaemonStartupPhase.RESTORE_HARNESSES)
         self._restore_step(self._settle_harness_restore, DaemonStartupPhase.RESTORE_HARNESSES)
         self._wait_for_workers([adapters])
@@ -846,6 +863,9 @@ class _RestoreMixin(_RestoreRoundMixin):
                 error=str(error)[:300],
             )
         self._resume_agent_destroy_plans(destroy_plans)
+        from mobe.core.app.terminals.members import announce_unread
+
+        self._restore_step(lambda: announce_unread(self), DaemonStartupPhase.RESTORE_HARNESSES)
 
     def _restore_logins_and_reminders(self) -> None:
         self._restore_step(self._restore_provider_auth, DaemonStartupPhase.RESTORE_PROVIDER_AUTH)

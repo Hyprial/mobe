@@ -1,19 +1,17 @@
 # Decision notes (E2E-031, 2026-11-19):
-# - The agents of the base stage are daemon-started headless members.  An
-#   agent's turn is what its harness would run from its shell: the public CLI
-#   under that agent's verified session (MOBE_WORKER_ACTOR /
-#   MOBE_WORKER_SESSION_REF).  An agent send without that pair is refused
-#   SENDER_NOT_AUTHENTICATED, so the pair is the agent's identity here, not a
-#   shortcut.
-# - S8b (2026-12-07, t1rd ruling A applied to the remaining runners): the pair
-#   is the one the daemon minted when ``agent start codex --headless``
-#   launched the member, not one registered through the retired
-#   ``session.register`` and kept alive by a heartbeat thread.  The harness is
-#   a deterministic fake codex. Keep the member turn open through the CLI
-#   reply or ack. A minted session alone cannot reply to an inactive row.
-#   GC-08 keeps M4 unfetched by stopping
-#   A and C through the public CLI. A second restart covers automatic resume
-#   of all three members after M4 has been settled.
+# - The agents of the base stage are real Pi Agents in terminals.  Only their
+#   model is scripted, and it leaves these three alone: an Agent reads its row
+#   with its own harness_read and does nothing more.  The runner then acts for
+#   it with the public CLI under that Agent's session (MOBE_WORKER_ACTOR /
+#   MOBE_WORKER_SESSION_REF), because the scripted model cannot mention a
+#   member.  A send without that pair is refused SENDER_NOT_AUTHENTICATED.
+# - The session is the ``sessionRef`` that ``agent start`` printed (#2464,
+#   2026-12-25).  Before each reply or acknowledgement the runner waits until
+#   the Agent has read that row.
+# - A session outlives a restart (GC-08).  The daemon takes over the terminal
+#   of an Agent that nobody stopped, so its program must be the same one; an
+#   Agent that was stopped comes back in its old session with a new program.
+#   GC-08 keeps M4 unfetched by stopping A and C through the public CLI.
 # - The owner writes as ``user:<owner>`` from the operator CLI.
 # - The restart is graceful (``daemon stop`` then ``init``); the restart pass
 #   has run when ``conversation.group_catch_up_done`` appears once more in the
@@ -24,10 +22,12 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
-from .cli import delivered_turn, pending_rows, start_member, worker_session
+from _terminal_agents import connector_row, launch
+from _workflow_agents import create_worker, start_worker, worker_pid
+
+from .cli import pending_rows
 
 from .fixture import (
     Expected,
@@ -46,6 +46,7 @@ from .fixture import (
 
 CATCH_UP_DONE = "conversation.group_catch_up_done"
 RESTART_PASS_TIMEOUT = 60.0
+READ_TIMEOUT = 60.0
 CREATE_SETTLE_TIMEOUT = 60.0
 
 
@@ -56,7 +57,7 @@ class World:
     daemon: Any
     owner: str
     nonce: str
-    personality: Path
+    model: Any
     agents: dict[str, str] = field(default_factory=dict)
     sessions: dict[str, str] = field(default_factory=dict)
     group: Group = field(default_factory=Group)
@@ -80,11 +81,10 @@ class World:
         env = self.worker_env(name)
         if args[:2] not in {("message", "reply"), ("message", "ack")}:
             return run_json(self.daemon, *args, env=env)
-        marker = delivered_turn(self.daemon, env["MOBE_WORKER_SESSION_REF"], args[2])
-        try:
-            return run_json(self.daemon, *args, env=env)
-        finally:
-            marker.unlink(missing_ok=True)
+        wait_for(f"{name} to read {args[2]}",
+                 lambda: {item.get("messageId") for item in self.model.received(self.agents[name])},
+                 lambda read: args[2] in read, timeout=READ_TIMEOUT)
+        return run_json(self.daemon, *args, env=env)
 
     def pending(self, name: str) -> list[dict[str, Any]]:
         uri = self.agents[name]
@@ -191,21 +191,21 @@ def _reply_entry(world: World, reply_id: str, name: str, replied: str) -> dict[s
 def setup(world: World, names: tuple[str, ...]) -> None:
     """GC-00: the agents exist."""
 
-    from .cli import agent_uri
-
     for name in names:
-        world.daemon.command("agent", "create", "--name", name, "--config",
-                             str(world.personality), "--json")
-        world.agents[name] = agent_uri(world.daemon, name)
+        world.agents[name] = create_worker(world.daemon, name)
+        world.model.left_alone.add(world.agents[name])
     evidence("GC-00", agents=world.agents)
 
 
+def _workspace(world: World, name: str) -> Any:
+    return world.daemon.root / f"{name.lower()}-cwd"
+
+
 def sessions(world: World) -> None:
-    """GC-00b: each agent runs as a daemon-started member under the session the daemon minted."""
+    """GC-00b: each Agent runs in a terminal and has the session that its start printed."""
 
     for name, uri in world.agents.items():
-        start_member(world.daemon, name, world.daemon.root / f"{name.lower()}-cwd")
-        world.sessions[uri] = worker_session(world.daemon, uri)
+        world.sessions[uri] = start_worker(world.daemon, name, _workspace(world, name))
     evidence("GC-00b", startedMembers=len(world.sessions))
 
 
@@ -417,7 +417,7 @@ def _restart(world: World, *, stopped: tuple[str, ...] = ()) -> None:
     done_before = daemon_log_count(world.daemon, CATCH_UP_DONE)
     snapshot = sorted(row["message_id"] for row in durable_rows(world.daemon, world.group.group_id))
     world.remember_pid()
-    stopped_at = time.time()
+    programs = {name: worker_pid(world.daemon, name) for name in world.agents if name not in stopped}
     world.daemon.stop()
     world.daemon.wait_stopped()
     world.daemon.start()
@@ -430,11 +430,13 @@ def _restart(world: World, *, stopped: tuple[str, ...] = ()) -> None:
                        {"before": snapshot, "after": whole})
     for name, uri in world.agents.items():
         if name in stopped:
-            start_member(world.daemon, name, world.daemon.root / f"{name.lower()}-cwd")
-        session = worker_session(world.daemon, uri, after=stopped_at)
-        if session == world.sessions[uri]:
-            raise Expected(f"{name} after restart", "a fresh worker session", "unchanged")
-        world.sessions[uri] = session
+            session = launch(world.daemon, "pi", name, _workspace(world, name)).get("sessionRef")
+            if session != world.sessions[uri]:
+                raise Expected(f"agent start {name} after its stop", "the session it had", "another session")
+            continue
+        wait_for(f"{name} to run on in the same program",
+                 lambda name=name: connector_row(world.daemon, "pi", name).get("pid"),
+                 lambda pid, name=name: pid == programs[name], timeout=RESTART_PASS_TIMEOUT)
 
 
 def gc08_restart(world: World) -> None:

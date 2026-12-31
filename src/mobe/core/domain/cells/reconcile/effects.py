@@ -51,7 +51,7 @@ from typing import Protocol
 
 from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.domain.cells.structure import StructureMember
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import WORKER_HARNESS, HarnessLaunchSpec
 
 from .policy import (
     REASON_POLICY_UNSUPPORTED,
@@ -101,8 +101,10 @@ class LocalMemberLaunchFacts:
     held: bool = False
     model_binding: Mapping[str, object] | None = None
     binding_error: str | None = None
-    headless: bool = True
+    binding_pending: bool = False
+    binding_drain: bool = False
     waived_deny: tuple[str, ...] = ()
+    connector_version: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "command", tuple(self.command))
@@ -117,7 +119,7 @@ class LocalMemberFactsPort(Protocol):
     def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None: ...
 
     def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet | None:
-        return MemberTurnSet() if spec.harness == "claude" and not spec.headless else None
+        return MemberTurnSet() if spec.harness == "claude" else None
 
 
 class DictLocalMemberFacts(LocalMemberFactsPort):
@@ -150,7 +152,7 @@ class DesiredMemberSpec:
     base_digest: str = ""
     launch_member: str | None = None
     model_binding: Mapping[str, object] | None = None
-    headless: bool = True
+    connector_version: str | None = None
 
     def __post_init__(self) -> None:
         if self.model_binding is not None:
@@ -169,13 +171,13 @@ class DesiredMemberSpec:
             harness=self.harness,
             name=agent_actor,
             member=self.launch_member_name,
-            headless=self.headless,
             args=self.args,
             cwd=self.cwd,
             command=self.command,
             model_provider=self.model_vendor,
             model=self.model,
             model_binding=self.model_binding,
+            connector_version=self.connector_version,
         )
 
 
@@ -193,9 +195,13 @@ def compute_member_config_digest(
     env_ref: str | None,
     policy_digest: str | None = None,
     model_binding: Mapping[str, object] | None = None,
-    headless: bool = True,
+    connector_version: str | None = None,
 ) -> str:
-    """Hash resolved member configuration, preserving the legacy headless payload."""
+    """Hash resolved member configuration.
+
+    ``mode`` stays in the hash: running terminals carry a digest with it, and
+    without it each of them would restart once.
+    """
 
     payload = {
         "agentId": agent_id,
@@ -210,10 +216,12 @@ def compute_member_config_digest(
         "envRef": env_ref,
         "policyDigest": policy_digest,
     }
-    if not headless:
+    if harness != WORKER_HARNESS:
         payload["mode"] = "interactive"
     if model_binding is not None:
         payload["modelBinding"] = dict(model_binding)
+    if connector_version is not None:
+        payload["connectorVersion"] = connector_version
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -233,17 +241,25 @@ def resolve_member_desired_spec(
         doc_member.kind != facts.harness or doc_member.model != facts.model
     ):
         return None, "model-binding-cell-intent-mismatch"
-    harness = doc_member.kind or facts.harness
+    linked = facts.harness == "external" and bool(facts.connector_version)
+    if not linked and "external" in (doc_member.kind, facts.harness):
+        return None, "communication-binding-unavailable"
+    if linked and (facts.model_binding or facts.command or facts.args
+                   or facts.model or facts.model_vendor or facts.approval or facts.env_ref):
+        return None, "invalid-communication-configuration"
+    harness = "external" if linked else doc_member.kind or facts.harness
     if not harness:
         return None, f"missing-local-facts:{doc_member.name}:harness"
     if not facts.cwd:
         return None, f"missing-local-facts:{doc_member.name}:cwd"
-    if not facts.command:
+    if not facts.command and not linked:
         return None, f"missing-local-facts:{doc_member.name}:command"
     model = doc_member.model if doc_member.model is not None else facts.model
-    policy = resolve_member_policy(
+    if linked:
+        model = None
+    policy = None if linked else resolve_member_policy(
         harness, doc_member.allow, doc_member.deny,
-        headless=facts.headless, waived_deny=facts.waived_deny,
+        waived_deny=facts.waived_deny,
     )
     if policy is not None and not supports_policy(harness):
         return None, f"{REASON_POLICY_UNSUPPORTED}:{doc_member.name}:{harness}"
@@ -259,7 +275,7 @@ def resolve_member_desired_spec(
         "approval": facts.approval,
         "env_ref": facts.env_ref,
         "model_binding": facts.model_binding,
-        "headless": facts.headless,
+        "connector_version": facts.connector_version,
     }
     policy_digest = policy.digest if policy is not None else None
     digest = compute_member_config_digest(**launch, policy_digest=policy_digest)
@@ -281,7 +297,7 @@ def resolve_member_desired_spec(
             base_digest=compute_member_config_digest(**launch),
             launch_member=facts.launch_member,
             model_binding=facts.model_binding,
-            headless=facts.headless,
+            connector_version=facts.connector_version,
         ),
         None,
     )

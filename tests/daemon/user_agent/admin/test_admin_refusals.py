@@ -63,6 +63,7 @@ ROOT = Path(__file__).resolve().parents[4]
 CODE = "USER_AGENT_IMMUTABLE"
 
 REFUSED_CATALOG = frozenset({
+    "agent.connector.prepare", "agent.connector.release",
     "agent.model.configure", "agent.model.cancel",
     "agent.destroy.preview", "agent.reset.preview",
     "agent.grant", "agent.harness-args.clear",
@@ -77,7 +78,7 @@ REVOKES = frozenset({"agent.revoke", "agent.secret.revoke"})
 """Allowed on purpose: revocation only removes (``test_revoke_allowed``)."""
 NAME_GATED = frozenset({"agent.create"})
 ALLOWED = REVOKES | frozenset({
-    "agent.tui.attach",
+    "agent.connector.status", "agent.tui.attach",
     "agent.model.status",
     "agent.destroy", "agent.reset",
     "agent.get", "agent.grant.check", "agent.grant.visibility", "agent.grants",
@@ -363,11 +364,13 @@ def _ensured(tmp_path: Path):  # type: ignore[no-untyped-def]
 
 def _attempts(target: str) -> dict[str, dict[str, object]]:
     return {
+        "agent.connector.prepare": {"name": target, "operation": "begin",
+            "host": {"protocol": "mobe.external.v1", "capabilities": [], "host": "app",
+                     "subject": "bot", "authorization": "1", "context": "work", "execution": "instance"}},
+        "agent.connector.release": {"name": target, "operation": "end", "version": "a" * 32},
         "agent.model.configure": {"name": target, "operationId": "example-operation",
             "expectedBindingRevision": 0, "expectedCellRevision": 1,
-            "configuration": {"authKind": "connection", "harness": "pi", "mode": "headless",
-                              "model": "example-model", "connectionRef": "example-connection",
-                              "configRevision": 1}},
+            "configuration": {"harness": "pi", "model": "example-model"}},
         "agent.model.cancel": {"name": target, "operationId": "example-operation",
                                "expectedBindingRevision": 0},
         "agent.destroy.preview": {"name": target},
@@ -427,6 +430,7 @@ def _unauthorized_attempts(target: str) -> list[tuple[str, dict[str, object], st
     """Each refused method as a worker, plus callers that carry a session identity."""
 
     attempts = [(method, params, "worker") for method, params in _attempts(target).items()]
+    attempts.append(("agent.start", {"name": target, "harness": "external"}, "worker"))
     attempts += [
         (method, {**params, "sessionRef": "s-1"}, "ipc")
         for method, params in _attempts(target).items()

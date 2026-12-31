@@ -52,11 +52,13 @@ import {
   AgentEditView,
   AgentPanelView,
   DeleteAgentDialog,
+  agentDirectoryOf,
   confirmedRow,
   createAgentPorts,
   readTrialEntry,
   useAgentEditController,
   useAgentPanelController,
+  useAgentRun,
   type AgentEditControllerInput,
   type AgentEditViewModel,
   type AgentEditShell,
@@ -65,7 +67,7 @@ import {
 } from '../../features/agents';
 import { prepareTrialChat, useSharedConnectedChat } from '../../features/chat';
 import { useAccountSettings } from '../../features/account';
-import { AgentOrgPanel } from '../../features/org';
+import { AgentOrgPanel, useOrgDomain } from '../../features/org';
 import {
   AvatarPageView,
   avatarFailureMessage,
@@ -155,6 +157,7 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
   const avatarShown = usePageAvailable('avatar');
   const avatar = useAvatar(ctx.ports?.avatar, avatarKey({ kind: 'agent', agentId: route.agentId }));
   const agentId = route.agentId;
+  const liveRun = useAgentRun(ctx.capabilities.agents, agentId);
   const [creation, setCreation] = useState(() => {
     const result = shared.drafts?.creation;
     return route.focusTitle && result?.agentId === agentId ? result : undefined;
@@ -234,7 +237,8 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
   const loadPreview = useMemo(() => (previewDestroy ? () => previewDestroy(agentId) : null), [previewDestroy, agentId]);
   const { model, actions, directoryDialog } = useAgentEditController({
     ...shared,
-    mode: { kind: 'edit', agentId, ...(route.tab ? { tab: route.tab } : {}) },
+    liveRun,
+    mode: { kind: 'edit', agentId, ...(route.tab ? { tab: route.tab } : {}), ...(route.chooseModel ? { chooseModel: true } : {}) },
     chatAfterStart: targetUri => {
       const last = ref.current.lastChat;
       if (last?.conversationId) {
@@ -319,10 +323,13 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
   };
   const route = ctx.shell.route;
   const conversationId = route.page === 'chat' ? route.conversationId : undefined;
+  const liveRun = useAgentRun(ctx.capabilities.agents, agentId);
   const { model, actions, deleteDialog, resetDialog, directoryDialog } = useAgentPanelController({
     agentId,
-    sessionIdentity: ctx.state.sessionIdentity,
+    liveRun,
     ports: ctx.ports?.agents.panel,
+    sessionIdentity: ctx.state.sessionIdentity,
+    onRuntimeChange: agentDirectoryOf(ctx.capabilities.agents)?.reload,
     shell,
     avatar: { look: avatar.look, image: avatar.image },
     ...(editShown ? {
@@ -356,6 +363,8 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
 }
 
 function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
+  const { managedAgents, gateway } = useOrgDomain();
+  const directory = ctx.shell.route.page === 'agent-create' ? ctx.shell.route.directory : undefined;
   const { ref, facade } = useShellRef(ctx.shell);
   const shared = useSharedInput(ctx, ref);
   const avatarShown = usePageAvailable('avatar');
@@ -387,8 +396,18 @@ function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
     shell: facade,
     avatar: { look: draft?.look ?? null, image, ...(draft?.imageId ? { imageChange: 'uploaded' as const } : {}) },
     saveCreatedAvatar,
+    ...(directory ? {
+      verifyCreatedListing: async (agentId: string, uri?: string) => {
+        const listed = await managedAgents?.verifyCreated(directory, agentId, uri);
+        if (listed) void gateway.refresh(directory.id);
+        return listed === true;
+      },
+    } : {}),
     ...(avatarShown ? {
-      onChangeAvatar: () => ref.current.navigate({ page: 'avatar', subject: { kind: 'agent', agentId: null } }),
+      onChangeAvatar: () => ref.current.navigate({
+        page: 'avatar',
+        subject: { kind: 'agent', agentId: null, ...(directory ? { directory } : {}) },
+      }),
     } : {}),
     ...(contactsShown ? { onOpenContacts: () => ref.current.navigate({ page: 'contacts' }) } : {}),
   });

@@ -29,7 +29,6 @@ import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composit
         "--fork-session",
     ],
 )
-@pytest.mark.usefixtures("terminal_agents")
 def test_start_claude_interactive_rejects_session_identity_runtime_args(
     monkeypatch: Any, tmp_path: Path, flag: str
 ) -> None:
@@ -99,11 +98,11 @@ def test_start_help_documents_resume_support_and_precise_refusals() -> None:
     result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--help"])
     assert result.exit_code == 0, result.output
     text = " ".join(click.unstyle(result.output).replace("│", " ").split())
-    assert "interactive claude, pi, and codex" in text
+    assert "session by id: claude, pi, and codex" in text
     assert "jev has no persistent session" in text
 
 
-def test_start_claude_headless_remains_daemon_managed(
+def test_start_claude_sends_the_start_to_the_daemon(
     monkeypatch: Any, tmp_path: Path
 ) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
@@ -126,7 +125,6 @@ def test_start_claude_headless_remains_daemon_managed(
             "batch",
             "--cwd",
             str(tmp_path),
-            "--headless",
             "--json",
             "--",
             "--model",
@@ -135,5 +133,5 @@ def test_start_claude_headless_remains_daemon_managed(
     )
 
     assert result.exit_code == 0, result.output
-    assert calls == [("agent.start", {"name": "batch", "harness": "claude", "mode": "headless",
+    assert calls == [("agent.start", {"name": "batch", "harness": "claude",
                                      "args": ["--model", "haiku"], "cwd": str(tmp_path.resolve())})]

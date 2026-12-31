@@ -8,12 +8,9 @@ from mobe.kernel import DesiredStateError, HarnessLaunchSpec
 
 def candidate(model="hy4-flash"):
     return {
-        "authKind": "connection",
-        "connectionRef": "connection-1",
-        "configRevision": 1,
+        "schemaVersion": 2,
         "model": model,
         "harness": "pi",
-        "mode": "headless",
         "intentDigest": "a" * 64,
     }
 

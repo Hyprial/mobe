@@ -165,7 +165,7 @@ mobe routine add --template selfdrive --for agent:<owner>:<machine>:<actor> --es
 ```
 
 `--for` names the routine-owned coordinator and route:self destination.
-The registration owner remains the verified caller; it is not impersonated. Template admission starts that headless actor
+The registration owner remains the verified caller; it is not impersonated. Template admission starts that actor
 through mobe's shared lifecycle manager; daemon restart restores the same desired
 actor. `mobe routine remove <name>` fences cadence first and retires the coordinator.
 Same-name or same-coordinator registration fails without replacing state.
@@ -248,7 +248,7 @@ mobe agent model configure NAME --model hy4-flash --connection REF --config-revi
 mobe agent model status NAME --operation-id configure-unique-1 --json
 ```
 
-This first slice supports Pi/headless connections. Configure saves intent; it does
+This first slice supports Pi connections. Configure saves intent; it does
 not start the agent or prove model availability. Start uses the saved binding and
 rechecks authorization. Pending configuration blocks launch. If a response is lost,
 read status or retry the exact same ID/payload. To abandon a prepared operation,
@@ -260,7 +260,7 @@ remains available. See `contract/daemon-request/model-binding-storage.md`.
 
 For a manual Codex or Claude launch, set reasoning with the public
 `mobe agent start ... --effort <level>` option before `--`; it also works with
-`--headless`, `--resume`, and a Codex/Claude tier. Omission preserves provider
+`--resume`, and a Codex/Claude tier. Omission preserves provider
 defaults (DeepSeek/mobe: Codex `high`, Claude `max`). Codex accepts
 `none|minimal|low|medium|high|xhigh|max|ultra`; Claude accepts
 `low|medium|high|xhigh|max`, subject to the selected model/client. For DeepSeek

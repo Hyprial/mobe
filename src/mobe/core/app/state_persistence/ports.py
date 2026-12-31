@@ -52,6 +52,7 @@ from .commands import (
     InterruptRunningLifecycle,
     JournalQuery,
     MarkHarnessFailed,
+    MarkHarnessStopped,
     ShelveTerminalLaunch,
     ConfirmTerminalEnd,
     MarkLifecycleEffectDispatched,
@@ -178,6 +179,8 @@ def run_journal_query(journal: _LifecycleStore, command: ReadJournalQuery) -> An
     op_id = command.operation_id
     if command.operation is JournalQuery.PENDING:
         result = journal.pending()
+    elif command.operation is JournalQuery.TIMED_OUT_HARNESSES:
+        result = journal.timed_out_harnesses()
     elif command.operation is JournalQuery.RUNTIME_RECEIPTS:
         result = journal.read_runtime_receipts()
     elif command.operation is JournalQuery.START_FAILURES:
@@ -223,9 +226,12 @@ class _Generation:
         complete: Any,
         command_costs: CallCostCounters,
         execution_wall: CallCostCounters | None = None,
-        *, reservation_timing: Callable[[str], _ReservationTiming | None] | None = None,
+        *,
+        reservation_timing: Callable[[str], _ReservationTiming | None] | None = None,
+        incarnation_live: Callable[[str, str], bool] | None = None,
     ) -> None:
         self.reservation_timing = reservation_timing
+        self.incarnation_live = incarnation_live
         self.generation = generation
         self.execution_wall = execution_wall
         self.desired = desired
@@ -241,7 +247,11 @@ class _Generation:
         started_wall = time.perf_counter()
         try:
             if isinstance(command, MODEL_BINDING_COMMANDS):
-                result = execute_binding(self.desired.model_binding_store, command)
+                result = execute_binding(
+                    self.desired.model_binding_store,
+                    command,
+                    incarnation_live=self.incarnation_live,
+                )
                 self.projection.publish(self.desired.published_state())
             elif isinstance(command, ReadDesiredQuery):
                 if command.operation is DesiredQuery.INCOMPLETE_HARNESS_LIFECYCLE_RESOURCES:
@@ -321,6 +331,9 @@ class _Generation:
                 self.projection.publish(self.desired.published_state())
             elif isinstance(command, MarkHarnessFailed):
                 result = self.desired.mark_harness_failed(command.harness, command.name, command.member)
+                self.projection.publish(self.desired.published_state())
+            elif isinstance(command, MarkHarnessStopped):
+                result = self.desired.mark_harness_stopped(command.harness, command.name, command.member)
                 self.projection.publish(self.desired.published_state())
             elif isinstance(command, ShelveTerminalLaunch):
                 result = self.desired.shelve_terminal_launch(command.spec, command.resource_token)
@@ -469,7 +482,7 @@ class _Generation:
                                     CompleteHarnessLifecycle,
                                     RecordHarnessLifecycleFailure,
                                     RollbackHarnessLifecycle, FailHarnessRemoval,
-                                    MarkHarnessFailed, ShelveTerminalLaunch, ConfirmTerminalEnd,
+                                    MarkHarnessFailed, MarkHarnessStopped, ShelveTerminalLaunch, ConfirmTerminalEnd,
                                     UpsertHarness, RemoveHarness,
                                     ExpireInterruptedReceipts, RemoveAdapterRegistration,
                                     RestoreAdapterRegistration, SetAdapterIntent, SyncHarnessSessionRefs,
@@ -665,6 +678,13 @@ class _DesiredPort(ServiceDesiredPortMixin):
         return self._owner._call(
             MarkHarnessFailed(
                 f"state-harness-failed-{uuid4().hex}", harness, name, member,
+            )
+        )
+
+    def mark_harness_stopped(self, harness: str, name: str, member: str | None = None) -> bool:
+        return self._owner._call(
+            MarkHarnessStopped(
+                f"state-harness-stopped-{uuid4().hex}", harness, name, member,
             )
         )
 

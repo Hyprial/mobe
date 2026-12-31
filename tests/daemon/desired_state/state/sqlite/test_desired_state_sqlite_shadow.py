@@ -118,6 +118,7 @@ def _expected_tables(state: DesiredState) -> dict[str, list[dict[str, Any]]]:
                 # assertion's observation method (test-local forward mapping
                 # vs the shadow's rows) is unchanged.
                 "status": item.status,
+                "connector_version": item.connector_version,
                 "model_binding_json": _json_text(dict(item.model_binding)) if item.model_binding is not None else None,
             }
             for item in state.harnesses
@@ -379,7 +380,7 @@ def test_legacy_execution_runtime_fails_closed_in_json_and_sqlite(tmp_path: Path
         {
             "provider": "codex",
             "name": "worker-1",
-            "headless": True,
+            "headless": False,
             "executionRuntime": {"kind": "smolvm"},
         }
     ]
@@ -426,8 +427,9 @@ def test_existing_home_keeps_members_and_accepts_next_write(tmp_path: Path) -> N
         db.executemany(
             "INSERT INTO harnesses(harness, name, member, headless, args_json, ownership, "
             "command_json, session_ref, status, containerized, container_image) "
-            "VALUES('pi', 'desk', ?, 1, '[]', 'managed', '[]', ?, ?, ?, ?)",
-            [("editor", "first", "running", 1, "old"), ("reader", "second", "stopped", 0, None)],
+            "VALUES('pi', 'desk', ?, ?, '[]', 'managed', '[]', ?, ?, ?, ?)",
+            [("editor", 1, "first", "running", 1, "old"), ("reader", 1, "second", "stopped", 0, None),
+             ("author", 0, "third", "running", 0, None)],
         )
         db.execute(
             "INSERT INTO lifecycle_receipts(domain, attempt_token, operation_id, resource_key, "
@@ -440,8 +442,9 @@ def test_existing_home_keeps_members_and_accepts_next_write(tmp_path: Path) -> N
     reopened.upsert_harness(additional)
     state = DesiredStateStore(path).load()
     expected = (
-        HarnessLaunchSpec("pi", "desk", True, member="editor", session_ref="first"),
-        HarnessLaunchSpec("pi", "desk", True, member="reader", session_ref="second", status="stopped"),
+        HarnessLaunchSpec("pi", "desk", member="editor", status="stopped"),
+        HarnessLaunchSpec("pi", "desk", member="reader", status="stopped"),
+        HarnessLaunchSpec("pi", "desk", member="author", session_ref="third"),
         additional,
     )
     assert set(state.harnesses) == set(expected)

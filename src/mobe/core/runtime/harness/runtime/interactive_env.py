@@ -1,3 +1,12 @@
+# Decision record (git identity in terminals, rulings of 2026-12-09 and 2026-12-25, #2473):
+# - A terminal gets the git and SSH settings of its Agent's own profile and no others. They are read from the runtime
+#   context, never from the composed environment, which can also hold a one-shot git group of the daemon.
+# - An Agent whose identity nobody set commits under its own name, never as the user of the computer. An old Agent
+#   without a settings folder has no context: it gets nothing here and uses the user's git settings as before.
+# - GIT_AUTHOR_* and GIT_COMMITTER_* win over user.name and user.email of a repository; that is git's own rule.
+# - GIT_SSH_COMMAND is set only when the Agent has SSH settings of its own, and then it is the Agent's. One that the
+#   user gave the daemon never arrives. What a shell start file sets inside the terminal comes later and is not changed.
+# - SSH_AUTH_SOCK stays out: an Agent signs with the key its own SSH settings name.
 """Environment fields admitted to a daemon-owned interactive harness.
 
 A gateway URL must point at loopback; anything else refuses the start.
@@ -13,10 +22,16 @@ import logging
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
+from mobe.core.runtime.ports.interface import GIT_ONE_SHOT_TRIPLE, git_one_shot_is_valid
+
 _GATEWAY_URLS = frozenset({
     "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "MOBE_ANTHROPIC_BASE_URL",
     "MOBE_OPENAI_BASE_URL",
 })
+STORED_MODEL_KEY_REFUSED = (
+    "An Agent in a terminal cannot use a stored model key. Choose a Magpie model for it with "
+    "'mobe agent model configure', or use an Agent that is signed in."
+)
 _NO_PROXY = ("NO_PROXY", "no_proxy")
 _NO_PROXY_REFUSED = ("://", "@", "?", "#", "\r", "\n")
 _LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
@@ -31,6 +46,21 @@ _RUNTIME_NAMES = frozenset({
     "MOBE_WORKER_ACTOR", "MOBE_WORKER_SESSION_REF", "MOBE_WORKER_SESSION_REF_FILE",
     "MOBE_MANAGED_WORKER", "MOBE_OWNER", "MOBE_NODE_ID", "MOBE_CLAUDE_EXECUTABLE",
 })
+
+_PROFILE_NAMES = frozenset({
+    "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_NOSYSTEM", "GIT_SSH_COMMAND", "MOBE_TEA_LOGIN", "MOBE_TOOL_PROFILE_ID",
+})
+
+
+def agent_git_environment(profile: Mapping[str, str]) -> dict[str, str]:
+    """The git and SSH settings of an Agent's own *profile* that its terminal gets."""
+    names = _PROFILE_NAMES | GIT_ONE_SHOT_TRIPLE if git_one_shot_is_valid(profile) else _PROFILE_NAMES
+    return {name: profile[name] for name in names if name in profile}
+
+
+def withheld_services_text(services: tuple[str, ...]) -> str:
+    return f"The stored keys of these services were not given to the Agent: {', '.join(services)}."
 
 
 def safe_gateway_setting(name: str, value: str) -> bool:

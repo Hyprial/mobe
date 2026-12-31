@@ -248,15 +248,24 @@ class _RegistryHomeCreateMixin:
         )
     def prepare_create_command(self, command: object) -> AgentHomeReservation:
         from mobe.core.domain.cells.kinds.agent.actor.ports import CreateAgentCommand
+        from .config_binding import AgentIncarnationMismatch
 
         if isinstance(command, CreateAgentCommand):
             name = self.native_actor(command.name)
-            existing = self.get(name)
-            if existing is not None:
-                if not command.reuse_existing:
-                    self._raise_agent_exists(existing)
-                self._refuse_planned_names(existing.actor)
-                return self.prepare_existing_home(existing)
+            with self._lock:
+                existing = self.get(name)
+                if command.expected_entity_token is not None:
+                    if (
+                        not command.reuse_existing
+                        or existing is None
+                        or existing.entity_token != command.expected_entity_token
+                    ):
+                        raise AgentIncarnationMismatch("Agent changed before reuse")
+                if existing is not None:
+                    if not command.reuse_existing:
+                        self._raise_agent_exists(existing)
+                    self._refuse_planned_names(existing.actor)
+                    return self.prepare_existing_home(existing)
             agent = Agent.minted(
                 actor=name,
                 owner=self.owner,

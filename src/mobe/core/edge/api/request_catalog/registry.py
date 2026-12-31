@@ -411,7 +411,7 @@ def _build_registry() -> MethodRegistry:
     from .adapter.authorization import ADAPTER_AUTHORIZATION_BINDINGS
     from .adapter.removal import BINDINGS as ADAPTER_REMOVAL_BINDINGS
     from .adapter.routes import BINDINGS as ADAPTER_ROUTE_BINDINGS
-    from .agent import AGENT_BINDINGS
+    from .agent import AGENT_BINDINGS, connector
     from .agent.tui import BINDING as TUI_ATTACH_BINDING
     from .agent.grant_simulation import BINDINGS as GRANT_SIMULATION_BINDINGS
     from .agent.lifecycle import AGENT_LIFECYCLE_BINDINGS
@@ -496,6 +496,7 @@ def _build_registry() -> MethodRegistry:
         *ADAPTER_ROUTE_BINDINGS,
         *MOBILE_BINDINGS,
         *NETWORK_BINDINGS, *MESSAGE_LOOKUP_BINDINGS,
+        BoundMethod(update_settings.CHECK_SPEC, update_settings.check, preauthorize=update_settings.admit),
         BoundMethod(update_settings.SPEC, update_settings.configure, preauthorize=update_settings.admit),
         BoundMethod(operator_settings.SPEC, operator_settings.read, preauthorize=update_settings.admit),
         *MAINTENANCE_BINDINGS, *MAINTENANCE_CONTROL_BINDINGS, PS_BINDING,
@@ -505,7 +506,11 @@ def _build_registry() -> MethodRegistry:
         OUTBOX_LIST_BINDING, MEMBER_DELIVERY_RETRY_BINDING,
         PENDING_BATCH_BINDING, *CONSUMER_BINDINGS, *CHAT_DIRECTORY_BINDINGS, *CHAT_PROGRESS_BINDINGS,
         *MESSAGE_SEND_BINDINGS, *MESSAGE_SEND_KEY_LOOKUP_BINDINGS,
-        TUI_ATTACH_BINDING, *AGENT_BINDINGS, *AGENT_LIFECYCLE_BINDINGS,
+        TUI_ATTACH_BINDING, *AGENT_BINDINGS,
+        *(BoundMethod(spec, handler, preauthorize=connector.admit) for spec, handler in connector.BINDINGS),
+        *(BoundMethod(spec, handler, presenter,
+                      preauthorize=connector.admit_start if spec.name == "agent.start" else None)
+          for spec, handler, presenter in AGENT_LIFECYCLE_BINDINGS),
         *AGENT_PROVIDER_BINDINGS, *AGENT_RENAME_BINDINGS,
         *(BoundMethod(spec, handler, preauthorize=destroy_admit) for spec, handler in AGENT_DESTROY_BINDINGS),
         *(BoundMethod(spec, handler, preauthorize=reset_admit) for spec, handler in AGENT_RESET_BINDINGS),
@@ -522,7 +527,7 @@ def _build_registry() -> MethodRegistry:
           for spec in (owner_device.APPROVE_DEVICE, owner_device.DEVICE_STATUS, owner_device.REGISTER_LOCAL_DEVICE)),
         *(BoundMethod(spec, handler, preauthorize=owner_device.admit)
           for spec, handler in (*owner_device.PAIRING_BINDINGS, *owner_device.RECEIVER_BINDINGS)),
-        *(BoundMethod(spec, handler, preauthorize=model_admit) for spec, handler in MODEL_BINDINGS),
+        *(BoundMethod(*binding, preauthorize=model_admit) for binding in MODEL_BINDINGS),
         *(
             BoundMethod(spec, handler, preauthorize=daemon_proxy_preauthorize)
             for spec, handler in DAEMON_PROXY_BINDINGS
@@ -643,7 +648,7 @@ def daemon_openapi() -> JsonObject:
             *ADAPTER_AUTHORIZATION_EXAMPLES,
             *ADAPTER_ROUTE_EXAMPLES,
             *NETWORK_EXAMPLES, *MESSAGE_EXAMPLES, *OUTBOX_EXAMPLES, MESSAGE_SEND_EXAMPLES,
-            *IDENTITY_EXAMPLES, *IDENTITY_BINDING_EXAMPLES, *MAINTENANCE_EXAMPLES, update_settings.EXAMPLES,
+            *IDENTITY_EXAMPLES, *IDENTITY_BINDING_EXAMPLES, *MAINTENANCE_EXAMPLES, update_settings.EXAMPLES, update_settings.CHECK_EXAMPLES,
             operator_settings.EXAMPLES,
             MESSAGE_SEND_KEY_LOOKUP_EXAMPLES, TARGETS_EXAMPLES,
             PROGRESS_LIST_EXAMPLES, *IDENTITY_WRITE_EXAMPLES, *SETUP_EXAMPLES,

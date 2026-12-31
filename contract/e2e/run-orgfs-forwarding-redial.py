@@ -2,8 +2,8 @@
 # S8b (2026-12-07, t1rd ruling A applied to the remaining runners): the 64
 # replayed liveliness actors on A and the liveliness actor on B were
 # interactive fixtures bound through the retired ``session.register``.  They
-# are now created agents started with ``agent start codex --headless`` on the
-# fake codex in ``complete`` mode.  An agent that was only created would not do:
+# are now created agents started in terminals of the
+# fake hc core (see _fake_terminal_agent.py).  An agent that was only created would not do:
 # it declares no liveliness and lists ``offline``, while this scenario's
 # assertions need 64 + 1 ``online`` tokens replayed across the redial.  No
 # runner write uses their sessions, so none is captured.  Members start eight
@@ -45,8 +45,9 @@ from _daemon_runner import (  # noqa: E402
 from _tailcat_isolation import local_topology_violations  # noqa: E402
 from _presence_trace import PresenceTrace
 from _peer_restart_roster import verify_device
+from _fake_terminal_agent import install_fake_terminals, stop_fake_terminals
 from _orgfs_redial_fixture import (
-    LeasedUnixFixture, install_member_harness, membership_params, scenario_root, seed_directory, start_members,
+    LeasedUnixFixture, membership_params, scenario_root, seed_directory, start_members,
 )
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError
 
@@ -624,7 +625,7 @@ def _run() -> int:
         )
         for daemon in (daemon_a, daemon_b):
             _prepare_loopback(daemon)
-            install_member_harness(daemon)
+            install_fake_terminals(Path(daemon.env["MOBE_HOME"]), daemon.root / "bin", daemon.env)
         daemon_a.env["MOBE_OWNER"] = "redial-a"
         daemon_b.env["MOBE_OWNER"] = "redial-b"
         daemon_a.env["MOBE_ZENOH_SLOT_POOL"] = "1"
@@ -944,6 +945,7 @@ def _run() -> int:
                     cleanup_errors.append(
                         f"{daemon.node_id}: {type(error).__name__}: {error}"
                     )
+            cleanup_errors.extend(stop_fake_terminals(root))
             _flush_presence(root)
             if cleanup_errors and (original_error := sys.exc_info()[1]) is not None:
                 original_error.add_note(f"PID cleanup failed: {cleanup_errors}")

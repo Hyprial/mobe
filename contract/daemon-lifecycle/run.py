@@ -90,7 +90,7 @@ def exercise(root: Path, *, crash_marker: bool) -> None:
                     {
                         "provider": "pi",
                         "name": "contract-agent",
-                        "headless": True,
+                        "headless": False,
                         "args": [],
                         "ownership": "managed",
                     }
@@ -142,13 +142,29 @@ def exercise(root: Path, *, crash_marker: bool) -> None:
 
 def exercise_status_projection() -> None:
     now_ms = [10_000]
-    authority = CoalescedRefreshAuthority(
-        stale_after_ms=1_000,
-        expire_after_ms=2_000,
-        settlement_limit=2,
-        settlement_retention_ms=1_000,
-        clock_ms=lambda: now_ms[0],
-    )
+    actor_host = create_actor_host()
+    try:
+        authority = CoalescedRefreshAuthority(
+            actor_host=actor_host,
+            stale_after_ms=1_000,
+            expire_after_ms=2_000,
+            settlement_limit=2,
+            settlement_retention_ms=1_000,
+            clock_ms=lambda: now_ms[0],
+        )
+        try:
+            _check_status_projection(authority, now_ms)
+        finally:
+            closed = authority.close()
+            assert closed
+    finally:
+        stopped = actor_host.shutdown()
+        assert stopped
+
+
+def _check_status_projection(
+    authority: CoalescedRefreshAuthority, now_ms: list[int]
+) -> None:
     authority.record_observation("host:peer", "online")
     assert authority.status("host:peer")["stale"] is False
     now_ms[0] = 11_001
@@ -206,7 +222,6 @@ def exercise_status_projection() -> None:
     assert authority.status(
         "endpoint", operation_id=later.operation_id
     )["refreshState"] == "unknown-expired"
-    assert authority.close()
 
 
 def main() -> int:

@@ -1,8 +1,14 @@
-"""Launch a member through the daemon or the interactive CLI connector.
+"""Launch a member through the daemon, which runs it in a background terminal.
 
-Where terminal Agents are not supported (Windows, #2772), a start without
-``--headless`` becomes a background start with one warning, before any
-interactive plugin planning.
+The command names no run mode: there is one. A real terminal enters the member's
+screen after the start; `--detach` and `--json` do not. Whether a harness has a
+screen at all comes from its declared capability, and whether it can be started is
+the daemon's answer. `--headless` and `--replace-interactive` are unknown options;
+they are refused here because unknown options otherwise reach the harness, or
+fill the optional harness argument, so this is checked before anything else.
+
+Once the daemon has accepted a start, a failure to open the screen is a warning:
+whatever it is, the answer must say the Agent has started, or it gets started twice.
 
 The daemon's warnings go to stderr as text, before a terminal opens, and are
 then left out of the printed result; with ``--json`` they are only in the
@@ -14,7 +20,7 @@ from __future__ import annotations
 from mobe.cli.commands.common.services import get_services
 
 from typing import Any
-from mobe.kernel import LIFECYCLE_IPC_MARGIN_SECONDS, LIFECYCLE_OPERATION_DEADLINE_SECONDS, LIFECYCLE_WAIT_MARGIN_SECONDS, terminal_agents_supported
+from mobe.kernel import LIFECYCLE_IPC_MARGIN_SECONDS, LIFECYCLE_OPERATION_DEADLINE_SECONDS, LIFECYCLE_WAIT_MARGIN_SECONDS
 from pathlib import Path
 from mobe.error import codes
 import typer
@@ -75,19 +81,19 @@ def _request_start(
 )
 def start(
     ctx: typer.Context,
-    harness_kind: str | None = typer.Argument(None, help="claude, pi, codex, jev, or agy; optional with --tier."),
+    harness_kind: str | None = typer.Argument(None, help="claude, pi, codex, jev, agy or external. Optional with --tier."),
     name: str = typer.Option(..., "--name"),
-    tier: str | None = typer.Option(None, "--tier", help="Select fast, strong, or super; it chooses harness/provider/model, so it cannot be combined with any of them."),
+    tier: str | None = typer.Option(None, "--tier", help="Select the harness of fast, strong, or super; needs --model and cannot be combined with an explicit harness or --provider."),
     nickname: str | None = typer.Option(None, "--nickname"),
     cwd: Path | None = typer.Option(None, "--cwd"),
-    headless: bool = typer.Option(False, "--headless"),
+    detach: bool = typer.Option(False, "--detach", help="Start without entering the screen."),
+    connector_stdin: bool = typer.Option(False, "--connector-stdin", help="Read an operator-approved connection or handover as JSON from stdin."),
     member: str | None = typer.Option(None, "--member", help="Select the harness member to start."),
     resume: str | None = typer.Option(
         None,
         "--resume",
         help=(
-            "Resume an existing session by id: interactive claude, pi, and "
-            "codex, or headless claude, pi, and codex. Interactive Codex "
+            "Resume an existing session by id: claude, pi, and codex. Codex "
             "requires an existing Agent. "
             "jev has no persistent session. "
             "A missing session is refused, never replaced with a fresh one."
@@ -98,7 +104,7 @@ def start(
         "--provider",
         help="Model vendor (for example deepseek); separate from the harness kind.",
     ),
-    model: str | None = typer.Option(None, "--model", help="Model id."),
+    model: str | None = typer.Option(None, "--model", help="Magpie model id (source/name). A start with no saved model saves this model first; required with --tier."),
     effort: str | None = typer.Option(None, "--effort", help="Reasoning effort: Codex none/minimal/low/medium/high/xhigh/max/ultra; Claude low/medium/high/xhigh/max; Agy low/medium/high. Omitted keeps the model vendor default; model support varies."),
     ignore_stored_args: bool = typer.Option(
         False,
@@ -115,53 +121,49 @@ def start(
 
     def operation() -> Any:
         services = get_services()
-        nonlocal harness_kind, model_provider, model, headless
+        nonlocal harness_kind, model_provider, model
 
         from mobe.daemon import ModelProviderError, validate_model_selection
 
         from mobe.kernel import TIERS
 
         runtime_args = tuple(ctx.args)
-        if any(arg.split("=", 1)[0] == "--replace-interactive" for arg in runtime_args):
-            raise services.CliError(codes.INVALID_ARGUMENT, "Unknown option --replace-interactive")
-        if tier is not None and tier not in TIERS:
-            raise services.CliError(codes.INVALID_ARGUMENT, "tier must be fast, strong, or super")
-        explicit_selection = (
-            harness_kind is not None or model_provider is not None or model is not None
-            or any(arg in {"--provider", "--model"} or arg.startswith(("--provider=", "--model="))
-                   for arg in runtime_args)
-        )
-        if tier is not None and explicit_selection:
-            # --tier CHOOSES harness/provider/model.  Combined with an explicit
-            # one it used to be dropped without a word, starting e.g. a pi with
-            # no model vendor or model, silently running the harness's global default
-            # (2026-09-21: `start pi --tier super` -> kimi-coding/k3 -> 403).
-            # Refuse here, before any daemon call: no agent, no desired state.
-            given = [
-                label
-                for label, present in (
-                    (f"harness {harness_kind!r}", harness_kind is not None),
-                    ("--provider", model_provider is not None),
-                    ("--model", model is not None),
-                    (
-                        "--provider/--model after '--'",
-                        any(
-                            arg in {"--provider", "--model"}
-                            or arg.startswith(("--provider=", "--model="))
-                            for arg in runtime_args
-                        ),
-                    ),
+        if connector_stdin or harness_kind == "external":
+            from mobe.cli.commands.agent.connector import start_program
+
+            if (not connector_stdin or detach or ignore_stored_args or runtime_args
+                    or any(value is not None for value in (member, nickname, tier, resume, cwd, model_provider, effort))):
+                raise services.CliError(
+                    codes.INVALID_ARGUMENT, "Use --connector-stdin without additional launch options."
                 )
-                if present
-            ]
+            return start_program(name, harness_kind, model)
+        given_args = (harness_kind or "", *runtime_args)
+        gone = {arg.split("=", 1)[0] for arg in given_args} & {"--replace-interactive", "--headless"}
+        if gone:
             raise services.CliError(
                 codes.INVALID_ARGUMENT,
-                f"--tier {tier} chooses harness/provider/model itself; it "
-                f"cannot be combined with {', '.join(given)}. Use either "
-                f"`mobe agent start --tier {tier} --name ...` or an explicit harness "
-                "with --provider/--model",
+                f"Unknown option {min(gone)}: every Agent runs in a background terminal. "
+                "Run the command again without it; add --detach to stay out of the screen.",
             )
-        if tier is not None and not explicit_selection:
+        if tier is not None and tier not in TIERS:
+            raise services.CliError(codes.INVALID_ARGUMENT, "tier must be fast, strong, or super")
+        explicit_other = harness_kind is not None or model_provider is not None or any(
+            arg == "--provider" or arg.startswith("--provider=") for arg in runtime_args
+        )
+        if tier is not None and explicit_other:
+            given = [label for label, present in (
+                (f"harness {harness_kind!r}", harness_kind is not None),
+                ("--provider", model_provider is not None),
+                ("--provider after '--'", any(arg == "--provider" or arg.startswith("--provider=") for arg in runtime_args)),
+            ) if present]
+            raise services.CliError(
+                codes.INVALID_ARGUMENT,
+                f"--tier {tier} chooses the harness itself; it cannot be combined with {', '.join(given)}. "
+                f"Use either `mobe agent start --tier {tier} --name ... --model <Magpie model>` or an explicit harness with --provider/--model",
+            )
+        if tier is not None:
+            if model is None:
+                raise services.CliError(codes.INVALID_ARGUMENT, "请用 --model 指定要保存的 Magpie 模型。")
             # Resolve inside the daemon so the audit uses its own runtime
             # profile, not caller-supplied evidence.  Selection is static
             # configuration, so this is one ordinary IPC round-trip: the
@@ -172,12 +174,11 @@ def start(
             resolved = services.runtime.request(
                 "dispatch.matrix.resolve", {"tier": tier, "name": name},
             )
-            choice = resolved["selected"]
-            harness_kind, model_provider, model = choice["harness"], choice["provider"], choice["model"]
+            harness_kind = resolved["selected"]["harness"]
         if harness_kind not in {"claude", "pi", "codex", "jev", "agy"}:
             raise services.CliError(
                 codes.INVALID_ARGUMENT,
-                "harness kind must be claude, pi, codex, jev, or agy (or use --tier without explicit model selection)",
+                "harness kind must be claude, pi, codex, jev, or agy (or use --tier with --model)",
             )
         if harness_kind == "jev":
             if runtime_args:
@@ -195,7 +196,6 @@ def start(
                     codes.INVALID_ARGUMENT,
                     "jev has no persistent session; start with its saved binding",
                 )
-            headless = True
         if harness_kind == "claude":
             from mobe.cli.commands.agent.runtime.rules.permission_rules import (
                 inert_path_rules,
@@ -232,19 +232,14 @@ def start(
             )
         except ModelProviderError as error:
             raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
-        if not headless and not terminal_agents_supported():
-            headless = True
-            warn("Windows does not support terminal Agents yet; starting in the background instead.",
-                 json_output=json_output)
-        attach_mechanism = None
-        if not headless:
-            from mobe.daemon import declare
-            from mobe.kernel import Capability, SupportLevel
+        from mobe.daemon import declare
+        from mobe.kernel import Capability, SupportLevel
 
-            attach = declare(harness_kind, headless=False).get(Capability.INTERACTIVE_ATTACH)
-            if attach is not None and attach.level is SupportLevel.NATIVE:
-                attach_mechanism = attach.mechanism
-        daemon_interactive = attach_mechanism in {"channel", "extension", "app_server"}
+        attach_mechanism = None
+        attach = declare(harness_kind, headless=False).get(Capability.INTERACTIVE_ATTACH)
+        if attach is not None and attach.level is SupportLevel.NATIVE:
+            attach_mechanism = attach.mechanism
+        has_screen = attach_mechanism in {"channel", "extension", "app_server", "launch_args"}
         plugin_warnings = []
         if attach_mechanism == "channel":
             from mobe.cli.commands.agent.runtime.claude import (
@@ -282,9 +277,7 @@ def start(
             if harness_kind not in {"claude", "pi", "codex"}:
                 raise services.CliError(
                     codes.INVALID_ARGUMENT,
-                    f"interactive {harness_kind} has no resumable native runtime"
-                    if not headless
-                    else f"headless {harness_kind} has no resumable native runtime",
+                    f"{harness_kind} has no session to resume; run the command again without --resume",
                 )
             if not resume.strip():
                 raise services.CliError(
@@ -292,17 +285,7 @@ def start(
                 )
             if attach_mechanism == "app_server" and cwd is not None:
                 resolved_cwd = _resolved_interactive_resume_cwd(name, cwd)
-        if not headless and not daemon_interactive:
-            raise services.CliError(
-                codes.UNSUPPORTED_CAPABILITY,
-                f"{harness_kind} does not support interactive_attach; "
-                "use --headless or start an interactive claude session instead",
-            )
-        params: JsonObject = {
-            "name": name,
-            "harness": harness_kind,
-            "mode": "interactive" if daemon_interactive else "headless",
-        }
+        params: JsonObject = {"name": name, "harness": harness_kind}
         for key, value in (("member", member), ("nickname", nickname), ("provider", model_provider),
                            ("model", model), ("effort", effort)):
             if value is not None:
@@ -323,7 +306,7 @@ def start(
                     warn(warning, json_output=json_output)
             if not json_output:
                 started = {key: value for key, value in started.items() if key != "warnings"}
-        if daemon_interactive:
+        if has_screen:
             from mobe.cli.commands.agent.tui import member_terminal
 
             if not isinstance(started, dict):
@@ -332,7 +315,12 @@ def start(
                 from mobe.cli.commands.agent.runtime.interactive import _with_plugin_warnings
 
                 started = _with_plugin_warnings(dict(started), plugin_warnings)
-            return member_terminal(name, member, json_output=json_output, started=started)
+            try:
+                return member_terminal(name, member, json_output=json_output, started=started, detach=detach)
+            except Exception as error:
+                warn(f"The Agent has started, but its screen could not be opened: {error} "
+                     "Do not start it again; open it with the attach command in this answer.", json_output=json_output)
+                return member_terminal(name, member, json_output=json_output, started=started, detach=True)
         return started
 
     services.runtime.execute(operation, json_output=json_output)

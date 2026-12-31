@@ -32,8 +32,6 @@ from mobe.core.runtime.ports import HarnessDelivery, HarnessResult
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor import HarnessProjection, HarnessRuntimeActor, HarnessRuntimeClosed, HarnessRuntimeFacade, ProcessIdentity, ProcessIoPort
 from mobe.core.app.composition.harness_ports import CorrelatedDomainEvents, HarnessPortClient
-from mobe.core.edge.adapters.harness.pi.loader import resolve_approved_pi_project
-from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessCallIoCompleted, HarnessesStopped, HarnessLaunchProjection
 from mobe.core.runtime.ports import LifecycleMutationFailed
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
@@ -244,13 +242,13 @@ def test_explicit_start_revives_failed() -> None:
         failure_budget=2,
     )
     with pytest.raises(RuntimeError, match="fixture refusal"):
-        supervisor.start(_spec())
-    assert "codex:worker" not in supervisor._failed
+        supervisor.start(HarnessLaunchSpec("jev", "worker"))
+    assert "jev:worker" not in supervisor._failed
     assert supervisor.status()[0]["state"] == "retrying"
 
     launcher.fail = False
-    assert supervisor.start(_spec()) is True
-    assert supervisor._actor._records["codex:worker"].failures == 0
+    assert supervisor.start(HarnessLaunchSpec("jev", "worker")) is True
+    assert supervisor._actor._records["jev:worker"].failures == 0
     assert supervisor.status()[0].get("state") is None
     assert supervisor.status()[0]["running"] is True
 
@@ -263,13 +261,13 @@ def test_explicit_start_revives_failed() -> None:
     now += 31.0
     supervisor.reconcile()  # backoff elapsed: one retry goes out and fails
     deadline = time.monotonic() + 3.0
-    while supervisor._actor._records["codex:worker"].failures == 0:
+    while supervisor._actor._records["jev:worker"].failures == 0:
         assert time.monotonic() < deadline, "post-revival failure never charged"
         time.sleep(0.02)
         now += 31.0
         supervisor.reconcile()
     _wait_for(lambda: supervisor.status()[0].get("state") == "retrying")
-    assert "codex:worker" not in supervisor._failed
+    assert "jev:worker" not in supervisor._failed
     assert supervisor.status()[0]["state"] == "retrying"
     supervisor.stop()
 
@@ -302,75 +300,6 @@ def test_permanent_start_failure_keeps_code_and_disables_reconcile_retry() -> No
         supervisor.reconcile()
     assert launcher.attempts == 1
     supervisor.stop()
-
-
-def test_async_pi_start_precondition_is_terminal_without_spending_budget(
-    tmp_path,
-) -> None:
-    project = tmp_path / "project"
-    project.mkdir()
-    subprocess.run(["git", "init", "--quiet", str(project)], check=True)
-    spec = HarnessLaunchSpec(
-        "pi",
-        "worker",
-        True,
-        cwd=str(project),
-        model_provider="openai",
-        model="gpt-5",
-    )
-
-    class _AsyncPiLauncher:
-        def __init__(self) -> None:
-            self.attempts = 0
-            self.processes: list[PiRpcProcess] = []
-
-        def start(self, launch_spec: HarnessLaunchSpec) -> PiRpcProcess:
-            self.attempts += 1
-
-            def client_factory():
-                resolve_approved_pi_project(
-                    cwd=launch_spec.cwd,
-                    runtime_args=launch_spec.args,
-                    command_name=launch_spec.name,
-                    command_headless=launch_spec.headless,
-                    command_model_provider=launch_spec.model_provider,
-                    command_model=launch_spec.model,
-                    command_session_ref=launch_spec.session_ref,
-                )
-                raise AssertionError("missing approval unexpectedly passed")
-
-            process = PiRpcProcess(
-                launch_spec,
-                client_factory=client_factory,
-                reconnect_delay_seconds=0.001,
-            actor_host_fallback=module_actor_host_registry)
-            self.processes.append(process)
-            return process
-
-    launcher = _AsyncPiLauncher()
-    supervisor = ManagedHarnessRuntime(
-        launcher,
-        restart_backoff_seconds=0.0,
-        failure_budget=2,
-    )
-    try:
-        assert supervisor.start(spec)
-        _wait_for(lambda: not launcher.processes[0].running)
-        for _ in range(10):
-            supervisor.reconcile()
-            time.sleep(0.01)
-
-        record = supervisor._actor._records["pi:worker"]
-        assert launcher.attempts == 1
-        assert record.failures == 0
-        assert supervisor.status()[0]["state"] == "failed"
-        assert "mobe agent start pi" in supervisor.last_errors["pi:worker"]
-        assert supervisor.drain_failed_events() == ("pi:worker",)
-        for _ in range(3):
-            supervisor.reconcile()
-        assert supervisor.drain_failed_events() == ()
-    finally:
-        supervisor.stop()
 
 
 def test_start_preconditions_never_consume_the_restart_budget() -> None:
@@ -696,7 +625,7 @@ def test_stop_deadline_fails_pending_caller_and_reports_incomplete_drain() -> No
     class _BlockedStreaming(_Process):
         def enqueue(self, _delivery: HarnessDelivery) -> bool:
             enqueue_entered.set()
-            assert release_enqueue.wait(2.0)
+            assert release_enqueue.wait(WAIT_TIMEOUT_SECONDS)
             return True
 
         def drain_results(self) -> tuple[HarnessResult, ...]:
@@ -726,25 +655,29 @@ def test_stop_deadline_fails_pending_caller_and_reports_incomplete_drain() -> No
 
     caller = threading.Thread(target=dispatch, daemon=True)
     caller.start()
-    assert enqueue_entered.wait(1.0)
-    supervisor.stop(timeout=0.05)
-    caller.join(1.0)
+    try:
+        assert enqueue_entered.wait(WAIT_TIMEOUT_SECONDS)
+        supervisor.stop(timeout=0.05)
+        caller.join(1.0)
 
-    assert not caller.is_alive()
-    assert len(caller_errors) == 1
-    assert isinstance(caller_errors[0], HarnessRuntimeClosed)
-    assert supervisor.drain_complete is False
-    assert len(supervisor._facade._pending) == 0
-    _wait_for(lambda: len(actor._calls) == 0 and any(isinstance(event, PortCommandRejected) for event in observed))
-    assert any(
-        isinstance(event, PortCommandRejected)
-        and event.code == "HARNESS_RUNTIME_STOPPED"
-        for event in observed
-    )
-    assert actor._handle is not None
-    release_enqueue.set()
-    _wait_for(lambda: actor._io.in_flight == 0)
-    assert actor.close_runtime(2.0)
+        assert not caller.is_alive()
+        assert len(caller_errors) == 1
+        assert isinstance(caller_errors[0], HarnessRuntimeClosed)
+        assert supervisor.drain_complete is False
+        assert len(supervisor._facade._pending) == 0
+        _wait_for(lambda: len(actor._calls) == 0 and any(isinstance(event, PortCommandRejected) for event in observed))
+        assert any(
+            isinstance(event, PortCommandRejected)
+            and event.code == "HARNESS_RUNTIME_STOPPED"
+            for event in observed
+        )
+        assert actor._handle is not None
+    finally:
+        release_enqueue.set()
+        if caller.is_alive():
+            caller.join(WAIT_TIMEOUT_SECONDS)
+        _wait_for(lambda: actor._io.in_flight == 0)
+        assert actor.close_runtime(2.0)
     assert actor._handle is None
     assert not any(
         isinstance(event, PortCommandRejected)
@@ -786,7 +719,7 @@ def _assert_retry_stop_drains(monkeypatch: pytest.MonkeyPatch | None = None) -> 
             (level, event, fields)
         ),
     )
-    supervisor.start(_spec())
+    supervisor.start(HarnessLaunchSpec("jev", "worker"))
     actor = supervisor._actor
     first_processed = threading.Event()
     release_first = threading.Event()

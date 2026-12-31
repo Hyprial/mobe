@@ -88,12 +88,12 @@ def test_codex_resume_attachment_malformed_results_use_attach_failure_code(
     assert raised.value.code == "CODEX_RESUME_TUI_ATTACH_FAILED"
 
 
-def test_start_help_says_interactive_codex_resume_requires_existing_agent() -> None:
+def test_start_help_says_codex_resume_requires_existing_agent() -> None:
     import click
 
     result = CliRunner().invoke(_cli_root_app, ["agent", "start", "--help"])
 
     assert result.exit_code == 0, result.output
-    assert "interactive codex requires an existing agent" in " ".join(
+    assert "codex requires an existing agent" in " ".join(
         click.unstyle(result.stdout).lower().replace("│", " ").split()
     )

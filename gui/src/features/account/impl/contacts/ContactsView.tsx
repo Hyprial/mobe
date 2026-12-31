@@ -12,6 +12,7 @@ import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
 import { Button, Dialog, EmptyState, ErrorState, ListRow, LoadingState, Notice } from '../../../../components/primitives';
 import { readableName, unnamedPerson } from '../../../../lib/user-address';
+import { WaitingNotice } from '../../../agents';
 import { MemberChatRecovery } from '../../../org';
 import { ShellPage } from '../../../../components/shell';
 import type { AvatarKey, ResolvedAvatar } from '../../../avatar';
@@ -29,11 +30,12 @@ import './contacts.css';
 
 export const NO_ORG_MEMBERS = '加入组织后，这里会显示 OrgFS 空间中可达的成员。';
 
-function Rows({ rows, avatars, onOpen, onMessage }: {
+function Rows({ rows, avatars, onOpen, onMessage, onChooseModel }: {
   readonly rows: readonly ContactRow[];
   readonly avatars: ReadonlyMap<AvatarKey, ResolvedAvatar>;
   readonly onOpen: (row: ContactRow) => void;
   readonly onMessage?: ContactsController['onMessage'];
+  readonly onChooseModel?: ContactsController['onChooseModel'];
 }) {
   return (
     <ul className="contacts__list">
@@ -65,6 +67,8 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
             {row.kind === 'agent' && !row.remote && (
               <span className="contacts__provider">所属账号 · {row.account ? `@${row.account}` : '账号未确认'}</span>
             )}
+            {row.waiting && <WaitingNotice text={row.waiting.text} command={row.waiting.command}
+              onChooseModel={onChooseModel && (() => onChooseModel(row.id))} />}
           </li>
         );
       })}
@@ -178,7 +182,8 @@ export function ContactsView({ controller, renderRemoteAgentDetails }: {
             <GroupBody group={agents} loading="正在读取 Agent" failed="Agent 读取失败"
               empty={controller.orgDirectoryPartial ? '没有已确认的 Agent' : searching ? '没有匹配的 Agent' : '还没有 Agent'}
               onRetry={controller.onRetryAgents} retrying={controller.retryingAgents}>
-              <Rows rows={agents.rows} avatars={avatars} onOpen={openContact} onMessage={controller.onMessage} />
+              <Rows rows={agents.rows} avatars={avatars} onOpen={openContact} onMessage={controller.onMessage}
+                onChooseModel={controller.onChooseModel} />
             </GroupBody>
           </section>
         ) : null}

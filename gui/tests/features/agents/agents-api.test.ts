@@ -104,6 +104,22 @@ describe('agents read api mapping', () => {
     expect(rows[2]).toMatchObject({ owner: 'alice', host: 'home-1' });
   });
 
+  it('only projects well-formed old program results from agent.list', async () => {
+    const ended = [{ member: 'editor', result: 'ended' }];
+    const withUnknown = [...ended, { member: 'reviewer', result: 'unknown' }];
+    const { port } = portWith([
+      { ...AGENTS_LIST_ROWS_DATA[0], oldPrograms: ended },
+      { ...AGENTS_LIST_ROWS_DATA[1], oldPrograms: 'ended' },
+      { ...AGENTS_LIST_ROWS_DATA[2], oldPrograms: withUnknown },
+    ]);
+
+    const rows = await createAgentsApi(port).list();
+
+    expect(rows[0].oldPrograms).toEqual(ended);
+    expect(rows[1].oldPrograms).toBeUndefined();
+    expect(rows[2].oldPrograms).toEqual(withUnknown);
+  });
+
   it('labels a renamed agent by displayName while keying it on the immutable actor', async () => {
     const renamed = { ...AGENTS_LIST_ROWS_DATA[1],
       agentId: 'a.aaaaaaaaaaaaaaaaaaaaaaaaaa', displayName: 'reviewer' };
@@ -208,6 +224,36 @@ describe('agents read api mapping', () => {
     ]);
     const rows = await createAgentsApi(port).list();
     expect(rows.map(row => row.runState.starting)).toStrictEqual([true, undefined, undefined, undefined]);
+  });
+
+  it.each([
+    ['blocked', 'observed', 'current', 'trust-wait', 'trust'],
+    ['blocked', 'observed', 'current', 'permission-wait', 'permission'],
+    ['blocked', 'observed', 'current', 'question-wait', 'question'],
+    ['blocked', 'observed', 'current', 'auth-wait', 'auth'],
+    ['blocked', 'observed', 'current', 'terminal-blocked', 'unknown'],
+    ['unknown', 'unknown', 'unavailable', 'trust-wait', 'trust'],
+    ['unknown', 'unknown', 'unavailable', 'program-starting', 'starting'],
+    ['unknown', 'unknown', 'unavailable', 'no-input-yet', 'silent'],
+    ['unknown', 'unknown', 'unavailable', 'source-unavailable', undefined],
+    ['blocked', 'observed', 'current', 'provider-block', undefined],
+    ['not-running', 'observed', 'current', 'trust-wait', undefined],
+  ])('says what a program waits for: %s %s %s %s', async (state, certainty, observationHealth, reason, waiting) => {
+    const { port } = portWith([{ actor: 'worker', runState: { state, certainty, observationHealth, reason } }]);
+    const [row] = await createAgentsApi(port).list();
+    expect((row.runState as { waiting?: string }).waiting).toBe(waiting);
+  });
+
+  it('says that an Agent waits for a model, and for which member with which folder', async () => {
+    const waitingForModel = [{ member: 'agent:me:node:old' }];
+    const { port } = portWith([
+      { actor: 'old', restoreStatus: 'waiting-for-model', waitingForModel, runState: { state: 'not-running', certainty: 'observed', observationHealth: 'current' } },
+      { actor: 'new', restoreStatus: 'new-session' },
+    ]);
+    const [old, fresh] = await createAgentsApi(port).list();
+    expect(old).toMatchObject({ waitingForModel, runState: { waiting: 'model' } });
+    expect(fresh).not.toHaveProperty('waitingForModel');
+    expect(fresh!.runState).not.toHaveProperty('waiting');
   });
 
   it('maps a row without runState to unknown, never online', async () => {
@@ -953,11 +999,13 @@ it.each([
     message: `重启后没有启动：${text}。发一条消息会再试一次，也可以在终端运行 ${command}` });
 });
 
-it('names the unsupported Pi version when a message or a restart could not start the Agent', async () => {
+it('names only the start command for a member that gets no messages', async () => {
+  const command = 'mobe agent start codex --name writer --member editor';
   const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0],
-    startupFailure: { operationId: 'failed-start', code: 'HARNESS_START_FAILED',
-      message: 'Unsupported Pi version. A Pi Agent with a bound model needs Pi 0.85.1, 1.2.0, 1.3.0 or 1.11.0. Run: npm install -g @earendil-works/pi-coding-agent@1.11.0', failedAtMs: 1 },
+    startupFailure: { operationId: 'restore:1', code: 'HARNESS_START_FAILED', failedAtMs: 1,
+      message: 'This Agent was not started again after the daemon restart: the terminal host did not answer. '
+        + `To start it by hand, run \`${command}\`.` },
   }]);
   const [row] = await createAgentsApi(port).list();
-  expect(row.startupFailure?.message).toBe('本机的 Pi 版本不受支持，启动未完成。绑了模型的 Pi Agent 支持 Pi 0.85.1、1.2.0、1.3.0、1.11.0，请安装 1.11.0：npm install -g @earendil-works/pi-coding-agent@1.11.0');
+  expect(row.startupFailure?.message).toBe(`重启后没有启动：终端程序没有回应。可以在终端运行 ${command}`);
 });

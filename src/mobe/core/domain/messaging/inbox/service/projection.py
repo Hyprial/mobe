@@ -1,6 +1,7 @@
 from __future__ import annotations
 from collections.abc import Callable
 from typing import Self
+from mobe.kernel import member_actor_parts, parse_agent_uri
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     InboxMessage,
     InboxPruneItem,
@@ -24,6 +25,7 @@ from mobe.core.domain.messaging.inbox.links.pull  import (
     DeliveryStatus,
     DeliveryStatusStore,
 )
+from mobe.core.domain.messaging.inbox.service.state import NATIVE_INPUT
 from mobe.core.domain.messaging.inbox.service.delivery.notices import _ExpiredSenderNotice
 from mobe.core.domain.messaging.inbox.service.synchronization import (
     _record_committed_change,
@@ -223,7 +225,7 @@ class InboxServiceProjectionMixin:
         ).fetchall()
         return tuple((str(row["recipient"]), int(row["pending"])) for row in rows)
     @_synchronized
-    def unfetched_recipient_stats(self) -> tuple[tuple[str, int, int], ...]:
+    def unfetched_recipient_stats(self, *, native_only: bool = False) -> tuple[tuple[str, int, int], ...]:
         """Per-recipient depth and oldest arrival over mail NOBODY HAS TAKEN.
 
         "Taken" has TWO spellings, because the two dispatch paths mark
@@ -244,9 +246,10 @@ class InboxServiceProjectionMixin:
         """
 
         rows = self._db.execute(
-            """SELECT recipient, COUNT(*) AS pending, MIN(received_at_ms) AS oldest
+            f"""SELECT recipient, COUNT(*) AS pending, MIN(received_at_ms) AS oldest
                FROM inbox
                WHERE consumed = 0
+                 AND {NATIVE_INPUT if native_only else "1"}
                  AND fetched_at_ms IS NULL
                  AND (message_expires_at_ms IS NOT NULL
                       OR expires_at_ms <= received_at_ms + ?)
@@ -289,11 +292,13 @@ class InboxServiceProjectionMixin:
         recipient: str,
         *,
         now_ms: int | None = None,
+        native_only: bool = False,
     ) -> tuple[InboxMessage, ...]:
         now = self._now_ms() if now_ms is None else now_ms
         rows = self._db.execute(
-            """SELECT * FROM inbox
+            f"""SELECT * FROM inbox
                WHERE recipient = ? AND consumed = 0
+                 AND {NATIVE_INPUT if native_only else "1"}
                  AND (expires_at_ms IS NULL OR expires_at_ms > ?)
                  AND NOT EXISTS (
                      SELECT 1 FROM harness_failure_settlements
@@ -334,8 +339,9 @@ class InboxServiceProjectionMixin:
 
         now = self._now_ms() if now_ms is None else now_ms
         rows = self._db.execute(
-            """SELECT * FROM inbox
+            f"""SELECT * FROM inbox
                WHERE recipient = ? AND consumed = 0
+                 AND {NATIVE_INPUT}
                  AND (expires_at_ms IS NULL OR expires_at_ms > ?)
                  AND NOT EXISTS (
                      SELECT 1 FROM harness_failure_settlements
@@ -404,19 +410,7 @@ class InboxServiceProjectionMixin:
         if completed_turn and only is None:
             raise ValueError("completed_turn requires an explicit candidate id")
         now = self._now_ms() if now_ms is None else now_ms
-        rows = self._db.execute(
-            """SELECT * FROM inbox
-               WHERE recipient = ? AND consumed = 0
-                 AND (expires_at_ms IS NULL OR expires_at_ms > ?)
-                 AND NOT EXISTS (
-                     SELECT 1 FROM harness_failure_settlements
-                      WHERE harness_failure_settlements.message_id = inbox.message_id
-                        AND harness_failure_settlements.terminal = 1
-                 )
-               ORDER BY arrival_id""",
-            (recipient, now),
-        ).fetchall()
-        messages = tuple(self._row_message(row) for row in rows)
+        messages = self.pending_messages(recipient, now_ms=now, native_only=True)
         if only is not None:
             messages = tuple(m for m in messages if m.message_id in only)
         self._stamp_inbox_fetch(messages, now, completed_turn=completed_turn)
@@ -440,7 +434,7 @@ class InboxServiceProjectionMixin:
 
         now = self._now_ms() if now_ms is None else now_ms
         return self._admit_dispatch(
-            self.pending_messages(recipient, now_ms=now), now, exclude
+            self.pending_messages(recipient, now_ms=now, native_only=True), now, exclude
         )
 
     @_synchronized
@@ -487,7 +481,7 @@ class InboxServiceProjectionMixin:
         if completed_turn and only is None:
             raise ValueError("completed_turn requires an explicit candidate id")
         now = self._now_ms() if now_ms is None else now_ms
-        candidates = self.pending_messages(recipient, now_ms=now)
+        candidates = self.pending_messages(recipient, now_ms=now, native_only=True)
         if only is not None:
             candidates = tuple(m for m in candidates if m.message_id in only)
         admitted = self._admit_dispatch(candidates, now, frozenset())
@@ -519,16 +513,47 @@ class InboxServiceProjectionMixin:
     def _batch_keys_sql(keys: tuple[str, ...]) -> str:
         return ", ".join("?" for _ in keys)
 
+    def _batch_since(self, keys: tuple[str, ...], after: BatchCursor | None) -> tuple[str, tuple[object, ...]]:
+        """Rows after ``after``; an entry member also gets older Agent rows it never confirmed.
+
+        A reader confirms a batch only by sending its cursor.  An Agent row given
+        since that batch was given may be in an answer that got lost, so it comes again.
+        """
+
+        if after is None:
+            return "", ()
+        since = after.bounds.capture_ordinal
+        reader = parse_agent_uri(keys[0]) if len(keys) > 1 else None
+        if reader is None or member_actor_parts(reader[2]) is None:
+            return "AND arrival_ordinal > ?", (since,)
+        return (
+            "AND (arrival_ordinal > ? OR (recipient <> ? AND (fetched_at_ms IS NULL OR fetched_at_ms >= ?)))",
+            (since, keys[0], self._batch_given_at(after)),
+        )
+
+    def _batch_given_at(self, cursor: BatchCursor) -> int:
+        """When the members of ``cursor`` were given; 0 when none of them is kept."""
+
+        given = 0
+        for source, table in ((SOURCE_INBOX, "inbox"), (SOURCE_NOTICE, "system_notices")):
+            ids = tuple(m.message_id for m in cursor.members if m.source == source)
+            row = self._db.execute(
+                f"SELECT MAX(fetched_at_ms) FROM {table} "  # noqa: S608
+                f"WHERE message_id IN ({self._batch_keys_sql(ids)})",
+                ids,
+            ).fetchone()
+            given = max(given, int(row[0] or 0))
+        return given
+
     def _batch_live_inbox(
-        self, keys: tuple[str, ...], now: int, *, since: int | None = None
+        self, keys: tuple[str, ...], now: int, *, after: BatchCursor | None = None
     ) -> tuple[InboxMessage, ...]:
         placeholders = self._batch_keys_sql(keys)
-        since_sql = "" if since is None else "AND arrival_ordinal > ?"
-        params: tuple[object, ...] = (*keys, now)
-        if since is not None:
-            params += (since,)
+        since_sql, since_params = self._batch_since(keys, after)
+        params: tuple[object, ...] = (*keys, now, *since_params)
         rows = self._db.execute(
             f"""SELECT * FROM inbox WHERE recipient IN ({placeholders})
+                  AND {NATIVE_INPUT}
                   AND consumed = 0 AND (expires_at_ms IS NULL OR expires_at_ms > ?)
                   AND NOT EXISTS (SELECT 1 FROM harness_failure_settlements
                                    WHERE harness_failure_settlements.message_id = inbox.message_id
@@ -539,11 +564,11 @@ class InboxServiceProjectionMixin:
         return tuple(self._row_message(row) for row in rows)
 
     def _batch_live_notices(
-        self, keys: tuple[str, ...], *, since: int | None = None
+        self, keys: tuple[str, ...], *, after: BatchCursor | None = None
     ) -> tuple[InboxMessage, ...]:
         placeholders = self._batch_keys_sql(keys)
-        since_sql = "" if since is None else "AND arrival_ordinal > ?"
-        params: tuple[object, ...] = (*keys,) if since is None else (*keys, since)
+        since_sql, since_params = self._batch_since(keys, after)
+        params: tuple[object, ...] = (*keys, *since_params)
         rows = self._db.execute(
             f"SELECT * FROM system_notices WHERE recipient IN ({placeholders}) "  # noqa: S608
             f"{since_sql} ORDER BY arrival_ordinal",
@@ -717,6 +742,8 @@ class InboxServiceProjectionMixin:
         reads only that vector and subtracts settled members.  An
         ``after`` successor admits the predecessor's still-deferred rows plus
         rows above its capture bound, and never repeats a predecessor member.
+        A member that becomes its cell's entry gains the Agent's key, so its
+        successor also admits rows there that it never confirmed (``_batch_since``).
         Confirmation stamps the replay only when every prepared member matches.
         """
 
@@ -801,10 +828,10 @@ class InboxServiceProjectionMixin:
             (m.source, m.message_id, m.ordinal) for m in after.deferred
         }
         new_inbox = keep(
-            self._batch_live_inbox(keys, now, since=after.bounds.capture_ordinal)
+            self._batch_live_inbox(keys, now, after=after)
         )
         new_notices = (
-            keep(self._batch_live_notices(keys, since=after.bounds.capture_ordinal))
+            keep(self._batch_live_notices(keys, after=after))
             if include_notices
             else ()
         )
@@ -822,10 +849,13 @@ class InboxServiceProjectionMixin:
         deferred_notices = self._batch_deferred_rows(
             SOURCE_NOTICE, live_notices, notice_ordinals, deferred_keys
         )
+        confirmed = {(m.source, m.message_id, m.ordinal) for m in after.members}
         inbox_candidates = tuple(
-            {m.message_id: m for m in (*deferred_inbox, *new_inbox)}.values())
+            {m.message_id: m for m in (*deferred_inbox, *new_inbox)
+             if (SOURCE_INBOX, m.message_id, inbox_ordinals.get(m.message_id)) not in confirmed}.values())
         notice_candidates = tuple(
-            {m.message_id: m for m in (*deferred_notices, *new_notices)}.values())
+            {m.message_id: m for m in (*deferred_notices, *new_notices)
+             if (SOURCE_NOTICE, m.message_id, notice_ordinals.get(m.message_id)) not in confirmed}.values())
         return self._batch_choose(
             recipient,
             keys=keys,

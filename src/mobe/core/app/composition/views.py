@@ -91,6 +91,7 @@ def harness_launch_projection(spec: HarnessLaunchSpec) -> HarnessLaunchProjectio
         model=spec.model,
         member=spec.member,
         model_binding=spec.model_binding,
+        connector_version=spec.connector_version,
     )
 
 
@@ -117,6 +118,9 @@ class AgentDirectoryFacade:
 
     def now_ms(self) -> int:
         return self._domains._registry.now_ms()
+
+    def directory_registration(self, agent_id: str):
+        return self._domains._registry.directory_registration(agent_id)
 
     def registered_agent_id(self, agent_id: str, **how) -> bool | None:
         return self._domains._registry.registered_agent_id(agent_id, **how)
@@ -254,6 +258,7 @@ class AgentDirectoryFacade:
         preferred_harness: str | None = None,
         reuse_existing: bool = False,
         entity_token: str | None = None,
+        expected_entity_token: str | None = None,
     ) -> Agent:
         command = CreateAgentCommand(
                 correlation_id=f"agent-command:create:{uuid.uuid4().hex}",
@@ -267,6 +272,7 @@ class AgentDirectoryFacade:
             harness_args=_harness_pairs(harness_args),
             preferred_harness=preferred_harness,
             entity_token=entity_token,
+            expected_entity_token=expected_entity_token,
         )
         event = self._domains.call_agent(command, AgentMutationCompleted)
         assert event.agent is not None

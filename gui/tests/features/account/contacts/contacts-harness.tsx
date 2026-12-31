@@ -1,3 +1,4 @@
+import { ShellLayoutContext } from '../../../../src/components/shell';
 import { renderWithNotifications } from '../../../support/notify-harness';
 import { waitFor } from '@testing-library/react';
 import { expect } from 'vitest';
@@ -112,6 +113,8 @@ interface OpenOptions {
   readonly agents?: AgentsApi | null;
   readonly refuse?: readonly string[];
   readonly agentCreate?: boolean;
+  readonly agentEdit?: boolean;
+  readonly compact?: boolean;
   readonly renderRemoteAgentDetails?: Parameters<typeof ContactsScreen>[0]['renderRemoteAgentDetails'];
 }
 
@@ -157,15 +160,15 @@ export async function openContacts(port: Port, options: OpenOptions = {}): Promi
   renderWithNotifications(
     <OrgDomainProvider source={createOrgLiveSource(client, methodAccess)}>
       <RefreshOrganisations />
-      <ContactsScreen
+      <ShellLayoutContext.Provider value={{ compact: options.compact ?? false, back: null, backLabel: '返回对话' }}><ContactsScreen
         shell={recordingShell()}
-        access={{ chat: true, owner: 'me', agentCreate: options.agentCreate ?? true }}
+        access={{ chat: true, owner: 'me', agentCreate: options.agentCreate ?? true, agentEdit: options.agentEdit ?? true }}
         agents={agents}
         chatTargets={async (kind) => (await client.targets({ kind })).targets}
         {...(users ? { users } : {})}
         avatarPorts={createAvatarPorts({ client, methodAccess })}
         renderRemoteAgentDetails={options.renderRemoteAgentDetails}
-      />
+      /></ShellLayoutContext.Provider>
     </OrgDomainProvider>,
   );
   const body = await waitFor(() => {

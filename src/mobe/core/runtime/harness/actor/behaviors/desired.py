@@ -706,8 +706,8 @@ class _DesiredBehavior:
                 )
                 if (
                     (
-                        confirmed_spec.harness in {"claude", "pi"}
-                        or (confirmed_spec.harness == "codex" and not confirmed_spec.headless)
+                        confirmed_spec.harness in {"claude", "pi", "external"}
+                        or (confirmed_spec.harness in {"codex", "agy"} and not confirmed_spec.headless)
                     )
                     and record is not None and record.process is not None
                 ):

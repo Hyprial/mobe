@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { delay, waitFor } from '../support/home.mjs';
+import { delay, OWNER, pairedUserId, waitFor } from '../support/home.mjs';
 import { sidebarPill } from '../org/org-page.mjs';
 import { openContacts } from '../support/browser.mjs';
 import { agents, panel } from './agent-setup.mjs';
 import { button, from, inBrowser } from './journey.mjs';
-import { verifyProvider } from './service-contacts.mjs';
+import { createdLocally, listedExactly, onlyNewAgent, sameOtherListings } from './directory-proof.mjs';
+import { checkAccess, verifyProvider } from './service-contacts.mjs';
 
 async function available(ipc, org) {
   const { agents: local } = await ipc('agent.list');
@@ -22,7 +23,7 @@ async function available(ipc, org) {
   return { total: local.length, candidates };
 }
 
-async function management(page, ipc, org, check, candidate) {
+async function management({ page, ipc, count }, org, check, candidate, fresh = false) {
   const state = await available(ipc, org);
   const target = (await ipc('org.list')).orgs.filter(row => row.org === org.org && row.spaceId === org.spaceId);
   if (target.length !== 1 || target[0].role !== 'owner') throw new Error('expected the organization owner');
@@ -40,24 +41,95 @@ async function management(page, ipc, org, check, candidate) {
     console.log('F19.04 management tabs', await view.getByRole('tab').count(), 'Agent entries', await entries.count());
     assert.equal(await entries.count(), 1, 'expected the Agent section in the organization management page');
     await entries.click();
-    await button(view, /添加\s*Agent/).click();
-    const create = page.getByText(/新建\s*Agent|创建\s*Agent/).first();
-    await create.waitFor();
+    const open = async () => {
+      await button(view, /添加\s*Agent/).click();
+      const modal = page.getByRole('dialog');
+      await modal.waitFor();
+      assert.equal(await modal.count(), 1);
+      return modal;
+    };
+    const requestCount = () => ['agent.org.add', 'agent.org.remove', 'agent.create',
+      'service.grant', 'service.revoke', 'conversations.members.add'].map(count);
+    const before = requestCount();
+    const list = async () => (await ipc('agent.list')).agents;
+    const previous = await list();
+    const modal = await open();
     if (!candidate) {
       assert.equal((await available(ipc, org)).candidates.length, 0);
-      await page.keyboard.press('Escape');
+      assert.match(await modal.innerText(), /没有可添加|暂无可添加|没有可供添加/);
+      const create = button(modal, /^(新建|创建)\s*Agent$/);
+      await create.waitFor();
+      await button(modal, '取消').click();
+      await modal.waitFor({ state: 'hidden' });
+      assert.deepEqual(requestCount(), before);
+      if (!fresh) return;
+      const freshDialog = await open();
+      await button(freshDialog, /^(新建|创建)\s*Agent$/).click();
+      const form = page.getByRole('region', { name: '创建 Agent', exact: true });
+      await form.waitFor();
+      assert.deepEqual(requestCount(), before);
+      const actor = 'roster-helper';
+      await form.getByRole('textbox', { name: '名字', exact: true }).fill(actor);
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.url().endsWith('/agent.create')),
+        button(form, '创建').click(),
+      ]);
+      assert.equal(response.status(), 200);
+      const { ok, result } = await response.json();
+      assert.ok(ok && result.created);
+      const created = result.agent;
+      assert.equal(created.actor, actor);
+      assert.ok(onlyNewAgent(previous, await list(), created));
+      const names = (await ipc('targets', { kind: 'user' })).targets;
+      const { self } = await ipc('org.network', { org: org.org });
+      assert.ok(createdLocally(created, self, names, OWNER, 'user:u.' + pairedUserId(OWNER)));
+      await waitFor(async () => listedExactly(
+        await ipc('agent.org.list', { name: created.uri }), created.agentId, org.spaceId, true),
+      'created Agent listed in original organisation', 8000);
+      const expected = before.slice();
+      expected[2]++;
+      assert.deepEqual(requestCount(), expected);
       return;
     }
-    await page.getByText(candidate.displayName || candidate.agentId, { exact: true }).first().click();
-    const confirm = button(page.getByRole('dialog'), /^(添加|确定|确认添加)$/);
-    if (await confirm.isVisible()) await confirm.click();
-    await waitFor(async () => !(await available(ipc, org)).candidates.includes(candidate.uri),
-      'selected Agent appears in the target directory', 6000);
+    const read = () => ipc('agent.org.list', { name: candidate.uri });
+    const initial = await read();
+    assert.ok(listedExactly(initial, candidate.agentId, org.spaceId, false));
+    const choose = async picker => {
+      const item = picker.getByText(candidate.displayName || candidate.actor, { exact: true });
+      await item.click();
+      const confirm = button(page.getByRole('dialog'), /^(添加|确定|确认添加)$/);
+      await confirm.waitFor();
+      return confirm;
+    };
+    await choose(modal);
+    await button(page.getByRole('dialog'), '取消').click();
+    await modal.waitFor({ state: 'hidden' });
+    assert.deepEqual(requestCount(), before);
+    assert.deepEqual(await read(), initial);
+    const confirm = await choose(await open());
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/agent.org.add')),
+      confirm.click(),
+    ]);
+    assert.equal(response.status(), 200);
+    const { ok, result } = await response.json();
+    assert.equal(response.request().postDataJSON().org, org.spaceId);
+    assert.ok(ok && result.changed && result.listed);
+    assert.equal(result.agentId, candidate.agentId);
+    assert.equal(result.spaceId, org.spaceId);
+    const updated = await read();
+    assert.ok(listedExactly(updated, candidate.agentId, org.spaceId, true));
+    assert.ok(sameOtherListings(initial, updated, org.spaceId));
+    const expected = before.slice();
+    expected[0]++;
+    assert.deepEqual(requestCount(), expected);
+    assert.deepEqual((await list()).map(row => row.agentId).sort(), previous.map(row => row.agentId).sort());
   });
 }
 
 await verifyProvider('F19.04', fileURLToPath(import.meta.url), async (viewer, fixture, { check, block }, browser) => {
-  await agents(async ({ page, ipc, fixture, methods }) => {
+  await agents(async session => {
+    const { page, ipc, fixture, methods } = session;
     const { agent, conversationId, orgs } = fixture;
     const read = async () => {
       const actor = (await ipc('agent.list')).agents.find(a => a.agentId === agent.agentId);
@@ -77,7 +149,7 @@ await verifyProvider('F19.04', fileURLToPath(import.meta.url), async (viewer, fi
       };
     };
     const original = await read();
-    await management(page, ipc, orgs[0], check);
+    await management(session, orgs[0], check);
     const info = await panel(page);
     const remove = button(info, '移出清单：测试一组');
     const returnToList = button(info, '放回清单：测试一组');
@@ -103,28 +175,42 @@ await verifyProvider('F19.04', fileURLToPath(import.meta.url), async (viewer, fi
       await remove.click();
       await button(page.getByRole('dialog'), '移出').click();
       await returnToList.waitFor();
-      await management(page, ipc, orgs[0], check, agent);
+      await management(session, orgs[0], check, agent);
+      await check('outcome', async () => assert.deepEqual(await read(), original));
     } else {
       block('action', 'Could not prepare a separate unlisted Agent');
     }
   });
-  await agents(({ page, ipc, fixture }) => management(page, ipc, fixture, check), {
+  await agents(session => management(session, session.fixture, check, null, true), {
     seed: ipc => ipc('org.create', { name: '测试新组', spaceId: randomUUID() }),
   });
 
   const [actor] = fixture.people;
-  const readOnly = async () => {
-    const { page } = viewer;
+  const readOnly = async (session, ungranted) => {
+    const { page, ipc } = session;
+    const effective = async () => (await ipc('service.grants', { org: fixture.org })).received
+      .filter(item => item.effective).map(item => item.grantId).sort();
+    const before = await effective();
+    assert.deepEqual(before, ungranted ? [] : [fixture.grant]);
     await openContacts(page);
     const row = page.locator('[data-contacts-group="agents"] .contacts__row').filter({ hasText: 'project-helper' });
+    await row.waitFor();
+    assert.match(await row.innerText(), /运行中|已停用|未运行|状态未确认/);
     await row.getByRole('button').first().click();
     const dialog = page.getByRole('dialog', { name: 'project-helper', exact: true });
     const text = await dialog.innerText();
     assert.ok(text.includes(actor.owner.replace(/^user:/, '')));
     assert.doesNotMatch(text, /编辑资料|移出清单|放回清单|授予调用/);
-    assert.ok(!viewer.methods.some(method => ['agent.org.add', 'agent.org.remove', 'service.grant'].includes(method)));
+    assert.deepEqual(await effective(), before);
+    await checkAccess(session, fixture.rosterMappings);
+    console.log('F19.04 after contact view', { ungranted, authorizedEcho: true, unauthorizedClosed: true });
+    assert.ok(!session.methods.some(method => ['agent.org.add', 'agent.org.remove', 'service.grant'].includes(method)));
   };
-  await check('recovery', readOnly);
+  await check('recovery', () => readOnly(viewer, false));
+  const observer = fixture.others[1];
+  await inBrowser({ root: observer, browser, socket: join(observer, 'state', 'daemon.sock'),
+    visit: session => check('recovery', () => readOnly(session, true)),
+  });
   const root = fixture.others[0];
   await inBrowser({ root, browser, socket: join(root, 'state', 'daemon.sock'), visit: async session => {
     const { page, ipc } = session;

@@ -15,7 +15,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNotifyUnavailable } from '../../../../components/notifications';
-import { agentDirectoryOf, useAgentDirectory, mergeOrganizationAgents, type AgentsApi } from '../../../agents';
+import { agentDirectoryOf, useAgentDirectory, useWaitingAgents, mergeOrganizationAgents, type AgentsApi } from '../../../agents';
 import { useAvatars, type AvatarKey, type AvatarPorts, type ResolvedAvatar } from '../../../avatar';
 import { resolveViewedOrgId, useJoinOrCreate, useMemberChat, useOrgDomain, useViewedOrgDetail, type OrgEntryShell } from '../../../org';
 import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
@@ -37,6 +37,7 @@ export interface ContactsAccess {
   readonly chat: boolean;
   readonly owner: string | null;
   readonly agentCreate: boolean;
+  readonly agentEdit: boolean;
 }
 
 export interface ContactsSources {
@@ -52,6 +53,7 @@ export interface ContactsController {
   readonly onOpen: (subject: ObjectPanelSubject) => void;
   readonly onMessage?: (row: ContactRow, targetUri: string | undefined) => void;
   readonly onCreateAgent?: () => void;
+  readonly onChooseModel?: (agentId: string) => void;
   readonly onJoinOrCreate?: () => void;
   readonly onRetryAgents: () => void;
   readonly retryingAgents: boolean;
@@ -165,6 +167,8 @@ export function useContactsController(
   useLayoutEffect(() => () => { revision.current++; },
     [gateway, viewedId, shell.currentOrgId, sources.agents, sources.chatTargets, access.chat, access.owner]);
 
+  const waiting = useWaitingAgents(sources.agents, directory.rows);
+
   function message(row: ContactRow, targetUri: string | undefined) {
     if (!access.chat || !targetUri || targetUri !== row.messageTarget) return;
     const attempt = ++revision.current;
@@ -227,6 +231,7 @@ export function useContactsController(
       error: agentStatus === 'error' ? '请重新读取本机 Agent。' : null,
       views,
       targets: agentTargets.targets,
+      waiting,
     },
     org: {
       owner: access.owner,
@@ -257,6 +262,9 @@ export function useContactsController(
     },
     ...(access.chat ? { onMessage: message } : {}),
     ...(access.agentCreate ? { onCreateAgent: () => shell.navigate({ page: 'agent-create' }) } : {}),
+    ...(access.agentEdit ? {
+      onChooseModel: (agentId: string) => shell.navigate({ page: 'agent-edit', agentId, tab: 'members', chooseModel: true }),
+    } : {}),
     ...(joinOrCreate ? { onJoinOrCreate: joinOrCreate } : {}),
     onRetryAgents: directory.reload,
     retryingAgents: directory.retrying === true,

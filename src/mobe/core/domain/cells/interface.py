@@ -19,13 +19,15 @@ from .reconcile.effects import (
 from .runtime import cell_cache_identity_conflict
 from .runtime.agents import (
     attached_earlier, begin_supervision, is_user_agent_cell, owes_repair, owned_harness_members,
-    refuse_agent_create, refuse_before_first_start, refuse_foreign_owner_launch, require_agent_cell,
+    refuse_agent_create, refuse_before_first_start, refuse_foreign_owner_launch,
+    repaired_detached_cell_valid, require_agent_cell,
 )
 from .runtime.layout import CELL_PATH_RULES
 from .user_agent.admin import refuse_user_agent_method
 from .user_agent.local_target import canonical_user_end
 from .user_agent.naming import (
     USER_AGENT_TEMPLATE,
+    is_user_agent,
     is_user_agent_address,
     refuse_user_agent_name,
     refuse_user_agent_target,
@@ -55,6 +57,7 @@ __all__ = [
     "cell_observation",
     "committed_user_storage",
     "handle_service_grants",
+    "is_user_agent",
     "is_user_agent_address",
     "is_user_agent_cell",
     "open_identity_cache",
@@ -67,5 +70,6 @@ __all__ = [
     "refuse_user_agent_name",
     "refuse_user_agent_target",
     "refuse_user_agent_work",
+    "repaired_detached_cell_valid",
     "require_agent_cell",
 ]

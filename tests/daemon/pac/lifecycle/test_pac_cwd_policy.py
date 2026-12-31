@@ -20,6 +20,7 @@ def test_daemon_runtime_creates_cwd_only_for_explicit_create_policy(
         _prepare_managed_agent_home=lambda _agent: None,
         _lifecycle_spec=lambda spec: spec,
         _run_lifecycle_operation=operations.append,
+        _start_workflow_agent=lambda spec, operation_id: operations.append((operation_id, spec)),
     )
     runtime = DaemonActorRuntime(application)
     marker = "pac:g:worker:1:effect"

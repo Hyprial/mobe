@@ -101,6 +101,19 @@ def test_bounded_labels_do_not_render_raw_provider_or_permission_details():
     assert "unknown" in text
 
 
+@pytest.mark.parametrize("reason,words", [
+    ("trust-wait", "等你在终端里确认是否信任这个文件夹"), ("program-starting", "正在启动"),
+    ("no-input-yet", "还没到输入框，可能在等你确认，请打开终端看看"), ("source-unavailable", "online"),
+])
+def test_the_list_never_calls_a_program_online_before_its_input_box(reason, words):
+    from mobe.cli.output.status import render_agent_list
+
+    row = {"actor": "a", "status": "online", "runState": {"state": "unknown", "reason": reason}}
+    text = str(render_agent_list({"ok": True, "agents": [row]}))
+    assert words in text and ("online" in text) is (words == "online")
+    assert "正在删除" in str(render_agent_list({"ok": True, "agents": [{**row, "status": "deleting"}]}))
+
+
 @pytest.mark.parametrize("payload", [None, {}, {"agents": None}, {"agents": "idle"}])
 def test_invalid_list_response_is_not_an_empty_fleet(monkeypatch, payload):
     monkeypatch.setattr(cli_support, "_daemon_request", lambda *a, **k: payload)

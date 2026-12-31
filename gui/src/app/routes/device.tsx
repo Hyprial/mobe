@@ -142,10 +142,12 @@ function DiagnosticsSection({ apis }: { readonly apis: DeviceApis }) {
   return <DiagnosticsView model={model} actions={actions} />;
 }
 
-function UpdatesSection({ apis, application = false }: { readonly apis: DeviceApis; readonly application?: boolean }) {
+function UpdatesSection({ apis, application = false, local = false }: {
+  readonly apis: DeviceApis; readonly application?: boolean; readonly local?: boolean;
+}) {
   const { autoupdate, configureUpdate, history, steps } = apis;
   const { model, actions } = useUpdatesController(application
-    ? { autoupdate, configureUpdate }
+    ? { autoupdate, configureUpdate, ...(local ? { status: apis.status, checkUpdate: apis.checkUpdate } : {}) }
     : { autoupdate, history, steps });
   const unavailable = useNotifyUnavailable();
   return <UpdatesView model={model} actions={actions} application={application}
@@ -302,7 +304,7 @@ function SettingsRoutePage({ ctx }: { readonly ctx: Ctx & { readonly route: Sett
   }
   return (
     <ShellPage title="更新" focusTitle onBack={() => ctx.shell.navigate({ page: 'settings' })} backLabel="返回用户设置">
-      <UpdatesSection apis={apis} application />
+      <UpdatesSection apis={apis} application local={ctx.capabilities.hostLink === undefined} />
     </ShellPage>
   );
 }

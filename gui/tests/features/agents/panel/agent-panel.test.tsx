@@ -26,6 +26,7 @@ import {
   type AgentPanelPorts,
 } from '../../../../src/features/agents/impl/panel/use-agent-panel-controller';
 import { createAgentPorts } from '../../../../src/features/agents/impl/ports/agent-ports';
+import { createTestAgentsApi } from '../../../unified-backend/agents-test-client';
 
 function Panel(props: AgentPanelControllerInput) {
   const { model, actions, deleteDialog } = useAgentPanelController(props);
@@ -89,15 +90,28 @@ function cellResult(): AgentCellGetResult {
   } as AgentCellGetResult;
 }
 
-const readLead = async () => ({
+const MODEL = 'test/m1';
+
+const readUnboundLead = async () => ({
   agentId: 'a.worker', member: 'lead', binding: null, operation: null, cleanupPending: false,
   cell: { revision: 3, intentMatches: null },
 });
 
+function readBoundMember(member: string, harness: 'claude' | 'codex' | 'pi') {
+  return async () => ({
+    agentId: 'a.worker', member, operation: null, cleanupPending: false,
+    binding: { bindingRef: 'b', bindingRevision: 1, configuration: {
+      harness, model: MODEL, schemaVersion: 2 as const, intentDigest: 'd',
+    } },
+    cell: { revision: 3, intentMatches: true },
+  });
+}
+
 function launchPorts() {
   const cell = cellResult();
   cell.cell.params['cell.entry'] = 'lead';
-  return { cellGet: async () => cell, readMember: readLead };
+  cell.cell.params['cell.members'] = { lead: { kind: 'claude', model: MODEL } };
+  return { cellGet: async () => cell, readMember: readBoundMember('lead', 'claude') };
 }
 
 function preview(expiresAt: number, operationId = 'op-1'): AgentDestroyPreviewResult {
@@ -283,6 +297,49 @@ describe('Agent panel on fake ports', () => {
     expect((await readTrialEntry(ports, 'a.worker'))?.matches(agent.uri)).toBe(true);
   });
 
+  it('says when the earlier conversation was not resumed', async () => {
+    mount({ list: async () => [row('online', { newSession: true })], cellGet: async () => cellResult() });
+
+    await screen.findByText('运行中 · 本机 · 没有可以接续的会话，已新开');
+  });
+
+  it('names the member that has the conversation of a member that was not started', async () => {
+    mount({ list: async () => [row('online', { sessionInUse: [{ member: 'second', usedBy: 'first' }] })],
+      cellGet: async () => cellResult() });
+
+    await screen.findByText('运行中 · 本机 · 成员 second 没有启动：会话正被成员 first 使用');
+  });
+
+  it.each([
+    ['ended', '更新 mobe 时，旧版打开的程序已经结束；如果当时正在回答，那次没答完的回答丢了。消息都还在'],
+    ['not-ended', '还不能确认旧版打开的程序已经结束，所以没有启动新的。消息都还在；发消息给它、手动启动或重启 mobe 时会再试一次，一直不行就重启电脑'],
+    ['unknown', '认不出这个程序是不是更新 mobe 之前打开的，所以没有动它。如果它收不到新消息，请停止这个 Agent 再启动'],
+  ])('shows the old program result next to the member: %s', async (result, message) => {
+    const api = createTestAgentsApi({
+      request: async () => ({
+        ok: true,
+        agents: [{
+          actor: 'worker',
+          agentId: 'a.worker',
+          uri: 'agent:acme:node-1:worker',
+          displayName: 'Worker',
+          owner: 'acme',
+          machine: 'node-1',
+          harness: 'claude',
+          cwd: '/work/worker',
+          runState: { state: 'idle', certainty: 'observed', observationHealth: 'current' },
+          oldPrograms: [{ member: 'second', result }],
+        }],
+        agentsWithoutRoutine: [],
+      }),
+    });
+    mount({ list: () => api.list(), cellGet: async () => cellResult() });
+
+    const text = `运行中 · 本机 · 成员 second：${message}`;
+    const status = await screen.findByText(text);
+    expect(status.textContent).toBe(text);
+  });
+
   it('shows the cell rows: harness and adapter counts, responsibility and the adapter it holds', async () => {
     const ports: AgentPanelPorts = { list: async () => [row('online')], cellGet: async () => cellResult() };
     const onOpenMembers = vi.fn();
@@ -335,6 +392,32 @@ describe('Agent panel on fake ports', () => {
     expect(runtime).not.toHaveBeenCalled();
   });
 
+  it.each(['claude', 'codex', 'pi'])('asks for a saved model before enabling %s', async (kind) => {
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const cell = cellResult();
+    cell.cell.params['cell.entry'] = 'lead';
+    cell.cell.params['cell.members'] = { lead: { kind } };
+    mount({ list: async () => [row('offline')], runtime, cellGet: async () => cell, readMember: readUnboundLead });
+
+    fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
+
+    expect(await screen.findByText(/先.*选.*模型/)).toBeVisible();
+    expect(runtime).not.toHaveBeenCalled();
+  });
+
+  it('enables agy directly without requiring a saved model', async () => {
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const cell = cellResult();
+    cell.cell.params['cell.entry'] = 'lead';
+    cell.cell.params['cell.members'] = { lead: { kind: 'agy' } };
+    mount({ list: async () => [row('offline')], runtime, cellGet: async () => cell, readMember: readUnboundLead });
+
+    fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
+
+    await waitFor(() => expect(runtime).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/先.*选.*模型/)).toBeNull();
+  });
+
   it.each(['cellGet', 'readMember'] as const)('refuses to launch when %s cannot verify the selected member', async (missing) => {
     const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
     const ports: AgentPanelPorts = { list: async () => [row('offline')], runtime, ...launchPorts(), [missing]: undefined };
@@ -349,17 +432,12 @@ describe('Agent panel on fake ports', () => {
     const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
     const cell = cellResult();
     cell.cell.params['cell.entry'] = 'review';
-    const readMember = vi.fn(async () => ({
-      agentId: 'a.worker', member: 'review', cleanupPending: false, operation: null,
-      cell: { revision: 3, intentMatches: true },
-      binding: { bindingRevision: 1, bindingRef: 'b', configuration: {
-        harness: 'codex' as const, model: 'test/m1', mode: 'interactive' as const, schemaVersion: 2 as const, intentDigest: 'd',
-      } },
-    }));
+    cell.cell.params['cell.members'] = { lead: { kind: 'claude' }, review: { kind: 'codex', model: MODEL } };
+    const readMember = vi.fn(readBoundMember('review', 'codex'));
     mount({ list: async () => [row('offline')], runtime, cellGet: async () => cell, readMember });
     fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
     await waitFor(() => expect(runtime).toHaveBeenCalledTimes(1));
-    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'review', harness: 'codex', mode: 'interactive' });
+    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'review', harness: 'codex' });
   });
 
   it.each([
@@ -384,11 +462,12 @@ describe('Agent panel on fake ports', () => {
   it('cancels or rechecks the directory decision before starting a Pi member', async () => {
     const cell = cellResult();
     cell.cell.params['cell.entry'] = 'lead';
-    cell.cell.params['cell.members'] = { lead: { kind: 'pi' } };
+    cell.cell.params['cell.members'] = { lead: { kind: 'pi', model: MODEL } };
     const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
     const cellGet = vi.fn(async () => structuredClone(cell));
     const shell = fakeShell();
-    const input = { agentId: 'worker', ports: { list: async () => [row('offline')], runtime, cellGet, readMember: readLead }, shell, avatar: { look: null, image: null } };
+    const readMember = readBoundMember('lead', 'pi');
+    const input = { agentId: 'worker', ports: { list: async () => [row('offline')], runtime, cellGet, readMember }, shell, avatar: { look: null, image: null } };
     const { result } = renderHook(() => useAgentPanelController(input));
     function start() {
       result.current.actions.onToggle?.(true);
@@ -407,22 +486,63 @@ describe('Agent panel on fake ports', () => {
     expect(shell.notify).not.toHaveBeenCalled();
   });
 
-  it('deduplicates runtime actions and ignores an answer after the panel closes', async () => {
+  it.each([
+    { on: true, dispatched: true, unknown: false },
+    { on: false, dispatched: true, unknown: false },
+    { on: true, dispatched: true, unknown: true },
+    { on: true, dispatched: false, unknown: false },
+  ])('refreshes only the shared directory after close ($on, $dispatched, $unknown)', async ({ on, dispatched, unknown }) => {
     let finish: (outcome: RuntimeActionOutcome) => void = () => {};
     const runtime = vi.fn(() => new Promise<RuntimeActionOutcome>((resolve) => { finish = resolve; }));
-    const list = vi.fn(async () => [row('offline')]);
-    const input = { agentId: 'worker', ports: { list, runtime, ...launchPorts() }, shell: fakeShell(), avatar: { look: null, image: null } };
+    const list = vi.fn(async () => [row(on ? 'offline' : 'online')]);
+    const input = { agentId: 'worker', ports: { list, runtime, ...launchPorts() }, shell: fakeShell(),
+      sessionIdentity: 'original', onRuntimeChange: vi.fn(), avatar: { look: null, image: null } };
     const { result, unmount } = renderHook(() => useAgentPanelController(input));
     await waitFor(() => expect(result.current.actions.onToggle).toBeDefined());
     act(() => {
-      result.current.actions.onToggle?.(true);
-      result.current.actions.onToggle?.(true);
+      result.current.actions.onToggle?.(on);
+      result.current.actions.onToggle?.(on);
     });
     await waitFor(() => expect(runtime).toHaveBeenCalledTimes(1));
     unmount();
-    await act(async () => { finish({ tone: 'status', text: '启动已受理。', dispatched: true }); });
+    await act(async () => {
+      finish({ tone: unknown ? 'error' : 'status', text: unknown ? '结果未知' : '操作已返回', dispatched, awaitingObservation: unknown });
+    });
+    expect(input.onRuntimeChange).toHaveBeenCalledTimes(dispatched ? 1 : 0);
     expect(input.shell.toast).not.toHaveBeenCalled();
+    expect(input.shell.notify).not.toHaveBeenCalled();
     expect(list).toHaveBeenCalledTimes(1);
+    expect(runtime).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not send a late stop result to another session or its panel', async () => {
+    let finish!: (outcome: RuntimeActionOutcome) => void;
+    const runtime = vi.fn(() => new Promise<RuntimeActionOutcome>(resolve => { finish = resolve; }));
+    const ports = { list: vi.fn(async () => [row('online')]), runtime, ...launchPorts() };
+    const original = { agentId: 'worker', ports, sessionIdentity: 'first', shell: fakeShell(),
+      onRuntimeChange: vi.fn(), avatar: { look: null, image: null } };
+    const next = { ...original, sessionIdentity: 'second', shell: fakeShell(), onRuntimeChange: vi.fn() };
+    const { result, rerender } = renderHook(input => useAgentPanelController(input), { initialProps: original });
+    await waitFor(() => expect(result.current.actions.onToggle).toBeDefined());
+    act(() => { result.current.actions.onToggle?.(false); });
+    expect(runtime).toHaveBeenCalledTimes(1);
+    rerender(next);
+    await act(async () => { finish({ tone: 'status', text: '已停止', dispatched: true }); });
+    expect(next.onRuntimeChange).not.toHaveBeenCalled();
+    expect(next.shell.toast).not.toHaveBeenCalled();
+    expect(runtime).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])('invalidates the shared Agent directory only for dispatched starts (%s)', async dispatched => {
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched });
+    const reload = vi.fn();
+    const list = vi.fn(async () => [row('offline', { main: true })]);
+    mount({ list, runtime, ...launchPorts() }, { onRuntimeChange: reload });
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    await act(async () => { fireEvent.click(toggle); });
+    expect(runtime).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledTimes(dispatched ? 1 : 0);
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
   });
 
   it('starts the agent, toasts the outcome and follows the reread row', async () => {
@@ -438,9 +558,38 @@ describe('Agent panel on fake ports', () => {
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '启用' })); });
 
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('true'));
-    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'lead', harness: 'claude', mode: 'headless' });
+    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'lead', harness: 'claude' });
     expect(shell.toast).toHaveBeenCalledWith('启动已受理，运行中。');
     expect(screen.getByText('运行中 · 本机')).toBeTruthy();
+  });
+
+  it.each([true, false])('keeps stop locked until the latest panel read settles (older first: %s)', async olderFirst => {
+    let finishOlder!: () => void;
+    let finishLatest!: () => void;
+    const older = new Promise<AgentDirectoryRow[]>(resolve => { finishOlder = () => resolve([row('online')]); });
+    const latest = new Promise<AgentDirectoryRow[]>(resolve => { finishLatest = () => resolve([row('offline')]); });
+    const list = vi.fn<NonNullable<AgentPanelPorts['list']>>()
+      .mockResolvedValueOnce([row('online')]).mockReturnValueOnce(older).mockReturnValueOnce(latest);
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const input = { agentId: 'worker', ports: { list, runtime }, shell: fakeShell(),
+      avatar: { look: null, image: null }, onRuntimeChange: vi.fn() };
+    const view = render(<Panel {...input} liveRun={JSON.stringify(row('online').runState)} />);
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    await act(async () => { fireEvent.click(toggle); });
+    expect(input.onRuntimeChange).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(2);
+    view.rerender(<Panel {...input} liveRun={JSON.stringify(row('offline').runState)} />);
+    expect(list).toHaveBeenCalledTimes(3);
+    if (olderFirst) await act(async () => { finishOlder(); });
+    expect(toggle).toBeDisabled();
+    fireEvent.click(toggle);
+    expect(runtime).toHaveBeenCalledExactlyOnceWith('stop', 'worker');
+    await act(async () => { finishLatest(); });
+    expect(toggle).toBeEnabled();
+    expect(toggle).not.toBeChecked();
+    if (!olderFirst) await act(async () => { finishOlder(); });
+    expect(toggle).not.toBeChecked();
+    expect(runtime).toHaveBeenCalledTimes(1);
   });
 
   it('stops the Agent once and uses its reread state and working directory', async () => {
@@ -515,7 +664,7 @@ describe('Agent panel on fake ports', () => {
     expect(screen.getByRole('heading', { name: 'Worker' })).toBeTruthy();
   });
 
-  it('bounces the switch back and toasts the declared text when stop fails', async () => {
+  it('keeps the observed state while stop is pending and reports a failed stop', async () => {
     let release: () => void = () => undefined;
     const runtime: RuntimeActionHandler = vi.fn(() => new Promise<RuntimeActionOutcome>((resolve) => {
       release = () => resolve({ tone: 'error' as const, text: '停止失败。', dispatched: true });
@@ -524,8 +673,12 @@ describe('Agent panel on fake ports', () => {
 
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('true'));
     fireEvent.click(screen.getByRole('switch', { name: '启用' }));
-    await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('false'));
-    expect((screen.getByRole('switch', { name: '启用' }) as HTMLButtonElement).disabled).toBe(true);
+    const pending = screen.getByRole('switch', { name: '启用' });
+    expect(pending).toBeDisabled();
+    expect(pending).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByText(/已停用|已停止/)).toBeNull();
+    fireEvent.click(pending);
+    expect(runtime).toHaveBeenCalledTimes(1);
 
     await act(async () => { release(); });
     await waitFor(() => expect((screen.getByRole('switch', { name: '启用' }) as HTMLButtonElement).disabled).toBe(false));
@@ -659,5 +812,33 @@ describe('Agent panel on fake ports', () => {
     expect(relativeTime(now - 5 * 60_000, now)).toBe('5 分钟前');
     expect(relativeTime(now - 3 * 3_600_000, now)).toBe('3 小时前');
     expect(relativeTime(now - 2 * 86_400_000, now)).toBe('2 天前');
+  });
+});
+
+describe('Agent panel state line while the program stands at its own question', () => {
+  const standing = (waiting: string, runtime = 'online') => ({ runState: { runtime, waiting } }) as Partial<AgentDirectoryRow>;
+
+  it.each([
+    ['trust', 'online', '等你在终端里确认是否信任这个文件夹'], ['trust', 'unknown', '等你在终端里确认是否信任这个文件夹'],
+    ['starting', 'unknown', '正在启动'],
+  ])('says %s (%s)', async (waiting, runtime, text) => {
+    mount({ list: async () => [row('online', standing(waiting, runtime))] });
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByText(/运行中 · 本机|状态未知/)).toBeNull();
+  });
+
+  it('reads the Agent again when the directory reports another state', async () => {
+    let current = row('online', standing('trust'));
+    const list = vi.fn(async () => [current]);
+    const ports: AgentPanelPorts = { list };
+    const input = { agentId: 'worker', ports, shell: fakeShell(), avatar: { look: null, image: null } };
+    const live = () => ({ liveRun: JSON.stringify(current.runState) });
+    const view = render(<Panel {...input} {...live()} />);
+    expect(await screen.findByText('等你在终端里确认是否信任这个文件夹')).toBeTruthy();
+    expect(list).toHaveBeenCalledTimes(1);
+    current = row('online');
+    view.rerender(<Panel {...input} {...live()} />);
+    expect(await screen.findByText('运行中 · 本机')).toBeTruthy();
+    expect(list).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,4 +1,8 @@
-"""Restart restore threshold and durable worker-state acceptance tests."""
+"""Restart restore threshold and durable worker-state acceptance tests.
+
+The Agents run in the terminal host.  A stand-in host answers that it has no
+terminal, so only the threshold and the policy decide who is started again.
+"""
 
 from __future__ import annotations
 
@@ -21,8 +25,9 @@ from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
 from mobe.cli.commands.doctor.commands import _restore_doctor_check
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
-from tests.support.restore_round import BatchRestore, restore_harnesses
+from tests.support.restore_round import BatchRestore, empty_terminal_host, restore_harnesses
 from tests.support.actor_hosts import new_actor_host
+from tests.support.members.model_binding import Provider, bind_launch
 from tests.support.runtime.environment import UNIT_USER_ID
 
 
@@ -97,14 +102,22 @@ class _PendingInbox:
         return (object(),) if self.pending else ()
 
 
+@pytest.fixture(autouse=True)
+def terminal_host():
+    with empty_terminal_host():
+        yield
+
+
 def _new_application(tmp_path: Path) -> DaemonApplication:
-    return DaemonApplication(
+    app = DaemonApplication(
         state_dir=tmp_path,
         socket_path=tmp_path / "daemon.sock",
         node_id="restore-node",
         owner="restore-owner", user_id=UNIT_USER_ID,
         **_deep_module_daemon_dependencies(),
     )
+    app.model_provider = Provider()
+    return app
 
 
 def _application(
@@ -129,7 +142,7 @@ def _application(
         restore_facts=lambda _actor: PacRestoreFacts(), close=lambda *_args: True
     )
     app.desired_state.upsert_harness(
-        HarnessLaunchSpec(harness="codex", name="worker", headless=True)
+        bind_launch(app, HarnessLaunchSpec(harness="codex", name="worker", headless=True))
     )
     return app
 
@@ -270,7 +283,7 @@ def test_restart_restores_the_same_set_after_legacy_keep_migration(
             first.agents.create(name)
             assert first.agents.record_activity(name) is True
             first.desired_state.upsert_harness(
-                HarnessLaunchSpec(harness="codex", name=name, headless=True)
+                bind_launch(first, HarnessLaunchSpec(harness="codex", name=name, headless=True))
             )
     finally:
         _close(first)

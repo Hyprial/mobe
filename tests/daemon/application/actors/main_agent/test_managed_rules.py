@@ -18,10 +18,12 @@ from mobe.core.domain.cells.reconcile.effects import resolve_member_desired_spec
 from mobe.core.domain.cells.structure import parse_structure
 from mobe.core.runtime.harness.turn_delivery.channel.templates import load_worker_channel_template
 from tests.daemon.application.actors.main_agent.test_reset import reset
+from tests.support.members.model_binding import configure_cells, save_agent_model
 from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
     application,
 )
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 ALLOW = [*load_worker_channel_template("managed-worker").bridge_tools(), "Bash(mobe:*)"]
 DENY = [
@@ -32,9 +34,11 @@ MAIN = {"allowedTools": ALLOW}
 
 
 @pytest.fixture
-def app(tmp_path, monkeypatch):
+def app(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name, **_: f"/usr/bin/{name}")
-    return application(tmp_path)
+    app = application(tmp_path_factory.mktemp("hc"))
+    assert configure_cells(app, monkeypatch) is not None
+    return app
 
 
 def _main(app):
@@ -44,6 +48,7 @@ def _main(app):
 
 
 def _start(app, name):
+    save_agent_model(app, name, "claude")
     assert app.handle("agent.start", {"name": name, "harness": "claude"})["ok"] is True
 
 

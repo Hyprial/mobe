@@ -36,8 +36,15 @@ from mobe.core.app.identity.impl.alias_resolver import (
 from mobe.core.app.application.actors.address_admission import (
     _AgentAddressAdmissionMixin,
 )
+from mobe.core.app.application.model_binding.waiting import waiting_fields
 from mobe.core.app.lifecycle.primitives import session_ref_for
 from mobe.core.edge.api.ipc.params import JsonObject
+
+
+def _ended_by_itself(row: Any) -> bool:
+    """A terminal member that is not running and was not stopped: a stop by the user removes the row."""
+
+    return row.status == "stopped" and not row.headless
 
 
 class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
@@ -113,16 +120,14 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         """Return the exact local transport identities claimed by an alias.
 
         Both message short-name resolution and P2 admission consume this one
-        projection, so a desired-state-only streaming harness cannot resolve
+        projection, so an Agent known only by its saved launch cannot resolve
         successfully and then be rejected by a narrower registry-only view.
         """
 
         candidates: set[str] = set()
-        from mobe.core.runtime.harness import is_streaming_spec
-
         state = self.desired_state.load()
         for spec in state.harnesses:
-            if is_streaming_spec(spec) and target in (spec.name, spec.nickname):
+            if target in (spec.name, spec.nickname):
                 candidates.add(self._canonical_harness_uri(spec.name, spec))
         agent = self.agents.get(target)
         if agent is not None:
@@ -310,6 +315,8 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         report = getattr(self._harnesses, "status", None)
         if not callable(report):
             return None
+        from .communications import worker_online
+
         statuses = report()
         if not isinstance(statuses, tuple | list):
             return None
@@ -322,7 +329,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             if status.get("adapter") is not None or is_adapter_provider(status.get("runtime")):
                 continue
             if name == actor:
-                return bool(status.get("running"))
+                return worker_online(self, status)
             if not actor.endswith(f":{name}") and not is_agent_id_segment(
                 actor.rpartition(":")[2]
             ):
@@ -331,12 +338,16 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
                 self._canonical_harness_uri(name, desired=desired) == actor
                 or name == actor
             ):
-                return bool(status.get("running"))
+                return worker_online(self, status)
         return None
 
     def _worker_session_ref(self, actor: str) -> str | None:
         """Project a managed worker session ref from the Harness authority."""
 
+        from .communications import session_allowed
+
+        if not session_allowed(self, actor):
+            return None
         snapshot = self._current_worker_snapshot()
         if snapshot is not None:
             return snapshot.session_ref_by_actor.get(actor)
@@ -361,11 +372,14 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         """Re-derive runtime bindings after a restart, before serving requests.
 
         Bindings are per daemon generation, so without this a restarted daemon
-        would forget that ``foo`` is already running headless and let a second
+        would forget that ``foo`` is already running and let a second
         connector claim the same URI -- the exact collision A1 forbids.
+
+        A member whose program ended by itself gets its address back but no
+        binding: it does not run, and a message to it must still arrive.
         """
 
-        from mobe.core.app.terminals.members import launch_resource_token, remember_member_binding
+        from mobe.core.app.terminals.members import interrupted_connector, launch_resource_token, remember_member_binding
         from mobe.core.domain.cells.interface import attached_earlier
 
         state = self.desired_state.load()
@@ -374,29 +388,38 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         registered = {
             agent.uri: agent.entity_token for agent in self.agents.list()
         } if routes is not None and any(
-            row.member != row.name and row.status == "running"
+            row.member != row.name and (row.status == "running" or _ended_by_itself(row))
             for row in state.harnesses
         ) else {}
         for spec in state.harnesses:
             owner_uri = self._agent_address(spec.name, spec.pinned_owner)
             if self.agents.find_destroy_plan(owner_uri) is not None or attached_earlier(self.agents.get(owner_uri)):
                 continue
+            if spec.harness == "external":
+                from .communications import allowed
+
+                if (interrupted_connector(self, launch_resource_token(state, spec))
+                        or not allowed(self, self.agents.get(owner_uri), spec)):
+                    continue
             running = spec.status == "running"
             agent = None
             if running or self.agents.get(owner_uri) is None:
                 agent = self._ensure_agent(
-                    owner_uri, harness=spec.harness, interactive=not spec.headless,
+                    owner_uri, harness=spec.harness,
                     cwd=spec.cwd, args=spec.args, provider=spec.model_provider, model=spec.model,
                 )
-            if not running:
+            if not running and not _ended_by_itself(spec):
                 continue
             actor = self._canonical_harness_uri(spec.name, spec)
-            binding = self._agent_liveness.bind(
-                actor,
-                harness=spec.harness,
-                runtime=RUNTIME_HEADLESS if spec.headless else RUNTIME_INTERACTIVE,
-                session_id=spec.session_ref,
-            )
+            if running:
+                binding = self._agent_liveness.bind(
+                    actor,
+                    harness=spec.harness,
+                    runtime=RUNTIME_HEADLESS if spec.headless else RUNTIME_INTERACTIVE,
+                    session_id=spec.session_ref,
+                )
+            else:
+                agent = self.agents.get(owner_uri)
             if (
                 routes is not None and spec.member != spec.name
                 and agent is not None and agent.uri == owner_uri
@@ -406,7 +429,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
                 if claim.changed:
                     key = (spec.harness, spec.name, f"{spec.harness}:{spec.member}")
                     self._seeded_member_routes[key] = (actor, claim.provenance.resource_token)
-            if not spec.headless and spec.harness in {'claude', 'pi', 'codex'}:
+            if running and not spec.headless and spec.harness in {'claude', 'pi', 'codex', 'agy'}:
                 remember_member_binding(self, spec, launch_resource_token(state, spec), binding)
 
     def _agent_name_for(self, actor: str) -> str | None:
@@ -436,7 +459,6 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         actor: str,
         *,
         harness: str,
-        interactive: bool,
         cwd: str | None = None,
         args: tuple[str, ...] = (),
         provider: str | None = None,
@@ -464,6 +486,12 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         from mobe.core.domain.pac.actors.marker import retain_managed_creation
 
         agent = expected_agent if expected_agent is not None else self.agents.current(name)
+        if harness == "external":
+            from mobe.core.domain.cells.interface import attached_earlier, is_user_agent
+
+            if agent is None or is_user_agent(agent) or attached_earlier(agent):
+                raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Missing communication identity")
+            return agent
         same_harness = agent is not None and (
             agent.capabilities.get("harness", agent.preferred_harness) == harness
         )
@@ -479,7 +507,6 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         )
         facts = runtime_capabilities(
             harness,
-            interactive=interactive,
             provider=effective_provider,
             model=effective_model,
             args=args,
@@ -586,7 +613,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             actor, harness=harness, runtime=runtime, refuse_runtimes=refuse_runtimes
         )
         self._ensure_agent(
-            actor, harness=harness, interactive=runtime == RUNTIME_INTERACTIVE,
+            actor, harness=harness,
             cwd=cwd, args=args, prepare_existing_home=True,
         )
         superseded = self._agent_liveness.displaced_by(
@@ -692,6 +719,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         credential_status = shared_credential_status(
             registry=self._agent_registry, agent=agent
         )
+        waiting = waiting_fields(self, agent)
         return {
             # ``Agent.to_json`` is also the durable/lifecycle round-trip form,
             # so it carries the internal ``entityToken`` incarnation fence;
@@ -711,11 +739,13 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             **self._agent_liveness.snapshot(spelling),
             "status": self._registered_agent_status(agent),
             **self._cell_run_state_field(agent.uri),
-            **self._startup_failure_field(agent),
+            **({} if waiting else self._startup_failure_field(agent)),
             **self._new_session_field(agent),
-            **self._restore_agent_projection(
+            **self._session_in_use_field(agent),
+            **self._old_programs_field(agent),
+            **(waiting or self._restore_agent_projection(
                 agent, now_ms=self._restore_now_ms()
-            ),
+            )),
             **(
                 {"sharedCredentials": credential_status}
                 if credential_status
@@ -726,13 +756,30 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         }
 
     def _new_session_field(self, agent: Agent) -> JsonObject:
-        snapshot = self._current_worker_snapshot()
-        report = getattr(self._harnesses, "status", None)
-        rows = snapshot.statuses if snapshot is not None else report() if callable(report) else ()
-        for row in rows:
-            if row.get("name") == agent.actor and row.get("restoreStatus") == "new-session":
-                return {"restoreStatus": "new-session"}
-        return {}
+        opened = agent.actor in getattr(self, "_new_conversations", ())
+        return {"restoreStatus": "new-session"} if opened else {}
+
+    def _old_programs_field(self, agent: Agent) -> JsonObject:
+        old = [{"member": member, "result": result} for (agent_id, member), result
+               in tuple(getattr(self, "_old_codex", {}).items()) if agent_id == agent.agent_id and result]
+        return {"oldPrograms": old} if old else {}
+
+    def _session_in_use_field(self, agent: Agent) -> JsonObject:
+        """Refused members whose conversation another member still has open, by the terminals of this moment."""
+        known = tuple(getattr(self, "_refused_for_session", ()))
+        members = {member for agent_id, member in known if agent_id == agent.agent_id}
+        if not members:
+            return {}
+        from mobe.core.app.terminals.members import pi_session_holder
+
+        refused = []
+        for row in self.desired_state.load().harnesses:
+            member = row.member or row.name
+            if (row.harness, row.name) == ("pi", agent.actor) and member in members:
+                holder = pi_session_holder(self, row, row.session_ref)
+                if holder is not None:
+                    refused.append({"member": member, "usedBy": holder})
+        return {"sessionInUse": refused} if refused else {}
 
     def _restore_agent_projection(
         self, agent: Agent, *, now_ms: int | None = None,

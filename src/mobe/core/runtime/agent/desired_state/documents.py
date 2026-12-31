@@ -6,10 +6,18 @@ session-agent effect records. The document keeps ``interactiveSessions``
 still be an array on read, its items are ignored, and it is written empty.
 A ``pendingSessionAgentEffects`` key is ignored like any unknown key.
 
+Runs without a terminal are gone (#2464, 2026-12-25): ``retired_runs`` reads what
+an older document says about them as terminals whose program ended.
+
 ``UNCONFIRMED_END`` marks, in the resource record of a stopped terminal launch,
 that its program ended by itself and no daemon ran on long enough afterwards to
 call that final.  It stands beside the status and is written with it.  Records of
 older versions have no mark, and older versions ignore it: such a stop is final.
+
+A connector resume stages the exact confirmed stop and its attempt on the
+resource until successful launch or rollback. The inverse stages its own
+attempt until the runtime acknowledges shutdown. The receipt alone cannot
+distinguish these cases from other starts and removals.
 """
 
 from __future__ import annotations
@@ -29,15 +37,17 @@ from mobe.kernel import DesiredStateError, HarnessLaunchSpec  # canonical defs (
 from .services import ServiceConnection, ServiceRegistry
 from .bindings import codec as binding_codec
 from .bindings.models import Binding, Operation, Cleanup
+from .retired_runs import ended_terminals
 
 
 from mobe.core.runtime.ports import AdapterSpec, split_legacy_launch_rows
-from mobe.kernel import DECLARED_HARNESSES
+from mobe.kernel import DECLARED_HARNESSES, MEMBER_HARNESSES
 from mobe.kernel import MemberLaunchKey
 
 SCHEMA_VERSION = 3
 
 UNCONFIRMED_END = "unconfirmedEnd"
+CONNECTOR_STOP_ATTEMPT = "connectorStopAttempt"
 
 
 SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4)
@@ -104,10 +114,82 @@ class DesiredState:
     model_agent_lifecycle: tuple[Cleanup, ...] = ()
 
     def __post_init__(self) -> None:
-        if any(spec.harness not in DECLARED_HARNESSES for spec in self.harnesses):
+        if any(spec.harness not in MEMBER_HARNESSES for spec in self.harnesses):
             raise DesiredStateError("desired harnesses must contain declared worker kinds only")
         if any(not isinstance(spec, AdapterSpec) for spec in self.adapters):
             raise DesiredStateError("desired adapters must contain AdapterSpec records")
+
+    def connector_rollback_source(self, request) -> StoredLifecycleResource:
+        """Check the original resource before terminal I/O and at the mutation."""
+        command = request.payload
+        stopped = command.restore_stopped
+        key = MemberLaunchKey(command.member or command.name, "external")
+        current = _harness_map(self).get(key)
+        resource = _resource_map(self).get(("harness", f"harness:external:{key.member}"))
+        if (not stopped or stopped.status != "stopped" or stopped.harness != "external"
+                or stopped.name != command.name or (stopped.member or stopped.name) != key.member
+                or (current is not None and current.name != command.name) or resource is None):
+            raise StoppedHarnessSuperseded("The connector no longer belongs to this member.")
+        if current in (None, stopped) or command.terminal_absent:
+            operation, _, ordinal = (command.expected_launch_attempt or "").rpartition(":forward:")
+            if (not ordinal.isdecimal() or not operation or operation != request.operation_id
+                    or request.attempt_token != f"{operation}:compensation:{ordinal}"):
+                raise StoppedHarnessSuperseded("The connector rollback belongs to another attempt.")
+        if current is None:
+            current = replace(stopped, status="running")
+        if current == stopped:
+            attempt = command.expected_launch_attempt if resource.active else request.attempt_token
+            if (not attempt or not command.expected_launch_attempt
+                    or resource.resource_token != request.expected_resource_token
+                    or resource.payload != {**stopped.to_json(), CONNECTOR_STOP_ATTEMPT: attempt}
+                    or harness_receipt_in_flight(self, resource)):
+                raise StoppedHarnessSuperseded("The pending connector stop changed.")
+            return replace(resource, active=True)
+        _check_connector_source(self, resource, current, stopped.connector_version,
+                                status="running", expected=request.expected_resource_token)
+        return resource
+
+    def connector_stop_pending(self, name: str) -> bool:
+        return any(r.domain == "harness" and r.resource_key == f"harness:external:{name}"
+                   and CONNECTOR_STOP_ATTEMPT in r.payload for r in self.lifecycle_resources)
+
+    def confirmed_connector_stop(self, stopped, token, forward, inverse, *, running=None, first=False) -> Self | None:
+        """Build a candidate for compare-and-save, contingent on checking hc at this version."""
+        key = f"harness:external:{stopped.member or stopped.name}"
+        resource = _resource_map(self).get(("harness", key))
+        if (stopped.status != "stopped" or stopped.harness != "external" or not token
+                or resource is None or resource.resource_token != token
+                or any(r.domain == "harness" and r.resource_key == key and not r.completed
+                       for r in self.lifecycle_receipts)):
+            return None
+        state = self
+        if running is not None:
+            if (running not in self.harnesses or running.harness != "external" or running.name != stopped.name
+                    or (running.member or running.name) != (stopped.member or stopped.name)
+                    or running.status != "running" or running.connector_version != stopped.connector_version
+                    or not resource.active or resource.payload != running.to_json()):
+                return None
+            state = replace(self, harnesses=tuple(stopped if r == running else r for r in self.harnesses))
+        elif first and not any((r.member or r.name) == (stopped.member or stopped.name) for r in self.harnesses):
+            if not resource.active or resource.payload != replace(stopped, status="running").to_json():
+                return None
+            return _with_external_resource(state, "harness", key, False, {})
+        elif (stopped not in self.harnesses
+              or resource.payload != {**stopped.to_json(), CONNECTOR_STOP_ATTEMPT: forward if resource.active else inverse}):
+            return None
+        return _with_external_resource(state, "harness", key, True, stopped.to_json())
+
+    def provisional_connector(self, receipt: StoredLifecycleReceipt) -> bool:
+        return (receipt.domain == "harness" and receipt.resource_key.startswith("harness:external:")
+                and self.connector_stop_pending(receipt.resource_key.removeprefix("harness:external:")))
+
+    def attested_receipts(self):
+        """A staged connector removal without a stop result cannot attest an inverse."""
+        for receipt in self.lifecycle_receipts:
+            if (not receipt.completed and not receipt.provenance.created_by_operation
+                    and self.provisional_connector(receipt)):
+                continue
+            yield receipt
 
     def harnesses_to_stop(self) -> tuple[HarnessLaunchSpec, ...]:
         """Include launched handover candidates that have not yet earned recovery."""
@@ -183,7 +265,7 @@ class DesiredState:
 
     @classmethod
     def from_json(cls, value: object) -> Self:
-        record = _record(value, "desired state")
+        record = ended_terminals(_record(value, "desired state"))
         version = record.get("schemaVersion")
         if type(version) is not int or version not in SUPPORTED_SCHEMA_VERSIONS:
             raise DesiredStateError(
@@ -355,6 +437,10 @@ def _endpoint_list(value: object, label: str) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _harness_map(state: DesiredState) -> dict[MemberLaunchKey, HarnessLaunchSpec]:
+    return {MemberLaunchKey(row.member or row.name, row.harness): row for row in state.harnesses}
+
+
 def _resource_map(
     state: DesiredState,
 ) -> dict[tuple[str, str], StoredLifecycleResource]:
@@ -394,6 +480,51 @@ def harness_receipt_in_flight(state: DesiredState, resource: StoredLifecycleReso
         and item.provenance.resource_token == resource.resource_token and not item.completed
         for item in state.lifecycle_receipts
     )
+
+
+def _check_connector_source(
+    state: DesiredState, resource: StoredLifecycleResource | None, current: HarnessLaunchSpec | None,
+    version: str | None, *, status: str, expected: str | None,
+) -> None:
+    """Check the stop being resumed or the launch being compensated before any reconciliation."""
+    if (current is None or current.status != status or current.connector_version != version
+            or resource is None or not resource.active or resource.payload != current.to_json()
+            or expected != (resource.resource_token if status == "running" else None)
+            or harness_receipt_in_flight(state, resource)):
+        raise StoppedHarnessSuperseded("The connector launch changed before the operation.")
+
+
+def _stage_connector_stop(
+    resource: StoredLifecycleResource, stopped: HarnessLaunchSpec, attempt: str,
+) -> StoredLifecycleResource:
+    """Do not confuse a pending resume or its inverse with an ordinary removal."""
+    return replace(resource, payload={**stopped.to_json(), CONNECTOR_STOP_ATTEMPT: attempt})
+
+
+def _retained_connector_stop(
+    state: DesiredState, receipt: StoredLifecycleReceipt, resource: StoredLifecycleResource | None,
+    *, compensated: bool,
+) -> StoredLifecycleResource | None:
+    """Only a failed start or its completed inverse can hand the exact stop back."""
+    owner = receipt.provenance
+    if (receipt.completed or not owner.changed or resource is None
+            or resource.resource_token != owner.resource_token
+            or resource.payload.get(CONNECTOR_STOP_ATTEMPT) != receipt.attempt_token):
+        return None
+    if compensated:
+        if owner.created_by_operation or resource.active or receipt.expected_resource_token != owner.resource_token:
+            return None
+    elif not owner.created_by_operation or not resource.active or receipt.expected_resource_token is not None:
+        return None
+    if any(item.domain == "harness" and item.resource_key == receipt.resource_key
+           and not item.completed and item is not receipt for item in state.lifecycle_receipts):
+        return None
+    for row in state.harnesses:
+        if (row.harness == "external" and row.status == "stopped"
+                and receipt.resource_key == f"harness:external:{row.member or row.name}"
+                and resource.payload == {**row.to_json(), CONNECTOR_STOP_ATTEMPT: receipt.attempt_token}):
+            return _reconcile_resource(None, "harness", receipt.resource_key, True, row.to_json())
+    return None
 
 
 def _with_external_resource(

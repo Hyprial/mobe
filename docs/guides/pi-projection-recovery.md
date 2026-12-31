@@ -1,15 +1,21 @@
 # Pi P2 settings and projection recovery
 
-P2 uses the explicit config source C as the restart configuration. The controlled
-Pi loader reads settings from its frozen native projection and the trusted
-project. Pi's settings setters change only in-memory preferences. Reload and
-session replacement read the configured inputs again. To persist a preference
-across starts, change C through the supported config workflow, not Pi's settings
-UI. Session transcript model/thinking entries are unchanged by this rule.
+P2 uses the explicit config source C as the restart configuration. mobe starts
+the installed `pi` program directly and never passes the frozen native projection
+as Pi's settings folder. On non-gateway starts mobe validates the frozen
+projection and any existing `PI_CODING_AGENT_DIR/models.json` read-only without
+writing `settings.json` or `models.json` into `PI_CODING_AGENT_DIR`; Pi keeps
+its own native settings, built-in or user-authored `models.json` definitions,
+and retry defaults there and never writes back to the frozen projection. Custom
+non-gateway `MOBE_OPENAI_BASE_URL` route injection is refused fail-closed; use
+native `PI_CODING_AGENT_DIR/models.json` or bind a Magpie model instead. To
+update projected agent configuration, change C through the supported config
+workflow, not Pi's settings UI. Session transcript model/thinking entries are
+unchanged by this rule.
 
-## Recognize the old-loader defect
+## Recognize the old defect
 
-The old controlled loader gave Pi a file-backed settings manager inside the
+Older mobe versions gave Pi a file-backed settings manager inside the
 frozen projection. A Pi setter could create an unplanned `settings.json` at
 0644, or change the contents of a seeded 0600 file. The resolver then reports:
 
@@ -18,7 +24,7 @@ frozen projection. A Pi setter could create an unplanned `settings.json` at
 
 The publication manifest does not record mode. Chmod cannot fix an extra file
 or changed content. The managed start path validates home custody; it does not repair
-projections. Start still refuses drift after the loader upgrade.
+projections. Start still refuses drift after the upgrade of mobe.
 
 Readiness now validates the existing projection for the current source revision.
 Its `config` member is `blocked` for invalid modes, links, missing/extra files or
@@ -61,7 +67,7 @@ custody state with `AGENT_CONFIG_REBIND_NOT_QUIESCENT`.
    and changes the binding under quiescence and CAS fences. It does not overwrite
    the corrupt projection. The returned differences are the recorded pre-rebind
    observation; a dry run does not reserve or authorize a later apply.
-5. Start the agent normally with the upgraded loader. The resolver publishes
+5. Start the agent normally. The resolver publishes
    a fresh private native projection from the new C root. Re-run readiness and
    check that the `config` member passes. This is not proof of provider access.
 

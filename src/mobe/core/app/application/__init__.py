@@ -24,7 +24,7 @@ from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.app.configuration.daemon_proxy.requests import DaemonProxyRequests
 from mobe.core.runtime.ports import BoundedCadence
 from mobe.core.edge.services.service_connect  import CatalogEntry
-from mobe.core.app.state_persistence  import StatePersistenceAuthority
+from mobe.core.app.state_persistence import StatePersistenceAuthority, daemon_incarnation_live
 from mobe.core.edge.api.ipc.ipc_request_owner  import IpcRequestOwner
 from mobe.core.domain.messaging.dispatch.runtime.diagnostics  import DispatchDiagnostics
 from mobe.core.edge.adapters.transport.network.routing.session_route_coordinator  import (
@@ -444,6 +444,7 @@ class DaemonApplication(
             lambda: StatePersistenceAuthority(
                 desired_store,
                 actor_host=self._actor_hosts.host_for("state-persistence"),
+                incarnation_live=daemon_incarnation_live(weakref.ref(self)),
             )
         )
         self.desired_state = self._state_persistence.desired

@@ -14,13 +14,20 @@ Decision record (A8, 2026-12-03; owner approved)
   (``_with_harness`` in ``application/actors/agent_start``); nothing here
   depends on where it is attached.
 
-Decision record (S9 layer C/E, 2026-12-09)
+Decision record (S9 layer C/E, 2026-12-09; save-before-start, 2026-12-25)
 - A gateway-bound launch refuses in ``prepare_launch`` with
   ``SERVICE_UNAVAILABLE`` (gateway-unavailable) or ``TARGET_NOT_FOUND``
-  (model-not-found), both in phase ``admission``.  Only the deleted
-  ``lifecycle.start`` surfaced them; ``agent.start`` answered
-  ``DAEMON_ERROR`` for an undeclared code, so both are declared here with
-  their closed phase/reason data.
+  (model-not-found), both in phase ``admission``.  A start that saves its
+  requested model first returns the configure refusal unchanged: the
+  configure declarations are reused here, so validate ``model-not-found``
+  and ``gateway-unavailable``/``gateway-refused`` plus the model binding
+  validate/bind reasons keep their closed data.  Only the deleted
+  ``lifecycle.start`` surfaced the admission pair; ``agent.start`` answered
+  ``DAEMON_ERROR`` for an undeclared code, so both shapes are declared here.
+  The internal save calls ``configure.service.handle`` directly and skips the
+  ``agent.model.*`` local-operator admission, so ``LOCAL_OPERATOR_REQUIRED`` is
+  not declared.  ``ORG_SOURCE_UNREACHABLE`` (Cell update OrgFS check) and
+  ``TARGET_NOT_AUTHORIZED`` (configure target ownership check) are on this path.
 - #2994 (2026-12-25): the check before a start refuses with the same two pairs.
   It and the launch add the optional ``problem``, a key of
   ``codes.MAGPIE_PROBLEMS``.
@@ -86,6 +93,7 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from .connector import START_CONNECTOR, admit_start
 from .lifecycle import (
     AGENT_START,
     _CREATE_ERRORS,
@@ -105,12 +113,12 @@ _START_PARAMS = {
             **_STRING,
             "description": "The registered agent to start in the background.",
         },
-        "mode": {"type": "string", "enum": ["headless", "interactive"], "default": "headless"},
         "member": _STRING,
         "sessionRef": _STRING,
         "args": {"type": "array", "items": {"type": "string"}},
         "effort": _STRING,
         "nickname": _STRING,
+        "connector": {**START_CONNECTOR, "x-mobe-http-forbidden": True},
         "harness": {
             "type": ["string", "null"],
             "minLength": 1,
@@ -150,9 +158,13 @@ _START_PARAMS = {
                 "and approves that canonical directory path for "
                 "this launch and automatic restoration of its saved launch intent. "
                 "It is not a one-shot permission. The Pi project guard still applies. "
-                "False refuses before mutation even with stored --approve; omitted "
-                "preserves existing stored-argument behavior. False does not revoke "
-                "prior approval; stop removes the running desired intent. Does not edit harnessArgs."
+                "False refuses before mutation even with stored --approve and does not "
+                "revoke prior approval. Omitted approves nothing new: Pi starts without "
+                "the folder's own extensions, and warnings say how to approve it, unless "
+                "args hold --approve, this member's saved launch was approved for the same "
+                "folder and it still leads there, or it is the workspace mobe made for the "
+                "Agent. agent.stop forgets the approval. An --approve in harnessArgs approves "
+                "no named folder. Does not edit harnessArgs."
             ),
         },
     },
@@ -175,7 +187,6 @@ _START_RESULT = {
                 "merely accepted never claims it."
             ),
         },
-        "mode": {"const": "interactive"},
         "terminal": _STRING,
         "sessionRef": _STRING,
         "harnessHandover": _HANDOVER,
@@ -276,8 +287,8 @@ def _start_inherited_create_errors() -> tuple[MethodError, ...]:
     return tuple(
         replace(error, description=(
             "The harness member is already running or belongs to another Agent. "
-            "For a running headless member, the message names its harness and gives 'mobe agent stop <name>'. "
-            "For a running interactive member, it suggests 'mobe agent tui attach'. "
+            "For a running Jev member, the message names its harness and gives 'mobe agent stop <name>'. "
+            "For any other running member, it suggests 'mobe agent tui attach'. "
             "A harness-bound create refusal may supply the live binding. "
             "If Agent restoration also failed, data includes restoreError."
         )) if error.code == AgentAlreadyRunning.code else error
@@ -365,16 +376,32 @@ def _start_launch_errors() -> tuple[MethodError, ...]:
     )
 
 
-def _model_launch_errors() -> tuple[MethodError, ...]:
-    from mobe.core.edge.adapters.harness.pi.interface import MODEL_START_FAILURES
+_ANY_JSON = {"type": ["string", "number", "boolean", "null", "array", "object"]}
 
-    return tuple(MethodError(code, data_schema={
-        "type": "object", "additionalProperties": False,
-        "properties": {"lastError": {"type": "string"}, "phase": {"const": phase},
-                       "reason": {"type": "string", "enum": list(reasons)}},
-        "dependentRequired": {"phase": ["reason"], "reason": ["phase"]},
-    }, description="The Pi connection/session precondition refused this start without credential fallback.")
-        for code, (phase, reasons) in MODEL_START_FAILURES.items())
+
+def _union_error_data(*branches: dict) -> dict:
+    return {
+        "type": "object",
+        "properties": {name: _ANY_JSON for branch in branches for name in branch.get("properties", {})},
+        "additionalProperties": False,
+        "anyOf": list(branches),
+    }
+
+
+def _merge_errors(*groups: tuple[MethodError, ...]) -> tuple[MethodError, ...]:
+    merged: dict[str, MethodError] = {}
+    for group in groups:
+        for error in group:
+            old = merged.get(error.code)
+            if old is None:
+                merged[error.code] = error
+            elif old.data_schema is None and error.data_schema is not None:
+                merged[error.code] = replace(old, data_schema=error.data_schema)
+            elif old.data_schema is not None and error.data_schema not in (None, old.data_schema):
+                merged[error.code] = replace(
+                    old, data_schema=_union_error_data(old.data_schema, error.data_schema)
+                )
+    return tuple(merged.values())
 
 
 _GATEWAY_LAUNCH_FAILURES = {
@@ -383,14 +410,26 @@ _GATEWAY_LAUNCH_FAILURES = {
 }
 
 
-def _gateway_launch_errors() -> tuple[MethodError, ...]:
-    return tuple(MethodError(code, data_schema={
+def _model_launch_errors() -> tuple[MethodError, ...]:
+    from mobe.core.edge.adapters.harness.pi.interface import MODEL_START_FAILURES
+    from ..model.schemas import ERRORS, GATEWAY_ERROR, MISSING_MODEL
+
+    launch = tuple(MethodError(code, data_schema={
+        "type": "object", "additionalProperties": False,
+        "properties": {"lastError": {"type": "string"}, "phase": {"const": phase},
+                       "reason": {"type": "string", "enum": list(reasons)}},
+        "dependentRequired": {"phase": ["reason"], "reason": ["phase"]},
+    }, description="The saved model of this member refused the start; nothing started.")
+        for code, (phase, reasons) in MODEL_START_FAILURES.items())
+    gateway = tuple(MethodError(code, data_schema={
         "type": "object", "additionalProperties": False,
         "properties": {"phase": {"const": "admission"}, "reason": {"const": reason},
                        "problem": {"enum": problems}},
         "dependentRequired": {"phase": ["reason"], "reason": ["phase"]},
     }, description="The model gateway refused admission of this gateway-bound launch; nothing started.")
         for code, (reason, problems) in _GATEWAY_LAUNCH_FAILURES.items())
+    configured = tuple(error for error in (*ERRORS, GATEWAY_ERROR, MISSING_MODEL) if error.data_schema is not None)
+    return _merge_errors((*launch, *gateway), configured)
 
 
 _START_ERRORS = _WRITE_ERRORS + (
@@ -415,7 +454,8 @@ _START_ERRORS = _WRITE_ERRORS + (
             "adapter start command instead."
         ),
     ),
-    MethodError(ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="Interactive launches require native authentication or a gateway without injected credentials."),
+    MethodError(ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED, data_schema=_START_ERROR_DATA, description="An Agent in a terminal cannot use a stored model key; choose a Magpie model for it, or use an Agent that is signed in."),
+    MethodError(ipc_errors.MODEL_SESSION_BUSY, data_schema=_START_ERROR_DATA, description="Another member of this Agent has the conversation open; stop it, or start without sessionRef."),
     MethodError(ipc_errors.TERMINAL_STILL_FINISHING, data_schema=_START_ERROR_DATA, description="The previous member terminal is still exiting."),
     MethodError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, data_schema=_START_ERROR_DATA, description="The private terminal host could not serve the launch."),
     MethodError(ipc_errors.TERMINAL_SOCKET_PATH_TOO_LONG, data_schema=_START_ERROR_DATA, description="The terminal socket path exceeds the platform limit."),
@@ -432,16 +472,35 @@ _START_ERRORS = _WRITE_ERRORS + (
     *_start_lifecycle_errors(),
     *_start_launch_errors(),
     *_model_launch_errors(),
-    *_gateway_launch_errors(),
+    MethodError(
+        ipc_errors.ORG_SOURCE_UNREACHABLE,
+        description=(
+            "Saving the requested model failed because the Agent Cell's OrgFS "
+            "source is unavailable; the start did not take effect."
+        ),
+    ),
 )
 
+
+def _with_restore_error_schema(schema: dict, restore_error: dict) -> dict:
+    updated = dict(schema)
+    if updated.get("additionalProperties") is False:
+        updated["properties"] = {**updated.get("properties", {}), "restoreError": restore_error}
+    for key in ("anyOf", "oneOf"):
+        if key in updated:
+            updated[key] = [_with_restore_error_schema(branch, restore_error) for branch in updated[key]]
+    return updated
+
+
 def _with_restore_error(error: MethodError) -> MethodError:
-    schema = dict(error.data_schema or {"type": "object", "additionalProperties": False})
     restore_error = {
         "type": "object", "properties": {"code": {"const": ipc_errors.RESUME_AGENT_RESTORE_FAILED}, "message": _STRING},
         "required": ["code", "message"], "additionalProperties": False,
     }
-    schema["properties"] = {**schema.get("properties", {}), "restoreError": restore_error}
+    schema = _with_restore_error_schema(
+        dict(error.data_schema or {"type": "object", "additionalProperties": False}),
+        restore_error,
+    )
     if error.code == AgentAlreadyRunning.code:
         binding_schema = dict(schema)
         del schema["required"]
@@ -457,13 +516,21 @@ AGENT_START_SPEC = MethodSpec(
     owner="daemon.agent.lifecycle",
     params_schema=_START_PARAMS,
     result_schema=_START_RESULT,
-    errors=(*map(_with_restore_error, _START_ERRORS), MethodError(ipc_errors.USER_AGENT_IMMUTABLE, description="The named agent is the owner's user agent, which is never administered; no data payload.")),
+    errors=(*map(_with_restore_error, _START_ERRORS),
+            MethodError(ipc_errors.LOCAL_OPERATOR_REQUIRED, description="Communication setup requires local IPC."),
+            MethodError(ipc_errors.USER_AGENT_IMMUTABLE, description="The named agent is the owner's user agent, which is never administered; no data payload.")),
     mode="unary",
     mutates=True,
     retry="never",
     audience=("local-operator", "bound-agent"),
     http_exposed=True,
-    http_binding=HttpBinding(IdentityBinding("none")),
+    http_binding=HttpBinding(
+        IdentityBinding("none"),
+        params_constraints={
+            "type": "object",
+            "properties": {"harness": {"type": ["string", "null"], "not": {"const": "external"}}},
+        },
+    ),
     confirmation="none",
     idempotency=IdempotencySpec(mode="never", scope="agent-background-start"),
 )
@@ -477,6 +544,7 @@ def agent_start(
 ) -> Any:
     from .entity import call_with_legacy_agent_errors
 
+    admit_start(app, params, trusted_message_origin=trusted_message_origin)
     return call_with_legacy_agent_errors(lambda: app.start_agent(dict(params)))
 
 

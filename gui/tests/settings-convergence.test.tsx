@@ -71,11 +71,15 @@ describe('settings user/org convergence', () => {
           return { operations: [], nextActions: [], ok: true, phase: 'serving', authenticated: true, owner: 'user:alice', deviceReady: true, initialized: true } as TResult;
         }
         if (method === 'autoupdate.configure') track = (params as { track: string }).track;
+        if (method === 'daemon.status') return { running: true, version: '0.5.7', phase: 'serving' } as TResult;
+        if (method === 'autoupdate.check') {
+          return { currentVersion: '0.5.7', availableVersion: '0.5.8', track, availableDecision: 'upgrade' } as TResult;
+        }
         return { ...(published.result as object), track } as TResult;
       },
     }, {
       interfaceVersion: 1, driver: 'contract-mock', phase: 'ready', generation: 'test', catalogDigest: 'test',
-      methods: ['onboarding.status', 'autoupdate.status', 'autoupdate.configure'].map((name) => ({
+      methods: ['onboarding.status', 'daemon.status', 'autoupdate.status', 'autoupdate.configure', 'autoupdate.check'].map((name) => ({
         name, callable: true, state: 'available', mutates: name === 'autoupdate.configure',
       })),
       verifiedWrites: ['autoupdate.configure'],
@@ -93,11 +97,17 @@ describe('settings user/org convergence', () => {
     expect(await screen.findByText(/共用此安装的所有配置目录.*下次升级生效，不会自动降级/)).toBeInTheDocument();
     const select = await screen.findByRole('combobox', { name: '更新轨道' });
     expect(select).toHaveTextContent('nightly');
+    expect(await screen.findByText(/当前版本.*0\.5\.7/)).toBeInTheDocument();
+    expect(calls.some(({ method }) => method === 'autoupdate.check')).toBe(false);
+    await user.click(await screen.findByRole('button', { name: '检查更新' }));
+    expect(await screen.findByText(/有可用更新.*0\.5\.8/)).toBeInTheDocument();
     await user.click(select);
     await user.click(await screen.findByRole('option', { name: 'internal' }));
     await waitFor(() => expect(select).toHaveTextContent('internal'));
+    expect(screen.queryByText(/有可用更新/)).toBeNull();
     expect(calls.filter(({ method }) => method.startsWith('autoupdate.'))).toEqual([
       { method: 'autoupdate.status', params: {} },
+      { method: 'autoupdate.check', params: {} },
       { method: 'autoupdate.configure', params: { track: 'internal' } },
       { method: 'autoupdate.status', params: {} },
     ]);

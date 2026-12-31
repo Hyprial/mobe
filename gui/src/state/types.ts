@@ -214,8 +214,6 @@ export type AppAction =
       readonly source?: string;
       readonly autoDismiss?: boolean;
       readonly action?: NoticeAction;
-      /** Account the notice belongs to; it is dropped when another one is signed in. Omit when it is raised at once. */
-      readonly identity?: string;
     }
   | { readonly type: 'dismiss-notice'; readonly id: number }
   | { readonly type: 'session-identity'; readonly identity: string | null };

@@ -72,6 +72,10 @@
   overflow-wrap: anywhere;
 }
 
+.contacts__row > .ui-notice {
+  grid-column: 1 / -1;
+}
+
 .contacts__message-unconfirmed {
   display: inline-flex;
   align-items: center;

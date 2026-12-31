@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
-# S8b (2026-12-07, t1rd ruling A applied to the remaining runners): the
-# executor's ``manual`` actor gets its write identity from the formal
-# ``agent start`` entry, not the retired ``session.register`` +
-# ``session.heartbeat`` pair.  It is a second daemon-started headless member on
-# the same shim, but the wrapper runs the fixture in plain ``complete`` mode
-# for it (turns end, no flag is touched), so the runner still drives every
-# manual completion, set and reset.  The wrapper records the
-# ``MOBE_WORKER_ACTOR`` / ``MOBE_WORKER_SESSION_REF`` the daemon minted; the
-# PAC write fence accepts that pair and still refuses a forged ref.  Liveness
-# comes from the supervised worker, so no heartbeat is sent and nothing is
-# re-registered after the executor restarts.
-"""Two real isolated daemons, native fixture, explicit delegated return custody."""
+# Decisions (#2464, 2026-12-25):
+# - Both Agents of the executor are real Pis in terminals, and only their model is scripted (_workflow_agents.py). The
+#   origin has no Agent, so it needs neither Pi nor Magpie.
+# - ``borrowed`` reads its steps and completes or fails them with its own tools. ``manual`` reads its steps too, but the
+#   model leaves them alone, because the runner drives every completion, set and reset under that Agent's session.
+# - That session is the ``sessionRef`` that ``agent start`` prints. The PAC write fence accepts it and still refuses a
+#   forged one, also after both daemons restarted.
+# - Without Pi or Magpie the result is BLOCKED.
+"""Two real isolated daemons, real Pi Agents, explicit delegated return custody."""
 
 from __future__ import annotations
 
@@ -19,7 +16,6 @@ import json
 import os
 from contextlib import closing
 from pathlib import Path
-import shlex
 import sqlite3
 import sys
 import tempfile
@@ -28,7 +24,9 @@ import time
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _daemon_runner import IsolatedDaemon, free_tcp_endpoint
+from _daemon_runner import IsolatedDaemon, free_tcp_endpoint, teardown_guard
+from _terminal_agents import stopped_afterwards
+from _workflow_agents import FAIL_TASK, create_worker, missing_prerequisites, start_worker, worker_pid, working_model
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location(
@@ -36,25 +34,13 @@ _spec = importlib.util.spec_from_file_location(
 )
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
-wait, pid_gone, worker_pid = gate.wait, gate.pid_gone, gate.worker_pid
-agent_uri = gate.agent_uri
-
-
-def manual_session(root, actor, timeout=45.0):
-    """The daemon-minted session ref the member's carrier received."""
-
-    records = root / "worker-sessions"
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        for record in sorted(records.iterdir(), key=lambda item: item.stat().st_mtime):
-            owner, _, ref = record.read_text().strip().partition(" ")
-            if owner == actor and ref:
-                return ref
-        time.sleep(0.2)
-    raise AssertionError(f"no minted worker session for {actor}")
+wait, pid_gone = gate.wait, gate.pid_gone
 
 
 def main():
+    if missing := missing_prerequisites():
+        print(f"RESULT BLOCKED E2E-015 PAC-CROSS-NODE {'; '.join(missing)}", flush=True)
+        return 2
     root = Path(tempfile.mkdtemp(prefix="pac-cross-")).resolve()
     executable = Path(
         os.environ.get("MOBE_BIN", str(ROOT / ".venv/bin/mobe"))
@@ -65,41 +51,24 @@ def main():
         executable, root / "executor", "pac-executor", connect=endpoint
     )
     executor.env["MOBE_OWNER"] = "e2e-other"
-    for daemon in (origin, executor):
-        binary = daemon.root / "bin"
-        binary.mkdir(parents=True)
-        wrapper = binary / "codex"
-        records = daemon.root / "worker-sessions"
-        records.mkdir(mode=0o700)
-        wrapper.write_text(
-            "#!/bin/sh\nprintf '%s %s\\n' \"$MOBE_WORKER_ACTOR\" "
-            "\"$MOBE_WORKER_SESSION_REF\" > "
-            + shlex.quote(str(records))
-            + "/$$\nexport FAKE_CODEX_MODE=pac-complete\n"
-            "if grep -qxF -- \"$MOBE_WORKER_ACTOR\" "
-            + shlex.quote(str(daemon.root / "complete-actors"))
-            + " 2>/dev/null; then export FAKE_CODEX_MODE=complete; fi\n"
-            "export FAKE_CODEX_LOG="
-            + shlex.quote(str(daemon.root / "protocol.jsonl"))
-            + "\nexec "
-            + shlex.quote(sys.executable)
-            + " "
-            # Hard cut C07: the carrier injects the summary only; the shim
-            # reads the body back as the worker before the fixture acts.
-            + shlex.quote(str(ROOT / "contract/e2e/_pac_complete_codex.py"))
-            + ' "$@"\n'
-        )
-        wrapper.chmod(0o700)
-        daemon.env.update(
-            PATH=str(binary) + os.pathsep + daemon.env.get("PATH", ""),
-            CODEX_HOME=str(daemon.root / "codex-home"),
-            UV_CACHE_DIR=str(daemon.root / "uv-cache"),
-        )
-    started = []
+    with working_model(executor) as model:
+        run(root, origin, executor, model)
+    print(f"RESULT PASS PAC-CROSS-NODE root={root} cleanup=PASS")
+    return 0
+
+
+def run(root, origin, executor, model):
     owned_pids = []
-    try:
+
+    def programs_gone():
+        for pid in set(owned_pids):
+            wait("Agent PID cleanup", lambda: pid_gone(pid), timeout=15)
+
+    with (
+        teardown_guard(programs_gone, record=lambda detail: print(f"RESULT FAIL teardown {detail}", flush=True)),
+        stopped_afterwards(executor, origin),
+    ):
         for daemon in (origin, executor):
-            started.append(daemon)
             daemon.start()
             wait(
                 "daemon restore",
@@ -107,40 +76,14 @@ def main():
                     daemon.request("ping", {}).get("restore", {}).get("complete", True)
                 ),
             )
-        # Project an isolated native config for the borrowed worker: the Codex
-        # app-server reads <config>/native/codex/config.toml at ``config/read``
-        # and fails its launch without it (same shape as the unified runner).
-        personality = root / "borrowed-personality"
-        config = personality / "native/codex/config.toml"
-        config.parent.mkdir(parents=True)
-        config.write_text('cli_auth_credentials_store = "ephemeral"\nmodel = "fixture"\n')
-        config.chmod(0o600)
-        workspace = executor.root / "borrowed-workspace"
-        workspace.mkdir(mode=0o700, exist_ok=True)
-        executor.command(
-            "agent", "create", "--name", "borrowed", "--config", str(personality),
-            "--cwd", str(workspace), "--json",
-        )
-        executor.command(
-            "agent", "start", "codex", "--name", "borrowed", "--headless", "--json"
-        )
-        actor = agent_uri(executor, "borrowed")
-        manual_workspace = root / "manual-workspace"
-        manual_workspace.mkdir(mode=0o700)
-        executor.command(
-            "agent", "create", "--name", "manual", "--config", str(personality),
-            "--cwd", str(manual_workspace), "--json",
-        )
-        manual = agent_uri(executor, "manual")
-        (executor.root / "complete-actors").write_text(manual + "\n")
-        started_manual = executor.command(
-            "agent", "start", "codex", "--name", "manual",
-            "--cwd", str(manual_workspace), "--headless", "--json",
-        )
-        assert started_manual.get("ok") is True, started_manual
-        session = manual_session(executor.root, manual)
-        worker = worker_pid(executor.root, "borrowed")
-        owned_pids.extend((worker, worker_pid(executor.root, "manual")))
+        actor = create_worker(executor, "borrowed")
+        manual = create_worker(executor, "manual")
+        model.left_alone.add(manual)
+        borrowed_session = start_worker(executor, "borrowed", root / "borrowed-workspace")
+        session = start_worker(executor, "manual", root / "manual-workspace")
+        assert session != borrowed_session, "two Agents have one session"
+        worker = worker_pid(executor, "borrowed")
+        owned_pids.extend((worker, worker_pid(executor, "manual")))
 
         def dispatch(
             name, task="Do the requested work.", owner=actor, role="execute", **extra
@@ -167,7 +110,7 @@ def main():
             return origin.command("workflow", "inspect", graph, "--json")
 
         graph = dispatch("native")
-        wait("remote native completion", lambda: status(graph)["state"] == "completed")
+        wait("remote completion", lambda: status(graph)["state"] == "completed")
         os.kill(worker, 0)
         with closing(sqlite3.connect(origin.root / "state/pac-graph.sqlite3")) as db:
             assert (
@@ -184,14 +127,14 @@ def main():
                 == 0
             )
         print(
-            "PASS remote native CLI completion; one authoritative graph; borrow remains alive",
+            "PASS remote completion by the Agent; one authoritative graph; borrow remains alive",
             flush=True,
         )
 
-        failed = dispatch("native-failure", task="fixture:turn-fail")
+        failed = dispatch("reported-failure", task=FAIL_TASK)
         wait("remote failure policy", lambda: status(failed)["state"] == "failed")
         os.kill(worker, 0)
-        print("PASS remote native failure return; no borrowed actor stop", flush=True)
+        print("PASS remote failure reported by the Agent; no borrowed actor stop", flush=True)
 
         def binding(graph):
             row = wait(
@@ -388,8 +331,8 @@ def main():
         )
         removed = origin.command("routine", "remove", "remote-routine", "--json")
         assert removed["removed"] is True, removed
-        latest_worker = worker_pid(executor.root, "borrowed")
-        owned_pids.extend((latest_worker, worker_pid(executor.root, "manual")))
+        latest_worker = worker_pid(executor, "borrowed")
+        owned_pids.extend((latest_worker, worker_pid(executor, "manual")))
         os.kill(latest_worker, 0)
         print(
             "PASS remote routine dispatch and removal leaves borrowed actor alive",
@@ -399,14 +342,6 @@ def main():
             with closing(sqlite3.connect(daemon.root / "state/pac-graph.sqlite3")) as db:
                 assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
                 assert not db.execute("PRAGMA foreign_key_check").fetchall()
-    finally:
-        for daemon in reversed(started):
-            daemon.stop()
-            daemon.wait_stopped()
-        for pid in set(owned_pids):
-            wait("fixture PID cleanup", lambda: pid_gone(pid), timeout=15)
-    print(f"RESULT PASS PAC-CROSS-NODE root={root} cleanup=PASS")
-    return 0
 
 
 if __name__ == "__main__":
