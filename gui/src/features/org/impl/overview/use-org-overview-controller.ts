@@ -51,6 +51,7 @@ export interface OrgOverviewController {
   readonly onRequestJoin?: () => void;
   readonly identityRetry: 'idle' | 'pending' | 'done';
   readonly identityIssue?: string;
+  readonly detailMembersStatus?: 'loading' | 'ready' | 'error';
   readonly onRetry: () => void;
 }
 
@@ -67,6 +68,7 @@ export interface ViewedOrgDetail {
   readonly retryState: OrgOverviewController['identityRetry'];
   readonly viewedId: string | null;
   readonly detailError: string | null;
+  readonly detailMembersStatus?: 'loading' | 'ready' | 'error';
   readonly membersReadStatus: 'loading' | 'ready' | 'error';
   readonly readToken: number;
   readonly isCurrentRead: (token: number) => boolean;
@@ -91,6 +93,7 @@ export function useViewedOrgDetail(
   const [failure, setFailure] = useState<{ readonly scope: typeof scope; readonly message: string } | null>(null);
   const [membersRead, setMembersRead] = useState<{ readonly scope: typeof scope; readonly status: ViewedOrgDetail['membersReadStatus'] }>({ scope, status: 'loading' });
   const readToken = useRef(0);
+  const detailMembersStatus = viewedId === null ? undefined : snapshot.details[viewedId]?.membersStatus;
 
   useEffect(() => () => {
     request.current = null;
@@ -138,6 +141,7 @@ export function useViewedOrgDetail(
     viewedId,
     retryState: manualRead?.scope !== scope ? 'idle' : manualRead.pending ? 'pending' : 'done',
     detailError: failure?.scope === scope ? failure.message : null,
+    detailMembersStatus,
     membersReadStatus: membersRead.scope === scope ? membersRead.status : 'loading',
     readToken: readToken.current,
     isCurrentRead: (token) => token === readToken.current,
@@ -261,6 +265,7 @@ export function useOrgOverview(
       : undefined,
     identityRetry: viewed.retryState,
     identityIssue: detailError ?? (viewedId ? snapshot.details[viewedId]?.identityIssue : undefined),
+    detailMembersStatus: viewed.detailMembersStatus,
     onRetry: retry,
   };
 }

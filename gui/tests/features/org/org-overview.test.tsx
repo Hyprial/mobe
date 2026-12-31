@@ -244,6 +244,28 @@ describe('viewed organisation detail', () => {
     expect(hook.result.current.membersReadStatus).not.toBe('ready');
   });
 
+  it('does not reuse a locally ready roster after the provider marks the detail read failed', async () => {
+    const refresh = vi.fn<OrgGateway['refresh']>().mockResolvedValue({ kind: 'ok', value: undefined });
+    const org: OrgSummary = {
+      id: 'group-a', name: 'group-a', kind: 'work', role: 'member', lifecycle: 'active', ownerLabel: null,
+      authorityDevice: null, deviceCount: 1, parentId: null, tailnetId: null, spaceId: 'space-a',
+    };
+    const detail: OrgDetail = {
+      membersStatus: 'error',
+      people: [{ id: 'me', displayName: 'Me', account: 'user:me', role: 'member', source: 'orgfs', sync: 'synced', isMe: true, machineIds: [], agentIds: [] }],
+      agents: [], machines: [], network: null, spaces: [], files: {}, trash: {}, filesStatus: 'ready', config: null, routes: null, stats: null, updatedAt: null,
+    };
+    const source = {
+      initial: { ...UNWIRED_SNAPSHOT, status: 'ready' as const, orgs: [org], details: { 'group-a': detail } },
+      createGateway: () => ({ ...createUnwiredGateway(), refresh }),
+    };
+    const hook = renderHook(() => useViewedOrgDetail({ currentOrgId: null }, 'group-a', 'members', 9), {
+      wrapper: ({ children }: { readonly children: ReactNode }) => <OrgDomainProvider source={source}>{children}</OrgDomainProvider>,
+    });
+    await waitFor(() => expect(hook.result.current.detailMembersStatus).toBe('error'));
+    expect(hook.result.current.detailMembersStatus).toBe('error');
+  });
+
   it('starts a fresh detail read when returning to an organisation whose read failed', async () => {
     const load = vi.fn<OrgGateway['loadOrgDetail']>().mockImplementation(async (id) => ({ kind: 'failed', message: id }));
     const hook = detailHarness(load);

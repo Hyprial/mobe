@@ -191,6 +191,7 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
     && org.spaceId !== null
     && model.people !== null
     && model.membersReadStatus === 'ready'
+    && controller.detailMembersStatus === 'ready'
     && readable
     && rowsMatchSpace
     && networkMatchesOrg
