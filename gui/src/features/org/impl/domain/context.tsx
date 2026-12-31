@@ -159,6 +159,25 @@ export function OrgDomainProvider({
     autoloaded.current = gateway;
     void gateway.refresh(null);
   }, [source, gateway]);
+  useEffect(() => {
+    if (!source.autoload) return undefined;
+    let active = true;
+    let refreshing = false;
+    const recover = () => {
+      if (!active || refreshing || document.visibilityState === 'hidden') return;
+      const current = snapshotRef.current;
+      if (current.status !== 'error' && current.status !== 'unwired') return;
+      refreshing = true;
+      void gateway.refresh(null).finally(() => {
+        refreshing = false;
+      });
+    };
+    window.addEventListener('online', recover);
+    return () => {
+      active = false;
+      window.removeEventListener('online', recover);
+    };
+  }, [gateway, source.autoload]);
   const waitingForMembership = source.autoload && needsMembershipCheck(snapshot);
   useEffect(() => {
     if (!waitingForMembership) return;

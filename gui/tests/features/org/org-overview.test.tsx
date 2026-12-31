@@ -4,7 +4,7 @@
  * 文件页签只读，以及旧账号邀请入口在契约过渡时隐藏。
  */
 import type { ReactNode } from 'react';
-import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DomainError, type RequestDiagnostics } from '../../../src/client';
 import { createUnwiredGateway, OrgDomainProvider, UNWIRED_SNAPSHOT, useViewedOrgDetail, type OrgDetail, type OrgGateway, type OrgResult, type OrgSummary } from '../../../src/features/org';
@@ -173,6 +173,23 @@ function detailHarness(loadOrgDetail: OrgGateway['loadOrgDetail']) {
 }
 
 describe('viewed organisation detail', () => {
+  it('recovers an autoload source after the same-window connection returns', async () => {
+    const refresh = vi.fn<OrgGateway['refresh']>().mockResolvedValue({ kind: 'failed', message: 'offline' });
+    const source = {
+      autoload: true,
+      initial: { ...UNWIRED_SNAPSHOT, status: 'error' as const, readError: 'offline' },
+      createGateway: () => ({ ...createUnwiredGateway(), refresh }),
+    };
+    render(<OrgDomainProvider source={source}><div /></OrgDomainProvider>);
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    refresh.mockClear();
+
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(refresh).toHaveBeenCalledWith(null);
+  });
+
   it('keeps a cached members page unconfirmed until the current navigation refresh succeeds', async () => {
     let finish!: (result: OrgResult) => void;
     const refresh = vi.fn<OrgGateway['refresh']>().mockImplementation(() => new Promise<OrgResult>(resolve => { finish = resolve; }));
