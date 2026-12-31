@@ -452,7 +452,8 @@ export class GroupChatController {
             this.mergeEntryNames(groupId, page.memberNames);
           }
           this.entry(groupId, {
-            ...progress, historyStatus: 'ready', historyError: undefined, stale: undefined, membershipStatus: undefined,
+            ...progress, loadingMore: this.snapshot.entries[groupId].loadingMore === true,
+            historyStatus: 'ready', historyError: undefined, stale: undefined, membershipStatus: undefined,
             messages: mergeGroupMessages([], this.rawEntries.get(groupId) ?? [], groupId, this.context, this.port.identity),
           });
         },

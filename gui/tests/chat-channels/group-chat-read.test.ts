@@ -191,6 +191,7 @@ describe('GroupChatController read budget and state', () => {
     const older = controller.loadMore(GROUP_ID);
     void controller.refresh();
     expect(history).toHaveBeenCalledTimes(2);
+    expect(controller.getSnapshot().entries[GROUP_ID].loadingMore).toBe(true);
     finishOlder({ entries: [old, withdrawn], nextCursor: null });
     await older;
     await vi.waitFor(() => expect(controller.getSnapshot().entries[GROUP_ID].messages.map(row => row.id))
