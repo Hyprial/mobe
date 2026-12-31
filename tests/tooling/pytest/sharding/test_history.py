@@ -131,3 +131,45 @@ def test_reject_failed_invalid_or_unmapped_case(bad):
     data = f'<testsuites><testsuite name="pytest" tests="1" errors="0" failures="0" skipped="0">{node}</testsuite></testsuites>'
     with pytest.raises(ValueError):
         history.timings(data.encode(), {} if bad == 'time="1"/>' else {"tests.test_a": "a"})
+
+
+def test_score_only_after_training_and_only_with_old_assignment(tmp_path):
+    from scripts.ci import replay_pytest_shards as replay
+
+    raw = history.generate([bundle(tmp_path / str(i), i) for i in range(1, 6)])
+    holdout = bundle(tmp_path / "6", 6)
+    stamp = "2026-12-31T00:00:00Z"
+    end = "2026-12-31T00:00:10Z"
+    for root in (holdout, tmp_path / "1"):
+        run = json.loads((root / "run.json").read_bytes())
+        (root / "run.json").write_text(json.dumps(dict(run, created_at=stamp)))
+        jobs = json.loads((root / "jobs.json").read_bytes())
+        for job in jobs["jobs"]:
+            job["completed_at"] = end
+            job["steps"].append(dict(name="Run the shard", started_at=stamp, completed_at=end))
+        (root / "jobs.json").write_text(json.dumps(jobs))
+    assert replay.simulate(holdout, raw) == (10, 10, 10, 10, 0, 40, 40)
+    assert replay.finish(list("abcde"), dict.fromkeys("abcde", 8000)) == 16
+    with pytest.raises(ValueError, match="training"):
+        replay.simulate(tmp_path / "1", raw)
+    artifacts = json.loads((holdout / "artifacts.json").read_bytes())
+    first, second = (holdout / "1.zip").read_bytes(), (holdout / "2.zip").read_bytes()
+    for i, data, module in [(1, second, 2), (2, first, 1)]:
+        with ZipFile(io.BytesIO(data)) as z:
+            xml = z.read(f"shard-{module}.xml")
+        path = holdout / f"{i}.zip"
+        with ZipFile(path, "w") as z:
+            z.writestr(f"shard-{i}.xml", xml)
+        artifacts["artifacts"][i-1]["digest"] = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+    (holdout / "artifacts.json").write_text(json.dumps(artifacts))
+    with pytest.raises(ValueError, match="round robin"):
+        replay.simulate(holdout, raw)
+
+
+def test_duplicate_cases_cannot_inflate_file_costs():
+    xml = b"""<testsuites><testsuite name="pytest" tests="2" errors="0" failures="0" skipped="0">
+    <testcase classname="tests.test_a.Case" name="one[x]" time="1"/>
+    <testcase classname="tests.test_a.Case" name="one[x]" time="1"/>
+    </testsuite></testsuites>"""
+    with pytest.raises(ValueError, match="duplicate case"):
+        history.timings(xml, {"tests.test_a": "tests/test_a.py"})

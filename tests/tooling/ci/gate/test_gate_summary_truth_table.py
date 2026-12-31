@@ -50,7 +50,12 @@ EXPECTED_PASSING: frozenset[tuple[str | None, str | None, str]] = frozenset(
 )
 REQUIRED_PR_TYPES = scope.GATE_PR_TYPES
 REQUIRED_PUSH_BRANCHES = frozenset({"dev", "main"})
+SCHEDULE_ENV = {f"SCHEDULE_{i}": f"${{{{ needs.pytest.outputs.schedule_{i} }}}}" for i in range(1, 5)}
+WEIGHTED = "weighted:v1." + "a" * 64 + ":" + "b" * 64
+FALLBACK = "roundrobin:none:" + "c" * 64
+VALID_SCHEDULES = dict.fromkeys(SCHEDULE_ENV, WEIGHTED)
 REQUIRED_GATE_ENV = {
+    **SCHEDULE_ENV,
     "STATIC": "${{ needs.static.result }}",
     "PYTEST": "${{ needs.pytest.result }}",
     "AUDIT": "${{ needs.actor-turn-audit.result }}",
@@ -83,7 +88,7 @@ def evaluate_truth_table(script: str) -> list[tuple[tuple[str | None, str | None
     bash = shutil.which("bash")
     if bash is None:
         pytest.fail("bash is required to execute the gate summary truth table")
-    base_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **dict.fromkeys(ADDITIONAL_RESULTS, "success")}
+    base_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **dict.fromkeys(ADDITIONAL_RESULTS, "success"), **VALID_SCHEDULES}
     mismatches: list[tuple[tuple[str | None, str | None, str], int]] = []
     for static, pytest_res, event in itertools.product(JOB_RESULTS, JOB_RESULTS, EVENTS):
         env = dict(base_env)
@@ -136,7 +141,7 @@ def gate_summary_offenders(document: dict[str, Any]) -> list[str]:
                 )
         extra_env = sorted(set(step_env) - set(REQUIRED_GATE_ENV))
         if extra_env:
-            offenders.append(f"gate step[0].env reads more than the job results: {extra_env!r}")
+            offenders.append(f"gate step[0].env reads more than the job results and schedules: {extra_env!r}")
         wired_results = {str(value).strip() for value in step_env.values()}
         for needed in sorted(declared_needs):
             expected_ref = f"${{{{ needs.{needed}.result }}}}"
@@ -200,6 +205,7 @@ def test_gate_summary_script_rejects_empty_string_values():
     base = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         **dict.fromkeys(REQUIRED_GATE_ENV, "success"),
+        **VALID_SCHEDULES,
     }
     for key in REQUIRED_GATE_ENV:
         env = dict(base)
@@ -223,7 +229,7 @@ def test_additional_jobs_pass_only_on_success_on_every_event(key):
     script = gate_summary_script(GATE)
     for result, event in itertools.product(JOB_RESULTS, EVENTS):
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "EVENT": event,
-               **{name: "success" for name in REQUIRED_GATE_ENV}}
+               **{name: "success" for name in REQUIRED_GATE_ENV}, **VALID_SCHEDULES}
         env.pop(key)
         if result is not None:
             env[key] = result
@@ -371,3 +377,35 @@ def test_gate_summary_structural_mutations_are_reported(case_id, mutator):
     mutator(mutated)
     offenders = gate_summary_offenders(mutated)
     assert offenders, f"mutation {case_id} was not reported"
+
+@pytest.mark.parametrize("key", SCHEDULE_ENV)
+@pytest.mark.parametrize(
+    "bad",
+    [None, "", "invalid", FALLBACK, WEIGHTED.replace("v1.", "v2."),
+     WEIGHTED.replace("a" * 64, "d" * 64), WEIGHTED[:-1] + "e"],
+)
+def test_summary_rejects_one_missing_damaged_or_divergent_schedule(key, bad):
+    env = dict(VALID_SCHEDULES)
+    env.pop(key)
+    if bad is not None:
+        env[key] = bad
+    assert summary_with(env) != 0
+
+
+@pytest.mark.parametrize("stamp", [WEIGHTED, FALLBACK, "", "weighted:none:" + "b" * 64, "roundrobin:none:broken"])
+def test_summary_checks_syntax_even_if_all_four_match(stamp):
+    assert (summary_with(dict.fromkeys(SCHEDULE_ENV, stamp)) == 0) == (stamp in {WEIGHTED, FALLBACK})
+
+
+def summary_with(schedules):
+    return subprocess.run(
+        ["bash", "-eo", "pipefail"], input=gate_summary_script(GATE), text=True, capture_output=True,
+        env={"PATH": os.environ["PATH"], **dict.fromkeys(REQUIRED_GATE_ENV.keys() - SCHEDULE_ENV.keys(), "success"),
+             **schedules}, timeout=15,
+    ).returncode
+
+
+def test_miswired_matrix_output_is_rejected():
+    doc = copy.deepcopy(GATE)
+    doc["jobs"]["gate"]["steps"][0]["env"]["SCHEDULE_3"] = SCHEDULE_ENV["SCHEDULE_2"]
+    assert gate_summary_offenders(doc)
