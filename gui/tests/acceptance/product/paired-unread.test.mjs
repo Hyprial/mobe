@@ -68,6 +68,9 @@ async function scenario(role, faults) {
         { conversationId: 'first', unreadCount: 1, lastReadMessageId: first },
       ];
       if (stage === 'before') samples++;
+      if (samples === 1 && faulty('initial overcount')) items[1].unreadCount = 2;
+      if (samples === 1 && faulty('initial second overcount')) items[0].unreadCount = 2;
+      if (samples === 1 && faulty('initial offset')) items[0].unreadCount = 0;
       if (faulty('missing') || faulty('first gap') && samples === 1) delete items[1].lastReadMessageId;
       if (faulty('first malformed') && samples === 1) items[1].lastReadMessageId = ' ';
       if (faulty('second conflict') && samples === 2) items[1].lastReadMessageId = 'own-control';
@@ -95,6 +98,7 @@ async function scenario(role, faults) {
   }));
   assert.equal(writes, role === 'A' ? 0 : 1);
   assert.equal(stage, 'reloaded');
+  if (faults.some(fault => fault.startsWith('before initial '))) assert.equal(samples, 2);
   return Object.values(result.checks).map(s => s[0]).join('');
 }
 
@@ -105,6 +109,14 @@ for (const role of ['A', 'B']) {
     ['PPP', 'extra'],
     ['FBB', 'before surplus'],
     ['FBB', 'before surplus', 'synced main increased', 'reloaded main increased'],
+    ['FBB', 'before initial overcount'],
+    ['FBB', 'before initial second overcount'],
+    ['FBB', 'before initial overcount', 'before initial offset'],
+    ['FFB', 'before initial overcount', 'synced main increased'],
+    ['FBF', 'before initial overcount', 'reloaded main increased'],
+    ['FFF', 'before initial overcount', 'synced moved', 'reloaded moved'],
+    ['FFB', 'existing', 'before initial second overcount', 'synced moved'],
+    ['FBF', 'extra', 'before initial second overcount', 'reloaded renamed'],
     ['FBB', 'before later missing row'],
     ['FFB', 'before later missing row', 'synced main increased'],
     ['FBF', 'before later missing row', 'reloaded main increased'],

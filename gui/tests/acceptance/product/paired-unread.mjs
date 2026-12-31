@@ -157,13 +157,16 @@ await pairedProduct('F27.02', async lab => {
     await checkContext(lab, space, before, bellCount);
   };
   await step('action', async () => {
-    const first = (await read(lab, initial.positions)).map(position);
-    const rows = await totals(lab, [1, 1], { baseline: initial });
-    first.forEach((id, i) => {
+    const expected = [1, 1];
+    const first = await read(lab, initial.positions);
+    const rows = await totals(lab, expected, { baseline: initial });
+    assert.deepEqual(first.map(row => row.unreadCount), expected);
+    const positions = first.map(position);
+    positions.forEach((id, i) => {
       assert.notEqual(id, undefined);
       assert.notEqual(id, ids[i]);
     });
-    assert.deepEqual(rows.map(position), first);
+    assert.deepEqual(rows.map(position), positions);
     complete = true;
     await checkContext(lab, space, before, bellCount);
     assert.equal(writes(), originalWrites);
