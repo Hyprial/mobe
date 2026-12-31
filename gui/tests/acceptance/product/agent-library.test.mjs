@@ -17,7 +17,10 @@ vi.mock('./agent-setup.mjs', () => ({
 vi.mock('./channel-fixture.mjs', () => ({ binding: { seed: async () => ({ agent: { uri: 'original' } }) }, channel: 'alpha', sentinel: 'synthetic-value' }));
 vi.mock('../support/home.mjs', () => ({ delay: async () => run.tick?.() }));
 
-async function inspect(available, first, later, { missing, unknownDaemon, loading, transition, combined, hidden, disabled, link } = {}) {
+async function inspect(available, first, later, {
+  missing, unknownDaemon, loading, transition, combined, hidden, disabled, link,
+  emptyTitle = '暂无资料，请在运行设置中选择资料库。',
+} = {}) {
   const name = 'agent.library.list';
   const agent = { agentId: 'original', uri: 'agent:owner:device:original' };
   const catalog = { digest: 'original', methods: [available
@@ -26,7 +29,10 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
   const page = new EventEmitter();
   const session = Object.assign(new EventEmitter(), {
     send: async method => method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top' } } } : {},
-    detach: async () => { session.removeAllListeners(); },
+    detach: async () => {
+      session.removeAllListeners();
+      link?.onDetach?.();
+    },
   });
   let mark;
   const root = 'http://localhost/';
@@ -151,7 +157,7 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
     },
     count: async () => {
       const shown = Number(clicked && !left && (available
-        ? label === (loading ? '正在读取资料' : '暂无资料，请在运行设置中选择资料库。') : label === '.toast-host .toast-text:visible'));
+        ? label === (loading ? '正在读取资料' : emptyTitle) : label === '.toast-host .toast-text:visible'));
       if (transition && label === '正在读取资料') loading = false;
       return shown;
     },
@@ -186,7 +192,7 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
         if (loading) add('div', '正在读取资料');
         if (!loading || combined) {
           const group = add('div', '');
-          add('span', '暂无资料，请在运行设置中选择资料库。', {}, group).hidden = !!hidden;
+          add('span', emptyTitle, {}, group).hidden = !!hidden;
           add('button', '运行设置').disabled = !!disabled;
         }
       } else {
@@ -200,7 +206,7 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
     locator, getByText: locator, getByRole: locator, control: locator,
     evaluateHandle: async () => ({
       evaluate: fn => fn({ exposed: () => false, stop: () => { stopped = true; } }),
-      dispose() {},
+      dispose: async () => link?.onDispose?.(),
     }),
   });
   run.browser = {
@@ -293,6 +299,7 @@ for (const [label, before, after, state, expected] of [
   ['loading makes way for empty between samples', ['original'], [], { loading: true, transition: true }, 'PASS'],
   ['simultaneous empty and loading', ['original'], [], { loading: true, combined: true }, 'FAIL'],
   ['hidden original empty state', ['original'], [], { hidden: true }, 'FAIL'],
+  ['short empty title despite an enabled settings action', ['original'], [], { emptyTitle: '暂无资料' }, 'FAIL'],
   ['disabled settings action', ['original'], [], { disabled: true }, 'FAIL'],
   ['a first read can finish on the active page after the placeholder', [{ status: 200, slow: true }], [], {}, 'PASS'],
   ['a completed prefetch is valid', ['original'], [], {}, 'PASS'],
@@ -367,6 +374,25 @@ for (const [label, link, verdict] of [
 ]) test('F18.02 separate views: ' + label, async () => {
   assert.equal(await inspect(false, [], [], { link }), verdict);
 });
+
+for (const conflict of [true, false]) {
+  test('F18.02 interrupted editor and failed cleanup' + (conflict ? ' after a conflict' : ' without a conflict'), async () => {
+    const results = {};
+    const interrupt = { label: '运行', error: new Error('page closed') };
+    const cleanup = new Error('session closed');
+    const onDetach = vi.fn(() => { throw cleanup; });
+    const onDispose = vi.fn();
+    const change = (scope, cell) => { if (conflict && scope === 'edit') cell.revision++; };
+    const finalRead = vi.fn();
+    const link = { interrupt, results, change, onDetach, onDispose, finalRead };
+    await assert.rejects(inspect(false, [], [], { link }), error => error === cleanup || error === interrupt.error);
+    assert.equal(results.outcome, conflict ? 'FAIL' : undefined);
+    assert.equal(finalRead.mock.calls.length, 0);
+    assert.equal(run.browser.page.listenerCount('request'), 0);
+    assert.equal(onDetach.mock.calls.length, 1);
+    assert.equal(onDispose.mock.calls.length, 1);
+  });
+}
 
 for (const [label, stage] of [['资料库', 'panel'], ['编辑资料', 'panel'], ['运行', 'edit']]) {
   for (const conflict of [true, false]) {
