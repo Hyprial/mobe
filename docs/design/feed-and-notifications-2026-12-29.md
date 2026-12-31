@@ -122,10 +122,10 @@ GUI 还要核对 `draftScope`、当前导航代次和当前页面目标。切账
 | `expired` | `confirmationStatus=expired`，不返回对象 | 保留草稿，要求修改后重新确认 | 不回显 | 禁止 | 不发送 |
 | `denied` | `confirmationStatus=denied`，不返回对象且按权限过滤列表 | 隐藏原帖正文和引用，保留不泄漏的状态提示 | 不可见 | 禁止 | 不读回、不发送 |
 | `cancelled` | `confirmationStatus=cancelled`，不返回对象 | 保留草稿并标记未发送 | 草稿仅在当前有权页面显示 | 禁止 | 不发送 |
-| `unknown` | `confirmationStatus=unknown`，或传输层失败映射为本地 unknown | 提供刷新或稍后核对，不自动重发 | 当前已有正文可继续显示，结果不新增正文 | 禁止 | 不发送、不清稿 |
+| `unknown` | 支持该能力的 daemon 在核对后无法确定时可返回 `confirmationStatus=unknown`；请求无法发送或旧 daemon 不支持时由 GUI 保持本地 unknown，不伪造响应 | 提供刷新或稍后核对，不自动重发 | 当前已有正文可继续显示，结果不新增正文 | 禁止 | 不发送、不清稿 |
 | `target-mismatch` | `confirmationStatus=target-mismatch`，不返回对象 | 丢弃迟到回包，保留当前草稿和父回复 | 只显示当前仍有权的目标 | 禁止 | 不发送、不清稿 |
 
-请求格式错误只返回 `INVALID_ARGUMENT`。权限、组织空间或目标不匹配优先返回封闭的 `confirmationStatus`，不会把 `denied`、`expired` 或 `target-mismatch` 压成同一个 `null`。原帖下架、编辑、失权或成员移除按 `denied` 或 `target-mismatch` 处理，不能用旧成功记录恢复可见性。未派发、传输层失败和旧 daemon 不支持核对属于 GUI 本地 `unknown`，不是 daemon 伪造的成功或取消。确认成功后重复核对只返回同一记录，不产生新消息。任何结果都不触发自动重放。
+请求格式错误只返回 `INVALID_ARGUMENT`。权限、组织空间或目标不匹配优先返回封闭的 `confirmationStatus`，不会把 `denied`、`expired` 或 `target-mismatch` 压成同一个 `null`。原帖下架、编辑、失权或成员移除按 `denied` 或 `target-mismatch` 处理，不能用旧成功记录恢复可见性。未派发、传输层失败和旧 daemon 不支持核对属于 GUI 本地 `unknown`；支持该能力但无法确定的 daemon 查询可以返回 `confirmationStatus=unknown`。两者都不是成功或取消，也不触发重放。确认成功后重复核对只返回同一记录，不产生新消息。任何结果都不触发自动重放。
 
 #### 能力探测和兼容顺序
 

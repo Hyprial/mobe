@@ -36,3 +36,8 @@
 ## 修订 2026-12-31-r4
 
 终态枚举收敛为 `confirmed`、`denied` 和 `cancelled`，参数格式错误仍直接返回 `INVALID_ARGUMENT` 且不写操作记录。明确拒绝、权限拒绝和目标冲突写为 `denied`，显式取消写为 `cancelled`。`confirmedReply.bodyDigest` 固定为 64 位小写 SHA-256，组织与空间字段各自最长 256 bytes。
+
+
+## 修订 2026-12-31-r5
+
+复审的非阻塞说明已澄清。历史 r3 段中的 `rejected` 仅是复审前的中间措辞，终态枚举以 r4 的 `confirmed`、`denied`、`cancelled` 为准。支持 `reply-confirm-v1` 的 daemon 在查询无法确定时可以返回 `confirmationStatus=unknown`，而请求未发出或旧 daemon 不支持时由 GUI 保持本地 unknown；两者都不代表成功或取消。
