@@ -68,7 +68,7 @@ export async function openContacts(page) {
 
 export async function openOrganisation(page, tab) {
   await page.getByRole('button', { name: '当前组织，点击切换' }).click();
-  await page.locator('.org-switcher__row--current').getByRole('button', { name: /^组织名册/ }).click();
+  await page.locator('.org-switcher__row--current').getByRole('button', { name: /^(?:组织名册 · |查看 )/ }).click();
   await SHELL_PAGE(page, 'org').waitFor();
   if (tab === undefined) return;
   await page.getByRole('tablist', { name: '组织页签' }).locator(`[data-tab-id="${tab}"]`).click();

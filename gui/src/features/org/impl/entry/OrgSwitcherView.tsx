@@ -70,8 +70,11 @@ function treeRows(rows: readonly OrgSwitcherRow[], collapsed: ReadonlySet<string
   });
 }
 
-function SwitcherRow({ item, tree, rowId, expanded, onToggle, onSelect, onRoster, onManage }: {
+function SwitcherRow({ item, tree, rowId, expanded, onToggle, onSelect, onRoster, onManage, review, onVerify, checking }: {
   readonly item: TreeRow;
+  readonly review: OrgSwitcherController['review'];
+  readonly onVerify: OrgSwitcherController['onVerify'];
+  readonly checking: boolean;
   readonly tree: boolean;
   readonly rowId: (orgId: string) => string;
   readonly expanded: boolean;
@@ -81,6 +84,8 @@ function SwitcherRow({ item, tree, rowId, expanded, onToggle, onSelect, onRoster
   readonly onManage?: (orgId: string) => void;
 }) {
   const { row, descendants, parentName, firstChild, rails } = item;
+  const action = row.viewable ? onRoster : row.manageable ? onManage : undefined;
+  const actionLabel = row.viewable ? '查看' : '管理';
   const subtitleId = useId();
   const parentHintId = useId();
   const presence = useHeightPresence<HTMLLIElement>(!item.hidden);
@@ -123,18 +128,26 @@ function SwitcherRow({ item, tree, rowId, expanded, onToggle, onSelect, onRoster
         </span>
       </Button>
       {parentName !== null && <span className="ui-visually-hidden" id={parentHintId}>{parentName} 的子组织</span>}
-      {onRoster && <IconButton icon="gear" label={`组织名册 · ${row.name}`} onClick={() => onRoster(row.id)} />}
-      {row.manageable && onManage ? (
+      {onRoster && !row.viewable && !row.revoked && <IconButton icon="gear" label={`组织名册 · ${row.name}`} onClick={() => onRoster(row.id)} />}
+      {action ? (
         <Button
           variant="ghost"
           size="compact"
           className="org-switcher__manage"
-          aria-label={`管理 ${row.name}`}
-          onClick={() => onManage(row.id)}
+          aria-label={`${actionLabel} ${row.name}`}
+          onClick={() => action(row.id)}
         >
-          管理
+          {actionLabel}
         </Button>
       ) : null}
+      {onVerify && (
+        <div className="org-switcher__review">
+          <Button variant="secondary" size="compact" disabled={checking} onClick={() => onVerify(row.id)}>核实名册</Button>
+          {!checking && review?.orgId === row.id && (
+            <span role="status">{review.confirmed ? '已核实所选组织的当前成员资格，原邀请结果仍未知。' : '待核实，暂时无法确认成员资格。'}</span>
+          )}
+        </div>
+      )}
       {row.depth > 0 && <span className="org-switcher__guide org-switcher__guide--elbow" aria-hidden="true" />}
       {rails.map((level) => (
         <span
@@ -168,6 +181,11 @@ export function OrgSwitcherView({ controller }: { readonly controller: OrgSwitch
       ) : undefined}
     >
       <h2 className="org-switcher__heading">你所在的组织</h2>
+      {controller.checking && <p role="status">正在核对组织成员资格…</p>}
+      {controller.onVerify && controller.review && !rows.some(row => row.id === controller.review?.orgId) && (
+        <p role="status">待核实，所选组织已不在列表中。</p>
+      )}
+      {controller.failed && <p role="alert">无法切换组织，请核对账号和设备状态后重试。</p>}
       <ul className={tree ? 'org-switcher__list org-switcher__list--tree' : 'org-switcher__list'}>
         {items.map((item) => (
           <SwitcherRow
@@ -179,6 +197,9 @@ export function OrgSwitcherView({ controller }: { readonly controller: OrgSwitch
             onToggle={toggle}
             onSelect={onSelect}
             onRoster={controller.onRoster}
+            onVerify={controller.onVerify}
+            checking={controller.checking}
+            review={controller.review}
             onManage={onManage}
           />
         ))}
@@ -188,6 +209,8 @@ export function OrgSwitcherView({ controller }: { readonly controller: OrgSwitch
 }
 
 /** The `org-switcher` popover wired to the shell. */
-export function OrgSwitcherScreen({ shell, manage, roster }: { readonly shell: OrgEntryShell; readonly manage: boolean; readonly roster: boolean }) {
-  return <OrgSwitcherView controller={useOrgSwitcher(shell, manage, roster)} />;
+export function OrgSwitcherScreen({ shell, manage, roster, owner }: {
+  readonly shell: OrgEntryShell; readonly manage: boolean; readonly roster: boolean; readonly owner?: string;
+}) {
+  return <OrgSwitcherView controller={useOrgSwitcher(shell, manage, roster, owner)} />;
 }

@@ -32,7 +32,7 @@ uses hosted ``macos-15``; iOS builds use hosted ``xcode-27``. ``macos-e2e``
 as a standard non-admin user separate from the signing account; likewise a
 host label, restricted to one dispatch-only job by
 ``gate_scope_policy.e2e_runner_offenders``. The two product-pair labels are
-reserved for the manual project-release job. Neither is a hosted VM or
+reserved for the isolated project-release pair. Neither is a hosted VM or
 eligible for pull request jobs.
 """
 
@@ -115,6 +115,11 @@ def matrix_runs_on_values(runs_on: object, job: dict[str, Any]) -> list[Any] | N
 
 def runner_labels(value: object) -> tuple[str, ...]:
     """Return every possible registered label, or reject the whole selector."""
+    if isinstance(value, dict) and value in (
+        {"group": "product-pair", "labels": "product-pair-macos"},
+        {"group": "product-pair", "labels": "product-pair-linux"},
+    ):
+        return (value["labels"],)
     if isinstance(value, list) and len(value) == 1:
         value = value[0]
     if not isinstance(value, str):

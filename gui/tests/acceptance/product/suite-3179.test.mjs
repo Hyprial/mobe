@@ -7,6 +7,7 @@ import {
 } from './support/agents.mjs';
 
 const cases = {
+  'F15.06': ['main-toggle', 'stopped', 'independent', 'draft', 'resume'],
   'F15.05': [
     'reset-main',
     'cancel',

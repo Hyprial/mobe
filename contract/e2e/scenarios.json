@@ -799,13 +799,13 @@
       "executable": true,
       "real_environment_required": false,
       "assertions": [
-        "a GUI-ready isolated home with a recorded first-run skip and two locally created orgs lists exactly those two orgs",
-        "mobe gui opens through the one-time handoff and the org page offers both orgs in 查看组织",
-        "switching the viewed org sends org.network with the second org's id, every org.network of the switch carries that id, and no org.network names an id org.list did not list",
-        "the switch sends no org.list: it does not go through the overview refresh",
-        "the title and data-org-viewed show the second org, also in 成员 and after the refresh",
-        "the 成员 header keeps an enabled 刷新 button, no top-level 机器 tab exists, and 刷新 rereads org.list and the viewed org's org.network",
-        "no org.fetch is sent during the run",
+        "a GUI-ready isolated home lists the two locally created organisations with their original names and directory IDs",
+        "mobe gui consumes the handoff and the sidebar switcher offers both organisations with one selected",
+        "selection checks the target org.network and orgfs.members once each and all network reads stay within the two listed IDs",
+        "selection reads org.list once before checking the target network and members and keeps the current work page",
+        "opening the selected roster rereads its org.network and orgfs.members once each without org.list and shows its title and signed-in owner",
+        "selecting the top-level 机器 tab reads org.list and the target org.network and orgfs.members once each while retaining the selected organisation",
+        "the page sends neither org.fetch nor org.use and keeps requests same-origin without authorization headers or grants in URLs",
         "teardown leaves no started process group or reported pid alive, removes the throwaway root and leaves the launchd com.mobe label count unchanged"
       ],
       "covers": [

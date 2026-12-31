@@ -48,6 +48,7 @@ const JOIN = { method: 'org.join', params: { link: INVITATION } };
 
 async function startInviteLogin(join: () => unknown = () => joinResult('group-' + JOIN_SPACE_ID), options: {
   readonly source?: 'missing' | 'refused';
+  readonly canJoin?: () => boolean;
   readonly actions?: Partial<AccountActions>;
   readonly operationId?: string;
 } = {}) {
@@ -69,12 +70,14 @@ async function startInviteLogin(join: () => unknown = () => joinResult('group-' 
     subscribeAccountProgress: listener => { announce = listener; return () => {}; }, ...options.actions });
   const inviteLogin = createInviteLogin();
   const orgSource = options.source === 'missing' ? undefined : createOrgLiveSource(orgBackendFor(port), method => ({
-    available: options.source !== 'refused' || method !== 'org.join',
+    available: method !== 'org.join' || (options.source !== 'refused' && options.canJoin?.() !== false),
   }));
   let mount = 0;
   const tree = (key = ++mount) => <StrictMode><App key={key} inviteLogin={inviteLogin} capabilities={{ account: actions, orgSource }} /></StrictMode>;
   const app = render(tree());
   await act(async () => {});
+  expect(screen.queryByLabelText('邀请码或邀请链接')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '立即加入' }));
   fireEvent.change(screen.getByLabelText('邀请码或邀请链接'), { target: { value: INVITATION } });
   fireEvent.click(screen.getByRole('button', { name: '登录后加入组织' }));
   return {
@@ -223,11 +226,23 @@ it.each(['missing', 'refused'] as const)('keeps an invitation unspent when joini
   expect(attempt.joins()).toEqual([]);
 });
 
+it('keeps a resumed invitation unspent if access is withdrawn before the click', async () => {
+  let allowed = true;
+  const attempt = await startInviteLogin(undefined, { canJoin: () => allowed });
+  await attempt.finish(replaced, signedOut);
+  await attempt.switch(ready(OWNER));
+  const confirm = await screen.findByRole('button', { name: '加入组织' });
+  allowed = false;
+  await act(async () => { confirm.click(); });
+  expect(attempt.joins()).toEqual([]);
+  expect(attempt.inviteLogin.get()?.kind).toBe('login');
+});
+
 it('offers no invitation entry to a host that holds no invitation store', async () => {
   const actions = pendingActions({ getAccountState: async () => signedOut });
   render(<StrictMode><App capabilities={{ account: actions }} /></StrictMode>);
   await act(async () => {});
-  await screen.findByRole('button', { name: '去登录' });
+  fireEvent.click(await screen.findByRole('button', { name: '立即加入' }));
   expect(screen.queryByLabelText('邀请码或邀请链接')).toBeNull();
   expect(screen.queryByRole('button', { name: '登录后加入组织' })).toBeNull();
 });
@@ -242,13 +257,13 @@ async function askOnce(owner = OWNER, join?: () => unknown) {
 
 const BLANK = ' ';
 const nameless = (): AccountSnapshot => ready(BLANK);
-const named = (): AccountSnapshot => ({ ...ready(BLANK), account: { status: 'authenticated', owner: BLANK, username: 'Named Owner' } });
+const named = (owner = OWNER): AccountSnapshot => ({ ...ready(owner), account: { status: 'authenticated', owner, username: 'Named Owner' } });
 
 it('asks with the name once the first session had an account without one', async () => {
   const attempt = await startInviteLogin();
   await attempt.finish(replaced, signedOut);
   await attempt.switch(nameless());
-  await act(async () => {});
+  await attempt.switch(named(BLANK));
   expect(attempt.joins()).toHaveLength(0);
   expect(screen.queryByRole('button', { name: '加入组织' })).toBeNull();
   await attempt.switch(named());
@@ -297,6 +312,33 @@ it('clears the held invitation if a signed-in user leaves before the device is r
   await attempt.switch(ready(OWNER));
   expect(screen.queryByText(question)).toBeNull();
   expect(cancelAccount).not.toHaveBeenCalled();
+  expect(attempt.joins()).toEqual([]);
+});
+
+it('forgets the invitation on a confirmed sign-out while the device is still unavailable', async () => {
+  const attempt = await startInviteLogin();
+  await attempt.finish(replaced, signedOut);
+  await attempt.switch({ ...ready(OWNER), device: { status: 'not-ready' } });
+  await screen.findByRole('button', { name: '重新读取设备状态' });
+  await attempt.switch(signedOut);
+  await attempt.switch(ready(OWNER));
+  expect(screen.queryByText(question)).toBeNull();
+  expect(attempt.inviteLogin.get()).toBeNull();
+  expect(attempt.joins()).toEqual([]);
+});
+
+it.each(['waiting', 'shown'])('clears a %s invitation when a bound account reports an expired login', async phase => {
+  const attempt = await startInviteLogin();
+  await attempt.finish(replaced, signedOut);
+  if (phase === 'shown') {
+    await attempt.switch(ready(OWNER));
+    await screen.findByText(question);
+  }
+  await attempt.switch({ ...ready(OWNER), account: { status: 'authenticated', owner: OWNER, loginExpired: true } });
+  expect(screen.queryByText(question)).toBeNull();
+  expect(attempt.inviteLogin.get()).toBeNull();
+  await attempt.switch(ready(OWNER));
+  expect(screen.queryByText(question)).toBeNull();
   expect(attempt.joins()).toEqual([]);
 });
 

@@ -48,7 +48,7 @@ import type {
   TargetChatState,
 } from './types';
 import { isChatTarget } from './types';
-import { INITIAL_SHELL_STATE } from './routes';
+import { DEFAULT_ROUTE, INITIAL_SHELL_STATE } from './routes';
 
 export function applyStateSeed(state: AppState, seed: StateSeed | undefined): AppState {
   if (!seed) {
@@ -221,8 +221,24 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         shell: { ...(state.shell ?? INITIAL_SHELL_STATE), sidebarCollapsed: action.collapsed },
       };
 
-    case 'shell-current-org':
-      return { ...state, shell: { ...(state.shell ?? INITIAL_SHELL_STATE), currentOrgId: action.orgId } };
+    case 'shell-current-org': {
+      const shell = state.shell ?? INITIAL_SHELL_STATE;
+      if (shell.currentOrgId === action.orgId && !action.scopeChanged) return state;
+      return {
+        ...state,
+        ...(state.page === 'chat' ? { route: { page: 'chat' } as const } : {}),
+        activeTargetId: '',
+        lastChatTargetId: null,
+        chatIntentTargetId: null,
+        shell: {
+          ...shell,
+          currentOrgId: action.orgId,
+          lastChat: null,
+          panel: null,
+          popover: shell.popover === 'org-switcher' || shell.popover === 'search' ? null : shell.popover,
+        },
+      };
+    }
 
     case 'open-chat': {
       const target = state.targets.find(
@@ -580,6 +596,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       const changed = previous !== undefined && previous !== null
         && (next === null || (next !== '' && previous !== '' && next !== previous));
       const sessionIdentity = next === '' && previous ? previous : next;
+      if (changed && next === null) {
+        return { ...withRoute(state, DEFAULT_ROUTE, INITIAL_SHELL_STATE), sessionIdentity, notices: [] };
+      }
       return changed
         ? { ...state, sessionIdentity, notices: [], shell: INITIAL_SHELL_STATE }
         : { ...state, sessionIdentity };
