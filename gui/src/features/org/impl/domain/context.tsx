@@ -164,6 +164,7 @@ export function OrgDomainProvider({
     let active = true;
     let refreshing = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let recoveryController: AbortController | undefined;
     const delays = [1_000, 2_000, 5_000, 10_000, 20_000];
     const schedule = () => {
       if (timer !== undefined) return;
@@ -184,15 +185,24 @@ export function OrgDomainProvider({
         return;
       }
       const current = snapshotRef.current;
-      const detailIds = Object.entries(current.details)
-        .filter(([, detail]) => detail.membersStatus === 'error')
-        .map(([orgId]) => orgId);
+      const detailReads = Object.entries(current.details)
+        .filter(([, detail]) => detail.membersStatus === 'error'
+          && detail.previousRoster === undefined
+          && detail.presentationRoster === undefined)
+        .map(([orgId, detail]) => ({ orgId, detail }));
       const listNeedsRecovery = current.status === 'error' || current.status === 'unwired';
-      if (!listNeedsRecovery && detailIds.length === 0) return;
+      if (!listNeedsRecovery && detailReads.length === 0) return;
       refreshing = true;
+      recoveryController?.abort();
+      recoveryController = new AbortController();
       const reads: Promise<unknown>[] = [];
       if (listNeedsRecovery) reads.push(gateway.refresh(null));
-      for (const orgId of detailIds) reads.push(gateway.loadOrgDetail(orgId, { requireApplied: true }));
+      for (const { orgId, detail } of detailReads) {
+        const roster = detail.pendingRoster ?? detail.rosterScope;
+        reads.push(roster
+          ? gateway.loadOrgDetail(orgId, { roster, signal: recoveryController.signal })
+          : gateway.loadOrgDetail(orgId, { requireApplied: true }));
+      }
       void Promise.allSettled(reads).finally(() => {
         refreshing = false;
       });
@@ -203,6 +213,7 @@ export function OrgDomainProvider({
     window.addEventListener('offline', beginBackoff);
     return () => {
       active = false;
+      recoveryController?.abort();
       clearTimeout(timer);
       window.removeEventListener('online', recover);
       window.removeEventListener('focus', recover);
