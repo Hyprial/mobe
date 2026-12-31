@@ -1,4 +1,5 @@
 import type { SessionAgent } from '../../../state/gui-view-model';
+import { ACCOUNT_UNAVAILABLE_COPY } from '../../account';
 
 /**
  * Product copy for the direct-chat journey.
@@ -8,7 +9,7 @@ import type { SessionAgent } from '../../../state/gui-view-model';
  */
 export const CHAT_NEEDS_CONNECTION = '需要连接模型服务';
 export const CHAT_NEEDS_ENABLE = '需要启用 Agent';
-export const CHAT_ORIGINAL_SERVICE_UNAVAILABLE = '账号服务不可用，请检查本机服务后刷新状态。';
+export const CHAT_ORIGINAL_SERVICE_UNAVAILABLE = ACCOUNT_UNAVAILABLE_COPY;
 
 /** Delay before a local send resolves; keeps the pending state observable. */
 export const CHAT_SEND_DELAY_MS = 300;

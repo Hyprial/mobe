@@ -1,5 +1,5 @@
 import './impl/settings/user-settings.css';
-export { useAccountSettings, AccountSessionProvider, type LoginLanding } from './impl/useAccountSettings';
+export { useAccountSettings, AccountSessionProvider, ACCOUNT_UNAVAILABLE_COPY, type LoginLanding } from './impl/useAccountSettings';
 export { createConnectedAccountPort } from './impl/connected-account-actions';
 export { withNativeAuthorization } from './impl/native-authorization';
 export { createPairedAccountActions, type PairedAccount } from './impl/paired-account';
