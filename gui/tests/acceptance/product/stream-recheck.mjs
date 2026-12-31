@@ -1,40 +1,23 @@
 import assert from 'node:assert/strict';
 import { recentConversation } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
-import { bubble, button, group, messages, submit, token } from './support/chat.mjs';
+import { bubble, group, submit, token } from './support/chat.mjs';
 import { fixture } from './support/fixture-3178.mjs';
 import { ask, entries, turnsFor } from './support/replies.mjs';
-import { Unavailable } from './support/runtime.mjs';
+import { attempts as writes, inspect } from './support/recheck.mjs';
 import { proveRechecks, proveTask } from './delivery-proof.mjs';
 
-const writes = view => view.calls.filter(c => ['message.send', 'conversations.post'].includes(c.method));
-
 export async function recheckTwice(view, original, afterRead) {
-  const { page, calls } = view;
-  const before = writes(view).length;
-  const row = messages(page).and(page.locator('[data-message-id=' + JSON.stringify(original.id) + ']'));
-  await button(row, '消息操作').click();
-  const details = page.getByRole('dialog', { name: '消息详情' });
-  await details.waitFor();
-  const check = button(details, '重新核实');
-  if (!await check.isVisible()) throw new Unavailable('Installed client has no history recheck');
+  const detail = await inspect(view, original.document, original.id, original.text);
   const answers = [];
   for (let n = 0; n < 2; n++) {
-    const since = calls.length;
-    await check.click();
-    const reads = () => calls.slice(since).filter(c => c.method === 'conversations.history' &&
-      c.params.conversationId === original.document && c.params.mode === 'tail');
-    await waitFor(() => reads().some(c => c.answer), 'fresh original history');
-    await details.getByRole('status').filter({ hasText: '已写入原对话' }).waitFor();
-    assert.equal(reads().length, 1);
-    const answer = reads()[0].answer;
+    const { answer, verify } = await detail.recheck();
     answers.push(answer);
-    assert.equal(await row.count(), 1);
-    assert.equal(writes(view).length, before);
     await afterRead(answer.result.entries);
+    verify();
   }
   proveRechecks(original, answers);
-  return details;
+  return detail.panel;
 }
 
 export const restoredGroup = () => fixture('questions', async ({ views: [owner, member], info, control }) => {

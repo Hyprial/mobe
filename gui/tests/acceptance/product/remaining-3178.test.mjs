@@ -16,7 +16,7 @@ describe('#3178 product coverage', () => {
     'F14.01': ['new-group-topic', 'cancel'],
     'F14.02': ['group-topics', 'late'],
     'F28.01': ['history-pages', 'paging'],
-    'F28.03': ['send-recovery', 'receipt', 'device-and-read'],
+    'F28.03': ['send-recovery', 'receipt', 'device-and-read', 'offline-recheck'],
     'F29.01': ['stream-restore', 'lookup', 'detail-recheck', 'detail-revoke'],
   });
 });

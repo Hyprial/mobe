@@ -25,12 +25,7 @@ import { ClientError, methodRefusal } from '../../../client';
 import type { ConversationMessage } from '../../../state/gui-view-model';
 import type { ConnectedChatPort, ConnectedChatEntry, ConnectedChatSnapshot } from './connected-chat-types';
 export type { ConnectedChatPort, ConnectedChatEntry, ConnectedChatSnapshot, ConnectedChatOperation } from './connected-chat-types';
-import {
-  CHAT_SEND_PENDING_NOTICE,
-  CHAT_SEND_UNKNOWN_NOTICE,
-  isCanonicalAgentUri,
-  isChatSendMethodRefused,
-} from './daemon-api';
+import { CHAT_SEND_PENDING_NOTICE, CHAT_SEND_UNKNOWN_NOTICE, isCanonicalAgentUri, isChatSendMethodRefused } from './daemon-api';
 import type { HistoryPage } from './message-read-api';
 import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, HISTORY_RETRY_NOTICE, historyNeedsRetry, rememberOlderRead, TAIL_HISTORY_QUERY, type HistoryQuery } from './history-progress';
 import { HistoryQueue, historyErrorCode, temporaryHistoryError, type HistoryRefresh } from './history-queue';
@@ -788,13 +783,9 @@ export class ConnectedChatController {
     }
   }
 
-  refresh(reload = false): Promise<void> {
-    return this.reads.request(reload ? 'retry' : 'history');
-  }
+  refresh(reload = false): Promise<void> { return this.reads.request(reload ? 'retry' : 'history'); }
 
-  reconcile(): Promise<void> {
-    return this.reads.request('reset');
-  }
+  reconcile(): Promise<void> { return this.reads.request('reset'); }
 
   private async readUpdates(kind: HistoryRefresh): Promise<void> {
     const targetId = this.snapshot.activeTargetId;
@@ -887,6 +878,17 @@ export class ConnectedChatController {
       messages: mergeMessages(current.messages, page.entries, targetId, this.reader),
     });
     if (older && historyNeedsRetry(this.snapshot.entries[targetId])) this.reads.retry('history');
+  }
+
+  onAccessDenied(documentId: string) {
+    const { activeTargetId: id } = this.snapshot;
+    const epoch = this.historyEpoch;
+    return (error: unknown) => {
+      if (!id || !this.isReading(id, epoch) || this.snapshot.entries[id]?.documentId !== documentId) return;
+      this.historyEpoch++;
+      this.historyReadFailed(id, error, '暂时无法访问对话。');
+      void this.refresh(true);
+    };
   }
 
   private historyReadFailed(targetId: string, error: unknown, historyError: string, loadingOlder = false): void {

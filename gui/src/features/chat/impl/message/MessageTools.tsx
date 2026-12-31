@@ -31,11 +31,8 @@ export function MessageDetails({ item, topic, close, recheck }: DetailsProps) {
       if (current.signal.aborted) return;
       if (evidence === null) close();
       else setResult(evidence);
-    } catch (error) {
-      if (current.signal.aborted) return;
-      if (error && typeof error === 'object' && 'code' in error &&
-          (error.code === 'CONVERSATION_NOT_MEMBER' || error.code === 'CONVERSATION_NOT_FOUND')) close();
-      else setResult('暂时无法核实，请稍后重试。');
+    } catch {
+      if (!current.signal.aborted) setResult('暂时无法核实，请稍后重试。');
     } finally {
       request.current = null;
       if (!current.signal.aborted) setChecking(false);

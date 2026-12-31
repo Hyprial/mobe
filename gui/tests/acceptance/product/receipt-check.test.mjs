@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest';
-import { verifiedRow } from './support/recheck.mjs';
+import { evaluate, Unavailable } from './support/runtime.mjs';
+import { historyEvidence } from './delivery-interruption.mjs';
+import { verifyDevicePair } from './receipt-progress.mjs';
+import { verifyClick, requireRecheck, verifiedRow } from './support/recheck.mjs';
 import { messageRecheck } from '../../../src/features/chat/impl/message/recheck-message';
 
 const original = { kind: 'message', messageId: 'selected', message: '原文', from: 'self', to: 'person' };
@@ -57,4 +60,67 @@ it('F28.03 共写对话只认原条目的对端状态，区分设备与已读', 
     [{ state: 'read' }, { state: 'delivered' }], [{ state: 'saved' }]]) {
     expect(await progress(...states)).toBe('已写入原对话，送达未确认');
   }
+});
+
+it('F28.03 / F29.01 每次点击只有对应会话的一次读取', () => {
+  const read = { method: 'conversations.history', params: { conversationId: 'doc', mode: 'tail' },
+    answer: { ok: true, result: { ...page(original), ok: true, conversationId: 'doc' } } };
+  const verify = calls => verifyClick(calls, 'doc', 'selected', '原文');
+  expect(verify([read]).entry).toEqual(original);
+  for (const params of [read.params, { ...read.params, conversationId: 'other' }, { ...read.params, mode: 'older' }]) {
+    const extra = { ...read, params };
+    expect(() => verify([read, extra])).toThrow();
+    expect(() => verify([extra, read])).toThrow();
+  }
+  expect(() => verify([])).toThrow();
+});
+
+it('F28.03 确定的错误及缺少入口为失败，缺环境证据为受阻', async () => {
+  const report = await evaluate({ cases: { proof: ['missing', 'wrong', 'offline'] } }, {
+    proof: async ({ probe }) => {
+      await probe('missing', () => requireRecheck({ isVisible: async () => false }));
+      await probe('wrong', () => verifiedRow({ params: { conversationId: 'doc' },
+        answer: { ok: true, result: { ...page(), ok: true, conversationId: 'other' } } }, 'doc', 'selected', '原文'));
+      await probe('offline', () => verifyClick([{ method: 'conversations.history',
+        params: { conversationId: 'doc', mode: 'tail' } }], 'doc', 'selected', '原文'));
+    },
+  });
+  expect(report.results.proof).toEqual({ missing: 'FAIL', wrong: 'FAIL', offline: 'BLOCKED' });
+  expect(() => verifyClick([], 'doc', 'selected', '原文')).not.toThrow(Unavailable);
+});
+
+it('F28.03 离线及恢复后只核实原条目且没有新增发送', () => {
+  const row = { ...original, conversationId: 'direct' };
+  const before = { entry: row, status: '已写入原对话，送达未确认', writes: 1 };
+  const after = { entry: { ...row, states: [{ state: 'read' }] }, status: '已写入原对话，对方已读', writes: 1 };
+  expect(() => verifyDevicePair(before, after)).not.toThrow();
+  for (const change of [{ messageId: 'x' }, { message: '别的正文' }, { conversationId: 'other' }, { to: 'other' }]) {
+    expect(() => verifyDevicePair(before, { ...after, entry: { ...row, ...change } })).toThrow();
+  }
+  expect(() => verifyDevicePair(before, { ...after, writes: 2 })).toThrow();
+  expect(() => verifyDevicePair(after, after)).toThrow();
+});
+
+it('F29.01 读取不到证据与已确定的历史不一致分别报告', async () => {
+  const result = await evaluate({ cases: { trial: ['missing', 'wrong'] } }, {
+    trial: async ({ probe }) => {
+      await probe('missing', () => historyEvidence(async () => null));
+      await probe('wrong', () => historyEvidence(async () => ({ invalid: true })));
+    },
+  });
+  expect(result.results.trial).toEqual({ missing: 'BLOCKED', wrong: 'FAIL' });
+});
+
+it('F28.03 临时故障不撤权，迟到的失权结果不切换当前会话', async () => {
+  const denied = [];
+  const controller = new AbortController();
+  const check = code => messageRecheck({ history: async () => { throw { code }; } }, 'doc',
+    error => denied.push(error.code))('selected', '原文', true, controller.signal);
+  await expect(check('REQUEST_TIMEOUT')).rejects.toMatchObject({ code: 'REQUEST_TIMEOUT' });
+  expect(denied).toEqual([]);
+  expect(await check('CONVERSATION_NOT_FOUND')).toBeNull();
+  const late = check('CONVERSATION_NOT_MEMBER');
+  controller.abort();
+  expect(await late).toBeNull();
+  expect(denied).toEqual(['CONVERSATION_NOT_FOUND']);
 });
