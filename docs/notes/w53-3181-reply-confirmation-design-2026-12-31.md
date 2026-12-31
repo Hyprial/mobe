@@ -71,3 +71,5 @@
 为减少并行实现的 CI 依赖，本设计 PR 固定四个面向 `dev` 的实现节点和两条 intg 容器。N1 在 `intg/w53-3181-feed-product` 完成 daemon 终态记录、请求目录、生成契约与后端兼容测试，对应本地层 A。N2 在同一容器按 B、C、D 依次完成会话内操作键/导航围栏、`reply-confirm-v1` GUI 接线以及成员通知目标呈现后的单条确认回归。N3 在 `intg/w53-3180-product` 完成 F19.04 以外的名录剩余实现和 F20.06 限时服务，对应 E、F。N4 在同一容器完成 F18.01 工作目录与 F21.01/F21.03 私聊关系，对应 G、H。
 
 每个节点只改其表定的产品、契约和回归文件，不修改验收脚本或公共日测单。#3471 已合入的 F19.04 明确排除在 N3 之外。验收先 N1 再 N2，N3 与 N4 各自门禁通过后并行复验，最后以最新 `dev` 试合两条 intg。上述映射只规定交付边界，不改变本设计已有的确认、权限、重试和兼容行为。
+
+实施映射修订：N2 可在既定 feed/notifications 范围内修改 `gui/src/features/feed/impl`、`gui/src/features/notifications/impl`，并可在成员页真实呈现所需的 `gui/src/features/org/impl/overview/OrgOverviewView.tsx`、`use-org-overview-controller.ts` 及必要 `gui/src/app/routes` 接线。保留原 `org-manage` 入口，不改验收脚本和公共日测单，行为契约不变。

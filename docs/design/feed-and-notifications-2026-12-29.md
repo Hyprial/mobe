@@ -168,7 +168,7 @@ GUI 还要核对 `draftScope`、当前导航代次和当前页面目标。切账
 | 面向 `dev` 的节点 | intg 容器与本地层 | 文件边界 | 非目标 |
 | --- | --- | --- | --- |
 | N1 · 回复确认后端与契约 | `intg/w53-3181-feed-product` · A | daemon 的 `conversations.post` 终态记录、回复核对请求目录、生成的请求/响应契约和后端单测。只改 daemon、契约目录及其生成物 | 不改 GUI 路由、通知已读、动态发布语义，不实现客户端重试 |
-| N2 · 回复确认 GUI 与通知目标 | `intg/w53-3181-feed-product` · B、C、D | B 为会话内操作键和导航代次围栏，C 为 `reply-confirm-v1` 查询和结果矩阵接线，D 为成员通知目标呈现后的单条确认及跨路由回归。范围限 `gui/src/state`、feed/notifications feature 公共入口和对应 GUI 测试 | 不改 daemon 契约字段、不改组织管理入口、不改验收脚本和日测单 |
+| N2 · 回复确认 GUI 与通知目标 | `intg/w53-3181-feed-product` · B、C、D | B 为会话内操作键和导航代次围栏，C 为 `reply-confirm-v1` 查询和结果矩阵接线，D 为成员通知目标呈现后的单条确认及跨路由回归。范围包括 `gui/src/state`、`gui/src/features/feed/impl`、`gui/src/features/notifications/impl`、`gui/src/features/org/impl/overview/OrgOverviewView.tsx`、`gui/src/features/org/impl/overview/use-org-overview-controller.ts`、必要的 `gui/src/app/routes` 接线和对应 GUI 测试 | 不改 daemon 契约字段、不改 `org-manage` 入口、不改验收脚本和日测单 |
 | N3 · 名录剩余实现与限时服务 | `intg/w53-3180-product` · E、F | E 为 F19.04 之外的名录剩余实现，F 为 F20.06 连接准入、到期收紧和兼容回归，限于组织名录、服务授权和 sidecar 契约边界 | #3471 已合入的 F19.04 不重复实现，不改 F18.01 工作目录和私聊页面 |
 | N4 · 工作目录与私聊关系 | `intg/w53-3180-product` · G、H | G 为 F18.01 停止后工作目录保存/放弃/恢复，H 为 F21.01 原私聊目标与 F21.03 原问题答复关联，限于工作目录、私聊路由和对应 GUI 回归 | 不改群动态发布、通知已读、服务授权或 #3471 的 Agent 创建入口 |
 
