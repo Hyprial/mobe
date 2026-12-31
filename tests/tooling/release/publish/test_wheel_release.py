@@ -121,7 +121,13 @@ def test_dependency_pr_runs_native_builds_without_staging_or_publication():
     build = jobs["build"]
     assert "permissions" not in build
     upload, = (step for step in build["steps"] if "actions/upload-artifact@" in step.get("uses", ""))
-    assert upload["if"] == "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'"
+    assert set(flow[True]) == {"pull_request", "workflow_call"}
+    assert " ".join(upload["if"].split()) == (
+        "github.ref == 'refs/heads/dev' && (github.event_name == 'workflow_dispatch' || "
+        "(github.event_name == 'schedule' && github.run_attempt == '1' && "
+        "github.workflow_ref == 'Hyprial/mobe/.github/workflows/project-release.yml@refs/heads/dev' && "
+        "inputs.track == 'internal' && inputs.source_sha == github.sha))"
+    )
     release = yaml.safe_load((ROOT / ".github/workflows/wheel-release.yml").read_text())
     assert set(release[True]) == {"workflow_dispatch"}
 
