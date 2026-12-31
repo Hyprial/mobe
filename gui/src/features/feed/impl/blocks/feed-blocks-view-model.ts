@@ -74,6 +74,7 @@ export type FeedAvatars = ReadonlyMap<AvatarKey, FeedAvatar>;
 export type FeedStatus = 'loading' | 'ready' | 'empty' | 'error' | 'unavailable';
 
 export interface FeedReplyItemViewModel {
+  readonly nested?: boolean;
   readonly messageId: string;
   readonly author: string;
   readonly avatar: AvatarSubject;
@@ -273,6 +274,37 @@ export function toCardViewModel(item: FeedItem, context: CardContext): FeedCardV
     targeted: context.targeted ?? false,
     replies: item.remoteOnly ? null : context.replies ?? null,
   };
+}
+
+export function replyItems(replies: readonly FeedReply[], avatars: FeedAvatars): FeedReplyItemViewModel[] {
+  const ids = new Set(replies.map(row => row.messageId));
+  const children = new Map<string, FeedReply[]>();
+  const roots: FeedReply[] = [];
+  for (const reply of replies) {
+    const parent = reply.replyTo?.messageId;
+    if (!parent || !ids.has(parent)) {
+      roots.push(reply);
+      continue;
+    }
+    const bucket = children.get(parent) ?? [];
+    bucket.push(reply);
+    children.set(parent, bucket);
+  }
+
+  const result: FeedReplyItemViewModel[] = [];
+  const seen = new Set<string>();
+  for (const root of [...roots, ...replies]) {
+    const stack = [root];
+    while (stack.length) {
+      const reply = stack.pop()!;
+      if (seen.has(reply.messageId)) continue;
+      seen.add(reply.messageId);
+      result.push({ ...toReplyItem(reply, avatars), nested: reply !== root });
+      const branch = children.get(reply.messageId);
+      if (branch) stack.push(...branch.reverse());
+    }
+  }
+  return result;
 }
 
 export function toReplyItem(reply: FeedReply, avatars: FeedAvatars): FeedReplyItemViewModel {

@@ -3,24 +3,24 @@
  * - Pure view taking `{ model, actions }` only; never imports ports, stores, client or `app/shell/*`.
  * - Uses `ShellPage` without `onBack` so the shell owns the back target and label at every width. When a subtitle is
  *   present it sits directly under the heading inside the title node.
- * - The filter menu owns only its local open/close state (button with `aria-expanded` + `Menu`), closing on select,
- *   outside click and Escape. Its trigger reads 「筛选」 with a trailing chevron as in prototype 06. Controls whose action callback is `undefined` are omitted completely.
+ * - Filter and personal menus share keyboard handling. Controls without a callback are omitted.
  * - Focusing a card scrolls it into view at most once per `focusPostId` after the card appears in the DOM.
  */
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   Button,
   EmptyState,
   ErrorState,
   Icon,
   LoadingState,
-  Menu,
+  Tabs,
   type MenuItem,
 } from '../../../../../components/primitives';
 import { ShellPage } from '../../../../../components/shell';
 import { FEED_COPY } from '../feed-blocks-outcomes';
 import { FEED_LIST_LABELS, type FeedList } from '../feed-blocks-filter';
 import type { FeedActions, FeedViewModel } from '../feed-blocks-view-model';
+import { FeedMenu } from './FeedMenu';
 import { FeedBlockCard } from './FeedBlockCard';
 import { FeedBlockRelatedList } from './FeedBlockRelatedList';
 import { FeedShareDialog } from '../../view/FeedShareDialog';
@@ -35,34 +35,8 @@ export interface FeedBlockViewProps {
 
 /** Main feed page view: header with filter menu, status states, post or related list and share dialog. */
 export function FeedBlockView({ model, actions }: FeedBlockViewProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const filterRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const scrolledFocusRef = useRef<string | null>(null);
-  const menuId = useId();
-
-  useEffect(() => {
-    if (!menuOpen) return undefined;
-    const handlePointerDown = (event: MouseEvent) => {
-      if (filterRef.current && !filterRef.current.contains(event.target as Node)) {
-        setMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setMenuOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [menuOpen]);
 
   useEffect(() => {
     if (!model.focusBlockKey) {
@@ -86,10 +60,7 @@ export function FeedBlockView({ model, actions }: FeedBlockViewProps) {
     id: list,
     label: FEED_LIST_LABELS[list],
     icon: model.header.list === list ? 'check' : undefined,
-    onSelect: () => {
-      setMenuOpen(false);
-      actions.onSelectList?.(list);
-    },
+    onSelect: () => actions.onSelectList?.(list),
   }));
 
   const hasClearFilter = model.header.filtered && Boolean(actions.onClearFilter);
@@ -103,26 +74,10 @@ export function FeedBlockView({ model, actions }: FeedBlockViewProps) {
         </Button>
       ) : null}
       {hasFilterMenu ? (
-        <div ref={filterRef} className="feed-filter">
-          <Button
-            ref={triggerRef}
-            variant="secondary"
-            size="sm"
-            className="feed-filter__trigger"
-            aria-expanded={menuOpen}
-            aria-haspopup="menu"
-            aria-controls={menuOpen ? menuId : undefined}
-            onClick={() => setMenuOpen((open) => !open)}
-          >
-            筛选
-            <Icon name="caret-down" size="sm" />
-          </Button>
-          {menuOpen ? (
-            <div id={menuId} className="feed-filter__popover">
-              <Menu label="筛选" items={menuItems} autoFocus />
-            </div>
-          ) : null}
-        </div>
+        <>
+          <FeedMenu label="我的" items={menuItems.filter(item => item.id === 'liked' || item.id === 'saved')} />
+          <FeedMenu label="筛选" items={menuItems} />
+        </>
       ) : null}
     </div>
   ) : undefined;
@@ -137,6 +92,11 @@ export function FeedBlockView({ model, actions }: FeedBlockViewProps) {
   return (
     <ShellPage title={titleNode} actions={headerActions}>
       <div ref={pageRef} className="feed-page" data-page="feed">
+        {actions.onSelectList && (model.header.list === 'liked' || model.header.list === 'saved') ? (
+          <Tabs<FeedList> label="动态列表" value={model.header.list}
+            items={FEED_LISTS.filter(id => id !== 'related').map(id => ({ id, label: FEED_LIST_LABELS[id] }))}
+            onChange={actions.onSelectList} />
+        ) : null}
         {model.status === 'loading' ? <LoadingState /> : null}
         {model.status === 'error' ? (
           <ErrorState
