@@ -322,6 +322,16 @@ describe('Recap in the connected chat', () => {
     expect(setPublished).not.toHaveBeenCalled();
   });
 
+  it('offers publication from the selected message operations dialog', async () => {
+    const { capabilities } = world({});
+    render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()}
+      recap={{ setPublished: vi.fn() }} />);
+    fireEvent.click((await screen.findAllByRole('button', { name: '消息操作' }))[0]!);
+    const details = screen.getByRole('dialog', { name: '消息详情' });
+    fireEvent.click(within(details).getByRole('button', { name: '引用到动态' }));
+    expect(screen.getByRole('dialog', { name: '发动态' })).toBeInTheDocument();
+  });
+
   function recapEntry(overrides: Record<string, unknown> = {}): Entry {
     return {
       kind: 'recap',

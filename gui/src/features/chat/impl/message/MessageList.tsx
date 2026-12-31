@@ -169,7 +169,9 @@ export function MessageList({
   return (
     <>
       {topic && <MessageSearch key={scope} items={items} locate={locate} older={loadOlder} busy={loadingOlder} />}
-      {topic && target && readable(target) && <MessageDetails item={target} topic={topic} close={close} />}
+      {topic && target && readable(target) && (
+        <MessageDetails item={target} topic={topic} close={close} onOpenPublication={recapActions.onOpenPublication} />
+      )}
       <div
         ref={scroller}
         className="chat-stream"

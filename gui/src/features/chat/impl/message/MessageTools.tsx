@@ -10,9 +10,10 @@ interface DetailsProps {
   readonly item: MessageItemModel;
   readonly topic: string;
   readonly close: () => void;
+  readonly onOpenPublication?: (messageId: string) => void;
 }
 
-export function MessageDetails({ item, topic, close }: DetailsProps) {
+export function MessageDetails({ item, topic, close, onOpenPublication }: DetailsProps) {
   const [state, setState] = useState<'idle' | 'writing' | 'copied' | 'manual'>('idle');
   const generation = useRef(0);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -56,6 +57,7 @@ export function MessageDetails({ item, topic, close }: DetailsProps) {
       ) : (
         <Button size="sm" onClick={copy} disabled={state === 'writing'}>复制正文</Button>
       )}
+      {onOpenPublication ? <Button size="sm" onClick={() => { close(); onOpenPublication(item.id); }}>引用到动态</Button> : null}
       {state === 'copied' && <span role="status">已复制</span>}
     </Dialog>
   );
