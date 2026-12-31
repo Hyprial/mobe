@@ -34,24 +34,24 @@ export async function startContractMock({ scenario = 'success', methodScenarios 
   return mock;
 }
 
-export async function openContractMockView(mock, { liveUpstream } = {}) {
+export async function openContractMockView(mock, { liveUpstream, principal } = {}) {
   const upstream = upstreams.get(mock);
   if (upstream === undefined) throw new Error('openContractMockView needs a mock from startContractMock()');
   const host = await startPythonHost({
     driver: 'contract-mock',
     endpoint: upstream.endpoint,
     upstreamToken: upstream.token,
-    principal: { owner: 'contract-mock', node: 'contract-mock-node', actor: 'user:contract-mock' },
+    principal: principal ?? { owner: 'contract-mock', node: 'contract-mock-node', actor: 'user:contract-mock' },
     ...(liveUpstream ? { liveUpstream } : { root: DIST }),
   });
   return { origin: host.origin, launchUrl: host.launchUrl, close: host.close };
 }
 
-export async function withContractMockView(selection, body) {
+export async function withContractMockView({ principal, ...selection } = {}, body) {
   const mock = await startContractMock(selection);
   let view;
   try {
-    view = await openContractMockView(mock);
+    view = await openContractMockView(mock, { principal });
     return await body(view);
   } finally {
     await view?.close();

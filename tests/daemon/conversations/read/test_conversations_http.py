@@ -32,6 +32,17 @@ def test_both_reads_bind_the_owner_user_selector_and_stay_read_only() -> None:
         assert binding.readiness is None
 
 
+def test_record_availability_distinguishes_partial_lists_from_history_fallback() -> None:
+    methods = {item["name"]: item for item in daemon_openapi()["x-mobe-methods"]}
+    for spec in SPECS:
+        flag = spec.result_schema["properties"]["recordAvailable"]
+        assert flag == methods[spec.name]["resultSchema"]["properties"]["recordAvailable"]
+        assert flag["type"] == "boolean"
+    listing, history = (spec.result_schema["properties"]["recordAvailable"]["description"] for spec in SPECS)
+    assert "readable" in listing and "queue alone" not in listing
+    assert "queue alone" in history
+
+
 def test_host_only_identity_fields_are_declared_and_projected_out() -> None:
     for spec in SPECS:
         properties = spec.params_schema["properties"]

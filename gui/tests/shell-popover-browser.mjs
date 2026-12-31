@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
+import { withDigest } from '../contract-mock/contract.ts';
+import { loadTable } from '../contract-mock/serve.ts';
 import { withOrgApp } from './acceptance/org/org-page.mjs';
 import { withContractMockView } from './support/contract-mock-gui.mjs';
 import { browserExecutable } from './support/browser.mjs';
@@ -212,8 +214,9 @@ async function switcherColumns(list) {
     const name = row.querySelector('.org-switcher__name');
     const title = text(name);
     const role = text(row.querySelector('.org-switcher__role'));
-    const roster = row.querySelector('[aria-label^="组织名册 · "]');
-    const gear = roster.querySelector('svg').getBoundingClientRect();
+    const view = row.querySelector('[aria-label^="查看 "]');
+    const roster = view ?? row.querySelector('[aria-label^="组织名册 · "]');
+    const rosterContent = view ? text(view.querySelector('.ui-button__label')) : roster.querySelector('svg').getBoundingClientRect();
     const manage = row.querySelector('[aria-label^="管理 "]');
     const label = manage && text(manage.querySelector('.ui-button__label'));
     const target = roster.getBoundingClientRect();
@@ -223,11 +226,12 @@ async function switcherColumns(list) {
     return {
       org: row.dataset.org, depth: row.dataset.depth, avatar: avatar.left, title: title.left, role: role.left,
       avatarBox: { top: avatar.top, bottom: avatar.bottom, center: avatar.left + avatar.width / 2 }, guide,
-      gear: gear.left, manage: label?.left, endInset: label && bounds.right - label.right,
+      gear: view ? undefined : rosterContent.left, manage: label?.left, view: view ? rosterContent.left : undefined,
+      endInset: bounds.right - (label ?? rosterContent).right,
       weight: Number(getComputedStyle(name).fontWeight), color: getComputedStyle(name).color,
       textFits: avatar.left >= left && avatar.right <= Math.min(title.left, role.left)
         && Math.max(title.right, role.right) <= target.left,
-      actionsFit: fits(target, gear, bounds) && (!button || (target.right <= button.left && fits(button, label, bounds))),
+      actionsFit: fits(target, rosterContent, bounds) && (!button || (target.right <= button.left && fits(button, label, bounds))),
       toggle: toggle && {
         name: toggle.getAttribute('aria-label'), expanded: toggle.getAttribute('aria-expanded'),
         controls: toggle.getAttribute('aria-controls') ?? '',
@@ -246,7 +250,7 @@ test('organisation switcher discloses sub-organisations with aligned columns', {
   const checkColumns = (rows, where) => {
     const spread = values => Math.max(...values) - Math.min(...values);
     for (const column of ['gear', 'manage']) {
-      const starts = rows.map(row => row[column]).filter(x => x !== undefined);
+      const starts = rows.map(row => column === 'manage' ? row.manage ?? row.view : row.gear).filter(x => x !== undefined);
       if (spread(starts) > 1) problems.push({ where, column, starts });
     }
     for (const depth of new Set(rows.map(row => row.depth))) {
@@ -277,7 +281,7 @@ test('organisation switcher discloses sub-organisations with aligned columns', {
     });
     for (const row of rows) {
       if (!row.textFits || !row.actionsFit || Math.abs(row.title - row.role) > 1
-        || (row.manage !== undefined && row.endInset < 8)) problems.push({ where, row });
+        || row.endInset < 8) problems.push({ where, row });
     }
   };
   const shot = async (page, where, state) => {
@@ -299,6 +303,7 @@ test('organisation switcher discloses sub-organisations with aligned columns', {
         checkColumns(initial, where + '-open');
         await shot(page, where, 'expanded');
         const [parent, child, sibling] = initial;
+        assert.ok(sibling.view !== undefined, where);
         assert.ok(parent.toggle, `${where}: parent has no disclosure`);
         assert.equal(child.toggle, null, `${where}: leaf child has a disclosure`);
         assert.equal(sibling.toggle, null, `${where}: leaf parent has a disclosure`);
@@ -434,7 +439,7 @@ test('short notification panel and account surface in preview and dist-parity', 
         await page.getByRole('button', { name: '我的账号' }).click();
         await page.getByRole('menuitem', { name: '退出本机登录' }).click();
         await page.getByRole('dialog').getByRole('button', { name: '退出登录' }).click();
-        await page.getByRole('button', { name: '去登录' }).waitFor();
+        await page.getByRole('button', { name: '立即加入' }).waitFor();
         const label = ['signed-out', entry, width].join('-');
         problems.push(...await inspectPopover(page, 'account', label, { signedOut: true }));
       } finally {
@@ -445,19 +450,58 @@ test('short notification panel and account surface in preview and dist-parity', 
   assert.deepEqual(problems, []);
 });
 
-test('contacts and chat stay usable in the narrowest desktop column with a panel open', async t => {
-  const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
-  t.after(() => browser.close());
+function contactLayoutCase(withSeatId) {
+  const { digest, ...projection } = loadTable();
   const cases = {
     targets: 'multi-org-directory',
     'org.list': 'multi-org-with-sub-org',
+    'org.network': 'configured-network',
+    'orgfs.members': 'mobe-dev-members',
+    'orgfs.spaces': 'producer-success',
+    'onboarding.status': 'first-run-recorded',
     'conversations.list': 'with-groups',
     'conversations.history': 'group-page',
   };
-  await withContractMockView({ cases }, async view => {
-    const page = await browser.newPage({ viewport: { width: 821, height: 900 }, reducedMotion: 'reduce' });
+  const example = (method, name = cases[method]) =>
+    projection.methods[method].examples.find(entry => entry.name === name).result;
+  const { owner, deviceId } = example('org.network').self;
+  const org = example('org.list').orgs.find(row => row.current);
+  const member = example('orgfs.members').members.find(row => row.space_id === org.spaceId);
+  assert.equal(member.user, 'user:' + owner);
+  example('onboarding.status').owner = owner;
+  const inbox = example('targets', 'bound-user-inbox').targets.find(row => row.targetKind === 'user');
+  assert.match(inbox.targetUri, /^user:u\./);
+  if (withSeatId) member.uidRef = inbox.targetUri.slice('user:'.length);
+  return {
+    cases, table: withDigest(projection),
+    principal: { owner, node: deviceId, actor: member.user },
+  };
+}
+
+async function openContactsColumn(browser, view) {
+  const page = await browser.newPage({ viewport: { width: 821, height: 900 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(15_000);
+  await page.goto(view.launchUrl());
+  await page.locator('.recents .ui-list-row').first().waitFor();
+  await page.getByRole('button', { name: '我的账号', exact: true }).click();
+  await page.getByRole('menuitem', { name: '通讯录' }).click();
+  await page.getByRole('main').locator('[data-contacts-group="local-users"] .ui-list-row').first().waitFor();
+  return page;
+}
+
+test('contacts and chat stay usable in the narrowest desktop column with a panel open', async t => {
+  const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
+  t.after(() => browser.close());
+  await withContractMockView(contactLayoutCase(false), async view => {
+    const page = await openContactsColumn(browser, view);
+    const denied = page.getByRole('main').getByRole('button', { name: '给 designer 发消息 · 没有可发消息的地址', exact: true });
+    await denied.waitFor();
+    assert.ok(await denied.isDisabled());
+    await page.close();
+  });
+  await withContractMockView(contactLayoutCase(true), async view => {
+    const page = await openContactsColumn(browser, view);
     const button = name => page.getByRole('button', { name, exact: true });
-    page.setDefaultTimeout(15_000);
     const main = page.getByRole('main');
     const issues = [];
     async function inspect(name) {
@@ -477,17 +521,13 @@ test('contacts and chat stay usable in the narrowest desktop column with a panel
         await page.screenshot({ path: process.env.MOBE_LAYOUT_SHOTS + '/' + name + '.png', clip: { ...box, y, height } });
       }
     }
-    await page.goto(view.launchUrl());
-    await page.locator('.recents .ui-list-row').first().waitFor();
-    await button('我的账号').click();
-    await page.getByRole('menuitem', { name: '通讯录' }).click();
-    await main.locator('[data-contacts-group="local-users"] .ui-list-row').first().waitFor();
-    await main.getByRole('button', { name: /^给 .* 发消息$/ }).first().waitFor();
+    const message = main.getByRole('button', { name: '给 designer 发消息', exact: true });
+    await message.waitFor();
     await main.locator('.contacts__row .ui-list-row').filter({ hasText: 'worker' }).first().click();
     await button('关闭面板').waitFor();
     await inspect('contacts');
     await button('新增本地用户').click({ trial: true });
-    await main.getByRole('button', { name: /^给 .* 发消息$/ }).first().click({ trial: true });
+    await message.click({ trial: true });
     await button('关闭面板').click();
     await button('返回对话').click();
     await page.locator('.recents .ui-list-row').first().click();
