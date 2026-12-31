@@ -896,7 +896,6 @@ export class ConnectedChatController {
     const epoch = this.historyEpoch;
     return (error: unknown) => {
       if (!id || !this.isReading(id, epoch) || this.snapshot.entries[id]?.documentId !== documentId) return;
-      this.historyEpoch++;
       this.historyReadFailed(id, error, '暂时无法访问对话。');
       void this.refresh(true);
     };
@@ -905,7 +904,10 @@ export class ConnectedChatController {
   private historyReadFailed(targetId: string, error: unknown, historyError: string, loadingOlder = false): void {
     const code = historyErrorCode(error);
     const revoked = code === 'CONVERSATION_NOT_FOUND' || code === 'CONVERSATION_NOT_MEMBER';
-    if (revoked) this.reads.clear();
+    if (revoked) {
+      this.historyEpoch++;
+      this.reads.clear();
+    }
     this.entry(targetId, revoked
       ? { ...EMPTY_HISTORY_PROGRESS, historyStatus: 'error', historyRevoked: true, historyError,
         messages: [], pendingMessage: undefined, loadingMore: false }

@@ -301,7 +301,6 @@ export class GroupChatController {
     const epoch = this.historyEpoch;
     return (error: unknown) => {
       if (epoch !== this.historyEpoch || this.snapshot.activeGroupId !== groupId) return;
-      this.historyEpoch++;
       if (this.rejectMembership(groupId, error)) void this.recheckAccess();
     };
   }
@@ -311,6 +310,7 @@ export class GroupChatController {
     const membership = code === 'CONVERSATION_NOT_MEMBER' ? (wasRemoved(error) ? 'removed' : 'not-member')
       : code === 'CONVERSATION_NOT_FOUND' ? 'not-found' : null;
     if (membership === null) return false;
+    this.historyEpoch++;
     const related = new Set([groupId]);
     if (membership === 'removed') {
       const root = this.topicRoots.get(groupId) ?? groupId;

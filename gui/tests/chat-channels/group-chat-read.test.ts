@@ -252,6 +252,36 @@ describe('GroupChatController read budget and state', () => {
       .toBe('a.deletedagentaaaaaaaaaaaa');
   });
 
+  it('clears root and topic only once when an old removal arrives after rejoining', async () => {
+    const topic = 'g.5nwm5tv7i6fkxiryphjufinzva';
+    const denial = new DomainError('CONVERSATION_NOT_MEMBER', 'removed', { conversationId: topic, reason: 'removed' }, {
+      method: 'conversations.history', requestId: 'r', status: 403, dispatch: 'dispatched',
+      catalogDigest: 'd', attempts: 1, startedAt: 1, durationMs: 1,
+    });
+    let member = true;
+    const removed = vi.fn();
+    const controller = new GroupChatController({
+      onRemoved: removed,
+      read: { history: async () => {
+        if (!member) throw denial;
+        return { entries: [makeEntry('visible')], nextCursor: null };
+      } },
+    });
+    controller.setContext([groupHead, { ...groupHead, conversationId: topic, groupId: GROUP_ID }], []);
+    await controller.select(topic);
+    const oldDenial = controller.onAccessDenied(topic);
+    member = false;
+    await controller.refresh(true);
+    expect(removed).toHaveBeenCalledWith(topic, new Set([GROUP_ID, topic]));
+    member = true;
+    await controller.refresh(true);
+    expect(controller.getSnapshot().entries[topic].messages).toHaveLength(1);
+    oldDenial(denial);
+    expect(removed).toHaveBeenCalledTimes(1);
+    expect(controller.getSnapshot().entries[topic].messages).toHaveLength(1);
+    controller.deselect();
+  });
+
   it.each(['unavailable', 'refused', 'repeat'])('retires the whole group on a topic removal before %s', async scenario => {
     const topic = 'g.5nwm5tv7i6fkxiryphjufinzva';
     const diagnostics = {

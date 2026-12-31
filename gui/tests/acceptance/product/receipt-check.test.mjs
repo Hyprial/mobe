@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { evaluate, Unavailable } from './support/runtime.mjs';
-import { historyEvidence, restoreReceiver } from './delivery-interruption.mjs';
+import { historyEvidence, restoreReceiver, stopReceiver } from './delivery-interruption.mjs';
 import { verifyDevicePair } from './receipt-progress.mjs';
 import { verifyClick, requireRecheck, verifiedRow } from './support/recheck.mjs';
 import { messageRecheck } from '../../../src/features/chat/impl/message/recheck-message';
@@ -128,6 +128,17 @@ it('F28.03 临时故障不撤权，详情关闭后明确拒绝仍交给控制器
   expect(denied).toEqual(['CONVERSATION_NOT_FOUND', 'CONVERSATION_NOT_MEMBER']);
   expect(await check('CONVERSATION_NOT_FOUND')).toBeNull();
   expect(denied).toHaveLength(2);
+});
+
+it('F28.03 缺少停机能力受阻，停机未完成则失败', async () => {
+  const result = await evaluate({ cases: { trial: ['missing', 'timeout', 'stopped'] } }, {
+    trial: async ({ probe }) => {
+      await probe('missing', () => stopReceiver(async () => null));
+      await probe('timeout', () => stopReceiver(async () => ({ failed: true })));
+      await probe('stopped', () => stopReceiver(async () => true));
+    },
+  });
+  expect(result.results.trial).toEqual({ missing: 'BLOCKED', timeout: 'FAIL', stopped: 'PASS' });
 });
 
 it('F28.03 已离线的接收设备恢复失败必须报错', async () => {

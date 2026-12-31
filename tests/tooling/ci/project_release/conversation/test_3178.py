@@ -142,6 +142,26 @@ def test_offline_recheck_controls_only_the_isolated_receiver(suite, monkeypatch)
     assert control("receiver-offline") is None
 
 
+@pytest.mark.parametrize("failure", [AssertionError, TimeoutError, OSError])
+def test_receiver_stop_wait_failure_is_not_missing_capability(suite, failure):
+    events = []
+
+    class Receiver:
+        def stop(self):
+            events.append("stop")
+
+        def wait_stopped(self, timeout):
+            events.append("wait")
+            raise failure("still running")
+
+        def start(self):
+            pytest.fail("stop was not confirmed")
+
+    control = suite.receiver_control(Receiver(), None)
+    assert control("receiver-offline") == {"failed": True}
+    assert events == ["stop", "wait"]
+
+
 @pytest.mark.parametrize("stage", ["restart", "gui"])
 def test_receiver_recovery_failure_is_not_missing_capability(suite, monkeypatch, stage):
     class Receiver:
