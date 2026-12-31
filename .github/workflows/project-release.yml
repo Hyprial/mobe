@@ -124,7 +124,10 @@ jobs:
           go-version: ${{ steps.plan.outputs.go }}
           cache: false
       - name: Set up Go for the isolated relay when testing an existing package
-        if: steps.plan.outputs.build == 'false' && (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == '3180' || inputs.suite == '3181')
+        if: >-
+          steps.plan.outputs.build == 'false' && (github.event_name == 'schedule' ||
+          inputs.suite == 'all' || inputs.suite == '3176' || inputs.suite == '3177' ||
+          inputs.suite == '3180' || inputs.suite == '3181')
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: sidecar/mobe-tailcat/go.mod
@@ -156,7 +159,12 @@ jobs:
           set -euo pipefail
           dest="$RUNNER_TEMP/product-release/tools/bin"
           mkdir -p "$dest"
-          curl -fsSL --retry 3 https://github.com/yetone/magpie-releases/releases/download/v0.1.7042/magpie-cli-darwin-arm64 -o "$dest/magpie.download"
+          prepared="$RUNNER_TEMP/product-release/test-tools/magpie"
+          if [[ -f "$prepared" && -x "$prepared" && ! -L "$prepared" ]]; then
+            cp "$prepared" "$dest/magpie.download"
+          else
+            curl -fsSL --retry 3 https://github.com/yetone/magpie-releases/releases/download/v0.1.7042/magpie-cli-darwin-arm64 -o "$dest/magpie.download"
+          fi
           printf '%s  %s\n' 521b52a921af043535179706e18e7948761d855a56e2d2bed8c2491a2bc41fbd "$dest/magpie.download" | shasum -a 256 -c -
           install -m 700 "$dest/magpie.download" "$dest/magpie"
       - name: Keep the tested diagnostic wheel for same-byte reproduction
@@ -172,19 +180,45 @@ jobs:
         if: hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != '' || inputs.suite == 'all' || github.event_name == 'schedule'
         working-directory: sidecar/mobe-tailcat
         run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/product-release/tools/bin"
-          go build -o "$RUNNER_TEMP/product-release/tools/bin/mobe-tailcat-labrelay" ./cmd/mobe-tailcat-labrelay
+          prepared="$RUNNER_TEMP/product-release/test-tools/mobe-tailcat-labrelay"
+          dest="$RUNNER_TEMP/product-release/tools/bin/mobe-tailcat-labrelay"
+          if [[ -f "$prepared" && -x "$prepared" && ! -L "$prepared" ]]; then
+            install -m 700 "$prepared" "$dest"
+          else
+            go build -mod=readonly -trimpath -o "$dest" ./cmd/mobe-tailcat-labrelay
+          fi
       - name: Install the test harness in the disposable package area
-        if: hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != '' || inputs.suite == 'all' || github.event_name == 'schedule'
+        if: hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != '' || inputs.suite == 'all' || github.event_name == 'schedule' || inputs.suite == '3175'
         run: npm install -g --prefix "$RUNNER_TEMP/product-release/tools" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0
-      - name: Run registered product tests against the installed package
+      - name: Run registered product tests with four parallel workers
+        id: product
         run: uv run --no-project --python 3.12 python -m scripts.ci.project_release run
+      - name: Save single-host evidence and timings before device jobs
+        id: single
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: product-single-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/product-release/report/identity.json
+            ${{ runner.temp }}/product-release/report/product-cases.json
+            ${{ runner.temp }}/product-release/report/results.json
+            ${{ runner.temp }}/product-release/report/timings.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Warn if the optional single-host diagnostic upload failed
+        if: always() && steps.single.outcome == 'failure'
+        run: echo "::warning::Single-host diagnostic upload failed. Check the final project-release report."
       - name: Check isolated sessions and prepare the verified batch for two hosts
         id: devices
+        if: success() && steps.product.outcome == 'success'
         run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs stage
       - name: Pass only the verified identity and sanitized results to both hosts
         id: handoff
-        if: steps.devices.outputs.digest != ''
+        if: success() && steps.devices.outcome == 'success' && steps.devices.outputs.digest != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: device-plan-${{ github.run_id }}-${{ github.run_attempt }}

@@ -1,56 +1,15 @@
-/** F18 and F21. Use the real inbox and reply relationship with a controlled E2E-031 worker. */
+/** F18 and F21. Verify original questions and replies on an installed terminal worker. */
 import assert from 'node:assert/strict';
-import { delimiter, join } from 'node:path';
 import { chatPage, openTargetChat, recentConversation } from '../support/browser.mjs';
-import {
-  cleanEnvironment, delay, prepareDaemonHome, prepareRoot, PYTHON, REPO_ROOT, run,
-} from '../support/home.mjs';
-import { bar, button, desktop, product } from './journey.mjs';
+import { delay } from '../support/home.mjs';
+import { bar, button, product } from './journey.mjs';
 import { linkedQuestion, sameExchange } from './dialogue-evidence.mjs';
 import { name, writeMethods } from './agent-setup.mjs';
-
-async function control(root, action, ...params) {
-  const env = cleanEnvironment(root);
-  delete env.MOBE_USER_ID;
-  const path = join(REPO_ROOT, 'contract/e2e/product/_conversation_member.py');
-  const result = await run(PYTHON, [path, root, action, name, ...params], { cwd: REPO_ROOT, env, timeout: 85000 });
-  return JSON.parse(result.stdout);
-}
-
-async function visitWorker(visit) {
-  const env = { MOBE_USER_ID: undefined };
-  await desktop({
-    options: { env },
-    prepare: async root => {
-      await prepareRoot(root);
-      await prepareDaemonHome(root);
-      await control(root, 'install');
-      env.PATH = join(root, 'bin') + delimiter + process.env.PATH;
-      env.CODEX_HOME = join(root, 'codex-home');
-      env.FAKE_CODEX_MODE = 'complete';
-      return root;
-    },
-    seed: async (ipc, root) => {
-      await control(root, 'start');
-      const { agents } = await ipc('agent.list');
-      const agent = agents.find(row => row.actor === name);
-      assert.ok(agent);
-      const target = (await ipc('targets', { kind: 'agent' })).targets.find(t => t.agentId === agent.agentId).targetUri;
-      const inbox = (await ipc('targets', { kind: 'user' })).targets.find(t => t.status === 'local-inbox').targetUri;
-      return { agent, target, inbox };
-    },
-  }, async session => {
-    try {
-      await visit(session);
-    } finally {
-      await control(session.root, 'stop');
-    }
-  });
-}
+import { visitWorker } from './chat-worker.mjs';
 
 export async function dialogue(code, pairs) {
   await product(code, async ({ check, block }) => {
-    await visitWorker(async ({ page, ipc, fixture: { agent, target, inbox }, root, count }) => {
+    await visitWorker(name, block, async ({ page, ipc, fixture: { target, inbox }, reply: answer, count }) => {
       await openTargetChat(page, name);
       const chat = chatPage(page);
       const box = chat.getByRole('textbox', { name: '发消息', exact: true });
@@ -80,7 +39,7 @@ export async function dialogue(code, pairs) {
         return { mid: result.messageId, question, answer };
       };
       const record = async item => {
-        const reply = await control(root, 'reply', agent.uri, item.mid, item.answer);
+        const reply = await answer(item);
         ids.push(reply.id);
         const receipt = { ...item, reply };
         const history = await entries();
@@ -98,7 +57,7 @@ export async function dialogue(code, pairs) {
       const exchange = async pair => {
         const receipt = await record(await submit(pair));
         await received(receipt);
-        console.log('reply pairs', ids.length / 2, 'verified using worker delivery, external model calls 0');
+        console.log('reply pairs', ids.length / 2, 'verified using isolated worker delivery');
       };
       if (code === 'F18.03') {
         await check('action', async () => {
@@ -148,7 +107,7 @@ export async function dialogue(code, pairs) {
         const history = await entries();
         for (const receipt of [last, first]) assert.ok(sameExchange({ thread, inbox, target }, history, receipt));
         assert.equal(count('message.send'), initial + 2);
-        console.log('reverse delivery', { questions: 2, replies: 2, original, reopened });
+        console.log('reverse delivery', 'questions=2 replies=2', 'original=' + original.join(','), 'reopened=' + reopened.join(','));
         assert.deepEqual(original, [true, true]);
         assert.deepEqual(reopened, [true, true]);
         block('outcome', 'Only the recipient can confirm actual use of an answer');
