@@ -45,9 +45,10 @@ type FeedPageRoute = Extract<GuiRoute, { page: 'feed' }>;
 /** The organisation the feed asks the daemon about. */
 export function viewedOrg(ctx: FeedContext, snapshot?: OrgDomainSnapshot, requestedOrgId?: string): string | null | undefined {
   const resolved = snapshot ?? useOrgDomain().snapshot;
-  if (resolved.status === 'unwired') return requestedOrgId ?? ctx.shell.currentOrgId;
+  if (requestedOrgId !== undefined) return typeof requestedOrgId === 'string' && requestedOrgId.trim() ? requestedOrgId : undefined;
+  if (resolved.status === 'unwired') return ctx.shell.currentOrgId;
   if (resolved.orgs === null) return undefined;
-  return resolveViewedOrgId(requestedOrgId ?? ctx.shell.currentOrgId, resolved);
+  return resolveViewedOrgId(ctx.shell.currentOrgId, resolved);
 }
 
 function servedFeed(ctx: Pick<FeedContext, 'ports' | 'canCall'>): FeedApi | undefined {
@@ -64,9 +65,11 @@ function FeedGate({ ctx, route }: { readonly ctx: FeedContext; readonly route: F
   if (org === undefined) {
     return (
       <ShellPage title="动态">
-        {snapshot.status === 'error'
-          ? <ErrorState message="无法读取当前组织。" retryable onRetry={() => void gateway.refresh(null)} />
-          : <LoadingState />}
+        {route.orgId !== undefined
+          ? <ErrorState message="无法识别这条动态的来源组织。" />
+          : snapshot.status === 'error'
+            ? <ErrorState message="无法读取当前组织。" retryable onRetry={() => void gateway.refresh(null)} />
+            : <LoadingState />}
       </ShellPage>
     );
   }

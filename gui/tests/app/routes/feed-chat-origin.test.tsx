@@ -4,17 +4,17 @@ import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app
 import { conversationsModule } from '../../../src/app/routes/conversations';
 import { feedModule, viewedOrg, type FeedPorts } from '../../../src/app/routes/feed';
 import type { RouteContext } from '../../../src/app/routes/types';
+import { connectContractMock } from '../../../src/dev/contract-mock/index.ts';
 import { useChatController } from '../../../src/features/chat';
 import { OrgDomainProvider, UNWIRED_SNAPSHOT, UNWIRED_SOURCE, type OrgDomainSnapshot } from '../../../src/features/org';
 import { appReducer, createEmptyState } from '../../../src/state/appReducer';
 import type { ChatRoute, GuiRoute } from '../../../src/state/routes';
 import type { NoticeAction } from '../../../src/state/types';
-import { connectFeed } from '../../features/feed/blocks/controller/feed-blocks-harness';
+import { connectFeed, GROUP_ID as GROUP } from '../../features/feed/blocks/controller/feed-blocks-harness';
 import { renderWithNotifications } from '../../support/notify-harness';
 
 const ORIGIN = 'group-origin';
 const OTHER = 'group-other';
-const GROUP = 'g.cccccccccccccccccccccccccc';
 const DOCUMENT = 'c.bbbbbbbbbbbbbbbbbbbbbbbbbb';
 const WORKER = 'agent:owner:node:worker';
 const OWNER = 'user:owner';
@@ -56,6 +56,18 @@ describe('opening a published block in its source organisation', () => {
     await openFeed({ page: 'feed', orgId: ORIGIN, block: { conversationId: GROUP, blockId: BLOCK } }, missing);
   });
 
+  it('rejects a blank explicit source without reading another organisation', async () => {
+    const { feed, calls } = await connectFeed();
+    const route = { page: 'feed', orgId: '  ', block: { conversationId: GROUP, blockId: BLOCK } };
+    const ctx = { shell: { navigate: vi.fn(), toast: vi.fn(), currentOrgId: OTHER }, route,
+      ports: { feed }, state: { sessionIdentity: OWNER }, capabilities: {}, canCall: () => true };
+    renderWithNotifications(<OrgDomainProvider source={{ ...UNWIRED_SOURCE, initial: missing }}>
+      {feedModule.pages.feed!(ctx as never)}
+    </OrgDomainProvider>);
+    expect(screen.getByText('无法识别这条动态的来源组织。')).toBeTruthy();
+    expect(calls).toHaveLength(0);
+  });
+
   it('keeps a signed-in recovery on the original organisation even with an empty directory', async () => {
     const { feed, calls } = await connectFeed();
     const snapshot = { ...missing, orgs: [] };
@@ -83,7 +95,7 @@ function chatPorts() {
     chatSession: { actor: OWNER, generation: '1' },
     chatSend: {
       storageName: 'isolated', pendingOperationKey: () => null, send: vi.fn(), sendWithKey: vi.fn(),
-      recover: async () => ({ status: 'idle' }), recoverKey: vi.fn(), clear: vi.fn(),
+      recover: async () => ({ status: 'idle', notice: '' }), recoverKey: vi.fn(), clear: vi.fn(),
     },
     chatTargets: async () => [{
       targetKind: 'agent', targetUri: WORKER, actor: WORKER, deliverable: true, status: 'online',
@@ -121,6 +133,18 @@ function chatPorts() {
 }
 
 describe('from a conversation entry to the live feed', () => {
+  it('keeps the source organisation when selecting another conversation in the group', async () => {
+    const { context, navigate } = chatPorts();
+    const { connection } = await connectContractMock({ scenario: 'success' });
+    const capabilities = { ...context.capabilities, client: connection.client, methodAccess: connection.methodAccess };
+    const route = { page: 'chat', conversationId: GROUP, orgId: ORIGIN } as const;
+    const hook = renderHook(() => useChatController({ capabilities, route, navigate }));
+    await waitFor(() => expect(hook.result.current.actions.tabs?.items.length).toBeGreaterThan(1));
+    const child = hook.result.current.actions.tabs!.items[1].id;
+    act(() => hook.result.current.actions.tabs!.select(child));
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({ page: 'chat', conversationId: child, orgId: ORIGIN });
+  });
+
   it('keeps a direct conversation in scope across new drafts and tab changes', async () => {
     const { context, navigate } = chatPorts();
     const existing: ChatRoute = { page: 'chat', conversationId: DOCUMENT, orgId: ORIGIN };

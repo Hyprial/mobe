@@ -121,7 +121,7 @@ function groupSender(capabilities: GuiCapabilities, port: GroupSendPort | undefi
 
 export interface ChatControllerInput {
   readonly capabilities: GuiCapabilities;
-  readonly route: ChatRouteRef & { readonly focusMessageId?: string; readonly orgId?: string };
+  readonly route: ChatRouteRef & { readonly focusMessageId?: string };
   readonly navigate: (route: GuiRoute) => void;
   readonly openPanel?: (subject: ObjectPanelSubject) => void;
   readonly avatar?: AvatarPorts;
@@ -200,9 +200,14 @@ export function useChatController(input: ChatControllerInput): ChatController {
 }
 
 function useChatProjection({
-  capabilities, controller, route, navigate, openPanel, avatar, recap, readPorts, findConversation, toast,
+  capabilities, controller, route, navigate: open, openPanel, avatar, recap, readPorts, findConversation, toast,
   reportUnavailable,
 }: ProjectionInput): ChatController {
+  const navigate = useCallback((next: GuiRoute) => {
+    if (next.page === 'chat' && next.orgId === undefined && route.orgId !== undefined) {
+      open({ ...next, orgId: route.orgId });
+    } else open(next);
+  }, [open, route.orgId]);
   const state = useSyncExternalStore(controller?.subscribe ?? noSubscription, controller?.getSnapshot ?? (() => NO_CHAT));
   const identity = capabilities.chatSession?.actor;
   const trusted = typeof identity === 'string' && identity.length > 0;
@@ -261,9 +266,9 @@ function useChatProjection({
   const foundId = listedDraft?.documentId ?? (resolution.kind === 'found' ? resolution.id : undefined);
   const startNew = Boolean(draftId) || resolution.kind === 'new';
   const recipient = startNew ? state.targets.find(row => row.id === target || row.agentId === target)?.id : undefined;
-  const ref = useMemo<ChatRouteRef>(() => ({ conversationId: route.conversationId ?? foundId, draftId,
+  const ref = useMemo<ChatRouteRef>(() => ({ conversationId: route.conversationId ?? foundId, draftId, orgId: route.orgId,
     targetUri: foundId ? undefined : recipient ?? route.targetUri }),
-    [route.conversationId, foundId, route.targetUri, recipient, draftId]);
+    [route.conversationId, foundId, route.targetUri, route.orgId, recipient, draftId]);
   const recentMember = capabilities.chatTargets && !capabilities.hostLink && isCanonicalUserUri(listed)
     ? listed : undefined;
   const checkTarget = recentMember ?? (draftId ? undefined : agent);
@@ -346,16 +351,17 @@ function useChatProjection({
       return;
     }
     if (state.status !== 'ready' || selection.kind !== 'session') return;
-    if (redirected.current === foundId) return;
-    redirected.current = foundId;
+    const key = chatRouteKey(ref);
+    if (redirected.current === key) return;
+    redirected.current = key;
     navigate({ page: 'chat', conversationId: foundId, ...(route.focusMessageId ? { focusMessageId: route.focusMessageId } : {}) });
-  }, [foundId, navigate, route.focusMessageId, selection.kind, state.status, target]);
+  }, [foundId, navigate, ref, route.focusMessageId, selection.kind, state.status, target]);
 
   useEffect(() => {
     if (state.status !== 'ready' || !activeTargetId || activeGroupId) return;
     if (selection.kind !== 'target' || selection.targetId !== activeTargetId) return;
     const entryForRoute = controller?.getSnapshot().entries[activeTargetId];
-    const next = routeForTarget(activeTargetId, entryForRoute, state.sessions);
+    const next = routeForTarget(activeTargetId, entryForRoute, state.sessions, ref.orgId);
     if (!next.conversationId || appliedRoute.current === chatRouteKey(next)) return;
     leavingRoute.current = chatRouteKey(ref);
     appliedRoute.current = chatRouteKey(next);
@@ -485,7 +491,7 @@ function useChatProjection({
     toast,
     report: reportUnavailable,
     viewBlock: (blockId) => {
-      if (conversationId) navigate({ page: 'feed', ...(route.orgId ? { orgId: route.orgId } : {}), block: { conversationId, blockId } });
+      if (conversationId) navigate({ page: 'feed', ...(route.orgId === undefined ? {} : { orgId: route.orgId }), block: { conversationId, blockId } });
     },
     onMutated: refreshActiveHistory,
   });

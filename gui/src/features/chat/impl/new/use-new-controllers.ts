@@ -296,7 +296,7 @@ export function useGroupNewController({
       setName('');
       setSelectedIds([]);
       refreshDirectory?.(id);
-      navigate({ page: 'chat', conversationId: id });
+      navigate({ page: 'chat', conversationId: id, ...(groupOrg ? { orgId: groupOrg } : {}) });
     },
   });
   const eligibleIds = useMemo(() => new Set(candidateSeeds.filter(seed => !seed.blocked).map(seed => seed.id)), [candidateSeeds]);

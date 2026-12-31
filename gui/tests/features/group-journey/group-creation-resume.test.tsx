@@ -120,7 +120,7 @@ it('clears the confirmed draft immediately and preserves only the original root 
   expect(work.addMember).toHaveBeenCalledOnce();
   expect(screen.getByRole('button', { name: '创建群聊' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: '打开原群' }));
-  expect(work.navigate).toHaveBeenCalledExactlyOnceWith({ page: 'chat', conversationId: GROUP_ID });
+  expect(work.navigate).toHaveBeenCalledExactlyOnceWith({ page: 'chat', conversationId: GROUP_ID, orgId: 'first' });
   resumed.unmount();
   work.open();
   expect(await screen.findByLabelText('群聊名称')).toHaveValue('');
@@ -149,7 +149,7 @@ it('keeps the original group separate from a new session, actor and organization
   expect(screen.getByLabelText('群聊名称')).toHaveValue('');
   expect(work.navigate).not.toHaveBeenCalled();
   fireEvent.click(open);
-  expect(work.navigate).toHaveBeenCalledExactlyOnceWith({ page: 'chat', conversationId: GROUP_ID });
+  expect(work.navigate).toHaveBeenCalledExactlyOnceWith({ page: 'chat', conversationId: GROUP_ID, orgId: 'first' });
   original.unmount();
   work.open('other');
   expect(await screen.findByLabelText('群聊名称')).toHaveValue('另一组织的草稿');
@@ -331,7 +331,7 @@ it('keeps the first organization draft and never restores it into the second bef
   await expectDraft('', false);
   await chooseAgent(title);
   fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
-  await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID }));
+  await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID, orgId: 'other' }));
   expect(work.createGroup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title, members: [agentId] }));
   second.unmount();
   const reopened = work.open('other');
@@ -391,7 +391,7 @@ it.each(['in place', 'after remount'])('moves the first-organization wizard draf
   reconnected.unmount();
   const returned = work.open();
   fireEvent.click(await screen.findByRole('button', { name: '创建群聊' }));
-  await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID }));
+  await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID, orgId: 'first' }));
   returned.unmount();
   expect(window.history.state?.mobeGroupNewDrafts).toBeUndefined();
   const another = workspace().open('other');
@@ -467,7 +467,7 @@ it('consumes only the created organization draft when both have the same title a
   const second = work.open('other');
   await expectDraft(title, true);
   fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
-  await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID }));
+  await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID, orgId: 'other' }));
   expect(work.createGroup).toHaveBeenCalledOnce();
   second.unmount();
   expect(Object.values(window.history.state.mobeGroupNewDrafts)).toEqual([

@@ -26,10 +26,10 @@ export interface ChatDirectory {
   readonly groupIds: readonly string[];
 }
 
-export type ChatRouteRef = Pick<ChatRoute, 'conversationId' | 'targetUri' | 'draftId'>;
+export type ChatRouteRef = Pick<ChatRoute, 'conversationId' | 'targetUri' | 'draftId' | 'orgId'>;
 
 export function chatRouteKey(route: ChatRouteRef): string {
-  return `${route.conversationId ?? ''}\u0000${route.targetUri ?? ''}\u0000${route.draftId ?? ''}`;
+  return JSON.stringify([route.conversationId, route.targetUri, route.draftId, route.orgId]);
 }
 
 export function selectionForRoute(route: ChatRouteRef, directory: ChatDirectory): ChatSelection {
@@ -54,10 +54,12 @@ export function routeForTarget(
   targetId: string,
   entry: { readonly conversationId: string | null; readonly documentId?: string | null } | undefined,
   sessions: readonly ConversationHead[],
+  orgId?: string,
 ): ChatRoute {
   const session = entry?.conversationId
     ? sessions.find(head => head.peer === targetId && head.conversationId === entry.conversationId)
     : undefined;
   const documentId = session?.documentId ?? entry?.documentId;
-  return documentId ? { page: 'chat', conversationId: documentId } : { page: 'chat', targetUri: targetId };
+  const target = documentId ? { conversationId: documentId } : { targetUri: targetId };
+  return { page: 'chat', ...target, ...(orgId === undefined ? {} : { orgId }) };
 }
