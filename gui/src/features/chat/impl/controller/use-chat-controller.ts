@@ -86,6 +86,7 @@ import { useWaitingMembers } from '../members/use-waiting-members';
 import type { WaitingAgent } from '../../../agents';
 import { useMemberChangeRefresh } from '../members/use-member-change-refresh';
 import { useMainAgentChat, type MainAgentChat } from '../main-agent/use-main-agent-chat';
+import { ORG_FAILURE_REASONS } from '../../../org';
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
 
@@ -464,7 +465,7 @@ function useChatProjection({
   const serviceUnavailableNotice = directSelected?.startsWith('agent:')
     && directEntry?.conversationId
     && unaddressable === '这个 Agent 已不在目录中，只能查看。'
-    ? '账号服务不可用，请检查本机服务后刷新状态。' : null;
+    ? ORG_FAILURE_REASONS.unavailable : null;
   const sendable = !directEntry?.historyRevoked && capabilities.chatSend !== undefined && trusted && unaddressable === null
     && (capabilities.chatTargets !== undefined
       || Boolean(verified.row && verified.row.uri === directSelected)

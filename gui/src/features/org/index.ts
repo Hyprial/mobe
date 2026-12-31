@@ -35,6 +35,7 @@ export {
   JOIN_FAILURES,
   MACHINE_STATUS_LABELS,
   ORG_COPY,
+  ORG_FAILURE_REASONS,
 } from './impl/domain/copy';
 export { ChatRefusalHint } from './impl/crosstab/ChatRefusalHint';
 export { AgentOrgBadges, AgentOrgSummary } from './impl/crosstab/AgentOrgBadges';

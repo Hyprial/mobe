@@ -339,7 +339,7 @@ describe('direct heads the connection cannot address (#1487)', () => {
     await open(/^未知 Agent/);
     expect(await screen.findByText('history of c.gone')).toBeVisible();
     expect(screen.getByText('这个 Agent 已不在目录中，只能查看。')).toBeVisible();
-    expect(screen.getByText('账号服务不可用，请检查本机服务后刷新状态。')).toBeVisible();
+    expect(screen.getByText('组织服务暂时不可用。')).toBeVisible();
     expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
   });
 
