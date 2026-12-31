@@ -405,9 +405,9 @@ function useChatProjection({
     ? groupSendState.pendingMessages[groupSelected] : directEntry?.pendingMessage;
   const hasRecapBlock = groupMessages.some(message => message.blockKind === 'recap');
   useEffect(() => {
-    if (!groupSelected || !hasRecapBlock || !groupAdmin) return;
+    if (!groupSelected || (!hasRecapBlock && !recap?.setPublished) || !groupAdmin) return;
     void groupAdmin.ensureMembersLoaded(groupSelected);
-  }, [groupSelected, hasRecapBlock, groupAdmin]);
+  }, [groupSelected, hasRecapBlock, groupAdmin, recap?.setPublished]);
   useEffect(() => {
     if (!groupController) return undefined;
     const recheck = () => { if (document.visibilityState !== 'hidden') void groupController.recheckAccess(); };
