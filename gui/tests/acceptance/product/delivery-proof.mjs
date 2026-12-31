@@ -34,3 +34,34 @@ export function sameOperation(original, lookups, accepted, expected) {
   assert.ok(accepted.messageId);
   assert.equal(accepted.messageId, expected.messageId);
 }
+
+export function proveRechecks(expected, answers) {
+  assert.equal(answers.length, 2);
+  for (const answer of answers) {
+    assert.equal(answer.ok, true);
+    const page = answer.result;
+    assert.equal(page.ok, true);
+    assert.equal(page.conversationId, expected.document);
+    assert.equal(page.legacyConversationId, expected.conversation);
+    assert.equal(page.recordAvailable, true);
+    assert.equal(page.pageCompleteness, 'complete');
+    assert.equal(page.nextCursor, null);
+    assert.ok(page.nextOlderCursor == null);
+    const matching = page.entries.filter(row => row.messageId === expected.id);
+    assert.equal(matching.length, 1);
+    const [row] = matching;
+    assert.equal(row.kind, 'message');
+    assert.ok(!row.bodyOmitted);
+    assert.equal(row.message, expected.text);
+    assert.equal(row.from, expected.from);
+    assert.equal(row.conversationId, expected.conversation);
+    if (expected.to) assert.equal(row.to, expected.to);
+  }
+}
+
+export function proveTask({ id, agent, reply }, turns, rows) {
+  assert.deepEqual(turns.map(turn => turn.id), [id]);
+  const linked = rows.filter(row => row.replyTo?.messageId === id && row.from === agent);
+  assert.deepEqual(linked.map(row => row.messageId), [reply]);
+  assert.ok(!linked[0].bodyOmitted && linked[0].message.trim());
+}

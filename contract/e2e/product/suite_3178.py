@@ -85,6 +85,8 @@ def setup(mode, root, stack):
         if op in ("remove", "add") and mode in {"questions", "membership"}:
             membership(peer, info, op == "add")
             return True
+        if op == "member-denied" and mode == "questions":
+            return denied_to_observer(peers[1], info["uidB"], info["group"])
         if op == "requests":
             return len(model.requests)
         raise ValueError("unknown fixture command")

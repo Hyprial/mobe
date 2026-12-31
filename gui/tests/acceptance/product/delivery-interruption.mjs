@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { openOrganisation } from '../support/browser.mjs';
+import { recheckTwice } from './stream-recheck.mjs';
 import { waitFor } from '../support/home.mjs';
 import { bubble, button, input, messages, submit, token } from './support/chat.mjs';
 import { fixtureFor, receipt, Unavailable } from './support/runtime.mjs';
@@ -113,18 +114,19 @@ export const interrupt = key => ({ step, probe }) => fixture('direct', async ({ 
     throw new Unavailable('No peer device offline control or per-message device, read and mention task evidence');
   });
   if (key === 'lookup') {
-    const row = page.locator('li[data-message-id=' + JSON.stringify(id) + ']');
-    const details = page.getByRole('dialog', { name: '消息详情' });
-    await probe('detail-recheck', async () => {
-      const actions = button(row, '消息操作');
-      if (!await actions.isVisible()) throw new Unavailable('Message details unavailable');
-      await actions.click();
-      await details.waitFor();
-      throw new Unavailable('Message details do not yet expose repeat verification and task counts');
-    });
-    await step('detail-revoke', async () => {
-      if (!await details.isVisible()) throw new Unavailable('No open detail to revoke');
-      throw new Unavailable('Removing a contact revokes sending only, not access to existing direct history');
+    await step('detail-recheck', async () => {
+      const snapshot = await control('history');
+      if (!snapshot) throw new Unavailable('No complete conversation history');
+      const baseline = await control('requests');
+      await recheckTwice(sender, {
+        document: snapshot.directId, conversation: expected.conversationId, id, text,
+        from: 'user:' + info.uidA, to: expected.target,
+      }, async () => {
+        assert.equal(await control('requests'), baseline);
+        assert.deepEqual(await control('history'), snapshot);
+        assert.equal(writes().length, attempts);
+        checkQueries(original, queries(offset), expected);
+      });
     });
   }
 });
