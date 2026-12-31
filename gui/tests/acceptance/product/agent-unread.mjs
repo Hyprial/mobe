@@ -82,14 +82,14 @@ async function observe({ page, ipc, fixture: { data } }, { check, block }, focus
     for (const step of steps) block(step, 'Continuous foreground observation unavailable');
     return false;
   };
-  const whileFocused = async (predicate, label, timeout) => {
+  const whileFocused = async (predicate, label, timeout, phases = ['recovery']) => {
     try {
       await waitFor(async () => !await focused() || await predicate(), label, timeout);
     } catch (error) {
-      if (error.message?.startsWith('timed out waiting for ') && !await available('recovery')) return false;
+      if (error.message === 'timed out waiting for ' + label && !await available(...phases)) return false;
       throw error;
     }
-    return available('recovery');
+    return available(...phases);
   };
   const waitForReply = async (id, text) => {
     const reply = item(page, id).getByText(text, { exact: true }).first();
@@ -126,7 +126,8 @@ async function observe({ page, ipc, fixture: { data } }, { check, block }, focus
   if (!await available('outcome', 'recovery')) return;
   const shown = await check('outcome', async () => {
     try {
-      await waitFor(async () => !(await focused()) || (await visibleText(count)) === '1', 'visible Agent unread badge', 11000);
+      if (!await whileFocused(async () => (await visibleText(count)) === '1',
+        'visible Agent unread badge', 11000, ['outcome', 'recovery'])) return;
     } finally {
       console.log('Agent reply in history', { originalWindow: await item(page, anchor).isVisible(),
         draftIntact: await field(page).inputValue() === draft, oneUnread: (await visibleText(count)) === '1' });

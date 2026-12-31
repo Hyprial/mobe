@@ -30,7 +30,7 @@ async function scenario(role, faults) {
   const marker = 'mobe-pair-' + '3'.repeat(32);
   const pair = role === 'A' ? { role, session, marker } : { role, session };
   run.ready = marker + ' window open';
-  let writes = 0, stage = 'before';
+  let writes = 0, stage = 'before', samples = 0;
   const groups = ['first', 'second'];
   const counts = () => stage === 'before' ? [1, 1] : [1, 0];
   const faulty = kind => faults.includes(stage + ' ' + kind);
@@ -65,7 +65,11 @@ async function scenario(role, faults) {
         { conversationId: 'second', unreadCount: counts()[1], lastReadMessageId: second },
         { conversationId: 'first', unreadCount: 1, lastReadMessageId: first },
       ];
-      if (faulty('missing')) delete items[1].lastReadMessageId;
+      if (stage === 'before') samples++;
+      if (faulty('missing') || faulty('first gap') && samples === 1) delete items[1].lastReadMessageId;
+      if (faulty('first malformed') && samples === 1) items[1].lastReadMessageId = ' ';
+      if (faulty('second conflict') && samples === 2) items[1].lastReadMessageId = 'own-control';
+      if (faulty('later bad row') && samples === 2) items[0].unreadCount = -1;
       if (faulty('second missing')) delete items[0].lastReadMessageId;
       if (faulty('second malformed')) items[0].lastReadMessageId = '';
       if (faulty('second absent')) items.shift();
@@ -98,6 +102,16 @@ for (const role of ['A', 'B']) {
     ['FFB', 'before surplus', 'synced surplus'],
     ['FBF', 'before surplus', 'reloaded moved'],
     ['FBB', 'before missing'],
+    ['FBB', 'before first gap'],
+    ['FFB', 'before first gap', 'synced moved'],
+    ['FBF', 'before first gap', 'reloaded moved'],
+    ['FFF', 'before first gap', 'synced moved', 'reloaded moved'],
+    ['FFB', 'existing', 'before first gap', 'synced moved'],
+    ['FBF', 'existing', 'before first gap', 'reloaded moved'],
+    ['FFB', 'before first malformed', 'synced moved'],
+    ['FBF', 'before first gap', 'before surplus', 'reloaded moved'],
+    ['FFB', 'before first gap', 'before later bad row', 'synced moved'],
+    ['FBF', 'before second conflict', 'reloaded moved'],
     ['FBB', 'before second missing'],
     ['FFB', 'before second absent', 'synced moved'],
     ['FBF', 'existing', 'before second absent', 'reloaded moved'],

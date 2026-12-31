@@ -10,8 +10,13 @@ vi.mock('./notices.mjs', () => ({
 }));
 vi.mock('../support/browser.mjs', () => ({ recentConversation: (page, id) => page.row(id) }));
 vi.mock('../support/home.mjs', () => ({
-  waitFor: async check => {
-    if (!await check()) assert.ok(await check());
+  waitFor: async (check, label) => {
+    if (await check()) return;
+    if (label === 'visible Agent unread badge' && run.expire) {
+      run.expire();
+      throw new Error('timed out waiting for ' + label);
+    }
+    assert.ok(await check());
   },
   delay: () => run.settled(),
 }));
@@ -34,7 +39,13 @@ async function scenario(fault) {
   const hide = () => document.dispatchEvent(new Event('visibilitychange'));
   let disposed = 0, detached = 0, disabled = false;
   let watching = false;
-  const focus = () => fault !== 'unfocused' && (fault !== 'lost focus' || !active());
+  let inFront = true;
+  run.expire = fault.includes('badge deadline') ? () => {
+    if (fault.includes('blur')) blur();
+    if (fault.includes('hidden')) hide();
+    if (fault.includes('background')) inFront = false;
+  } : null;
+  const focus = () => inFront && fault !== 'unfocused' && (fault !== 'lost focus' || !active());
   vi.spyOn(document, 'hasFocus').mockImplementation(focus);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const data = { owner: 'owner', direct: 'chat', sender: 'agent', other: 'group', anchor: 'initial', legacy: 'thread' };
@@ -46,7 +57,7 @@ async function scenario(fault) {
   };
   const active = () => selected === data.direct;
   const count = () => active() ? Number(fault === 'not cleared' || (fault === 'counts active' || fault === 'late count' && painted) && replies.length === 2)
-    : Number(replies.length > 0 && fault !== 'no badge');
+    : Number(replies.length > 0 && fault !== 'no badge' && !run.expire);
   const mark = { count, innerText: () => '1', isVisible: () => count() > 0 };
   const recent = {
     waitFor() {},
@@ -101,6 +112,7 @@ async function scenario(fault) {
     sidebar: ids => {
       assert.deepEqual(ids, [data.direct, data.other]);
       const stale = fault === 'stale total' || (fault === 'failed then lost second' && replies.length === 1);
+      if (fault.startsWith('bad initial') && !replies.length) return null;
       const total = fault === 'missing total' ? 0 : active() && stale ? 1 : count();
       return { counts: [count(), 0], total, selected: [selected], others: [], main: 0 };
     },
@@ -131,7 +143,7 @@ async function scenario(fault) {
         phases[key] ??= 'P';
         return true;
       } catch (error) {
-        if (!(error instanceof assert.AssertionError)) throw error;
+        if (!(error instanceof assert.AssertionError || error.message.startsWith('timed out waiting for '))) throw error;
         phases[key] = 'F';
         return false;
       }
@@ -147,6 +159,12 @@ for (const [description, verdict, sends] of [
   ['lost draft', 'PFB', 2],
   ['missing total', 'PFP', 2],
   ['no badge', 'PFB', 2],
+  ['badge deadline in foreground', 'PFB', 2],
+  ['blur at badge deadline', 'PBB', 1],
+  ['hidden at badge deadline', 'PBB', 1],
+  ['background at badge deadline', 'PBB', 1],
+  ['bad initial then blur at badge deadline', 'FBB', 1],
+  ['bad initial with foreground badge deadline', 'FFB', 2],
   ['stale total', 'PPF', 2],
   ['not cleared', 'PPF', 1],
   ['counts active', 'PPF', 2],

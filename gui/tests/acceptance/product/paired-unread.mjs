@@ -73,14 +73,17 @@ async function delivery({ member, groups, creator }, issued) {
   return { marker, ids };
 }
 
-async function unreadItems({ member, groups }) {
+async function read({ member, groups }, baseline) {
   const { items } = await member.call('conversations.unread.list', { conversationIds: groups });
   assert.ok(Array.isArray(items));
-  return items;
-}
-
-async function read(lab) {
-  return orderedUnread(lab.groups, await unreadItems(lab));
+  if (baseline) {
+    for (const [index, id] of groups.entries()) {
+      if (baseline[index] !== undefined) continue;
+      const matching = items.filter(item => item?.conversationId === id);
+      if (matching.length === 1) baseline[index] = position(matching[0]);
+    }
+  }
+  return orderedUnread(groups, items);
 }
 
 function position({ lastReadMessageId: id }) {
@@ -95,11 +98,11 @@ function checkPositions(items, ids, before) {
   if (before?.[0] !== undefined) assert.equal(first, before[0]);
 }
 
-async function totals(lab, expected, before, active) {
+async function totals(lab, expected, { before, active, baseline }) {
   const { session: { page }, groups } = lab;
   const matches = view => before ? pairedCounts(view, expected, before, active) : exactCounts(view, expected, active);
   const view = await until(() => sidebarCounts(page, groups), matches, 11500);
-  const rows = await read(lab);
+  const rows = await read(lab, baseline);
   const backend = rows.map(row => row.unreadCount);
   console.log('chat totals', lab.pair.role, 'backend', ...backend, 'visible', view?.counts, 'total', view?.total);
   assert.deepEqual(backend, expected);
@@ -136,7 +139,8 @@ await pairedProduct('F27.02', async lab => {
   const { page } = session;
   const writes = () => session.count('conversations.read.mark');
   const originalWrites = writes();
-  let initialView, initialPositions;
+  const initialPositions = [];
+  let initialView;
   let complete = false;
   const verifyLater = async (phase, verify) => {
     if (complete) return step(phase, verify);
@@ -147,24 +151,19 @@ await pairedProduct('F27.02', async lab => {
     }
   };
   const afterRead = async active => {
-    const { rows } = await totals(lab, [1, 0], initialView, active);
+    const { rows } = await totals(lab, [1, 0], { before: initialView, active });
     checkPositions(rows, ids, initialPositions);
     await checkContext(lab, space, before, bellCount);
   };
   await step('action', async () => {
-    const items = await unreadItems(lab);
-    initialPositions = groups.map(id => {
-      const matching = items.filter(item => item?.conversationId === id);
-      return matching.length === 1 ? position(matching[0]) : undefined;
-    });
-    orderedUnread(groups, items);
-    const { view, rows } = await totals(lab, [1, 1]);
+    const first = (await read(lab, initialPositions)).map(position);
+    const { view, rows } = await totals(lab, [1, 1], { baseline: initialPositions });
     initialView = view;
-    initialPositions.forEach((position, i) => {
-      assert.notEqual(position, undefined);
-      assert.notEqual(position, ids[i]);
+    first.forEach((id, i) => {
+      assert.notEqual(id, undefined);
+      assert.notEqual(id, ids[i]);
     });
-    assert.deepEqual(rows.map(position), initialPositions);
+    assert.deepEqual(rows.map(position), first);
     complete = true;
     await checkContext(lab, space, before, bellCount);
     assert.equal(writes(), originalWrites);
