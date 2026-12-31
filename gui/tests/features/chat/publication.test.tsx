@@ -58,7 +58,7 @@ it('keeps each publication entry separate from ordinary chat and never submits o
 it('confirms once, clears only that entry, and binds the source in the posted recap', async () => {
   const { dialog, open, post, publish, history, write, store } = setup();
   store.save(['publication', group], '独立');
-  history.mockResolvedValue({ entries: [{ ...entry, replyTo: { messageId: 'source', author: 'assistant' } }], nextCursor: null });
+  history.mockResolvedValue({ entries: [{ ...entry, replyTo: { messageId: 'source', from: 'assistant', excerpt: '选中的消息' } }], nextCursor: null });
   open(quote.id);
   write();
   await act(async () => { const submit = dialog().confirm; await Promise.all([submit(), submit()]); });
