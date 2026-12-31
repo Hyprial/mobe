@@ -58,11 +58,7 @@ async function checkWithdrawal(t, width) {
       assert.equal(result.result.published, true);
       await published.waitFor();
       const card = await openFeed(page);
-      await card.getByRole('button', { name: '下架', exact: true }).click();
-      await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
-      await card.getByRole('button', { name: '下架', exact: true }).click();
-      const confirm = page.getByRole('dialog').getByRole('button', { name: '确认下架', exact: true });
-      const withdrawn = await clickFor(page, gui, 'feed.blocks.publish', confirm);
+      const withdrawn = await clickFor(page, gui, 'feed.blocks.publish', card.getByRole('button', { name: '下架', exact: true }));
       assert.equal(withdrawn.result.published, false);
       await card.waitFor({ state: 'hidden' });
       const feed = page.locator('[data-page="feed"]');
