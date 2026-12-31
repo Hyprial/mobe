@@ -7,6 +7,7 @@ import { act, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FEED_COPY } from '../../../../../src/features/feed/impl/blocks/feed-blocks-outcomes';
 import type { FeedBlocksApi } from '../../../../../src/features/feed/impl/blocks/feed-blocks-api';
+import { feedBlockKey } from '../../../../../src/features/feed/impl/blocks/feed-blocks-filter';
 import {
   DIRECT_BLOCK,
   DIRECT_KEY,
@@ -248,6 +249,41 @@ describe('like, save and unpublish', () => {
 
     await waitFor(() => expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([DIRECT_KEY]));
     expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unpublished);
+  });
+
+  it('shows a block again when it is republished after a local withdrawal', async () => {
+    const held = holdBack();
+    let recovered = 0;
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({
+        ...api,
+        recover: async (params) => {
+          recovered += 1;
+          const page = await api.recover!(params);
+          if (page.status === 'ok' && recovered === 1) {
+            return { ...page, value: { ...page.value, state: 'syncing' as const } };
+          }
+          if (recovered === 2) await held.gate;
+          if (page.status !== 'ok') return page;
+          return {
+            ...page,
+            value: {
+              ...page.value,
+              items: page.value.items.map((item) => (
+                feedBlockKey(item) === RELEASE_KEY ? { ...item, publishedAtMs: item.publishedAtMs + 1 } : item
+              )),
+              state: 'complete' as const,
+            },
+          };
+        },
+      }),
+    }, { draftOwner: 'first' });
+    await waitFor(() => expect(recovered).toBe(1), { timeout: 3000 });
+    act(() => view.current().actions.onUnpublish?.(RELEASE_KEY));
+    await waitFor(() => expect(view.current().model.cards.some((card) => card.blockKey === RELEASE_KEY)).toBe(false));
+    await waitFor(() => expect(recovered).toBe(2), { timeout: 3000 });
+    await held.open();
+    await waitFor(() => expect(view.current().model.cards.some((card) => card.blockKey === RELEASE_KEY)).toBe(true));
   });
 
   it('refreshes the unread count when a read is accepted after the filter changes', async () => {
