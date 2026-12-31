@@ -88,13 +88,13 @@ it.each([[1600, 1600], [400, 400]])('resumes following when the whole stream fit
   expect(node.scrollTop).toBeGreaterThanOrEqual(node.scrollHeight - node.clientHeight);
 });
 
-it.each([0, 2])('resizes without scrolling and leaves %i pixels below the viewport', gap => {
+it.each([0, 1, 2])('resizes without scrolling and leaves %i pixels below the viewport', gap => {
   const { node, resize, append } = locate(480);
   resize(1320 - gap, 480);
   expect(node.scrollTop).toBe(280);
   expect(node.scrollHeight - node.clientHeight - node.scrollTop).toBe(gap);
   append();
-  if (gap === 0) expect(node.scrollTop).toBeGreaterThanOrEqual(node.scrollHeight - node.clientHeight);
+  if (gap <= 1) expect(node.scrollTop).toBeGreaterThanOrEqual(node.scrollHeight - node.clientHeight);
   else expect(node.scrollTop).toBe(280);
 });
 

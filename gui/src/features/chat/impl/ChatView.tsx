@@ -133,6 +133,7 @@ function Body({ model, actions, mainAgent, focusRequest }: ChatViewProps) {
           topic={(model.membership && model.membership !== 'member') || model.staleNotice ? undefined
             : actions.tabs?.items.find(row => row.id === actions.tabs?.selected)?.label ?? model.subject?.title}
           items={model.items}
+          onRecheck={actions.onRecheck}
           assistantOwner={model.subject?.kind === 'direct' ? actions.assistantOwner : undefined}
           onCreateAssistant={actions.onCreateAssistant}
           canLoadOlder={model.history.canLoadOlder}

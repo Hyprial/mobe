@@ -297,11 +297,20 @@ export class GroupChatController {
     };
   }
 
+  observeRecheck(groupId: string) {
+    const epoch = this.historyEpoch;
+    return this.reads.observeRecheck(
+      () => epoch === this.historyEpoch && this.snapshot.activeGroupId === groupId,
+      error => { if (this.rejectMembership(groupId, error)) void this.recheckAccess(); },
+    );
+  }
+
   private rejectMembership(groupId: string, error: unknown): boolean {
     const code = errorCodeOf(error);
     const membership = code === 'CONVERSATION_NOT_MEMBER' ? (wasRemoved(error) ? 'removed' : 'not-member')
       : code === 'CONVERSATION_NOT_FOUND' ? 'not-found' : null;
     if (membership === null) return false;
+    this.historyEpoch++;
     const related = new Set([groupId]);
     if (membership === 'removed') {
       const root = this.topicRoots.get(groupId) ?? groupId;
@@ -438,9 +447,10 @@ export class GroupChatController {
     const fresh = () => epoch === this.historyEpoch && this.snapshot.activeGroupId === groupId;
     const reset = kind === 'reset' || (kind === 'retry' && !historyNeedsRetry(entry));
     const retry = reset ? 'reset' : 'history';
+    const access = this.reads.observePages(fresh);
     try {
       const incomplete = await refreshHistory({
-        read: (...query) => this.port.read.history(groupId, ...query),
+        read: (...query) => access.read(() => this.port.read.history(groupId, ...query)),
         current: () => this.snapshot.entries[groupId],
         fresh,
         apply: (query, page) => this.applyPage(groupId, query, page, query[1] === 'older'),
@@ -461,7 +471,7 @@ export class GroupChatController {
       if (!incomplete) this.reads.settled();
       else if (!this.reads.retry(retry)) this.entry(groupId, { historyError: HISTORY_RETRY_NOTICE, stale: true });
     } catch (error) {
-      if (!fresh() || this.rejectMembership(groupId, error)) return;
+      if (!fresh() || access.superseded(error) || this.rejectMembership(groupId, error)) return;
       const refusal = methodRefusal(error);
       if (refusal !== null) {
         if (kind === 'retry') this.port.reportUnavailable?.('读取消息', refusal);
@@ -482,15 +492,22 @@ export class GroupChatController {
       const epoch = this.historyEpoch;
       const cursor = this.snapshot.entries[groupId].nextCursor;
       if (!cursor) return;
+      const access = this.reads.beginAccess();
       const query = [cursor, 'older'] as const;
       this.entry(groupId, { loadingMore: true, historyError: undefined });
       try {
         const page = await this.port.read.history(groupId, ...query);
         if (epoch !== this.historyEpoch) return;
+        if (page.recordAvailable !== false && page.pageCompleteness !== 'syncing') access.granted();
         this.applyPage(groupId, query, page, true);
         this.retryIncomplete(groupId);
       } catch (error) {
-        if (epoch !== this.historyEpoch || this.rejectMembership(groupId, error)) return;
+        if (epoch !== this.historyEpoch) return;
+        if (access.superseded(error)) {
+          this.entry(groupId, { loadingMore: false });
+          return;
+        }
+        if (this.rejectMembership(groupId, error)) return;
         const refusal = methodRefusal(error);
         this.entry(groupId, { loadingMore: false });
         if (refusal !== null) this.port.reportUnavailable?.('读取消息', refusal);

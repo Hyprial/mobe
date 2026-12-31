@@ -22,6 +22,7 @@
  *   settled by lookup, never by a resend.
  */
 import type { PublicationModel } from './publication/use-publication';
+import type { RecheckMessage } from './message/recheck-message';
 import type { RecapDraft } from '../../chat-channels';
 import type { AvatarSubject } from '../../../components/avatar';
 import type { ConversationMessage } from '../../../state/gui-view-model';
@@ -101,6 +102,7 @@ export interface ChatActions extends RecapActions {
   readonly publication?: PublicationModel;
   readonly tabs?: ChatTabs;
   readonly messageScope?: string;
+  readonly onRecheck?: RecheckMessage;
   readonly assistantOwner?: string;
   readonly onCreateAssistant?: (task: 'todo' | 'packing') => void;
   readonly onSend?: (draft: string, options?: ComposerSendOptions) => void;
