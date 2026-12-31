@@ -46166,7 +46166,7 @@
       ]
      },
      "recordAvailable": {
-      "description": "False when the conversation record could not be read and the answer comes from the local delivery queue alone.",
+      "description": "False when the requested direct conversation record could not be read and its history comes from the local delivery queue alone.",
       "type": "boolean"
      }
     },
@@ -46518,7 +46518,7 @@
       "type": "string"
      },
      "recordAvailable": {
-      "description": "False when the conversation record could not be read and the answer comes from the local delivery queue alone.",
+      "description": "False when any record read failed. The list may be incomplete and still includes readable conversation heads alongside local queue data.",
       "type": "boolean"
      }
     },

@@ -32,7 +32,7 @@ import { HistoryQueue, historyErrorCode, temporaryHistoryError, type HistoryRefr
 import { refreshHistory, restoreHistory } from './history-read';
 import { appendReceipt, matchesPendingReceipt, pendingMessage } from './pending-message';
 import { TemporaryHumanTargets } from './directory/people';
-import { documentKey, readDirectoryPages } from './directory/pages';
+import { documentKey, mergeGroups, newestSessions, readDirectoryPages } from './directory/pages';
 import { DirectoryNotices } from './directory/notices';
 import { sendSessionsFromMessages } from './send-session-selection';
 import { DirectDrafts, clearAcceptedDraft, type RecapDraft } from './composer-draft';
@@ -280,15 +280,26 @@ export class ConnectedChatController {
     if (!dir.groupsUnknown && this.port.isCurrentSession?.() !== false) {
       this.port.draftStore?.allow(dir.sessions, dir.groups);
     }
+    const sessions = partial ? newestSessions([...this.snapshot.sessions, ...dir.sessions]) : dir.sessions;
+    for (const session of sessions) {
+      this.documents.set(documentKey(session.peer, session.conversationId), session.documentId);
+    }
     const selected = new Set<string>();
     for (const session of dir.sessions) {
-      this.documents.set(documentKey(session.peer, session.conversationId), session.documentId);
       this.tabDrafts.listed(session.peer, session.conversationId);
-      if (!partial && source !== 'lookup' && !selected.has(session.peer)) this.conversations.set(session.peer, session.conversationId);
+      const canSelect = partial ? !this.conversations.has(session.peer) : source !== 'lookup';
+      if (canSelect && !selected.has(session.peer)) {
+        this.conversations.set(session.peer, session.conversationId);
+      }
       selected.add(session.peer);
     }
     if (partial) {
-      this.update({ groupsUnknown: true });
+      this.update({
+        groupsUnknown: true,
+        sessions,
+        groups: mergeGroups(this.snapshot.groups, dir.groups),
+        conversationTargetIds: [...this.conversations.keys()],
+      });
       return;
     }
     this.update({

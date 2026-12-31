@@ -25,6 +25,7 @@ import {
   quotedButton,
   refreshOrgList,
   renderOrgShell,
+  sidebar,
   type OrgHandler,
 } from '../../support/org/shell-harness';
 
@@ -104,6 +105,50 @@ function writes(port: Port, method: string) {
   return port.calls.filter((call) => call.method === method).map((call) => call.params);
 }
 
+function changingRoster() {
+  const state = { unavailable: false, identityError: '', peer: 'bob', device: 'dev-a', self: 'user:me', role: 'owner' as 'owner' | 'member' };
+  const identities = new Map([['me', 'u.ou_aaaaaaaaaaaaaaaa'], ['bob', 'u.ou_bbbbbbbbbbbbbbbb'], ['newcomer', 'u.ou_cccccccccccccccc']]);
+  const port = backend({
+    'org.list': () => orgList([{ org: 'group-acme', role: state.role, current: true }]),
+    'org.network': (_, { org }) => ({
+      orgs: [org], unavailableOrgs: [], dataProblems: [], directory: { [String(org)]: [] },
+      self: { deviceId: state.device, owner: state.self },
+    }),
+    'org.remove': () => removalPreview('old', ['dev-b'], 7),
+    'orgfs.members': (_, { spaceId }) => {
+      if (state.unavailable) throw domainError('SERVICE_UNAVAILABLE', 'orgfs.members', 'dispatched');
+      return {
+        ...(state.identityError ? { identityError: state.identityError } : {}),
+        members: ['me', state.peer].map(name => ({
+          space_id: spaceId, user: `user:${name}`, mode: 'rw', added_by: 'user:me', added_at: '2',
+          ...(!state.identityError ? { uidRef: identities.get(name) } : {}),
+        })),
+      };
+    },
+  });
+  return { state, port, identities };
+}
+
+function expectLockedRoster(page: HTMLElement, port: Port) {
+  const changes = within(page).queryAllByRole('button', { name: /邀请成员|添加成员|移出组织|更换归属|确认移除/ });
+  for (const action of changes) expect(action).toBeDisabled();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(writes(port, 'org.invite')).toEqual([]);
+  expect(writes(port, 'org.remove')).toEqual([]);
+}
+
+async function rereadRoster(page: HTMLElement, port: Port) {
+  const before = writes(port, 'orgfs.members').length;
+  fireEvent.click(within(page).getByRole('button', { name: '重新读取' }));
+  expect(await within(page).findByText('newcomer')).toBeVisible();
+  expect(writes(port, 'orgfs.members').slice(before)).toEqual([{ spaceId: 'space-group-acme' }]);
+  expect(within(page).queryByText('bob')).toBeNull();
+  expect(page).not.toHaveTextContent(/旧名单|旧名册|上次.*名单|只读/);
+  expect(within(page).getByRole('button', { name: '邀请成员' })).toBeEnabled();
+  expect(writes(port, 'org.invite')).toEqual([]);
+  expect(writes(port, 'org.remove')).toEqual([]);
+}
+
 async function openManage(port: Port, route: GuiRoute = { page: 'org-manage', orgId: 'group-acme' }): Promise<HTMLElement> {
   await renderOrgShell(port);
   await waitFor(() => expect(port.calls.some((call) => call.method === 'org.list')).toBe(true));
@@ -128,6 +173,193 @@ async function openMember(page: HTMLElement, name: string) {
 }
 
 describe('organisation manage page', () => {
+  it('offers a visible view action for the current member organisation and opens its read-only roster', async () => {
+    const port = backend({ 'org.list': () => orgList([{ org: 'group-beta', role: 'member', current: true }]) });
+    await renderOrgShell(port);
+    fireEvent.click(await screen.findByRole('button', { name: '当前组织，点击切换' }));
+    const picker = within(screen.getByRole('group', { name: '切换组织' }));
+    expect(picker.queryByRole('button', { name: '管理 beta' })).toBeNull();
+    const view = picker.getByRole('button', { name: '查看 beta' });
+    expect(view).toHaveTextContent('查看');
+    fireEvent.click(view);
+    expect(await screen.findByRole('heading', { name: 'beta' })).toBeVisible();
+    const roster = document.querySelector<HTMLElement>('[data-page="org"] [data-org-section="members"]')!;
+    expect(await within(roster).findByText('bob')).toBeVisible();
+    expectLockedRoster(roster, port);
+    expect(harnessRoute()?.page).toBe('org');
+  });
+
+  it.each(['offline', 'AUTHORITY_UNREACHABLE'])('keeps only the last trusted roster read-only during %s, then rereads', async failure => {
+    const { state, port } = changingRoster();
+    const page = await openManage(port);
+    await openMember(page, 'bob');
+    expect(page).not.toHaveTextContent(/管理设备|管理端在线|旧名单|旧名册/);
+    expect(within(page).getByRole('button', { name: '移出组织' })).toBeEnabled();
+    state.unavailable = failure === 'offline';
+    if (!state.unavailable) state.identityError = failure;
+    state.peer = 'unverified';
+    await act(async () => { await refreshOrgList(); });
+    expect(page).toHaveTextContent(/旧名单|旧名册|上次.*(?:名单|名册)/);
+    expect(page).toHaveTextContent(/只读|仅可查看|只能查看|仅供查看/);
+    const panel = within(page).getByRole('tabpanel', { name: '成员名册' });
+    expect(within(panel).getByText('bob')).toBeVisible();
+    expect(page).not.toHaveTextContent('unverified');
+    expectLockedRoster(page, port);
+    state.unavailable = false;
+    state.identityError = '';
+    state.peer = 'newcomer';
+    await rereadRoster(page, port);
+  });
+
+  it('shows a read-only last known list in the members tab until the current membership is rejected', async () => {
+    const { state, port } = changingRoster();
+    state.role = 'member';
+    await renderOrgShell(port);
+    act(() => harnessShell().navigate({ page: 'org', orgId: 'group-acme', tab: 'members' }));
+    const panel = await screen.findByRole('tabpanel', { name: '成员' });
+    expect(await within(panel).findByText('bob')).toBeVisible();
+    state.peer = 'unverified';
+    state.identityError = 'AUTHORITY_UNREACHABLE';
+    await act(async () => { await refreshOrgList(); });
+    expect(panel).toHaveTextContent(/旧名单.*(?:只读|仅供查看)/);
+    expect(panel).toHaveTextContent('bob');
+    expect(panel).not.toHaveTextContent('unverified');
+    expect(within(panel).queryByRole('button', { name: /发消息/ })).toBeNull();
+    state.identityError = 'MEMBER_REVOKED';
+    await act(async () => { await refreshOrgList(); });
+    expect(panel).toHaveTextContent(/未接受当前成员资格/);
+    expect(panel).not.toHaveTextContent(/bob|unverified|旧名单/);
+    expectLockedRoster(panel, port);
+  });
+
+  it('retires the owner invite shortcut and active card on revocation', async () => {
+    const { state, port } = changingRoster();
+    await renderOrgShell(port);
+    const trigger = await within(sidebar()).findByRole('button', { name: '新建' });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('menuitem', { name: /邀请成员.*acme/ }));
+    await screen.findByRole('region', { name: /邀请成员加入 acme/ });
+    state.identityError = 'MEMBER_REVOKED';
+    await act(async () => { await refreshOrgList(); });
+    expect(within(sidebar()).queryByRole('button', { name: '新建' })).toBeNull();
+    expect(screen.queryByRole('region', { name: /邀请成员加入 acme/ })).toBeNull();
+    expect(screen.getByText(/未接受当前成员资格/)).toBeVisible();
+    expect(writes(port, 'org.invite')).toEqual([]);
+  });
+
+  it('hides both the old sheet and returned rows after membership revocation', async () => {
+    const { state, port } = changingRoster();
+    const page = await openManage(port);
+    await openMember(page, 'bob');
+    state.identityError = 'MEMBER_REVOKED';
+    await act(async () => { await refreshOrgList(); });
+    expect(page).not.toHaveTextContent('bob');
+    expect(within(page).queryByRole('complementary')).toBeNull();
+    expect(page.querySelector('[data-org-section="roster"] li')).toBeNull();
+    expectLockedRoster(page, port);
+  });
+
+  it.each(['device', 'account', 'revoked'])('does not restore a cached roster after a change of %s', async change => {
+    const { state, port } = changingRoster();
+    const page = await openManage(port);
+    await openMember(page, 'bob');
+    if (change === 'revoked') {
+      state.identityError = 'MEMBER_REVOKED';
+      await act(async () => { await refreshOrgList(); });
+    }
+    if (change === 'device') state.device = 'dev-c';
+    if (change === 'account') state.self = 'user:other';
+    state.unavailable = true;
+    await act(async () => { await refreshOrgList(); });
+    expect(page).not.toHaveTextContent('bob');
+    expect(page.querySelector('[data-org-section="roster"] li')).toBeNull();
+    expectLockedRoster(page, port);
+  });
+
+  it('hides the roster when the local device remains but its user has no seat', async () => {
+    const { state, port } = changingRoster();
+    const page = await openManage(port);
+    await openMember(page, 'bob');
+    state.self = 'user:other';
+    await act(async () => { await refreshOrgList(); });
+    expect(page).not.toHaveTextContent('bob');
+    expectLockedRoster(page, port);
+    state.unavailable = true;
+    await act(async () => { await refreshOrgList(); });
+    expect(page).not.toHaveTextContent('bob');
+    expectLockedRoster(page, port);
+  });
+
+  it.each(['offline', 'role', 'target', 'device', 'uid'])('rechecks a silent %s change on removal confirmation', async change => {
+    const { state, port, identities } = changingRoster();
+    const sheet = await openMember(await openManage(port), 'bob');
+    fireEvent.click(within(sheet).getByRole('button', { name: '移出组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '把 bob 移出 acme？' });
+    await within(dialog).findByText('dev-b');
+    if (change === 'offline') state.unavailable = true;
+    if (change === 'role') state.role = 'member';
+    if (change === 'target') state.peer = 'newcomer';
+    if (change === 'device') state.device = 'dev-c';
+    if (change === 'uid') identities.set('bob', 'u.ou_dddddddddddddddd');
+    fireEvent.change(within(dialog).getByLabelText(/输入组织名确认/), { target: { value: 'acme' } });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '确认移除' })); });
+    expect(writes(port, 'org.remove')).toEqual([{ org: 'group-acme', user: 'user:bob' }]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('rechecks the owner before issuing an invitation from the roster', async () => {
+    const { state, port } = changingRoster();
+    const page = await openManage(port);
+    fireEvent.click(within(page).getByRole('tab', { name: '成员名册' }));
+    fireEvent.click(await within(page).findByRole('button', { name: '邀请成员' }));
+    const dialog = await screen.findByRole('dialog', { name: '邀请成员加入 acme' });
+    state.role = 'member';
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '生成邀请链接' })); });
+    expect(writes(port, 'org.invite')).toEqual([]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each(['offline', 'role', 'target', 'account', 'device', 'owner UID'])('retires a removal preview on %s changes without confirming it', async change => {
+    const { state, port, identities } = changingRoster();
+    const page = await openManage(port);
+    const sheet = await openMember(page, 'bob');
+    fireEvent.click(within(sheet).getByRole('button', { name: '移出组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '把 bob 移出 acme？' });
+    await within(dialog).findByText('dev-b');
+    if (change === 'offline') state.unavailable = true;
+    if (change === 'role') state.role = 'member';
+    if (change === 'target') state.peer = 'newcomer';
+    if (change === 'account') state.self = 'user:other';
+    if (change === 'device') state.device = 'dev-c';
+    if (change === 'owner UID') identities.set('me', 'u.ou_dddddddddddddddd');
+    await act(async () => { await refreshOrgList(); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    state.unavailable = false;
+    state.role = 'owner';
+    state.peer = 'bob';
+    state.self = 'user:me';
+    state.device = 'dev-a';
+    await act(async () => { await refreshOrgList(); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(writes(port, 'org.remove')).toHaveLength(1);
+  });
+
+  it('offers a retry without a roster or write controls when the first roster read fails', async () => {
+    const { state, port } = changingRoster();
+    state.unavailable = true;
+    await renderOrgShell(port);
+    await waitFor(() => expect(writes(port, 'orgfs.members').length).toBeGreaterThan(0));
+    act(() => harnessShell().navigate({ page: 'org-manage', orgId: 'group-acme', tab: 'roster' }));
+    const tabs = await screen.findByRole('tablist', { name: '管理组织页签' });
+    const page = tabs.closest<HTMLElement>('.ui-shell-page')!;
+    expect(page.querySelector('[data-org-section="roster"] li')).toBeNull();
+    expectLockedRoster(page, port);
+    expect(page).toHaveTextContent(/(?:名册|成员列表).*(?:无法|未确认|失败|不可)|(?:无法|未能|失败).*(?:名册|成员列表)/);
+    state.unavailable = false;
+    state.peer = 'newcomer';
+    await rereadRoster(page, port);
+  });
+
   it('refreshes the managed roster after an invitation without sending a membership command', async () => {
     const names = ['me'];
     const port = backend({
@@ -145,6 +377,20 @@ describe('organisation manage page', () => {
     expect(writes(port, 'orgfs.members')).toHaveLength(before + 1);
     expect(writes(port, 'org.invite')).toEqual([]);
     expect(writes(port, 'org.remove')).toEqual([]);
+  });
+
+  it('clears the cached roster on explicit loss of access to the organisation list', async () => {
+    let denied = false;
+    const port = backend({ 'org.list': () => {
+      if (denied) throw domainError('MEMBER_REVOKED', 'org.list', 'dispatched');
+      return ORGS;
+    } });
+    const page = await openManage(port);
+    await openMember(page, 'bob');
+    denied = true;
+    await act(async () => { await refreshOrgList(); });
+    expect(page).not.toHaveTextContent('bob');
+    expectLockedRoster(page, port);
   });
 
   it('keeps the cached page visible and retries the list after a failed re-read', async () => {
@@ -230,7 +476,7 @@ describe('organisation manage page', () => {
     const typed = within(dialog).getByLabelText(/输入组织名确认/);
     fireEvent.change(typed, { target: { value: 'acme' } });
     const confirm = within(dialog).getByRole('button', { name: '确认移除' });
-    act(() => {
+    await act(async () => {
       for (let click = 0; click < clicks; click += 1) confirm.click();
     });
     expect(writes(port, 'org.remove').filter((params) => params.confirmed)).toHaveLength(1);
@@ -285,6 +531,33 @@ describe('organisation manage page', () => {
     expect(within(done).getByText('名册收到事件或刷新后才更新，不会立即删除这一行。')).toBeInTheDocument();
     expect(within(done).queryByText(/还没有完成|仍在组织里|保留这一行/)).toBeNull();
     await waitFor(() => expect(toastText()).toContain('移出 bob：已提交，等待处理'));
+  });
+
+  it('keeps the confirmed receipt when the removal refresh no longer lists the person', async () => {
+    let removed = false;
+    const port = backend({
+      'org.remove': (_method, params) => {
+        if (!params.confirmed) return removalPreview('op-1', ['dev-b'], 7);
+        removed = true;
+        return { phase: 'complete', operationId: 'op-1' };
+      },
+      'orgfs.members': (_, { spaceId }) => ({
+        members: (removed ? ['me'] : ['me', 'bob']).map(name => ({
+          space_id: spaceId, user: `user:${name}`, mode: 'rw', added_by: 'user:me', added_at: '1',
+        })),
+      }),
+    });
+    const page = await openManage(port);
+    const sheet = await openMember(page, 'bob');
+    fireEvent.click(within(sheet).getByRole('button', { name: '移出组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '把 bob 移出 acme？' });
+    await within(dialog).findByText('dev-b');
+    fireEvent.change(within(dialog).getByLabelText(/输入组织名确认/), { target: { value: 'acme' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认移除' }));
+    const receipt = await screen.findByRole('dialog', { name: '已提交：移出 bob' });
+    expect(receipt).not.toHaveTextContent(/结果未知|还没有完成|不会立即删除/);
+    expect(page.querySelector('[data-org-section="roster"]')).not.toHaveTextContent('bob');
+    expect(writes(port, 'org.remove')).toHaveLength(2);
   });
 
   it('shows the new preview when the removal went stale and confirms with the new operation', async () => {

@@ -119,6 +119,15 @@ function Roster({ controller }: { readonly controller: OrgManageController }) {
   const { model, avatars } = controller;
   return (
     <>
+      {model.rosterIssue && (
+        <Notice
+          tone="warning"
+          title={model.roster === null ? '成员名册读取失败' : '旧名单，仅供查看'}
+          action={{ label: '重新读取', onClick: controller.onRetry }}
+        >
+          {model.rosterIssue}
+        </Notice>
+      )}
       {controller.onInvite ? (
         <div className="org-manage__actions">
           <Button variant="secondary" size="sm" onClick={controller.onInvite}>邀请成员</Button>
@@ -250,16 +259,19 @@ function Dialogs({ controller }: { readonly controller: OrgManageController }): 
     );
   }
   const org = model.org;
+  if (dialog.kind === 'invite') {
+    return <InviteDialog orgId={dialog.orgId} orgName={org?.name ?? ''} paused={!org} onClose={controller.onCloseDialog} />;
+  }
   if (!org) return null;
   switch (dialog.kind) {
-    case 'invite':
-      return <InviteDialog orgId={org.id} orgName={org.name} onClose={controller.onCloseDialog} />;
     case 'remove':
       return (
         <RemoveMemberDialog
           orgId={org.id}
           orgName={org.name}
           person={{ id: dialog.person.id, name: dialog.person.name }}
+          targetCurrent={model.member?.removable === true && dialog.person.id === model.member.person.id
+            && dialog.person.target === model.member.person.target}
           subSeat={model.isSub}
           onSubmitted={controller.onRemovalSubmitted}
           onClose={controller.onCloseDialog}

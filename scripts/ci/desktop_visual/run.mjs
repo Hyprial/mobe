@@ -32,7 +32,8 @@ const measure = kind => {
     const title = page?.querySelector('.ui-page-header__title');
     const sidebar = element('.app-sidebar');
     const prompt = page?.querySelector('.first-use-welcome__cue, .ui-state');
-    const login = [...(page?.querySelectorAll('button') ?? [])].find(el => el.textContent.trim() === '去登录');
+    const action = page?.querySelector('.first-use-welcome__hero') ? '立即加入' : '去登录';
+    const login = [...(page?.querySelectorAll('button') ?? [])].find(el => el.textContent.trim() === action);
     const token = key => Number.parseFloat(getComputedStyle(frame).getPropertyValue(key));
     scan.insetToken = token('--ui-space-4');
     scan.gapToken = token('--ui-space-2');

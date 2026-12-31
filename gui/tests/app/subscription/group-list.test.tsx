@@ -30,7 +30,8 @@ const direct: Row = {
 };
 
 function daemon(input: { readonly refuse?: (params: Row, count: number) => boolean; readonly refusal?: End; readonly methods?: readonly string[]; readonly supervised?: boolean } = {}) {
-  const world = { rows: [direct] as Row[], denied: '', delayedDenial: undefined as Promise<void> | undefined, fail: false, hold: undefined as Promise<void> | undefined };
+  const world = { rows: [direct] as Row[], denied: '', fail: false, available: true,
+    delayedDenial: undefined as Promise<void> | undefined, hold: undefined as Promise<void> | undefined };
   const calls: string[] = [];
   const streams: { params: Row; signal: AbortSignal; emit(type: string, extra?: Row): void; end(reason?: End): void }[] = [];
   const connection = createBackendConnection({
@@ -41,7 +42,7 @@ function daemon(input: { readonly refuse?: (params: Row, count: number) => boole
         const rows = world.rows;
         if (world.hold) await world.hold;
         if (world.fail) throw new Error('daemon unavailable');
-        return { ok: true, participant: ALICE, conversations: rows, nextCursor: null, recordAvailable: true } as T;
+        return { ok: true, participant: ALICE, conversations: rows, nextCursor: null, recordAvailable: world.available } as T;
       }
       if (method === 'conversations.history') {
         if (world.delayedDenial && conversationId === world.denied) await world.delayedDenial;
@@ -186,6 +187,67 @@ it('shows a new group while a private chat stays open, with one read and nothing
   d.last().emit('groups');
   await pass(500);
   expect(listed(view)).not.toContain('New group');
+});
+
+it('adds the first human DM to recents without leaving the group or replacing its draft', async () => {
+  const current = group(GROUP, 'Open');
+  const { d, view } = await open({}, GROUP, [current]);
+  const peer = 'user:u.ou_' + 'b'.repeat(32);
+  const incoming = () => view.result.current.recent.rows.filter(row => row.objectId === peer);
+  expect(incoming()).toHaveLength(0);
+  const draft = '待办草稿';
+  await act(async () => { view.result.current.chat.actions.onDraftChange?.(draft); });
+  const before = view.result.current.chat.model;
+  expect(before.composer.draft).toBe(draft);
+  d.calls.length = 0;
+  d.world.rows = [current, { ...direct, peer }];
+  d.last().emit('groups');
+  d.last().emit('groups');
+  await pass(500);
+  expect(incoming()).toMatchObject([{ kind: 'direct', conversationId: DIRECT }]);
+  expect(d.count('conversations.list')).toBe(1);
+  expect(d.calls.filter(method => WRITES.includes(method))).toEqual([]);
+  const after = view.result.current.chat.model;
+  expect(after.subject).toEqual(before.subject);
+  expect(after.items).toEqual(before.items);
+  expect(after.composer.draft).toBe(draft);
+  expect(view.navigate).not.toHaveBeenCalled();
+});
+
+it('keeps old recents and adds a confirmed DM on one partial read without disturbing the open group', async () => {
+  const current = group(GROUP, 'Open');
+  const { d, view } = await open({}, GROUP, [current, direct]);
+  const peer = 'user:u.ou_' + 'b'.repeat(32);
+  const documentId = 'c.' + 'n'.repeat(26);
+  const added = { ...direct, peer, conversationId: documentId, legacyConversationId: 'new-dm', lastMessageAtMs: 4000 };
+  const recent = () => view.result.current.recent;
+  const ids = () => recent().rows.map(row => row.conversationId);
+  const draft = '未发送的群聊草稿';
+  await act(async () => { view.result.current.chat.actions.onDraftChange?.(draft); });
+  const before = view.result.current.chat.model;
+  expect(ids()).toEqual([DIRECT, GROUP]);
+  d.calls.length = 0;
+  d.world.available = false;
+  d.world.rows = [added];
+  d.last().emit('groups');
+  await pass(500);
+  expect(d.count()).toBe(1);
+  expect(ids()).toEqual([documentId, DIRECT, GROUP]);
+  expect(recent().error).toBe('会话列表可能不完整');
+  expect(view.result.current.chat.model.composer.draft).toBe(draft);
+  d.world.available = true;
+  d.world.rows = [current, direct, added];
+  d.last().emit('groups');
+  await pass(500);
+  expect(d.count()).toBe(2);
+  expect(ids()).toEqual([documentId, DIRECT, GROUP]);
+  expect(recent().error).toBeNull();
+  const after = view.result.current.chat.model;
+  expect(after.subject).toEqual(before.subject);
+  expect(after.items).toEqual(before.items);
+  expect(after.composer.draft).toBe(draft);
+  expect(view.navigate).not.toHaveBeenCalled();
+  expect(d.calls.filter(method => WRITES.includes(method))).toEqual([]);
 });
 
 it('merges a burst into one read and answers notices during a read with exactly one more', async () => {
@@ -364,6 +426,91 @@ it('follows the other groups while the open one refuses this reader', async () =
   d.last().emit('groups');
   await pass(1000);
   expect(listed(view)).toContain('Elsewhere');
+});
+
+it.each([1000, 5000])('opens the document retained by a partial directory with timestamp %i', async timestamp => {
+  const peer = 'user:u.ou_aaaaaaaaaaaaaaaa';
+  const recent = { peer, documentId: DIRECT, conversationId: 'direct-1', lastMessageAtMs: 3000 };
+  const incoming = { ...recent, documentId: 'c.' + 'e'.repeat(26), lastMessageAtMs: timestamp };
+  let first = true;
+  const reads: string[] = [];
+  const controller = new ConnectedChatController({
+    identity: 'u.ou_bbbbbbbbbbbbbbbb', includeGroups: true,
+    conversations: async () => ({ participant: ALICE, entries: [first ? recent : incoming],
+      recordAvailable: first, groups: [], nextCursor: null }),
+    targets: async kind => kind === 'agent' ? [] : [{ targetKind: 'user', actor: peer, targetUri: peer, displayName: 'Member',
+      status: 'unknown', deliverable: true, orgs: ['org'] }],
+    history: async id => { reads.push(id); return { entries: [], nextCursor: null }; },
+  });
+  await controller.start();
+  first = false;
+  await controller.refreshDirectory();
+  const expected = timestamp > recent.lastMessageAtMs ? incoming : recent;
+  expect(controller.getSnapshot().sessions).toEqual([expected]);
+  controller.select(peer);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(reads).toEqual([expected.documentId]);
+  controller.deselect();
+});
+
+it('merges another DM when a partial background lookup answers the only notice', async () => {
+  const peer = 'user:u.ou_aaaaaaaaaaaaaaaa';
+  const incoming = { peer: 'user:u.ou_cccccccccccccccc', documentId: DIRECT, conversationId: 'new-dm', lastMessageAtMs: 4000 };
+  let first = true;
+  const conversations = vi.fn(async () => ({
+    participant: ALICE, entries: first ? [] : [incoming],
+    recordAvailable: first, groups: [], nextCursor: null,
+  }));
+  const controller = new ConnectedChatController({
+    identity: 'u.ou_bbbbbbbbbbbbbbbb', includeGroups: true, conversations,
+    targets: async kind => kind === 'agent' ? [] : [{ targetKind: 'user', actor: peer, targetUri: peer, displayName: 'Member',
+      status: 'unknown', deliverable: true, orgs: ['org'] }],
+    history: async () => ({ entries: [], nextCursor: null }),
+  });
+  await controller.start();
+  first = false;
+  controller.select(peer);
+  controller.setDraft(peer, '待发送');
+  await vi.advanceTimersByTimeAsync(1990);
+  expect(conversations).toHaveBeenCalledTimes(1);
+  const before = controller.getSnapshot();
+  controller.directoryChanged();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(conversations).toHaveBeenCalledTimes(2);
+  const after = controller.getSnapshot();
+  expect(after.sessions).toEqual([incoming]);
+  expect(after.conversationTargetIds).toContain(incoming.peer);
+  expect(after.groupsUnknown).toBe(true);
+  expect(after.activeTargetId).toBe(peer);
+  expect(after.entries[peer]).toEqual(before.entries[peer]);
+  expect(after.drafts[peer]).toBe('待发送');
+  controller.deselect();
+});
+
+it('adds and renames confirmed groups on one partial read and reconciles on a full read', async () => {
+  const kept = group('g.' + 'k'.repeat(26), 'Kept');
+  const { d, view } = await open({}, DIRECT, [direct, kept, group(GROUP, 'Old')]);
+  await act(async () => { view.result.current.chat.actions.onDraftChange?.('未发送'); });
+  const before = view.result.current.chat.model;
+  d.calls.length = 0;
+  d.world.available = false;
+  d.world.rows = [group(GROUP, 'Renamed'), group(OTHER, 'Added')];
+  d.last().emit('groups');
+  await pass(500);
+  expect(d.count()).toBe(1);
+  const titles = () => listed(view).filter(title => ['Kept', 'Old', 'Renamed', 'Added'].includes(title)).sort();
+  expect(titles()).toEqual(['Added', 'Kept', 'Renamed']);
+  expect(view.result.current.recent.error).toBe('会话列表可能不完整');
+  expect(view.result.current.chat.model.subject).toEqual(before.subject);
+  expect(view.result.current.chat.model.composer.draft).toBe('未发送');
+  d.world.available = true;
+  d.world.rows = [direct, group(GROUP, 'Renamed'), group(OTHER, 'Added')];
+  d.last().emit('groups');
+  await pass(500);
+  expect(d.count()).toBe(2);
+  expect(titles()).toEqual(['Added', 'Renamed']);
+  expect(view.result.current.recent.error).toBeNull();
+  expect(view.navigate).not.toHaveBeenCalled();
 });
 
 it('reads the list again when the lookup that began after a notice was dropped with its page', async () => {
