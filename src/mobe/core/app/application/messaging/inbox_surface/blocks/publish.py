@@ -27,7 +27,7 @@ from mobe.core.domain.messaging.interface import (
     publish_key,
     publish_right_key,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment
+from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment, parse_user_uri
 
 from ..groups import fold_group_values, owner_member_id, read_group_for_blocks
 from .policy import (
@@ -145,14 +145,44 @@ def publish_block(
             outcome[0] = None
             if is_group:
                 live_entries, live_state = fold_group_values(conversation_id, values, ctx.group_entries, app=app)
+                live_block = next(
+                    (entry for entry in live_entries if entry.entry_id == block_id and entry.system is None),
+                    None,
+                )
+                if live_block is None:
+                    raise DaemonRequestError(
+                        ipc_errors.BLOCK_NOT_FOUND, "this conversation has no block with this id",
+                        {"conversationId": conversation_id, "blockId": block_id},
+                    )
+                if live_block.kind != "recap":
+                    raise DaemonRequestError(
+                        ipc_errors.BLOCK_NOT_PUBLISHABLE, "only recap blocks can be published to the feed",
+                        {"conversationId": conversation_id, "blockId": block_id},
+                    )
                 live_member = live_state.member(str(caller_id))
                 if live_member is None:
                     raise not_member(conversation_id)
                 is_owner, joined_at_ms = live_member.manager, live_member.joined_at_ms
                 is_human = live_member.kind == "user"
+                live_author_id = live_block.sender
             else:
+                members, live_blocks, _live_overlays = load_direct(app, conversation_id, caller_subject)
+                if caller_id is None or caller_id not in members:
+                    raise not_member(conversation_id)
+                live_block = live_blocks.get(block_id)
+                if live_block is None:
+                    raise DaemonRequestError(
+                        ipc_errors.BLOCK_NOT_FOUND, "this conversation has no block with this id",
+                        {"conversationId": conversation_id, "blockId": block_id},
+                    )
+                if live_block.kind != "recap":
+                    raise DaemonRequestError(
+                        ipc_errors.BLOCK_NOT_PUBLISHABLE, "only recap blocks can be published to the feed",
+                        {"conversationId": conversation_id, "blockId": block_id},
+                    )
                 live_entries, live_state = (), None
-                is_owner, joined_at_ms, is_human = ctx.is_owner, ctx.joined_at_ms, ctx.is_human
+                is_owner, joined_at_ms, is_human = caller_id == owner_member_id(app), 0, parse_user_uri(caller_id) is not None
+                live_author_id = live_block.author_id
             live_overlays = merge_overlays((other_overlays, parse_block_overlays(values)))
             current = live_overlays.publishes.get(block_id)
             currently_published = current is not None and current.published
@@ -164,7 +194,7 @@ def publish_block(
                     str(caller_id), is_owner=is_owner, joined_at_ms=joined_at_ms, overlays=live_overlays
                 ):
                     raise not_authorized("caller is not on this conversation's publish whitelist")
-                if not is_human and ctx.block.author_id != caller_id:
+                if not is_human and live_author_id != caller_id:
                     raise not_authorized("agents may only publish their own recap blocks")
                 if currently_published and current and current.published_by and current.published_at_ms is not None:
                     outcome[0] = (current, live_state, live_entries)
@@ -177,7 +207,7 @@ def publish_block(
                 return
 
             if not (
-                is_owner or caller_id == ctx.block.author_id
+                is_owner or caller_id == live_author_id
                 or (currently_published and current is not None and current.published_by == caller_id)
             ):
                 raise not_authorized("only the author, publisher or owner may unpublish this block")
