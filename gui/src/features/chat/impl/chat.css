@@ -604,3 +604,37 @@
 .chat-view__application p {
   margin: 0;
 }
+
+.chat-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ui-space-1);
+  padding: 0 var(--ui-space-3);
+  font-size: var(--ui-text-sm);
+}
+
+.chat-find input,
+.chat-copy {
+  flex: 1 1 12rem;
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  padding: var(--ui-space-2);
+}
+
+.chat-details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--ui-space-2);
+}
+
+.chat-details dt {
+  color: var(--ui-ink-3);
+}
+
+.chat-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
