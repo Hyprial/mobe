@@ -137,3 +137,12 @@ it('keeps the notification unread when the network snapshot excludes the target 
   await waitFor(() => expect(screen.queryByText(/test@example.invalid/)).toBeNull());
   expect(seen()).toEqual([]);
 });
+
+it('keeps the notification unread when the presented roster belongs to another space', async () => {
+  const { show, seen } = await openMemberNotification();
+  await act(async () => show({ members: [
+    { user: account, mode: 'ro', space_id: 'space-other', added_by: account, added_at: '2026-12-09T09:30:00Z' },
+  ] }));
+  await waitFor(() => expect(screen.queryByText(/test@example\.invalid/)).toBeNull());
+  expect(seen()).toEqual([]);
+});

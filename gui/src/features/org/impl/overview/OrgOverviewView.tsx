@@ -171,11 +171,12 @@ export interface OrgOverviewViewProps {
   readonly notice?: ReactNode;
   readonly onMembersPresented?: (proof: MemberPresentationProof, isLive?: () => boolean) => void;
   readonly expectedOrgId?: string;
+  readonly expectedSpaceId?: string | null;
   readonly expectedAccount?: string | null;
   readonly notificationTarget?: boolean;
 }
 
-export function OrgOverviewView({ controller, notice, onMembersPresented, expectedOrgId, expectedAccount, notificationTarget = false }: OrgOverviewViewProps) {
+export function OrgOverviewView({ controller, notice, onMembersPresented, expectedOrgId, expectedSpaceId, expectedAccount, notificationTarget = false }: OrgOverviewViewProps) {
   const { model } = controller;
   const org = model.org;
   const readable = expectedAccount !== null && expectedAccount !== undefined
@@ -188,7 +189,10 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
     && model.tab === 'members'
     && org !== null
     && (expectedOrgId === undefined || org.id === expectedOrgId)
+    && expectedSpaceId !== undefined
+    && expectedSpaceId !== null
     && org.spaceId !== null
+    && org.spaceId === expectedSpaceId
     && model.people !== null
     && model.membersReadStatus === 'ready'
     && controller.detailMembersStatus === 'ready'
@@ -212,20 +216,7 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
   }, []);
   useEffect(() => {
     const currentOrg = model.org;
-    if (
-      model.status === 'ready'
-      && model.tab === 'members'
-      && currentOrg !== null
-      && currentOrg.id === expectedOrgId
-      && currentOrg.spaceId
-      && model.people !== null
-      && model.membersReadStatus === 'ready'
-      && readable
-      && rowsMatchSpace
-      && networkMatchesOrg
-      && controller.identityIssue === undefined
-      && expectedOrgId
-    ) {
+    if (memberPresentationIsVerified && currentOrg !== null && currentOrg.spaceId && expectedOrgId) {
       const proof: MemberPresentationProof = {
         orgId: expectedOrgId,
         spaceId: currentOrg.spaceId,
@@ -233,8 +224,7 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
       };
       onMembersPresented?.(proof, () => presentationLive.current);
     }
-  }, [expectedAccount, expectedOrgId, model.membersReadStatus, model.networkOrgIds, model.networkUnavailableOrgs,
-    model.org, model.people, model.tab, onMembersPresented]);
+  }, [expectedOrgId, memberPresentationIsVerified, model.org, onMembersPresented]);
   const headerInvite = model.tab === 'members' ? undefined : controller.onInvite;
   return (
     <ShellPage
@@ -266,13 +256,14 @@ export interface OrgOverviewScreenProps {
   readonly notice?: ReactNode;
   readonly onMembersPresented?: (proof: MemberPresentationProof, isLive?: () => boolean) => void;
   readonly expectedOrgId?: string;
+  readonly expectedSpaceId?: string | null;
   readonly expectedAccount?: string | null;
   readonly navigationInstance?: number;
   readonly notificationTarget?: boolean;
 }
 
-export function OrgOverviewScreen({ shell, route, access, avatarPorts, notice, onMembersPresented, expectedAccount, navigationInstance, notificationTarget }: OrgOverviewScreenProps) {
+export function OrgOverviewScreen({ shell, route, access, avatarPorts, notice, onMembersPresented, expectedAccount, expectedSpaceId, navigationInstance, notificationTarget }: OrgOverviewScreenProps) {
   return <OrgOverviewView controller={useOrgOverview(shell, route, access, avatarPorts, navigationInstance)} notice={notice}
-    onMembersPresented={onMembersPresented} expectedOrgId={route.orgId} expectedAccount={expectedAccount}
+    onMembersPresented={onMembersPresented} expectedOrgId={route.orgId} expectedSpaceId={expectedSpaceId} expectedAccount={expectedAccount}
     notificationTarget={notificationTarget} />;
 }

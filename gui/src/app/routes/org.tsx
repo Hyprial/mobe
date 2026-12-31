@@ -41,7 +41,7 @@ import {
   useOrgDomain,
 } from '../../features/org';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
-import { hasPendingNotification, presentPendingNotification, type MemberPresentationProof } from '../../features/notifications';
+import { pendingNotificationTarget, presentPendingNotification, type MemberPresentationProof } from '../../features/notifications';
 import {
   ContactAgentOwner,
   ContactsScreen,
@@ -109,7 +109,7 @@ function OrgOverviewRoute({ ctx, route }: {
   const inviteOrg = useCurrentInviteOrg(ctx.shell.currentOrgId);
   const toolbarInviteOrgId = ctx.authenticated && !ctx.shell.compact ? inviteOrg?.id : undefined;
   const notificationRoute = JSON.stringify({ page: 'org', orgId: route.orgId, tab: 'members' });
-  const notificationTarget = hasPendingNotification(
+  const pendingTarget = pendingNotificationTarget(
     ctx.state.sessionIdentity,
     ctx.state.navigationInstance ?? 0,
     notificationRoute,
@@ -136,8 +136,10 @@ function OrgOverviewRoute({ ctx, route }: {
         ctx.capabilities.chatSession?.generation,
         isLive,
       )}
+      expectedOrgId={pendingTarget?.orgId}
+      expectedSpaceId={pendingTarget?.spaceId}
       expectedAccount={ctx.state.sessionIdentity ?? ctx.capabilities.chatSession?.actor ?? null}
-      notificationTarget={notificationTarget}
+      notificationTarget={pendingTarget !== null}
     />
   );
 }

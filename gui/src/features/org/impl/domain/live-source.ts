@@ -561,6 +561,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       }
 
       let membershipRead: Promise<OrgResult> | undefined;
+      let activeListRead: { readonly key: string | null; readonly promise: Promise<OrgResult> } | undefined;
 
       function invalidateMembershipCheck() {
         if (!membershipRead) return;
@@ -570,8 +571,17 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
 
       function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly requireApplied?: boolean; readonly receipt?: OrgSummary }): Promise<OrgResult> {
         if (!options?.checkEmpty || options.receipt) {
+          const key = orgId ?? store.get().currentOrgId;
+          if (!options?.receipt && activeListRead && activeListRead.key === key) return activeListRead.promise;
           membershipRead = undefined;
           const read = readList(orgId, false, options?.listOnly, options?.receipt);
+          if (!options?.receipt) {
+            const tracked = read.finally(() => {
+              if (activeListRead?.promise === tracked) activeListRead = undefined;
+            });
+            activeListRead = { key, promise: tracked };
+            return options?.requireApplied ? tracked : tracked.then<OrgResult>(result => result.kind === 'skipped' ? { kind: 'ok', value: undefined } : result);
+          }
           if (options?.requireApplied) return read;
           return read.then<OrgResult>(result => result.kind === 'skipped' ? { kind: 'ok', value: undefined } : result);
         }

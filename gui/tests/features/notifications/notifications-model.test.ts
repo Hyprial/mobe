@@ -291,6 +291,33 @@ describe('notifications adapter and store', () => {
     expect(seen).toHaveBeenCalledWith({ eventId: THREE[0].id });
   });
 
+  it('drains a presented binding after a same-filter refresh completes', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const seen = vi.fn(async () => ({ status: 'ok' as const, value: { unseenCount: 0 } }));
+    let reload = false;
+    const port: NotificationsPort = {
+      list: async () => {
+        if (reload) await gate;
+        return { status: 'ok' as const, value: { items: THREE, nextCursor: null } };
+      },
+      seen,
+      status: async () => ({ status: 'ok' as const, value: { unseenCount: THREE.length } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load(true);
+    const token = store.presentationToken(THREE[0].id);
+    expect(token).not.toBeNull();
+    reload = true;
+    const refreshing = store.load(true);
+    store.markSeenWhenReady(THREE[0].id, () => token !== null && store.isPresentationTokenCurrent(token, THREE[0].id));
+    release();
+    await refreshing;
+    await vi.waitFor(() => expect(seen).toHaveBeenCalledTimes(1));
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveBeenCalledWith({ eventId: THREE[0].id });
+  });
+
   it('keeps a presented later-page notification bound when a first-page reload omits it', async () => {
     const seen = vi.fn(async () => ({ status: 'ok' as const, value: { unseenCount: 0 } }));
     let first = true;
@@ -371,6 +398,30 @@ describe('notifications adapter and store', () => {
     expect(store.get().items.some((item) => item.unseen)).toBe(true);
   });
 
+  it('allows an explicit single retry after a failed batch acknowledgement', async () => {
+    let failBatch = true;
+    const seen = vi.fn(async (params: { readonly eventId?: string; readonly throughSeq?: number }) => (
+      params.throughSeq !== undefined && failBatch
+        ? { status: 'error' as const, code: 'DAEMON_UNAVAILABLE' }
+        : { status: 'ok' as const, value: { unseenCount: THREE.length - 1 } }
+    ));
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok' as const, value: { items: THREE, nextCursor: null } }),
+      seen,
+      status: async () => ({ status: 'ok' as const, value: { unseenCount: THREE.length } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    await store.markAllSeen();
+    expect(store.get().markingAllSeen).toBe(false);
+    failBatch = false;
+    await store.markSeen(THREE[0].id);
+    expect(seen.mock.calls.map(([params]) => params)).toEqual([
+      { throughSeq: 3 },
+      { eventId: THREE[0].id },
+    ]);
+  });
+
   it('keeps the existing badge count when both seen and status fail', async () => {
     const status = vi.fn()
       .mockResolvedValueOnce({ status: 'ok' as const, value: { unseenCount: 3 } })
@@ -412,6 +463,32 @@ describe('notifications adapter and store', () => {
     await marking;
     expect(store.get().status).toBe('error');
     expect(store.get().markingAllSeen).toBe(false);
+  });
+
+  it('preserves an error, cursor and count when a batch success follows a failed reload', async () => {
+    let failList = false;
+    let releaseSeen: () => void = () => {};
+    const seenGate = new Promise<void>((resolve) => { releaseSeen = resolve; });
+    const port: NotificationsPort = {
+      list: async () => failList
+        ? { status: 'error' as const, code: 'DAEMON_UNAVAILABLE' }
+        : { status: 'ok' as const, value: { items: THREE, nextCursor: 'next' } },
+      seen: async () => {
+        await seenGate;
+        return { status: 'ok' as const, value: { unseenCount: 0 } };
+      },
+      status: async () => ({ status: 'ok' as const, value: { unseenCount: THREE.length } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    const marking = store.markAllSeen();
+    failList = true;
+    await store.load();
+    const initialUnseenCount = THREE.filter((item) => item.unseen).length;
+    expect(store.get()).toMatchObject({ status: 'error', nextCursor: 'next', unseenCount: initialUnseenCount });
+    releaseSeen();
+    await marking;
+    expect(store.get()).toMatchObject({ status: 'error', nextCursor: 'next', unseenCount: initialUnseenCount, markingAllSeen: false });
   });
 
   it('counts unread rows added from a later page', async () => {

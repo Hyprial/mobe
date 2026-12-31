@@ -10,7 +10,7 @@ export {
   type NotificationsPort,
 } from './impl/notifications-api';
 export { useNotificationsBadge } from './impl/notifications-store';
-export { hasPendingNotification, presentPendingNotification } from './impl/notifications-store';
+export { hasPendingNotification, pendingNotificationTarget, presentPendingNotification } from './impl/notifications-store';
 export type { MemberPresentationProof } from './impl/notifications-store';
 export {
   noticeRoute,

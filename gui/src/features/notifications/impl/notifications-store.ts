@@ -117,6 +117,25 @@ export function hasPendingNotification(
     && pending.route === route;
 }
 
+export function pendingNotificationTarget(
+  sessionIdentity: string | null | undefined,
+  navigationInstance: number,
+  route: string,
+  sessionGeneration?: string | null,
+): { readonly orgId: string; readonly spaceId: string | null } | null {
+  if (!sessionIdentity) return null;
+  const pending = pendingBySession.get(pendingSessionKey(sessionIdentity, sessionGeneration));
+  if (
+    !pending
+    || pending.sessionIdentity !== sessionIdentity
+    || pending.sessionGeneration !== (sessionGeneration ?? '')
+    || pending.navigationInstance !== navigationInstance
+    || pending.route !== route
+    || pending.orgId === undefined
+  ) return null;
+  return { orgId: pending.orgId, spaceId: pending.spaceId ?? null };
+}
+
 export interface MemberPresentationProof {
   readonly orgId: string;
   readonly spaceId: string;
@@ -369,7 +388,6 @@ function createStore(port: NotificationsPort): NotificationsStore {
 
   const isPresentationTokenCurrent = (token: number, eventId: string): boolean => (
     token === presentationTokens.get(eventId)
-    && state.status === 'ready'
   );
 
   function drainPendingSeen(): void {
@@ -401,6 +419,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     const outcome = await port.seen({ throughSeq });
     for (const id of ids) activeBatchIds.delete(id);
     if (outcome.status !== 'ok') {
+      for (const id of ids) batchBlockedIds.delete(id);
       await refreshStatus();
       set({ markingAllSeen: false });
       return;
@@ -412,9 +431,12 @@ function createStore(port: NotificationsPort): NotificationsStore {
         ? applyConfirmedSeen(state.items).filter((item) => item.unseen)
         : applyConfirmedSeen(state.items);
       if (mutation !== seenMutationGeneration) {
+        const status = state.status === 'ready'
+          ? items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' as const : state.status
+          : state.status;
         set({
           markingAllSeen: false,
-          status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status,
+          status,
           items,
         });
       } else if (state.status === 'ready') {
