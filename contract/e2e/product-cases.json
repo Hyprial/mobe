@@ -227,7 +227,7 @@
           {"id": "F16.01", "name": "查看已有 AI 接入", "test": null},
           {"id": "F16.02", "name": "使用账号登录", "test": null},
           {"id": "F16.03", "name": "使用 API Key", "test": null},
-          {"id": "F16.04", "name": "检查账号连接", "test": null},
+          {"id": "F16.04", "name": "检查账号连接", "test": "gui/tests/acceptance/product/credential-check.mjs", "also": ["read-only"]},
           {"id": "F16.05", "name": "停用或恢复模型账号", "test": "gui/tests/acceptance/product/account-toggle.mjs", "also": ["dependencies", "last-key", "connection", "original"]},
           {"id": "F16.06", "name": "删除接入", "test": null},
           {"id": "F16.07", "name": "安装缺少的工具", "test": null},
