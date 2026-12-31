@@ -48,9 +48,9 @@ export function stoppedGuide(text) {
   const stop = stopInstruction.exec(value);
   if (!stop) return false;
   const before = value.slice(0, stop.index);
-  if (/(?<!不|无法|禁止)(?:可(?:以)?|能(?:够)?|允许|支持)(?:直接)?(?:修改|更改|编辑|调整|切换|选择)/u.test(before)) return false;
+  if (/(?<![不未]|无法|禁止)(?:可(?:以)?|能(?:够)?|允许|支持)(?:直接)?(?:修改|更改|编辑|调整|切换|选择)/u.test(before)) return false;
   const next = value.slice(stop.index + stop[0].length);
-  if (/(?:无法|不可|不能|失败|未能|禁止|不支持)/u.test(next)) return false;
+  if (/(?:[不未](?:可|能|支持|允许|授权|得|许|准|应)|无(?:法|权)|没(?:有)?权限|禁止|失败)/u.test(next)) return false;
   if (/(?:修改|更改|编辑|调整|切换|选择)(?:(?:当前|新的?|此|原有)?(?:工作)?(?:目录|路径)(?=[，,。！!?？]|$)|[。！]|$)/u.test(next)) return true;
   return /(?:若要|如需|要|想要)(?:修改|更改|编辑|调整|切换|选择)(?:当前)?(?:工作)?(?:目录|路径)[，,]?(?:请|需|必须)?$/u.test(before);
 }
