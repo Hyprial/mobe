@@ -54,6 +54,7 @@ import {
   draftFromCell,
   draftUnchanged,
   edges,
+  effectiveEntry,
   emptyDraft,
   harnessRefs,
   rebaseDraft,
@@ -363,6 +364,11 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
   const active = useRef(false);
   const refreshing = useRef<number | null>(null);
   const publishing = useRef(false);
+  const discardReloadBaseline = useRef<{
+    readonly base: CellDocument;
+    readonly displayName: string;
+    readonly cwd: string;
+  } | null>(null);
   const pendingExpected = useRef<number | null>(null);
   const requestedRoutes = useRef(new Set<string>());
   const refreshRef = useRef<() => void>(() => {});
@@ -407,25 +413,35 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     const cwdVisible = cwdVisibleOf(row, inputRef.current.sessionIdentity);
     const baseCwd = cwdEditable ? stored?.baseCwd ?? row?.cwd ?? '' : row?.cwd ?? '';
     const cwd = cwdEditable ? stored?.cwd ?? row?.cwd ?? '' : row?.cwd ?? '';
-    patch((s) => ({
+    patch((s) => {
+      const discardBaseline = discardReloadBaseline.current;
+      const preserveDiscardEdits = ignoreDraft && discardBaseline !== null && (
+        !draftUnchanged(discardBaseline.base, s.draft)
+        || s.displayName !== discardBaseline.displayName
+        || s.cwd !== discardBaseline.cwd
+        || Object.keys(s.modelEdits).length > 0
+        || s.pendingModel !== null
+      );
+      if (ignoreDraft) discardReloadBaseline.current = null;
+      return ({
       status: 'ready',
       error: null,
       base: got.cell,
       snapshot: got.snapshot,
-      draft,
-      overlaps,
-      displayName: stored?.displayName ?? baseDisplayName ?? '',
+      draft: preserveDiscardEdits ? s.draft : draft,
+      overlaps: preserveDiscardEdits ? s.overlaps : overlaps,
+      displayName: preserveDiscardEdits ? s.displayName : stored?.displayName ?? baseDisplayName ?? '',
       baseDisplayName,
       pendingRename: row === null ? stored?.pendingRename ?? null : null,
       ...(stored?.pendingRename && row === null ? { review: true, publish: RENAME_UNKNOWN } : {}),
-      modelEdits: stored?.modelEdits ?? {},
+      modelEdits: preserveDiscardEdits ? s.modelEdits : stored?.modelEdits ?? {},
       modelStatus: {},
-      pendingModel: stored?.pendingModel ?? null,
-      ...(stored?.pendingModel ? { review: true, publish: { state: 'unknown', message: MODEL_READBACK_REQUIRED } } : {}),
+      pendingModel: preserveDiscardEdits ? s.pendingModel : stored?.pendingModel ?? null,
+      ...(!preserveDiscardEdits && stored?.pendingModel ? { review: true, publish: { state: 'unknown', message: MODEL_READBACK_REQUIRED } } : {}),
       actor: row?.actor ?? null,
       agentDirectory: rows,
-      cwd,
-      sessionRef: row?.sessionRef ?? null,
+      cwd: preserveDiscardEdits ? s.cwd : cwd,
+      sessionRef: preserveDiscardEdits ? s.sessionRef : row?.sessionRef ?? null,
       observedCwd: row?.cwd ?? null,
       observedCell: got.cell,
       cwdVisible,
@@ -433,7 +449,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       cwdEditable,
       runState: runStateOf(row), ...(s.base === null ? modelChoiceEditor(inputRef.current.mode, row) : {}),
       tab: s.base === null ? modeTab ?? stored?.tab ?? s.tab : s.tab,
-    }));
+      });
+    });
   }, [agentId, modeTab, patch]);
 
   useEffect(() => {
@@ -649,10 +666,13 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       if (!liveStart()) { resetStaleStart(); return; }
       const before = directoryRow(listedBefore, agentId);
       const original = directoryRow(s.agentDirectory, agentId);
+      const entry = effectiveEntry(s.draft);
+      const entryUsesAgentSession = before !== null
+        && (entry === before.uri || entry === before.agentId || entry === before.actor);
       if (!before || !original || before.uri !== original.uri || before.actor !== s.actor || !cwdEditableOf(before, current.sessionIdentity)
           || (before.cwd ?? '').trim() !== s.baseCwd.trim() || (before.cwd ?? null) !== (original.cwd ?? null)
-          || (before.sessionRef ?? null) !== s.sessionRef || (before.sessionRef ?? null) !== (original.sessionRef ?? null)
-          || before.hasLastSessionId !== original.hasLastSessionId
+          || (entryUsesAgentSession && ((before.sessionRef ?? null) !== s.sessionRef || (before.sessionRef ?? null) !== (original.sessionRef ?? null)
+            || before.hasLastSessionId !== original.hasLastSessionId))
           || before.createdAtMs !== original.createdAtMs || before.host !== original.host) {
         current.drafts?.clear(key);
         patch({ publish: IDLE, review: false });
@@ -693,8 +713,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       if (!confirmed || confirmed.uri !== before.uri || confirmed.actor !== before.actor
           || !cwdEditableOf(confirmed, current.sessionIdentity)
           || (confirmed.cwd ?? '').trim() !== s.baseCwd.trim() || (confirmed.cwd ?? null) !== (before.cwd ?? null)
-          || (confirmed.sessionRef ?? null) !== (before.sessionRef ?? null)
-          || confirmed.hasLastSessionId !== before.hasLastSessionId
+          || (entryUsesAgentSession && ((confirmed.sessionRef ?? null) !== (before.sessionRef ?? null)
+            || confirmed.hasLastSessionId !== before.hasLastSessionId))
           || confirmed.createdAtMs !== before.createdAtMs || confirmed.host !== before.host) {
         current.drafts?.clear(key);
         patch({ publish: IDLE, review: false });
@@ -702,7 +722,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         await load();
         return;
       }
-      const sessionRef = before.sessionRef ?? undefined;
+      const sessionRef = entryUsesAgentSession ? before.sessionRef ?? undefined : undefined;
       const expectedAgent = typeof before.createdAtMs === 'number'
         ? { uri: before.uri, actor: before.actor, createdAtMs: before.createdAtMs }
         : undefined;
@@ -718,7 +738,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         try {
           const observed = directoryRow(await write.list!(), agentId);
           const cell = await write.cellGet!(agentId).catch(() => null);
-          if (!observed || observed.uri !== before.uri || observed.actor !== before.actor) return null;
+          if (!observed || observed.uri !== before.uri || observed.actor !== before.actor
+              || observed.createdAtMs !== before.createdAtMs || observed.host !== before.host
+              || !cwdEditableOf(observed, inputRef.current.sessionIdentity)) return null;
           return { row: observed, cell: cell?.cell ?? null };
         } catch {
           return null;
@@ -767,7 +789,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       const afterResult = await readback();
       if (!liveStart()) { resetStaleStart(); return; }
       const after = afterResult?.row ?? null;
-      const sessionLost = before.hasLastSessionId === true && (!after || after.hasLastSessionId !== true || after.newSession === true
+      const sessionLost = entryUsesAgentSession && before.hasLastSessionId === true && (!after || after.hasLastSessionId !== true || after.newSession === true
         || (sessionRef !== undefined && after.sessionRef !== sessionRef));
       if (!after || afterResult?.cell === null || (after.cwd ?? '').trim() !== selected || after.startupFailure || sessionLost) {
         const reason = after?.startupFailure?.message ?? (sessionLost ? '已有会话未能保留' : afterResult?.cell === null ? 'cell 回读未确认' : '工作目录回读未确认');
@@ -1071,6 +1093,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
   const discard = useCallback(() => {
     const s = stateRef.current;
     if (s.base === null || s.pendingModel !== null || publishing.current) return;
+    discardReloadBaseline.current = { base: s.base, displayName: s.baseDisplayName ?? '', cwd: s.baseCwd };
     inputRef.current.drafts?.clear(key);
     patch({
       draft: draftFromCell(s.base),

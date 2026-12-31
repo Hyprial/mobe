@@ -1,6 +1,6 @@
 # 群动态的发布、阅读与通知确认
 
-当前状态：未实现
+当前状态：补充设计，待 F26.03 实现
 
 0.5.7 · #3181 · 设计 #3318 · 实施 #3319
 
@@ -57,7 +57,124 @@
 
 按账号、组织、群、帖子和本次资格隔离回复草稿。只有对应的成功回执或核实过的已发记录才能清稿。明确拒绝时保留可读草稿。失去读权时隐藏原文和引用，失去发言权时禁止提交。
 
-群回复丢回执后，`feed.blocks.replies.list` 可附带原 `pendingOperationKey`。daemon 在可读且仍发布的原帖中，按当前本人、该群和该操作核对，命中时返回 `confirmedReply`。核对不受当前分页限制，不改变列表及游标，不返回操作键。无匹配不能解释为未写入。界面再核消息编号、父评论、正文和本次发送，防止旧回执清掉新稿。未改稿手动重试复用原键，修改正文或更换父评论是新操作。若重载后只知上次结果不明，先核对记录，禁止原样盲发。
+群回复丢回执后，`feed.blocks.replies.list` 可附带原 `pendingOperationKey`。daemon 在可读且仍发布的原帖中，按当前本人、该群和该操作核对，命中时返回 `confirmedReply`。核对不受当前分页限制，不改变列表及游标，不返回操作键。无匹配不能解释为未写入。界面再核消息编号、父评论、正文和本次发送，防止旧回执清掉新稿。只有客户端已证明请求未派发时，未改稿手动发送才可复用原键；修改正文或更换父评论是新操作，提交后结果未知时禁止原样重试。
+
+服务端是发送是否完成的唯一权威。只有 `conversations.post` 已通过群动态回复校验、将回复消息和操作终态一并持久化，并由终态记录保存真实 `messageId` 后，才能返回 `confirmationStatus=confirmed`。当写入回执丢失、超时或结果未知时，当前回复列表中的一行或相同正文都不能单独证明发送成功。带有经过现有发送契约校验的明确成功回执和真实 `messageId` 时，GUI 可按旧发送语义清除完全匹配的草稿，详见兼容边界。
+
+“重载”分为两个边界。SPA 路由卸载后，只要同一 GUI 会话控制器仍在，内存中的键可以继续核对。完整浏览器重载会丢失键，不能发起权威核对，只能保留 `unknown` 草稿并禁止原样提交。产品验收中的“重载后核对”仅指 SPA 路由重挂载，完整浏览器重载只验“禁止盲发”，不能声称已查到成功记录。
+
+### F26.03 重载后的回复核对契约
+
+#### 键的来源和生命周期
+
+`pendingOperationKey` 只来自 GUI 会话控制器内存中按 `draftScope` 和动态块键保存的原操作键。`draftScope` 由当前账号、组织空间、根群、动态块和会话代次组成，不能由正文或 URL 推导。SPA 路由卸载后，同一会话控制器重挂载可以取回该键。完整浏览器重载没有键，永远保持 `unknown`，不能调用核对接口，不能原样提交。用户修改正文或父回复后才生成新键。对于已返回 `denied` 或 `cancelled`，以及仅返回 `target-mismatch` 的当前请求，用户可以明确重新确认未改稿，由 GUI 生成新键再提交；对于 GUI 本地 `not-dispatched` 且没有原键的草稿，用户显式点击发送时生成新键，这不是 daemon 返回状态。上述例外只由用户操作触发，禁止自动生成新键或自动重发。操作键只在内存中存在，不写 `sessionStorage`、`localStorage`、URL 或普通草稿文件。
+
+#### 请求与响应 schema
+
+`feed.blocks.replies.list` 保留现有必填 `conversationId: string`、`blockId: string` 和可选 `cursor: string`、`limit: integer`。新增核对字段在同一请求中成组出现。
+
+| 字段 | 类型和约束 | 作用 |
+| --- | --- | --- |
+| `pendingOperationKey` | `string`, `minLength: 22`, `maxLength: 128`, `^[A-Za-z0-9_-]+$` | 原 `conversations.post` 操作键，只读核对。GUI 当前生成的键为 43 字符，daemon 不把其他契约允许的合法长度误判为格式错误。 |
+| `expectedReplyTo` | `string|null`, 字符串最长 1024 bytes | GUI 当前未改草稿的父消息编号。根评论使用 `null`，子回复使用父消息 ID。 |
+| `expectedBodyDigest` | 小写十六进制 SHA-256，恰好 64 个字符 | GUI 按 UTF-8 正文计算的摘要，避免把正文放进核对请求。 |
+| `sourceOrgId` | 非空 `string`，最长 256 bytes | 原动态所属的组织 ID，取自原组织快照。 |
+| `sourceSpaceId` | 非空 `string`，最长 256 bytes | 原动态所属的组织空间 ID，取自原组织快照。 |
+
+当 `pendingOperationKey` 存在时，其余四个字段必须同时存在。缺任一字段、键格式错误或字段组合不完整均返回 `INVALID_ARGUMENT`，不读回正文，不写入消息。没有 `pendingOperationKey` 时，列表按旧语义分页，核对字段保持空值。
+
+响应保持 `replies: FeedReply[]` 与 `nextCursor: string|null`，并新增以下封闭字段。没有核对请求时 `confirmationStatus` 为 `null`，有核对请求时必须是枚举值。
+
+```json
+{
+  "confirmationStatus": "confirmed|absent|expired|denied|cancelled|unknown|target-mismatch|record-incomplete|null",
+  "confirmedReply": null | {
+    "conversationId": "string",
+    "blockId": "string",
+    "messageId": "string",
+    "replyTo": "string|null",
+    "message": "string",
+    "bodyDigest": "string",
+    "sourceOrgId": "string",
+    "sourceSpaceId": "string",
+    "createdAtMs": "integer",
+    "from": "FeedParty"
+  }
+}
+```
+
+`FeedParty` 直接复用现有契约定义，包括 `id` 的既有 pattern、`kind` 枚举和 `displayName` 的既有长度约束。`bodyDigest` 是服务端按 UTF-8 正文计算的小写 SHA-256，恰好 64 个十六进制字符。`sourceOrgId` 与 `sourceSpaceId` 是操作记录固定的非空标识，各自最长 256 bytes。`confirmedReply.replyTo` 是父消息 ID 或根评论的 `null`，不复用 `FeedReply.replyTo` 展示对象。`confirmedReply` 只有 `confirmationStatus=confirmed` 时可以是对象，其他状态必须为 `null`。它不包含操作键。核对不改变 `replies`、排序、`nextCursor` 或列表读取位置，也不执行写入。
+
+#### 权威查找和组织空间绑定
+
+daemon 只为已经通过群动态回复格式和目标校验、并被接受处理的请求写入终态操作记录。校验至少包括根群 conversation 存在且属于群动态、动态 block 存在且仍是可回复的发布块、父回复属于同一动态块、正文满足现有消息约束、组织与空间 placement 可由 daemon 读取，以及操作键符合现有幂等键约束。请求格式、字段类型、动态块/根群关系、父回复归属或组织空间目标在提交前不成立时，直接返回 `INVALID_ARGUMENT`，不写终态记录。提交前发现动态已下架、当前账号已失权或其他当前资格不成立，同样属于未接受的请求，返回 `INVALID_ARGUMENT` 且不写记录。请求通过这些检查并被接受后，若提交前的状态在实际写入前发生变化，才写 `denied`；显式取消才写 `cancelled`。同一操作键携带不同已校验目标或正文只返回 `target-mismatch` 响应，不写该响应状态的终态记录。这些终态都不能被后续请求覆盖。
+
+daemon 为每次进入 `conversations.post` 的合法操作键写入一条终态操作记录，而不只记录成功。记录包含 `outcome`（`confirmed`、`denied` 或 `cancelled`）、principal、认证 session、组织空间、根群 conversation ID、动态 block ID、归一化父回复编号、正文摘要、消息编号（成功时）和 `createdAtMs`。成功结算时 outcome 为 `confirmed`，已接受后发生的权限或状态变化记录为 `denied`，显式取消记录为 `cancelled`。未派发、提交前校验失败和传输层未到达 daemon 的尝试没有服务端记录，由 GUI 保留本地 `unknown`。`target-mismatch` 只作为同键目标冲突或跨 session 重放的响应状态，不写入 `outcome`。
+
+终态记录以 `(principal, pendingOperationKey)` 建立唯一约束，并保存首次通过校验的完整目标、正文摘要和 `authenticatedSession` 绑定。相同 principal 和键的相同目标重复请求只返回第一次终态，不产生第二条消息或第二条记录。相同 principal 和键但目标、父回复或正文摘要不同的请求返回 `target-mismatch`，不覆盖首次记录，也不产生新消息。不同 session 试图重放同一 principal 的键时，服务端返回 `target-mismatch` 且不返回正文、不产生新记录或消息；查询也必须匹配记录绑定的 authenticated session，不能让新 session 借旧键清掉当前草稿。`confirmed` 记录只在回复消息已经持久化并能按 `messageId` 读取时提交，消息和终态不能出现一方成功、另一方缺失的中间结果。
+
+确认查询先按操作索引定位终态，再按记录中的 `messageId` 直接读取回复。它不扫描当前 `replies` 页，也不受当前游标、排序或分页窗口影响，因此页外回复仍可被确认。读取到记录后，daemon 重新核对当前读权、根群 conversation、动态 block、组织空间、归一化父回复和正文摘要。当前无读权返回 `denied` 且不回显正文，存储暂时不可用返回 `unknown`，记录已过期返回 `expired`，记录不存在返回 `absent`，记录存在但 `messageId` 指向的消息缺失或无法读取返回 `record-incomplete`。`record-incomplete` 表示服务端终态记录不完整，不能降级成成功、未发送或 `absent`，也不能触发重发。GUI 仍须逐项比较回包与当前草稿，不能把页外查找结果直接写入当前列表。
+
+操作记录统一保存 `normalizedReplyTo`。发送请求的 `replyTo` 等于当前动态块 ID 时，它表示根评论并归一化为 `null`；否则保存父消息 ID。GUI 发送核对请求时使用 `composer.replyTo?.messageId ?? null`，daemon 用同一规则比较记录，响应中的 `confirmedReply.replyTo` 也按该归一化值返回。
+
+所有终态记录至少保留 24 小时，过期记录保留最小索引到清理完成并返回 `expired`，随后删除。查询按当前账号 principal、认证 session、组织空间、根群 conversation ID、动态 block ID、操作键、归一化父回复编号和正文摘要逐项绑定。没有记录返回 `absent`；记录存在但目标、权限或组织空间不匹配返回 `denied` 或 `target-mismatch`；已记录取消返回 `cancelled`；成功记录返回 `confirmed`。服务端由认证会话确定当前 principal 和 session，客户端不能在请求中伪造身份。
+
+GUI 还要核对 `draftScope`、当前导航代次和当前页面目标。切账号、切组织或空间、切根群、切动态块、离开回复页面、父回复变化、权限失效和迟到回包都会使旧核对失效。回包携带的 `conversationId`、`blockId`、`messageId`、`replyTo`、`bodyDigest`、`sourceOrgId` 和 `sourceSpaceId` 必须逐项匹配当前草稿，代次不匹配时丢弃整条回包。
+
+#### 结果矩阵
+
+| 结果 | daemon 响应 | GUI 动作 | 正文可见性 | 同键重试 | 写入禁令 |
+| --- | --- | --- | --- | --- | --- |
+| `confirmed` | `confirmationStatus=confirmed` 且返回完整 `confirmedReply` | 显示已发送，清除完全匹配的草稿并刷新回复 | 仅当前仍有读权时显示 | 不需要 | 核对只读 |
+| `not-dispatched`（GUI 本地状态） | 没有 daemon 响应，且客户端有证据证明请求从未到达 daemon | 保留草稿，等待用户显式点击手动发送 | 仅当前仍有权的页面显示 | 有原键时沿用原键；无原键时在本次显式发送生成新键 | 不自动发送；手动发送前重新核对当前目标和权限 |
+| `absent` | `confirmationStatus=absent`，不返回对象 | 保留 unknown 草稿，提示先在群聊确认 | 不回显权威记录之外的正文 | 禁止原样提交 | 不发送、不清稿 |
+| `expired` | `confirmationStatus=expired`，不返回对象 | 保留草稿，要求修改后重新确认 | 不回显 | 禁止 | 不发送 |
+| `denied` | `confirmationStatus=denied`，不返回对象且按权限过滤列表 | 隐藏原帖正文和引用，保留不泄漏的状态提示 | 不可见 | 禁止同键重提；用户可重新确认后生成新键 | 不读回、不发送 |
+| `cancelled` | `confirmationStatus=cancelled`，不返回对象 | 保留草稿并标记未发送 | 草稿仅在当前有权页面显示 | 禁止同键重提；用户可重新确认后生成新键 | 不发送 |
+| `unknown` | 支持该能力的 daemon 在核对后无法确定时可返回 `confirmationStatus=unknown`；请求无法发送或旧 daemon 不支持时由 GUI 保持本地 unknown，不伪造响应 | 提供刷新或稍后核对，不自动重发 | 当前已有正文可继续显示，结果不新增正文 | 禁止 | 不发送、不清稿 |
+| `target-mismatch` | `confirmationStatus=target-mismatch`，不返回对象，不写终态记录 | 丢弃迟到回包，保留当前草稿和父回复 | 只显示当前仍有权的目标 | 禁止同键重提；用户可重新确认后生成新键 | 不发送、不清稿 |
+| `record-incomplete` | `confirmationStatus=record-incomplete`，不返回对象 | 保留待核实草稿并报告服务端记录不完整，等待只读修复/核对 | 不回显缺失消息正文 | 禁止 | 不发送、不清稿 |
+
+请求格式、字段类型、动态块/根群关系、父回复归属或提交目标不成立时只返回 `INVALID_ARGUMENT`，不写终态记录。提交前发现下架或失权同样返回 `INVALID_ARGUMENT` 且无记录；请求已经通过校验并被接受后，若状态在实际写入前变化才返回并记录 `denied`。同一键的已校验目标冲突或跨 session 重放只返回 `target-mismatch`，不写终态记录；已记录取消返回 `cancelled`。这些封闭状态不会被压成同一个 `null`。原帖下架、编辑、失权或成员移除按上述提交前/接受后边界处理，不能用旧成功记录恢复可见性。传输层在发出请求前已能证明未到达 daemon 时属于 GUI 本地 `not-dispatched`；请求发出后失败、提交后超时和旧 daemon 不支持核对属于 GUI 本地 `unknown`。支持该能力但无法确定的 daemon 查询也可以返回 `confirmationStatus=unknown`。这些状态都不是成功或取消，也不触发重放。确认成功后重复核对只返回同一记录，不产生新消息。任何结果都不触发自动重放。
+
+断网恢复时，GUI 先区分 `not-dispatched` 与 `unknown`。只有传输层在发出请求前就能证明 daemon 未收到请求的 `not-dispatched`，才允许用户手动发送未改动的原稿。原稿有操作键时沿用该键，没操作键时在用户按下发送时生成新键；两种情况都要重新核对当前账号、组织空间、动态块、父回复和发言权。请求已经提交但回执丢失、提交后超时或结果未知、核对返回 `absent`/`unknown`、旧 daemon 不支持核对、完整浏览器重载丢失操作键，均按 `unknown` 处理，禁止原样手动发送，即使当前没有键也不能把“无键”当作未派发。用户修改正文或父回复后，必须取得新的确认并生成新键。明确 `denied`、`cancelled` 或 `target-mismatch` 的未改稿也只有在用户再次确认后才能生成新键提交。任何自动重试、自动生成新键或用相同正文替代查询都不允许。
+
+#### 能力探测和兼容顺序
+
+方法目录为 `feed.blocks.replies.list` 增加封闭的能力对象：
+
+```json
+{
+  "capabilities": {
+    "replyConfirmation": {
+      "version": "reply-confirm-v1",
+      "requestFields": ["pendingOperationKey", "expectedReplyTo", "expectedBodyDigest", "sourceOrgId", "sourceSpaceId"],
+      "responseFields": ["confirmationStatus", "confirmedReply"]
+    }
+  }
+}
+```
+
+`CatalogMethod.capabilities.replyConfirmation` 由目录响应契约声明，传输层保留并解析 `version`、`requestFields` 和 `responseFields`，`MethodAccess` 暴露同名只读结构。GUI 只有在版本精确为 `reply-confirm-v1` 且请求和响应字段集合均包含上表字段时才发送核对字段。旧 daemon 缺少能力对象、版本不匹配、拒绝未知字段或返回不完整 schema 时，GUI 进入 unknown 并禁用原样提交。旧客户端忽略新增可选字段，不改变旧分页。
+
+旧 daemon 的兼容边界是 fail-closed。旧 daemon 可以继续按旧契约接收一次普通回复。若旧 daemon 返回明确成功，且现有发送契约校验出的消息编号、conversation、动态块、父回复和正文摘要都与当前草稿匹配，GUI 按旧发送语义显示成功并清除完全匹配的草稿；这不是 `reply-confirm-v1` 的查询结果。若旧 daemon 的成功回执丢失、请求超时或只返回无法绑定本次草稿的旧结果，GUI 标记本地 `unknown`，保留草稿并禁止原样重发，也不能把旧列表中的同文行当作成功。旧 daemon 没有 `reply-confirm-v1` 时，GUI 不能向其发送核对字段，也不能从旧列表、旧回执或相同正文推断终态；只有客户端在发出请求前已经证明未派发时，才按 `not-dispatched` 规则允许用户手动发送。兼容测试必须覆盖目录缺少能力对象、能力版本不匹配、旧 daemon 拒绝未知字段、同一旧列表分页之外存在回复，以及不会产生第二条消息或改变游标的结果。
+
+实施顺序固定如下。第一步设计 PR 合入后，第二步补 daemon 操作记录、请求目录、生成契约、GUI 生成类型和兼容测试。第三步在独立 GUI 层接入重载核对和结果矩阵。#3508 只承接前两项，即会话内存操作键和父回复切换围栏，不发送新契约字段。第四步在 #3508 之后以独立层接入 `reply-confirm-v1`，完成失败、成功、权限、过期、旧 daemon 和旧客户端回归。
+
+## 实施映射与边界
+
+本设计 PR 只冻结行为、契约和兼容边界，不交付产品代码。合入后只开四个面向 `dev` 的实现节点，分别从两条独立的 intg 容器切出短分支。每个节点在自己的容器内按层完成本地门禁，再由线主合回容器；节点之间不互相依赖，不把旧实验分支整支合入。
+
+| 面向 `dev` 的节点 | intg 容器与本地层 | 文件边界 | 非目标 |
+| --- | --- | --- | --- |
+| N1 · 回复确认后端与契约 | `intg/w53-3181-feed-product` · A | daemon 的 `conversations.post` 终态记录、回复核对请求目录、生成的请求/响应契约和后端单测。只改 daemon、契约目录及其生成物 | 不改 GUI 路由、通知已读、动态发布语义，不实现客户端重试 |
+| N2 · 回复确认 GUI 与通知目标 | `intg/w53-3181-feed-product` · B、C、D | B 为会话内操作键和导航代次围栏，C 为 `reply-confirm-v1` 查询和结果矩阵接线，D 为成员通知目标呈现后的单条确认及跨路由回归。范围包括 `gui/src/state`、`gui/src/features/feed/impl`、`gui/src/features/notifications/impl`、`gui/src/features/org/impl/overview/OrgOverviewView.tsx`、`gui/src/features/org/impl/overview/use-org-overview-controller.ts`、必要的 `gui/src/app/routes` 接线和对应 GUI 测试 | 不改 daemon 契约字段、不改 `org-manage` 入口、不改验收脚本和日测单 |
+| N3 · 名录剩余实现与限时服务 | `intg/w53-3180-product` · E、F | E 为 F19.04 之外的名录剩余实现，F 为 F20.06 连接准入、到期收紧和兼容回归，限于组织名录、服务授权和 sidecar 契约边界 | #3471 已合入的 F19.04 不重复实现，不改 F18.01 工作目录和私聊页面 |
+| N4 · 工作目录与私聊关系 | `intg/w53-3180-product` · G、H | G 为 F18.01 停止后工作目录保存/放弃/恢复，H 为 F21.01 原私聊目标与 F21.03 原问题答复关联，限于工作目录、私聊路由和对应 GUI 回归 | 不改群动态发布、通知已读、服务授权或 #3471 的 Agent 创建入口 |
+
+A 至 D 只能在 `intg/w53-3181-feed-product` 内按 A→B→C→D 合层。E 至 H 只能在 `intg/w53-3180-product` 内按 E→F、G→H 的依赖合层，E/F 与 G/H 可并行。两条 intg 不共享未声明的生成物或测试夹具；若必须改共享入口，先由所属节点在议题中声明文件归属并由另一条线只读复用。
+
+验收顺序固定为设计 PR 合入后先验 N1 的契约生成、终态唯一性和旧 daemon 兼容，再验 N2 的焦点、结构、GUI 单测和真实入口正反例。N3 与 N4 各自在本地门禁通过后并行复验，最后在最新 `dev` 试合两条 intg，执行适用的契约、GUI、安装态和浏览器检查。任何节点未通过其适用门禁时，不开下一节点的面向 `dev` PR，也不把同机模拟或历史包结果折算为通过。
 
 ## 逐帖已读与通知
 
@@ -81,7 +198,7 @@
 | F24.04、F26.02 · #3229 | 两个入口取消及确认。分别在确认后改正文、只改标签、插件先改、发布先提交和冲突重试中核对内容版本。旧确认不能发布新内容，发布后禁止改稿。核对插件暂停、下架后的原卡和两层引用。读端须先看到同帖，再验下架和失权。 |
 | F25.01–04、F25.06、F25.09 · #3230、#3231、#3232、#3233、#3234 | 交换默认组织，按编号核对同标签、个人帖和可读群帖。读同群较新一帖后旧帖仍未读。三点菜单收藏，从「我的」按同一帖编号找回，取消点赞仍能找回，取消收藏不影响另一帖。 |
 | F26.01 · #3234 | 在同群发布两篇同文动态，一篇直接发布，一篇引用消息。分别从右上角定位，核对对话编号和各自的聊天卡编号，高亮均落在目标卡上，引用源不高亮。 |
-| F26.03 · #3202 | 分别断网和丢回执，核对请求键、消息编号、父评论和存储条数。只验证按钮禁用不足以判定没有重复发送。 |
+| F26.03 · #3202 | 分别断网和丢回执，核对请求键、消息编号、父评论和存储条数。让已发送回复滚出当前分页后仍按操作索引查回，比较同文不同操作和同键重复请求只各有一个结果，整页刷新丢键保持 unknown，旧 daemon 无能力时禁止盲发。记录实际发送次数、草稿状态和游标是否变化，只验证按钮禁用不足以判定没有重复发送。 |
 | F27.01、F27.03、F27.07–09、F27.11 · #3224、#3226、#3227 | 两次真实入组产生 A 和 B，另有两条可读的组织动态。分别读一帖和 B，再重开核对 A。批量操作时追加 C，验证 C 保留，未读分页和空态均可返回。 |
 
 #2914 的同账号双设备、#3236 的跨账号同帖和 #3200 的同批产品复验分别取证。缺前置记录为受阻。已有的本机失败保留，不能用两次单机运行证明跨机成功。

@@ -22,3 +22,4 @@ export {
   type SearchControllerInput,
 } from './impl/use-search-controller';
 export { SearchView, type SearchViewProps } from './impl/SearchView';
+export { MessageLookup, type LookupMemory } from './impl/MessageLookup';

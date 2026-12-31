@@ -290,13 +290,9 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         assert.match(selectedStream.headers()['content-type'], /^text\/event-stream\b/);
         await page.locator('.chat-view__subject-name').waitFor();
         await page.locator('.chat-message__bubble').filter({ hasText: token }).first().waitFor();
-        const refresh = button('刷新消息');
-        await refresh.click({ trial: true });
-        const action = await refresh.boundingBox();
+        assert.equal(await button('刷新消息').count(), 0);
         const subject = await page.locator('.chat-view__subject').boundingBox();
-        assert.ok(action && subject && action.x >= subject.x + subject.width - 1);
-        assert.ok(Math.abs(action.y + action.height / 2 - subject.y - subject.height / 2) <= 1,
-          `refresh and subject must share a row at ${width}px`);
+        assert.ok(subject && subject.x >= 0 && subject.x + subject.width <= width);
         await check();
         await open('members', button('打开对象面板'));
         await page.locator('.chat-panel__member-row').filter({ hasText: mixed }).first().waitFor();
