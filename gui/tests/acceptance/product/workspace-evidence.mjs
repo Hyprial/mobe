@@ -13,7 +13,34 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
     const box = node.getBoundingClientRect();
     return document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2) === node;
   }
+  function covers(path) {
+    const layers = [];
+    for (const node of [path, ...path.querySelectorAll('*')]) {
+      for (const pseudo of [null, '::before', '::after']) {
+        const style = getComputedStyle(node, pseudo);
+        if (pseudo && (!style.content || ['none', 'normal'].includes(style.content))) continue;
+        if (style.position !== 'absolute' && style.position !== 'fixed') continue;
+        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0' || Number(style.zIndex) < 0) continue;
+        const clear = style.backgroundColor === 'transparent' || /^rgba\(.+,\s*0\)$/.test(style.backgroundColor);
+        if (clear && (!style.backgroundImage || style.backgroundImage === 'none')) continue;
+        if (!pseudo) {
+          if (visible(node)) layers.push({ node, box: node.getBoundingClientRect() });
+          continue;
+        }
+        const parent = getComputedStyle(node).position === 'static' ? node.offsetParent : node;
+        const base = style.position === 'fixed' ? null : parent?.getBoundingClientRect();
+        const left = (base ? base.left + parent.clientLeft : 0) + parseFloat(style.left);
+        const top = (base ? base.top + parent.clientTop : 0) + parseFloat(style.top);
+        const right = left + parseFloat(style.width);
+        const bottom = top + parseFloat(style.height);
+        layers.push({ box: [left, right, top, bottom].every(Number.isFinite)
+          ? { left, right, top, bottom } : node.getBoundingClientRect() });
+      }
+    }
+    return layers;
+  }
   function ordered(path) {
+    const layers = covers(path);
     const walker = document.createTreeWalker(path, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -48,6 +75,8 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
         for (const x of [glyph.left + dx, (glyph.left + end) / 2, end - dx]) {
           for (const y of [glyph.top + dy, (glyph.top + glyph.bottom) / 2, glyph.bottom - dy]) {
             if (document.elementFromPoint(x, y) !== span) return false;
+            if (layers.some(({ node, box }) => !node?.contains(span) &&
+              box.left <= x && x < box.right && box.top <= y && y < box.bottom)) return false;
           }
         }
       }

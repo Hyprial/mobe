@@ -61,11 +61,28 @@ test('missing directory evidence cannot pass with an empty expected value', () =
   assert.equal(shown(field, { expected: null }), false);
 });
 
+const computed = globalThis.getComputedStyle;
+
 function layout(root) {
+  vi.spyOn(globalThis, 'getComputedStyle').mockImplementation((node, pseudo) => {
+    if (!pseudo) return computed(node);
+    if (pseudo !== node.dataset.mask) return { content: 'none' };
+    return {
+      content: '""', position: 'absolute', pointerEvents: 'none', zIndex: '5',
+      left: '14px', top: '0px', width: '12px', height: '18px',
+      backgroundColor: computed(node).backgroundColor, backgroundImage: 'none',
+    };
+  });
   const boxes = new Map();
   let next = 4;
   for (const node of root.querySelectorAll('*')) {
     node.checkVisibility = () => !node.closest('[hidden],.transparent');
+    if (node.localName === 'i') {
+      const left = node.parentElement.getBoundingClientRect().left + parseFloat(node.style.left);
+      const width = parseFloat(node.style.width);
+      node.getBoundingClientRect = () => ({ left, width, right: left + width, top: 0, bottom: 18, height: 18 });
+      continue;
+    }
     const part = node.parentElement.matches('.agent-panel__path,dd') && node.localName === 'span';
     const index = [...root.querySelectorAll('label,dt,input,dd')].indexOf(node);
     const left = part ? next : (index + 1) * 135;
@@ -299,6 +316,27 @@ test.each([false, true])('an interior gap concealing letters invalidates the dir
     : entry(expected).replace('<dd>', '<dd class="gap">');
   assert.equal(shown(html, { details, expected }), false);
   assert.equal(shown(html.replace('class="gap"', ''), { details, expected }), true);
+});
+
+test.each([false, true])('paint over the path cannot pass by ignoring pointer events (details %s)', details => {
+  const row = details ? panel : readout;
+  const overlay = '<i style="position:absolute;left:14px;width:12px;background:white;pointer-events:none"></i>';
+  const html = row.replace('/work', '/work' + overlay);
+  assert.equal(shown(html, { details }), false);
+  assert.equal(shown(html.replace('white', 'transparent'), { details }), true);
+  assert.equal(shown(html.replace('white', 'rgba(255, 255, 255, 0)'), { details }), true);
+  assert.equal(shown(html.replace('14px', '122px'), { details }), true);
+  assert.equal(shown(html.replace('absolute', 'absolute;z-index:-1'), { details }), true);
+});
+
+test.each(['::before', '::after'])('%s cannot cover the name in a read-only row or the panel', pseudo => {
+  for (const details of [false, true]) {
+    const row = details ? panel : readout;
+    const tag = details ? '<span>/work' : '<dd>';
+    const html = row.replace(tag, tag.replace('>', ' data-mask="' + pseudo + '" style="position:relative;background:white">'));
+    assert.equal(shown(html, { details }), false);
+    assert.equal(shown(html.replace('white', 'transparent'), { details }), true);
+  }
 });
 
 const journey = vi.hoisted(() => ({}));
