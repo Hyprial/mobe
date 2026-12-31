@@ -234,15 +234,19 @@ def test_callback_failure_emits_event_and_lane_continues():
 def test_lane_overload_emits_event_and_counter():
     endpoint = _endpoint()
     listener = _transport(listen=[endpoint])
-    events: list[str] = []
+    overflow = threading.Event()
     started = threading.Event()
     release = threading.Event()
 
     def callback(_key, _payload, _kind, _generation):
         started.set()
-        release.wait(5)
+        release.wait(10)
 
-    listener.set_event_sink(lambda name, _fields: events.append(name))
+    def observe(name, _fields):
+        if name == "zenoh.subscriber.overflow":
+            overflow.set()
+
+    listener.set_event_sink(observe)
     registration = listener.subscribe(
         "mobe/v1/inbox/actor/message", callback, 29
     )
@@ -252,8 +256,8 @@ def test_lane_overload_emits_event_and_counter():
         assert started.wait(5)
         for _ in range(12_000):
             client.put("mobe/v1/inbox/actor/message", b"payload")
+        assert overflow.wait(5)
         assert listener.callback_overflow_count() > 0
-        assert "zenoh.subscriber.overflow" in events
     finally:
         release.set()
         registration.close()
