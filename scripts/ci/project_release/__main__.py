@@ -49,12 +49,18 @@ def plan(work: Path) -> None:
     requested = os.environ.get("TARGET_SHA", "")
     if managed.requested():
         managed.check_dispatch()
-        if suite not in managed.SUITES or not source.SHA.fullmatch(requested):
-            raise ValueError("managed pairing requires a pinned desktop module")
+        managed.check_selection(suite, requested)
         info["managed"] = True
     info.update(source.select_target(os.environ["GITHUB_SHA"], requested))
     save(folder / "identity.json", info)
     refs = source.parse_manifest(os.environ.get("PRODUCT_MANIFEST", ""))
+    if info.get("managed") and managed.daily():
+        if refs:
+            raise ValueError("scheduled pair cannot accept a supplied manifest")
+        if pin := os.environ.get("PAIR_PUBLICATION"):
+            refs = source.daily_manifest(info["sha"], info["version"])
+            if not refs or refs["pointer"]["sha256"] != pin:
+                raise ValueError("daily publication changed after admission")
     if info.get("managed") and not refs:
         refs = {"track": "diagnostic"}
     if refs and not requested:
@@ -113,7 +119,27 @@ def install(work: Path) -> None:
     fixtures.prepare(work, info["suite"])
 
 
+def single_summary(timings: dict, summary: Path) -> None:
+    rows = sorted(timings["scripts"], key=lambda row: row["seconds"], reverse=True)
+    with summary.open("a", encoding="utf-8") as stream:
+        print(
+            f"## 单机脚本 {len(rows)}/{timings['total']} · {timings['workers']} 路并行"
+            f" · {timings['seconds']} 秒",
+            f"单机脚本已登记 {timings['mapped_ids']}/{timings['required_ids']} 个产品编号。"
+            "三人协作 team 单独统计。",
+            "仅列出耗时最长的十个脚本。全部明细见 `product-single` 的 `timings.json`。"
+            "双机与最终验收结论请看同次 `project-release` 报告。",
+            "| 脚本 | 秒 | 编号与单机结果 |\n|---|---:|---|",
+            sep="\n\n",
+            file=stream,
+        )
+        for row in rows[:10]:
+            detail = " ".join(f"{code}={value}" for code, value in row["results"].items())
+            print(f"| `{row['path']}` | {row['seconds']} | {detail} |", file=stream)
+
+
 def run(work: Path) -> None:
+    (work / "finished").unlink(missing_ok=True)
     state = work / "report/identity.json"
     info = read(state)
     if catalog.digest(catalog.SOURCE) != info["catalog"]:
@@ -121,6 +147,8 @@ def run(work: Path) -> None:
     execute.run(catalog.load(info["suite"]), info["sha"], info["batch"], work)
     if read(state) != info or catalog.digest(catalog.SOURCE) != info["catalog"]:
         raise ValueError("identity or inventory changed during execution")
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        single_summary(read(work / "report/timings.json"), Path(summary))
     (work / "finished").write_text(catalog.digest(work / "report/results.json"))
 
 

@@ -18,6 +18,7 @@
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { vi } from 'vitest';
 import { App } from '../../../src/App';
 import { createBackendConnection } from '../../../src/app/backend';
 import { createConnectedGuiCapabilities } from '../../../src/app/capabilities';
@@ -257,13 +258,45 @@ describe('rewritten org strings', () => {
 
 describe('a refusal is decided before anything opens', () => {
   it('createInvite unavailable at dispatch: one toast named after the control, the form stays', async () => {
-    const { user } = renderPreview(previewSource('owner', { override: { createInvite: unavailable } }));
+    const createInvite = vi.fn(unavailable);
+    const source = previewSource('owner', { override: { createInvite } });
+    const { initial } = source;
+    const id = initial.currentOrgId!;
+    const detail = initial.details[id];
+    const owner = detail.people!.find(person => person.isMe)!;
+    const machine = detail.machines!.find(row => row.current)!;
+    const spaceId = detail.spaces![0].id;
+    const selfOwner = `user:${owner.account}`;
+    const { user } = renderPreview({
+      ...source,
+      initial: {
+        ...initial,
+        orgs: initial.orgs!.map(org => org.id === id ? { ...org, spaceId } : org),
+        details: {
+          ...initial.details,
+          [id]: {
+            ...detail,
+            rosterScope: { spaceId, spaceOwner: selfOwner, selfOwner, deviceId: machine.id },
+            people: detail.people!.map(person => person.isMe
+              ? { ...person, id: selfOwner, chatTargetId: 'user:u.ou_aaaaaaaaaaaaaaaa' } : person),
+            machines: detail.machines!.map(row => row.mine ? { ...row, ownerLabel: selfOwner } : row),
+            network: {
+              selfDeviceId: machine.id, panes: { directory: true, mappedPeers: false, sidecar: false },
+              devices: [{ id: machine.id, name: machine.hostname, owner: selfOwner, current: true, presence: 'online', updatedAt: '1' }],
+              mappedPeers: null, sidecar: null, warnings: [],
+            },
+          },
+        },
+      },
+    });
     await openRail(user, '组织');
     await user.click(await screen.findByRole('button', { name: '邀请成员' }));
     const dialog = await screen.findByRole('region', { name: /^邀请成员加入/ });
     await user.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
 
     await waitFor(() => expectUnavailableToast('生成邀请链接暂不可用。'));
+    expect(createInvite).toHaveBeenCalledTimes(1);
+    expect(createInvite).toHaveBeenCalledWith(id, true);
     expect(dialog).toBeVisible();
     expect(screen.queryByRole('group', { name: '邀请链接已生成' })).toBeNull();
   });

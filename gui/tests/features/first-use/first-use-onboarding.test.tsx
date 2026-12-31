@@ -508,7 +508,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
 
     renderWithNotifications(<App capabilities={{ account: accountActions }} />);
 
-    expect(await screen.findByRole('heading', { name: '你好，我是 mobe' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '你好，我是 mobé' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '立即加入' }));
     expect(screen.getByRole('heading', { name: '登录 mobe 账号' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '去登录' }));

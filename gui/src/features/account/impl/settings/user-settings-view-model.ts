@@ -72,6 +72,7 @@ export interface UserSettingsInput {
   readonly form: NameForm;
   readonly theme: ThemeChoice;
   readonly deviceName: string | null;
+  readonly localDeviceId?: string | null;
   readonly canLogout: boolean;
   readonly logoutBusy: boolean;
   readonly accountBusy: boolean;
@@ -183,6 +184,7 @@ function accountModel(input: UserSettingsInput): AccountModel | null {
   }
   const rows = [{ label: '账号', value: `${account.name}（本机账号）` }];
   if (input.deviceName) rows.push({ label: '这台机器', value: `${input.deviceName} · 在线` });
+  if (input.localDeviceId) rows.push({ label: '本机标识', value: input.localDeviceId });
   return { status: 'ready', message: null, rows, canLogout: input.canLogout, ...common };
 }
 

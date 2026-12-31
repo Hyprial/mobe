@@ -113,16 +113,25 @@ contiguous, so a decoder that does not know the type is never sent one. Only a c
 may use `agent.list` receives them: bootstrap and mobile streams never do, whatever they send.
 The daemon tracks agent changes only while such a subscription is open; the first one waits,
 bounded, for a baseline before its open event. The optional boolean `groups: true` works the
-same way for the groups `conversations.list` shows the caller, and is asked for separately from
-`agents`. A `groups` notice of exactly `type`, `seq`, `epoch` and `phase` means a group appeared
-or disappeared, or its name, its number of members or the caller's own membership changed; reread
-`conversations.list`. It names no group. Messages never send one. A `reset` also stands for any
+same way for conversations visible to the caller and is requested separately from `agents`.
+A `groups` notice of exactly `type`, `seq`, `epoch` and `phase` tells the caller to reread
+`conversations.list`. It covers group appearance, removal, name, member count and the caller's
+membership, plus changes to the set of visible direct conversations with people or Agents.
+The first visible record in a new direct conversation triggers a notice after local commit or
+replication. Later messages in that conversation do not. No conversation id or content is sent. A `reset` also stands for any
 `agents` notice still waiting, so reread the directory on `reset` as well. It never stands for a
-waiting `groups` notice, which still follows. Reread the group list on every `reset` except
+waiting `groups` notice, which still follows. Reread the conversation list on every `reset` except
 `reason=resync`, which speaks of the open conversation only. Only a caller that may
 use `conversations.list` as the local owner receives them: bootstrap and mobile streams never
 do, whatever they send. `: ping` comments have no sequence number. Read history
 again after reconnect. A notice never confirms a write. See the [wire and lifecycle rules](../../docs/design/gui-sse-2026-12-18.md).
+
+For `conversations.list`, `recordAvailable=false` means the list may be incomplete.
+It can contain heads from readable records, including conversations known only through
+replication, as well as local queue data. A refresh can add these heads but cannot
+infer removal from an absent row. For direct `conversations.history`, a false flag
+means the requested record could not be read and the local queue alone supplied that page.
+
  Error responses are a typed
 `oneOf` over the method's declared domain codes and their `data` schemas.
 Error declarations accept uppercase underscore codes and the shipped OrgFS

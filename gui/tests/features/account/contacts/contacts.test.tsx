@@ -6,196 +6,15 @@
  * agent-create 不可用时没有「创建 Agent」；显示名按 owner 命中（userKey 不同也命中），identity.users.list
  * 被拒时显示 owner 段且不提示；头像只经共享加载器按 avatarKey 读取。
  */
-import { renderWithNotifications } from '../../../support/notify-harness';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ContactsScreen, createContactUsersPort, type ContactsShell } from '../../../../src/features/account';
-import { ShellLayoutContext } from '../../../../src/components/shell';
 import { agentDirectoryOf, followAgentDirectory, type AgentDirectoryRow, type AgentsApi } from '../../../../src/features/agents';
-import { createAvatarPorts } from '../../../../src/features/avatar';
-import { createOrgLiveSource, OrgDomainProvider, useOrgDomain } from '../../../../src/features/org';
-import type { MethodAccess } from '../../../../src/client';
-import { createGeneratedClient, type GeneratedClient } from '../../../../src/client/generated';
-import type { GuiRoute, ObjectPanelSubject, ShellPopover } from '../../../../src/state/routes';
+import { agentTarget, domainError, orgList } from '../../../support/org/shell-harness';
 import {
-  agentTarget,
-  domainError,
-  notServed,
-  orgList,
-  orgPortDouble,
-  type OrgHandler,
-} from '../../../support/org/shell-harness';
+  agentRow, backend, group, lastPanel, LOCAL_AGENTS, openContacts, RESEARCH, selfMember, shellRecord, WRITER,
+} from './contacts-harness';
 
 const NO_ORG_TEXT = '加入组织后，这里会显示 OrgFS 空间中可达的成员。';
-const WRITER = `a.${'w'.repeat(26)}`;
-const RESEARCH = `a.${'r'.repeat(26)}`;
-
-function agentRow(agentId: string, displayName: string, runtime: 'online' | 'offline'): AgentDirectoryRow {
-  const actor = `agent:me:node-a:${agentId}`;
-  return {
-    actor,
-    agentId,
-    uri: actor,
-    displayName,
-    owner: 'me',
-    host: 'node-a',
-    provider: null,
-    model: null,
-    harness: null,
-    preferredHarness: null,
-    capabilities: [],
-    runState: { runtime } as AgentDirectoryRow['runState'],
-    cwd: null,
-    homeMtimeMs: null,
-    createdAtMs: null,
-    hasLastSessionId: null,
-    lastActiveAtMs: null,
-  };
-}
-
-const LOCAL_AGENTS = [agentRow(WRITER, 'Writer', 'online')];
-
-function backend(overrides: Partial<Record<string, OrgHandler>> = {}) {
-  return orgPortDouble((method, params) => {
-    const override = overrides[method];
-    if (override) return override(method, params);
-    switch (method) {
-      case 'org.list':
-        return orgList([{ org: 'group-acme', role: 'owner', current: true }]);
-      case 'targets':
-        return { targets: [agentTarget(WRITER), { ...agentTarget(RESEARCH, ['group-acme']), displayName: 'Research' }] };
-      case 'org.network':
-        return {
-          orgs: [params.org],
-          unavailableOrgs: [],
-          dataProblems: [],
-          directory: {
-            [String(params.org)]: [
-              { deviceId: 'dev-a', owner: 'user:me', presence: 'online', updatedAt: '2026-12-09T09:30:00Z' },
-              { deviceId: 'dev-b', owner: 'user:bob', presence: 'offline', updatedAt: '2026-12-09T09:30:00Z' },
-            ],
-          },
-          self: { deviceId: 'dev-a', owner: 'user:me' },
-        };
-      case 'hosts':
-        return { hosts: [] };
-      case 'orgfs.spaces':
-        return {
-          spaces: [{ space_id: 'space-group-acme', name: 'acme', owner: 'user:me', created_at: '2026-12-09T09:30:00Z' }],
-        };
-      case 'orgfs.members':
-        return {
-          members: [
-            { space_id: params.spaceId, user: 'user:me', mode: 'rw', added_by: 'user:me', added_at: '2026-12-09T09:30:00Z' },
-            { space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2026-12-09T09:31:00Z' },
-          ],
-        };
-      case 'orgfs.status':
-        return { space_id: params.spaceId };
-      case 'orgfs.ls':
-      case 'orgfs.trash':
-        return { nodes: [] };
-      case 'identity.users.list':
-        return {
-          users: [
-            { owner: 'bob', userKey: 'uk-not-the-owner', displayName: 'Bob Chen', nickname: null, realName: null, kind: 'member', createdAtMs: 1, updatedAtMs: 1 },
-            { owner: null, userKey: 'guest-1', displayName: 'Guest', nickname: null, realName: null, kind: 'guest', createdAtMs: 1, updatedAtMs: 1 },
-          ],
-        };
-      case 'avatar.list':
-        return { avatars: [] };
-      default:
-        return notServed(method);
-    }
-  });
-}
-
-type Port = ReturnType<typeof backend>;
-
-function clientFor(port: Port): GeneratedClient {
-  return createGeneratedClient({
-    async invoke<TResult>(method: string, params: object = {}): Promise<TResult> {
-      return (await port.request(method, params as Record<string, unknown>)) as TResult;
-    },
-  });
-}
-
-interface OpenOptions {
-  readonly agents?: AgentsApi | null;
-  readonly refuse?: readonly string[];
-  readonly agentCreate?: boolean;
-  readonly agentEdit?: boolean;
-  readonly compact?: boolean;
-  readonly renderRemoteAgentDetails?: Parameters<typeof ContactsScreen>[0]['renderRemoteAgentDetails'];
-}
-
-interface ShellRecord {
-  readonly routes: GuiRoute[];
-  readonly panels: (ObjectPanelSubject | null)[];
-  readonly popovers: ShellPopover[];
-  readonly toasts: string[];
-}
-
-let shellRecord: ShellRecord;
-
-function recordingShell(): ContactsShell {
-  shellRecord = { routes: [], panels: [], popovers: [], toasts: [] };
-  return {
-    currentOrgId: null,
-    setCurrentOrgId: () => undefined,
-    popover: null,
-    openPopover: (popover) => shellRecord.popovers.push(popover),
-    closePopover: () => undefined,
-    navigate: (route) => shellRecord.routes.push(route),
-    openPanel: (subject) => shellRecord.panels.push(subject),
-    toast: (message) => shellRecord.toasts.push(message),
-  };
-}
-
-function RefreshOrganisations() {
-  const { gateway } = useOrgDomain();
-  return <button type="button" onClick={() => void gateway.refresh(null)}>重读组织列表</button>;
-}
-
-async function openContacts(port: Port, options: OpenOptions = {}): Promise<HTMLElement> {
-  const client = clientFor(port);
-  const refused = new Set(options.refuse ?? []);
-  const methodAccess: MethodAccess = (method) => (refused.has(method) ? { available: false, code: 'METHOD_NOT_FOUND' } : { available: true });
-  const agents: AgentsApi | undefined = options.agents === null
-    ? undefined
-    : (options.agents ?? ({ list: async () => LOCAL_AGENTS } as AgentsApi));
-  const users = createContactUsersPort(client, methodAccess);
-  renderWithNotifications(
-    <OrgDomainProvider source={createOrgLiveSource(client, methodAccess)}>
-      <RefreshOrganisations />
-      <ShellLayoutContext.Provider value={{ compact: options.compact ?? false, back: null, backLabel: '返回对话' }}><ContactsScreen
-        shell={recordingShell()}
-        access={{ chat: true, agentCreate: options.agentCreate ?? true, agentEdit: options.agentEdit ?? true }}
-        agents={agents}
-        chatTargets={async (kind) => (await client.targets({ kind })).targets}
-        {...(users ? { users } : {})}
-        avatarPorts={createAvatarPorts({ client, methodAccess })}
-        renderRemoteAgentDetails={options.renderRemoteAgentDetails}
-      /></ShellLayoutContext.Provider>
-    </OrgDomainProvider>,
-  );
-  const body = await waitFor(() => {
-    const root = document.querySelector<HTMLElement>('[data-page="contacts"]');
-    expect(root).not.toBeNull();
-    return root!;
-  });
-  return body.closest<HTMLElement>('.ui-shell-page')!;
-}
-
-function group(page: HTMLElement, name: 'agents' | 'members'): HTMLElement {
-  const node = page.querySelector<HTMLElement>(`[data-contacts-group="${name}"]`);
-  if (!node) throw new Error(`no ${name} group`);
-  return node;
-}
-
-function lastPanel(): ObjectPanelSubject | null | undefined {
-  return shellRecord.panels.at(-1);
-}
 
 function pendingAgentList() {
   let resolve!: (rows: readonly AgentDirectoryRow[]) => void;
@@ -351,8 +170,17 @@ describe('contacts', () => {
   it('opens the chat with the row’s target from 发消息 without opening the panel', async () => {
     const page = await openContacts(backend());
     fireEvent.click(await within(group(page, 'agents')).findByRole('button', { name: '给 Writer 发消息' }));
-    expect(shellRecord.routes).toEqual([{ page: 'chat', targetUri: `agent:me:node-a:${WRITER}` }]);
+    await waitFor(() => expect(shellRecord.routes).toEqual([{ page: 'chat', targetUri: `agent:me:node-a:${WRITER}` }]));
     expect(shellRecord.panels).toEqual([]);
+  });
+
+  it('matches a local short actor to its full directory URI without guessing from the Agent id', async () => {
+    const uri = 'agent:me:node-a:writer';
+    const agents = { list: async () => [{ ...agentRow(WRITER, 'Writer', 'online'), actor: 'writer', uri }] } as AgentsApi;
+    const port = backend({ targets: () => ({ targets: [{ ...agentTarget(WRITER), actor: uri, targetUri: uri }] }) });
+    const rows = within(group(await openContacts(port, { agents }), 'agents'));
+    fireEvent.click(await rows.findByRole('button', { name: '给 Writer 发消息' }));
+    await waitFor(() => expect(shellRecord.routes).toEqual([{ page: 'chat', targetUri: uri }]));
   });
 
   it('shows remote ownership without opening local Agent controls', async () => {
@@ -406,7 +234,7 @@ describe('contacts', () => {
 
   it.each([undefined, 'MEMBER_UNKNOWN'] as const)('explains unverified device seats after rereading (%s)', async identityError => {
     const port = backend({ 'orgfs.members': (_, params) => ({
-      members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2' }],
+      members: [selfMember(params.spaceId), { space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2' }],
       ...(identityError ? { identityError } : {}),
     }) });
     const page = await openContacts(port);
@@ -425,7 +253,7 @@ describe('contacts', () => {
   it('recovers verified contacts after a roster version mismatch without reading the whole directory again', async () => {
     let outcome: 'unverified' | 'pending' | 'verified' = 'unverified';
     const port = backend({ 'orgfs.members': (_, params) => ({
-      members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
+      members: [selfMember(params.spaceId), { space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
         ...(outcome === 'verified' ? { uidRef: 'u.ou_aaaaaaaaaaaaaaaa' } : {}) }],
       ...(outcome === 'pending' ? { identityError: 'ROSTER_ROLLBACK' } : {}),
     }) });
@@ -450,7 +278,7 @@ describe('contacts', () => {
   it('rechecks the current roster without leaving contacts or sending a message', async () => {
     let verified = false;
     const port = backend({ 'orgfs.members': (_, params) => ({
-      members: [{ space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
+      members: [selfMember(params.spaceId), { space_id: params.spaceId, user: 'user:bob', mode: 'ro', added_by: 'user:me', added_at: '2',
         ...(verified ? { uidRef: 'u.ou_aaaaaaaaaaaaaaaa' } : {}) }],
     }) });
     const page = await openContacts(port);
@@ -472,10 +300,10 @@ describe('contacts', () => {
   it('uses the verified UID in the viewed organisation even when the contact has a display name', async () => {
     const uidRef = 'u.ou_aaaaaaaaaaaaaaaa';
     const page = await openContacts(backend({ 'orgfs.members': (_, params) => ({
-      members: [{ space_id: params.spaceId, user: 'user:bob', uidRef, mode: 'ro', added_by: 'user:me', added_at: '2' }],
+      members: [selfMember(params.spaceId), { space_id: params.spaceId, user: 'user:bob', uidRef, mode: 'ro', added_by: 'user:me', added_at: '2' }],
     }) }));
     fireEvent.click(await within(group(page, 'members')).findByRole('button', { name: '给 Bob Chen 发消息' }));
-    expect(shellRecord.routes).toEqual([{ page: 'chat', targetUri: `user:${uidRef}`, orgId: 'group-acme' }]);
+    await waitFor(() => expect(shellRecord.routes).toEqual([{ page: 'chat', targetUri: `user:${uidRef}`, orgId: 'group-acme' }]));
   });
 
   it('opens the object panel for an Agent by its agent id and for a member by owner', async () => {
@@ -538,7 +366,7 @@ describe('contacts', () => {
     expect(agentGroup.queryByRole('button', { name: /^Research/ })).toBeNull();
 
     firstRead.resolve([agentRow(RESEARCH, 'Research', 'online')]);
-    fireEvent.click(await agentGroup.findByRole('button', { name: /^Research\s*Agent · 运行中$/ }));
+    fireEvent.click(await agentGroup.findByRole('button', { name: /^Research\s*Agent · @me · acme · 运行中$/ }));
     expect(shellRecord.panels).toEqual([{ kind: 'agent', agentId: RESEARCH }]);
     expect(screen.queryByRole('dialog', { name: 'Research' })).toBeNull();
   });
@@ -567,7 +395,7 @@ describe('contacts', () => {
     expect(agentGroup.getByText('正在读取 Agent')).toBeVisible();
     expect(agentGroup.queryByRole('button', { name: /^Research/ })).toBeNull();
     nextRead.resolve([agentRow(RESEARCH, 'Research', 'online')]);
-    fireEvent.click(await agentGroup.findByRole('button', { name: /^Research\s*Agent · 运行中$/ }));
+    fireEvent.click(await agentGroup.findByRole('button', { name: /^Research\s*Agent · @me · acme · 运行中$/ }));
     expect(shellRecord.panels).toEqual([{ kind: 'agent', agentId: RESEARCH }]);
   });
 
@@ -691,7 +519,7 @@ describe('contacts', () => {
     expect(agentGroup.queryByText('正在读取 Agent')).toBeNull();
     if (!dismissed) expect(dialog).toBeVisible();
     retry.resolve([agentRow(RESEARCH, 'Research', 'online')]);
-    expect(await agentGroup.findByRole('button', { name: /^Research\s*Agent · 运行中$/ })).toBe(research);
+    expect(await agentGroup.findByRole('button', { name: /^Research\s*Agent · @me · acme · 运行中$/ })).toBe(research);
     expect(screen.queryByRole('dialog', { name: 'Research' })).toBeNull();
     expect(research).toHaveFocus();
     expect(shellRecord.panels).toEqual(dismissed ? [] : [{ kind: 'agent', agentId: RESEARCH }]);
