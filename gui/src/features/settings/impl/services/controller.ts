@@ -43,6 +43,7 @@ export interface ServiceActions {
   onRefresh?: () => void;
   onShareGateway?: (selection: ShareSelection) => Promise<boolean>;
   onSharePort?: (port: number, selection: ShareSelection) => Promise<boolean>;
+  onReviewRevoke?: (org: string, grantId: string) => Promise<(() => Promise<boolean>) | undefined>;
   onRevoke?: (org: string, grantId: string) => Promise<boolean>;
   onConnect?: (name: string) => void;
   onDisconnect?: (name: string) => Promise<boolean>;
@@ -155,10 +156,26 @@ export function useServicesController({ client, methodAccess }: DeviceApisInput,
     }
   }
   if (before.grantsReady && api.can('service.revoke', 'service.grants')) {
-    actions.onRevoke = (org, grantId) => {
+    const review = async (org: string, grantId: string) => {
+      if (!scope.mounted || scope.running || before !== scope.snapshot) return;
       const source = grantedSource(before.grants, org, grantId);
-      return source ? run(signal => api.revoke(signal, source)) : Promise.resolve(false);
+      if (!source) return;
+      const task = new AbortController();
+      scope.running = task;
+      setState({ scope, model: { ...before.model, busy: true, notice: undefined, error: undefined } });
+      try {
+        const valid = await api.reviewRevoke(task.signal, source).catch(() => false);
+        if (task.signal.aborted) return;
+        setState({ scope, model: {
+          ...before.model, notice: undefined, error: valid ? undefined : '无法核实原授权，请刷新后重试。',
+        } });
+        if (valid) return () => run(signal => api.revoke(signal, source));
+      } finally {
+        if (scope.running === task) scope.running = null;
+      }
     };
+    actions.onReviewRevoke = review;
+    actions.onRevoke = async (org, grantId) => (await review(org, grantId))?.() ?? false;
   }
   const mapped = (name: string) => before.mappingsReady && model.mappings?.some(row => row.name === name);
   if (before.grantsReady && before.mappingsReady && api.can('service.connect', 'service.grants', 'service.list')) {

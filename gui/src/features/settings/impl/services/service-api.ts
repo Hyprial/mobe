@@ -159,9 +159,13 @@ export function createServiceApi({ client, methodAccess }: DeviceApisInput, org:
       ? updated ? '已更新共享授权。' : '已共享服务。' : undefined;
   }
 
+  async function reviewRevoke(signal: AbortSignal, original: Grant) {
+    return sameGrant(original, grantedSource(await grants(signal), original.org, original.grantId));
+  }
+
   async function revoke(signal: AbortSignal, original: Grant) {
+    if (!active(original)) return;
     const { org: targetOrg, grantId } = original;
-    if (!sameGrant(original, grantedSource(await grants(signal), targetOrg, grantId))) return;
     const params = { org: targetOrg, grantId };
     check(signal, 'service.revoke', params);
     const result = await service.revoke(params, { signal });
@@ -205,7 +209,7 @@ export function createServiceApi({ client, methodAccess }: DeviceApisInput, org:
     };
   }
 
-  return { can, read, share, revoke, connect, disconnect, guide };
+  return { can, read, share, reviewRevoke, revoke, connect, disconnect, guide };
 }
 
 export type Snapshot = Awaited<ReturnType<ReturnType<typeof createServiceApi>['read']>>;

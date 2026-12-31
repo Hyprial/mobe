@@ -32,7 +32,7 @@ export function ServiceRows({ received, model, actions }: {
   const busy = running || model?.busy || model?.loading;
   const complete = model && !model.partial && !model.error && !model.loading;
   const orgName = (id: string) => snapshot.orgs?.find(org => org.id === id)?.name ?? '组织名称待确认';
-  const { onConnect, onDisconnect, onRevoke, onGuide } = actions;
+  const { onConnect, onDisconnect, onReviewRevoke, onRevoke, onGuide } = actions;
   const original = confirmation?.grant;
   const changed = !!original && !model?.granted?.some(row => row.org === original.org && row.grantor === original.grantor
     && row.grantId === original.grantId && row.expiresAtMs === original.expiresAtMs && row.effective);
@@ -41,6 +41,16 @@ export function ServiceRows({ received, model, actions }: {
     confirm(undefined);
     setUnknown(false);
   };
+  async function review(row: GrantRow, title: string) {
+    if (!onRevoke || busy || inFlight.current) return;
+    inFlight.current = true;
+    try {
+      const submit = onReviewRevoke ? await onReviewRevoke(row.org, row.grantId) : () => onRevoke(row.org, row.grantId);
+      if (submit) confirm({ action: '撤销', grant: row, title, submit });
+    } finally {
+      inFlight.current = false;
+    }
+  }
   async function submit() {
     if (!confirmation || inFlight.current || busy || unknown || changed) return;
     inFlight.current = true;
@@ -95,9 +105,8 @@ export function ServiceRows({ received, model, actions }: {
           return <div className="services-row" key={row.org + '/' + row.grantId}>
             <Icon name="users" size="lg" />
             <div><strong>{name} → {target}</strong><p>{orgName(row.org)} · {expiry(row)}</p></div>
-            {row.effective && <ServiceAction label="撤销" busy={busy} onClick={onRevoke ? () => confirm({
-              action: '撤销', grant: row, title: `${orgName(row.org)} · ${name} → ${target}`, submit: () => onRevoke(row.org, row.grantId),
-            }) : undefined} />}
+            {row.effective && <ServiceAction label="撤销" busy={busy} onClick={onRevoke ? () =>
+              void review(row, `${orgName(row.org)} · ${name} → ${target}`) : undefined} />}
           </div>;
         })}
       </>}
