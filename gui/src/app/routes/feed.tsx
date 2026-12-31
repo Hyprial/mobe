@@ -62,6 +62,8 @@ function servedNotifications(ctx: Pick<FeedContext, 'ports' | 'canCall'>): Notif
   return ctx.canCall('notifications.list') ? ctx.ports?.notifications : undefined;
 }
 
+const pairingSeenAttempts = new WeakSet<NotificationsPort>();
+
 function localPairing(ctx: FeedContext) {
   if (!ctx.authenticated || ctx.capabilities.hostLink || !ctx.ports?.pairing?.confirm) return undefined;
   return ctx.canCall('mobile.pair.status') && ctx.canCall('mobile.pair.create') ? ctx.ports.pairing : undefined;
@@ -141,9 +143,11 @@ function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode
     },
   });
   useEffect(() => {
-    if (mode !== 'popover' || !notice || ordinary.status !== 'ready' || !ordinary.hasUnseen) return;
+    if (mode !== 'popover' || !port || !notice || ordinary.status !== 'ready' || !ordinary.hasUnseen
+      || pairingSeenAttempts.has(port)) return;
+    pairingSeenAttempts.add(port);
     connected.onMarkAllSeen?.();
-  }, [connected, mode, notice, ordinary.hasUnseen, ordinary.status]);
+  }, [connected, mode, notice, ordinary.hasUnseen, ordinary.status, port]);
   const original = port ? connected : {
     onRetry: () => notifyUnavailable('通知'),
     onShowAll: () => {
