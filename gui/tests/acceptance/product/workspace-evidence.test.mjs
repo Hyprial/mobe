@@ -629,6 +629,9 @@ test.each([false, true])('empty decorations cannot prove or obscure the text bel
 });
 
 const journey = vi.hoisted(() => ({}));
+vi.mock('./workspace-start.mjs', () => ({
+  startInWorkspace: record => { journey.start = record; },
+}));
 vi.mock('./journey.mjs', () => ({
   product: (_, exercise) => { journey.exercise = exercise; },
   desktop: (_, visit) => journey.session && visit(journey.session),
@@ -670,6 +673,8 @@ test('duplicate local regions are a confirmed action failure before editing the 
   journey.form = { getByRole: (role, options) => role === 'region' ? form.getByRole(role, options) : {} };
   const record = steps('action');
   await journey.exercise(record);
+  assert.equal(journey.start?.check, record.check);
+  assert.equal(journey.start?.block, record.block);
   assert.equal(record.results.action, 'FAIL');
   assert.deepEqual(writes, []);
 });

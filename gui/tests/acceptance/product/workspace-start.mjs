@@ -1,0 +1,205 @@
+/** F18.01. Approve only the private directory of an isolated, stopped Pi Agent. */
+import assert from 'node:assert/strict';
+import { mkdir, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { launchBrowser, openContacts } from '../support/browser.mjs';
+import { CONNECTED_READY, waitFor } from '../support/home.mjs';
+import { withWorkerModel } from './chat-worker.mjs';
+import { tab, writeMethods } from './agent-setup.mjs';
+import { button, inBrowser } from './journey.mjs';
+import { discardWorkspace, readWorkspace } from './workspace-evidence.mjs';
+
+const name = 'workspace-pi';
+const configuration = { harness: 'pi', model: 'mobe-e2e-local/e2e-model' };
+const start = 'agent.start';
+const forbidden = [...writeMethods.filter(key => key !== start),
+  'agent.create', 'agent.cell.update', 'agent.model.configure', 'agent.reset', 'agent.delete'];
+
+export function approvedStart(agent, cwd, params, body) {
+  const expected = params?.expectedAgent;
+  const result = body?.result;
+  return Boolean(agent.agentId && agent.createdAtMs && agent.uri && agent.actor &&
+    params?.name === agent.agentId && params.harness === 'pi' && params.approve === true &&
+    expected?.actor === agent.actor && expected.uri === agent.uri && expected.createdAtMs === agent.createdAtMs &&
+    params.expectedStopped === true && params.expectedCwd === agent.cwd && params.cwd === cwd && cwd !== agent.cwd &&
+    !('sessionRef' in params) && body?.schemaVersion === 1 && body.dispatch === 'dispatched' &&
+    body.method === start && body.ok === true && typeof body.requestId === 'string' && body.requestId.trim() &&
+    result?.ok === true && result.accepted === true && result.running === true &&
+    typeof result.sessionRef === 'string' && result.sessionRef.trim());
+}
+
+export function savedWorkspace(agent, cwd, rows, running) {
+  const matches = rows.filter(row =>
+    row.actor === agent.actor || row.uri === agent.uri || row.agentId === agent.agentId);
+  const [row] = matches;
+  if (matches.length !== 1 || row.agentId !== agent.agentId || row.actor !== agent.actor ||
+    row.uri !== agent.uri || row.createdAtMs !== agent.createdAtMs || row.cwd !== cwd) return false;
+  return running
+    ? row.status === 'online' && row.harness === 'pi' && !!row.lastSessionId
+    : row.status === 'offline' && row.harness === null;
+}
+
+export function stoppedGuide(text) {
+  const value = text?.replace(/\s+/gu, ' ').trim();
+  if (!value || /(?:无法|不可|不能|失败|未能|禁止)/u.test(value)) return false;
+  const instruction = /(?:先停止|停止后|停止运行后).{0,24}(?:修改|更改|编辑|切换|选择)/u;
+  return instruction.test(value) && /(?:工作目录|目录只读|路径)/u.test(value) &&
+    /(?:修改|更改|编辑|切换|选择)(?:工作目录|目录|路径|[。！]|$)/u.test(value);
+}
+
+async function prepare(ipc, cwd) {
+  const { agent, created } = await ipc('agent.create', { name, cwd, preferredHarness: 'pi' });
+  assert.ok(created && agent.actor === name && agent.agentId && agent.uri && agent.createdAtMs);
+  const identity = { name: agent.uri };
+  const status = await ipc('agent.model.status', identity);
+  const configured = await ipc('agent.model.configure', {
+    ...identity, operationId: 'workspace-model', configuration,
+    expectedCellRevision: status.cell.revision, expectedBindingRevision: status.binding?.bindingRevision ?? 0,
+  });
+  assert.ok(configured.ok && configured.agentId === agent.agentId);
+  const observed = (await ipc('agent.model.status', identity)).binding?.configuration;
+  assert.ok(observed?.harness === configuration.harness && observed.model === configuration.model);
+  return agent;
+}
+
+async function exercise({ page, ipc, count }, { check, block }, agent, paths) {
+  const [original, selected, discarded] = paths;
+  const reads = async () => (await ipc('agent.list')).agents;
+  const load = async () => (await ipc('agent.cell.get', { name: agent.uri })).cell;
+  const fixed = await load();
+  const starts = [];
+  const endpoint = new URL('/daemon/request/' + start, page.url()).href;
+  const record = request => {
+    if (request.url() === endpoint && request.method() === 'POST') starts.push(request);
+  };
+  const local = async (cwd, n, running = false) => {
+    assert.ok(savedWorkspace(agent, cwd, await reads(), running));
+    const cell = await load();
+    assert.ok(cell.cellId && cell.cellId === fixed.cellId && cell.revision === fixed.revision);
+    assert.deepEqual(cell.params, fixed.params);
+    for (const path of paths) assert.ok(!JSON.stringify(cell.params).includes(path));
+    for (const key of forbidden) assert.equal(count(key), 0);
+    assert.equal(count(start), n);
+    assert.equal(starts.length, n);
+  };
+  const form = page.getByRole('region', { name: '编辑 ' + name, exact: true });
+  const run = form.getByRole('region', { name: '本机运行', exact: true });
+  const input = run.getByRole('textbox', { name: '工作目录', exact: true });
+  const reopen = async () => {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator(CONNECTED_READY).waitFor();
+    await openContacts(page);
+    await page.locator('[data-contacts-group="agents"]').getByText(name, { exact: true }).click();
+    const detail = page.getByRole('complementary', { name, exact: true });
+    await button(detail, '编辑资料').click();
+    await tab(form, '运行').click();
+    await run.waitFor();
+  };
+  const editable = async cwd => {
+    await reopen();
+    await input.waitFor();
+    assert.ok(await input.isEditable() && await readWorkspace(form, cwd));
+  };
+  const approval = page.getByRole('dialog', { name: '允许 Pi 在此目录运行？', exact: true });
+  const review = async () => {
+    const save = button(form, '保存并启动');
+    await save.waitFor();
+    assert.ok((await form.innerText()).includes(selected));
+    assert.equal(await button(form, '仅保存').count(), 0);
+    await save.click();
+    await approval.waitFor();
+    const words = await approval.innerText();
+    assert.ok(words.includes(selected) && words.includes('读取和修改文件') && words.includes('执行命令'));
+    await local(original, 0);
+  };
+  page.on('request', record);
+  try {
+    const approved = await check('action', async () => {
+      await editable(original);
+      await local(original, 0);
+      await input.fill(selected);
+      assert.ok(await readWorkspace(form, selected));
+      await button(form, '检查并发布').click();
+      await review();
+      await button(approval, '取消启动').click();
+      await approval.waitFor({ state: 'hidden' });
+      await local(original, 0);
+      await review();
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.url() === endpoint && r.request().method() === 'POST', { timeout: 65000 }),
+        button(approval, '允许并启动').click(),
+      ]);
+      assert.equal(response.status(), 200);
+      assert.equal(starts.length, 1);
+      assert.equal(response.request(), starts[0]);
+      const body = await response.json();
+      const requestId = body.requestId ?? await response.headerValue('x-mobe-request-id');
+      assert.ok(approvedStart(agent, selected, starts[0].postDataJSON(), { ...body, requestId }));
+      console.log('F18.01 cancelled without writing, then approved one Pi start');
+    });
+    if (!approved) {
+      block('outcome', 'No verified workspace change');
+      block('recovery', 'Start was not confirmed');
+      return;
+    }
+    const running = await check('outcome', async () => {
+      await waitFor(async () => savedWorkspace(agent, selected, await reads(), true), 'Pi online in selected folder');
+      await local(selected, 1, true);
+    });
+    if (!running) {
+      block('recovery', 'Could not verify the running Agent');
+      return;
+    }
+    await check('outcome', async () => {
+      await reopen();
+      await run.getByText('工作目录', { exact: true }).waitFor();
+      const hint = run.getByRole('status').filter({ hasText: '目录' });
+      const guidance = async () => await hint.count() === 1 && await hint.isVisible() &&
+        await hint.evaluate(el => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) &&
+        stoppedGuide(await hint.innerText());
+      await waitFor(guidance, 'instructions for changing a running Agent directory', 8500);
+      const readOnly = await input.count() === 0 && await readWorkspace(form, selected);
+      const guide = await guidance();
+      console.log('F18.01 running workspace', { readOnly, guide });
+      await local(selected, 1, true);
+      assert.ok(readOnly && guide);
+    });
+    await check('recovery', async () => {
+      assert.ok((await ipc('agent.stop', { name: agent.agentId })).ok);
+      await waitFor(async () => savedWorkspace(agent, selected, await reads(), false), 'Pi stopped in selected folder');
+      await editable(selected);
+      assert.ok(await discardWorkspace(form, selected, discarded));
+      await local(selected, 1);
+      await editable(selected);
+      await local(selected, 1);
+      console.log('F18.01 original Agent reopened after stop and discard, no additional start or sharing');
+    });
+  } finally {
+    page.off('request', record);
+  }
+}
+
+export async function startInWorkspace(steps) {
+  await withWorkerModel(name, steps.block, async ({ root, ipc, daemon }) => {
+    const base = await realpath(root);
+    const paths = ['old', 'new', 'unused'].map(path => join(base, path));
+    for (const path of paths) await mkdir(path, { mode: 0o700 });
+    const agent = await prepare(ipc, paths[0]);
+    const browser = await launchBrowser();
+    try {
+      await inBrowser({
+        root, browser, socket: daemon.upstreamPath,
+        visit: session => exercise(session, steps, agent, paths),
+      });
+    } finally {
+      try {
+        const rows = (await ipc('agent.list')).agents;
+        if (rows.some(row => row.agentId === agent.agentId && row.uri === agent.uri && row.harness)) {
+          await ipc('agent.stop', { name: agent.agentId });
+        }
+      } finally {
+        await browser.close();
+      }
+    }
+  });
+}

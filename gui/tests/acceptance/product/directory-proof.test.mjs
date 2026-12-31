@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { createdLocally, listedExactly, onlyNewAgent, sameOtherListings } from './directory-proof.mjs';
+import { currentProvider, createdLocally, listedExactly, onlyNewAgent, sameOtherListings } from './directory-proof.mjs';
 
 const local = { agentId: 'a', uri: 'agent:a', actor: 'helper', owner: 'user:owner', machine: 'local' };
 const other = { ...local, agentId: 'b', uri: 'agent:b', actor: 'other' };
@@ -112,3 +112,23 @@ for (const [label, id] of [
     assert.equal(createdLocally(invalid, self, [targetUser], owner, inbox), false);
   });
 }
+
+test('directory evidence belongs to the selected space and its original provider', () => {
+  const org = 'group-space';
+  const viewer = { org, current: true, spaceId: 'space' };
+  const actor = { id: 'id', owner: 'member', uri: 'agent:member:device:id' };
+  const provider = { targetUri: actor.uri, agentId: actor.id, displayName: 'project-helper', orgs: [org] };
+  const matches = (targets, orgs = [viewer]) => currentProvider(actor, org, orgs, targets);
+  assert.equal(matches([provider]), true);
+  assert.equal(matches([{ ...provider, deliverable: false }]), true);
+  for (const orgs of [[], [viewer, viewer], [viewer, { ...viewer, current: false }], [{ ...viewer, current: false }],
+    [{ ...viewer, spaceId: 'other' }], [{ ...viewer, org: 'other' }], [viewer, { ...viewer, org: 'other' }]]) {
+    assert.equal(matches([provider], orgs), false);
+  }
+  for (const patch of [{ targetUri: 'agent:else:device:id' }, { agentId: 'else' }, { displayName: 'another' },
+    { orgs: [] }, { orgs: ['group-other'] }, { orgs: null }]) {
+    assert.equal(matches([{ ...provider, ...patch }]), false);
+  }
+  assert.equal(matches([provider, provider]), false);
+  assert.equal(matches([provider, { ...provider, targetUri: 'else' }]), false);
+});

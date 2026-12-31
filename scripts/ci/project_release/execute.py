@@ -96,6 +96,49 @@ def _workspace():
         raise _WorkspaceError(validated) from None
 
 
+def _provider_stop(path: str, cases: list[Case], log: Path, reason: str) -> str:
+    """Only name a registered single-case stage. Never copy output from the adapter."""
+    adapters = {"F19.04": "agent-directory.mjs", "F19.06": "service-origin.mjs"}
+    if len(cases) != 1 or cases[0].issue != 3180 or cases[0].code not in adapters:
+        return reason
+    code = cases[0].code
+    if cases[0].test != path or path != f"gui/tests/acceptance/product/{adapters[code]}":
+        return reason
+    stages = {
+        b"identities": "独立账号与组织",
+        b"exposure": "服务授权准备",
+        b"targets": "组织名录同步",
+        b"browser": "隔离浏览器启动",
+        b"cleanup": "隔离环境清理",
+    }
+    if code == "F19.04":
+        stages.update({
+            b"directory": "管理组织名录",
+            b"recipient": "已授权成员查看名录",
+            b"observer": "未授权成员查看名录",
+            b"retention": "移除名录后核对原会话与授权",
+        })
+    else:
+        stages.update({
+            b"namesakes": "核对同名服务",
+            b"delivery": "同名服务定向送达",
+            b"provider-left": "提供者退出后原会话",
+        })
+    marker = b"provider-check "
+    result = reason
+    try:
+        if log.is_file() and not log.is_symlink():
+            with log.open("rb") as stream:
+                for line in stream:
+                    if line.startswith(marker) and line.endswith(b"\n"):
+                        stage = stages.get(line[len(marker):].rstrip(b"\r\n"))
+                        if stage:
+                            result = f"{reason} · {stage}"
+    except OSError:
+        return reason
+    return result
+
+
 def run_file(
     path: str,
     cases: list[Case],
@@ -172,14 +215,14 @@ def run_file(
                     timeout=timeout,
                 )
             if proc.returncode != 0:
-                return blocked(f"exit {proc.returncode}")
+                return blocked(_provider_stop(path, cases, log, f"exit {proc.returncode}"))
             with log.open("rb") as stream:
                 if any(SKIP.search(line) for line in stream):
                     return blocked("skipped or not run")
             validated.update(decode(output, job))
             return validated
         except subprocess.TimeoutExpired:
-            return blocked("timeout")
+            return blocked(_provider_stop(path, cases, log, "timeout"))
         except (OSError, TypeError, ValueError, KeyError):
             return blocked("invalid or missing evidence")
 

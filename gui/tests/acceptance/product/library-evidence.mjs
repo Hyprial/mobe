@@ -60,7 +60,7 @@ export function accessReceipt(fixture, expected, read) {
 const pending = read => read === null || read.pending === true;
 
 export function libraryResult(mode, agent, reads, page, atView = reads) {
-  if (page.error || page.ready) return 'FAIL';
+  if (page.error || page.ready || page.short || page.refused || page.unconfigured) return 'FAIL';
   if (reads.some(read => read && (!libraryRequest(agent, read.params) || !pending(read) && !emptyPage(read)))) return 'FAIL';
   if (mode === 'unavailable') {
     if (reads.length || page.empty || page.loading || page.selected || !page.settings) return 'FAIL';
@@ -68,7 +68,7 @@ export function libraryResult(mode, agent, reads, page, atView = reads) {
     return page.unavailable === 1 ? 'PASS' : 'FAIL';
   }
   if (mode !== 'available') return 'BLOCKED';
-  if (page.unavailable || !page.selected || page.settings) return 'FAIL';
+  if (page.unavailable || page.inlineUnavailable || !page.selected || page.settings) return 'FAIL';
   if (page.loading) return !page.empty && atView.some(pending) ? 'BLOCKED' : 'FAIL';
   if (page.empty !== 1 || !page.settingsLink) return 'FAIL';
   return atView.some(read => !pending(read) && emptyPage(read)) && !reads.some(pending) ? 'PASS' : 'BLOCKED';
@@ -102,18 +102,29 @@ export function libraryView(info) {
     return tabs.length === 1 && tabs[0].getAttribute('aria-selected') === 'true';
   };
   const links = named('button,[role="button"]', '运行设置');
+  const headings = matches('暂无资料');
+  const directions = matches('请在运行设置中选择资料库。');
+  const together = matches('暂无资料，请在运行设置中选择资料库。');
+  const state = headings[0]?.closest('.ui-state,[role="status"]');
+  const split = headings.length === 1 && directions.length === 1 && !!state && state !== info &&
+    state.contains(directions[0]) && !!(headings[0].compareDocumentPosition(directions[0]) & 4) &&
+    links.length === 1 && state.contains(links[0]);
   const messages = shown(doc, '.toast-host .toast-text');
   const contains = value => panel.some(node => text(node).includes(value)) ||
     messages.some(node => text(node).includes(value));
   return {
     loading: matches('正在读取资料').length > 0,
+    short: (headings.length > 0 || directions.length > 0) && !split,
+    unconfigured: ['资料库未配置', '未配置资料库', '未选择资料库'].some(contains),
+    refused: ['无权访问资料库', '暂无权限访问资料库', '资料库访问受限', '没有权限查看资料库'].some(contains),
+    inlineUnavailable: panel.some(node => text(node) === '资料库暂不可用。'),
     settingsLink: links.length === 1 && !links[0].matches(':disabled') && !links[0].closest('[aria-disabled="true"]'),
     unavailable: messages.filter(node => text(node) === '资料库暂不可用。').length,
-    empty: matches('暂无资料，请在运行设置中选择资料库。').length,
+    empty: together.length + Number(split),
     selected: selected('资料库'), settings: selected('设置'),
     ready: shown(info, '[role="list"][aria-label="资料库"],ul[aria-label="资料库"],ol[aria-label="资料库"]').length > 0 ||
       contains('资料库已同步'),
-    error: matches('还没有资料').length > 0 || contains('资料读取失败'),
+    error: matches('还没有资料').length > 0 || contains('资料读取失败') || contains('资料库读取失败'),
   };
 }
 
