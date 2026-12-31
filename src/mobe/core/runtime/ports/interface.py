@@ -116,6 +116,7 @@ from .inbox_watch import (
     backoff_ms,
 )
 from .model_projection import binding_directory, execution_directory, write_settings
+from .harness import communication as external_wire
 from .agent_terminal import (
     AgentActivity,
     AgentBlocked,
@@ -559,6 +560,7 @@ __all__ = [
     "is_adapter_platform",
     "is_adapter_provider",
     "split_legacy_launch_rows",
+    "external_wire",
     "AgentActivity",
     "AgentBlocked",
     "AgentCommand",

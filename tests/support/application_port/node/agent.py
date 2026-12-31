@@ -42,6 +42,9 @@ class FakeAgentPort:
     def agent_cell_update(self, params: Any, *, trusted_message_origin: str | None = None) -> Any:
         raise NotImplementedError("agent_cell_update")
 
+    def agent_connector(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
+        raise NotImplementedError("agent_connector")
+
     def agent_org_listing(self, params: Any, *, listed: bool | None) -> dict[str, Any]:
         raise NotImplementedError("agent_org_listing")
 

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { needsMembershipCheck } from './membership';
+import type { ManagedAgents } from '../api/managed-agents';
 import type { AgentOrgListingApi } from '../api/agent-org-listing';
 import type { MethodRefusal } from '../../../../client';
 import { useNotifyUnavailable } from '../../../../components/notifications';
@@ -34,6 +35,7 @@ export interface OrgStore {
 
 /** 组合入口提供的数据源：初始快照与动作实现。 */
 export interface OrgDomainSource {
+  readonly managedAgents?: ManagedAgents;
   readonly initial: OrgDomainSnapshot;
   readonly createGateway: (store: OrgStore) => OrgGateway;
   readonly agentListing?: AgentOrgListingApi | undefined;
@@ -53,6 +55,7 @@ export interface OrgDomainValue {
   readonly currentSnapshot: () => OrgDomainSnapshot;
   /** 没有 provider 时为 false：各 tab 保持基线视图，组织相关的新入口都不渲染。 */
   readonly provided: boolean;
+  readonly managedAgents?: ManagedAgents;
   readonly snapshot: OrgDomainSnapshot;
   readonly gateway: OrgGateway;
   readonly agentListing?: AgentOrgListingApi | undefined;
@@ -66,6 +69,7 @@ export interface OrgDomainValue {
   guard(subject: string, ...methods: readonly OrgGuardKey[]): boolean;
   /** 同一个网关，被拒绝时的通知主语是被按下的按钮文字（一个方法服务多个按钮时使用）。 */
   labelled(subject: string): OrgGateway;
+  subscribeSnapshot(listener: () => void): () => void;
   readonly orgIntent: OrgViewIntent | null;
   readonly agentIntent: AgentViewIntent | null;
   requestOrgView(intent: OrgViewIntent): void;
@@ -89,6 +93,7 @@ const DEFAULT_VALUE: OrgDomainValue = {
   tabShown: () => true,
   guard: () => true,
   labelled: () => createUnwiredGateway(),
+  subscribeSnapshot: () => noop,
   orgIntent: null,
   agentIntent: null,
   requestOrgView: noop,
@@ -116,6 +121,16 @@ export function OrgDomainProvider({
 }) {
   const [snapshot, setSnapshot] = useState(source.initial);
   const snapshotRef = useRef(source.initial);
+  const listeners = useRef(new Set<() => void>());
+  const subscribeSnapshot = useCallback((listener: () => void) => {
+    listeners.current.add(listener);
+    return () => { listeners.current.delete(listener); };
+  }, []);
+  const publish = useCallback((next: OrgDomainSnapshot) => {
+    snapshotRef.current = next;
+    setSnapshot(next);
+    for (const listener of listeners.current) listener();
+  }, []);
   const orgTrigger = useRef<HTMLButtonElement>(null);
   const sourceGeneration = useRef({ source, generation: 0 });
   if (sourceGeneration.current.source !== source) {
@@ -127,16 +142,15 @@ export function OrgDomainProvider({
       get: () => snapshotRef.current,
       update: (next) => {
         if (generation !== sourceGeneration.current.generation) return;
-        snapshotRef.current = next(snapshotRef.current);
-        setSnapshot(snapshotRef.current);
+        publish(next(snapshotRef.current));
       },
     });
   },
-    [source],
+    [source, publish],
   );
   useEffect(() => {
-    if (externalSnapshot) { snapshotRef.current = externalSnapshot; setSnapshot(externalSnapshot); }
-  }, [externalSnapshot]);
+    if (externalSnapshot) publish(externalSnapshot);
+  }, [externalSnapshot, publish]);
   const autoloaded = useRef<OrgGateway | null>(null);
   useEffect(() => {
     if (!source.autoload || autoloaded.current === gateway) return;
@@ -202,12 +216,14 @@ export function OrgDomainProvider({
       currentSnapshot,
       snapshot,
       gateway,
+      managedAgents: source.managedAgents,
       agentListing: source.agentListing,
       refusal,
       tabRefusal,
       tabShown,
       guard: () => true,
       labelled: () => gateway,
+      subscribeSnapshot,
       orgIntent,
       agentIntent,
       requestOrgView: setOrgIntent,
@@ -220,12 +236,14 @@ export function OrgDomainProvider({
     [
       currentSnapshot,
       source.autoload,
+      source.managedAgents,
       source.agentListing,
       snapshot,
       gateway,
       refusal,
       tabRefusal,
       tabShown,
+      subscribeSnapshot,
       orgIntent,
       agentIntent,
       clearOrgIntent,

@@ -93,6 +93,7 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from .connector import START_CONNECTOR, admit_start
 from .lifecycle import (
     AGENT_START,
     _CREATE_ERRORS,
@@ -117,6 +118,7 @@ _START_PARAMS = {
         "args": {"type": "array", "items": {"type": "string"}},
         "effort": _STRING,
         "nickname": _STRING,
+        "connector": {**START_CONNECTOR, "x-mobe-http-forbidden": True},
         "harness": {
             "type": ["string", "null"],
             "minLength": 1,
@@ -514,13 +516,21 @@ AGENT_START_SPEC = MethodSpec(
     owner="daemon.agent.lifecycle",
     params_schema=_START_PARAMS,
     result_schema=_START_RESULT,
-    errors=(*map(_with_restore_error, _START_ERRORS), MethodError(ipc_errors.USER_AGENT_IMMUTABLE, description="The named agent is the owner's user agent, which is never administered; no data payload.")),
+    errors=(*map(_with_restore_error, _START_ERRORS),
+            MethodError(ipc_errors.LOCAL_OPERATOR_REQUIRED, description="Communication setup requires local IPC."),
+            MethodError(ipc_errors.USER_AGENT_IMMUTABLE, description="The named agent is the owner's user agent, which is never administered; no data payload.")),
     mode="unary",
     mutates=True,
     retry="never",
     audience=("local-operator", "bound-agent"),
     http_exposed=True,
-    http_binding=HttpBinding(IdentityBinding("none")),
+    http_binding=HttpBinding(
+        IdentityBinding("none"),
+        params_constraints={
+            "type": "object",
+            "properties": {"harness": {"type": ["string", "null"], "not": {"const": "external"}}},
+        },
+    ),
     confirmation="none",
     idempotency=IdempotencySpec(mode="never", scope="agent-background-start"),
 )
@@ -534,6 +544,7 @@ def agent_start(
 ) -> Any:
     from .entity import call_with_legacy_agent_errors
 
+    admit_start(app, params, trusted_message_origin=trusted_message_origin)
     return call_with_legacy_agent_errors(lambda: app.start_agent(dict(params)))
 
 

@@ -1,7 +1,7 @@
 """agent.start: the forward-launch enumeration, survival and real producer.
 
-``USER_AGENT_IMMUTABLE`` is declared but outside the enumeration: the catalog
-dispatcher raises it before the start walk (UA1b).
+``USER_AGENT_IMMUTABLE`` and ``LOCAL_OPERATOR_REQUIRED`` guard the call
+before the start walk, at catalog dispatch and communication admission.
 
 Decision record (A8, 2026-12-03; owner approved)
 - Two reachable codes are the neutral harness failures (``HARNESS_CREDENTIAL_MISSING``,
@@ -485,7 +485,9 @@ def test_inventory_covers_the_start_declaration_exactly() -> None:
     reachable = _inventory_reachable()
     missing = reachable - declared
     assert not missing, f"reachable codes not declared on {_START_METHOD}: {sorted(missing)}"
+    assert "LOCAL_OPERATOR_REQUIRED" in declared
     undeclared_only = declared - reachable - {
+        "LOCAL_OPERATOR_REQUIRED",
         "CALLER_NOT_AUTHORIZED",
         "TARGET_NOT_AUTHORIZED",
         "DAEMON_ERROR",

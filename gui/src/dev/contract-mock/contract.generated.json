@@ -4016,6 +4016,29 @@
           }
         ],
         "properties": {
+          "management": {
+            "additionalProperties": false,
+            "properties": {
+              "agentId": {
+                "pattern": "^a\\.[a-z2-7]{26}$",
+                "type": "string"
+              },
+              "orgId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "selectionRevision": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "orgId",
+              "agentId",
+              "selectionRevision"
+            ],
+            "type": "object"
+          },
           "name": {
             "minLength": 1,
             "type": "string"
@@ -5697,11 +5720,24 @@
             "type": "string"
           },
           "harness": {
-            "description": "Harness to start on; omitted uses the registered preference.",
-            "minLength": 1,
-            "type": [
-              "string",
-              "null"
+            "allOf": [
+              {
+                "description": "Harness to start on; omitted uses the registered preference.",
+                "minLength": 1,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              {
+                "not": {
+                  "const": "external"
+                },
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
             ]
           },
           "ignoreStoredHarnessArgs": {
@@ -17591,7 +17627,11 @@
           {},
           {}
         ],
-        "properties": {},
+        "properties": {
+          "includeSelectionRevision": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "selectors": [],

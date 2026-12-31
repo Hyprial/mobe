@@ -3,6 +3,8 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .external import protocol as external_protocol
+    from .external import Authority as ExternalAuthority
     from .terminal.recovery import reconcile_snapshot as reconcile_snapshot
     from .terminal.carrier import MemberCarrierBinding as MemberCarrierBinding
     from .capabilities import PLUGIN_KINDS as PLUGIN_KINDS
@@ -30,6 +32,8 @@ if TYPE_CHECKING:
     from mobe.core.runtime.harness.turn_delivery.turn.turn_runtime import TurnRuntime as TurnRuntime
 
 _EXPORTS = {
+    "external_protocol": ("mobe.core.runtime.harness.external", "protocol"),
+    "ExternalAuthority": ("mobe.core.runtime.harness.external", "Authority"),
     "reconcile_snapshot": ("mobe.core.runtime.harness.terminal.recovery", "reconcile_snapshot"),
     "MemberCarrierBinding": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierBinding"),
     "PLUGIN_KINDS": ("mobe.core.runtime.harness.capabilities", "PLUGIN_KINDS"),
@@ -58,6 +62,8 @@ _EXPORTS = {
 }
 
 __all__ = [
+    "external_protocol",
+    "ExternalAuthority",
     "MemberCarrierBinding",
     "CodexInteractiveAppServer",
     "ComboSpec",
