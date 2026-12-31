@@ -1,9 +1,10 @@
 """Multi-account conversation setup and membership changes."""
 
 import json
+import subprocess
 from uuid import NAMESPACE_URL, uuid5
 
-from participants import daemon_request, environment, main, membership, paired_group, serve_gui
+from participants import daemon_request, environment, main, membership, paired_group, serve_gui, stop
 from _fake_provider import _MESSAGE_ID
 from _org_network_membership_topology import remove_preview_and_confirm
 
@@ -73,15 +74,38 @@ def read_progress(reader, info):
             "latest": (row.get("preview") or {}).get("messageId")}
 
 
+def receiver_control(reader, stack):
+    offline = False
+
+    def control(op):
+        nonlocal offline
+        try:
+            if op == "receiver-offline" and not offline:
+                stop(reader)
+                offline = True
+                return True
+            if op == "receiver-online" and offline:
+                reader.start()
+                offline = False
+                return serve_gui(reader, stack)
+        except (OSError, subprocess.SubprocessError, AssertionError):
+            return None
+        raise ValueError("invalid receiver transition")
+
+    return control
+
+
 def setup(mode, root, stack):
-    assert mode in {"direct", "private", "questions", "membership"}
+    assert mode in {"offline", "direct", "private", "questions", "membership"}
     running = mode in {"questions", "membership"}
     binary, tools, model = environment(stack, needs_harness=running)
     peers, info = paired_group(root, stack, binary, tools, model, running=running, namesake=mode == "private")
     peer = peers[0]
     if mode == "questions":
         membership(peer, info, True)
-    info["urls"] = [serve_gui(p, stack) for p in peers[:2]]
+    receiver = receiver_control(peers[1], stack)
+    visible = peers[:1] if mode == "offline" else peers[:2]
+    info["urls"] = [serve_gui(p, stack) for p in visible]
 
     def control(op):
         if op == "parking" and mode == "questions":
@@ -94,11 +118,15 @@ def setup(mode, root, stack):
             return read_progress(peers[1], info)
         if op.startswith("denied:") and mode == "private":
             return denied_to_observer(peers[2], info["uidC"], op.removeprefix("denied:"))
-        if op == "history" and mode == "direct":
+        if mode == "offline" and op.startswith("receiver-"):
+            return receiver(op)
+        if op == "history" and mode in {"direct", "offline"}:
             try:
                 return history(peer, info)
-            except AssertionError:
+            except (OSError, subprocess.SubprocessError):
                 return None
+            except AssertionError:
+                return {"invalid": True}
         if op.startswith("turns:") and mode in {"questions", "membership"}:
             group, entry = json.loads(op.removeprefix("turns:"))
             return turns(model, group, entry, info["agent"])

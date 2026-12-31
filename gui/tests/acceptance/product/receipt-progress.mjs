@@ -7,6 +7,17 @@ import { fixture } from './support/fixture-3178.mjs';
 import { attempts, inspect } from './support/recheck.mjs';
 import { ask, entries, turnsFor } from './support/replies.mjs';
 
+export function verifyDevicePair(before, after) {
+  assert.equal(before.status, '已写入原对话，送达未确认');
+  assert.ok(!before.entry.states?.some(peer => ['read', 'delivered'].includes(peer.state)));
+  assert.notEqual(before.entry.deliveryReceipt, 'delivered');
+  for (const key of ['messageId', 'message', 'conversationId', 'from', 'to']) {
+    assert.ok(before.entry[key]);
+    assert.equal(after.entry[key], before.entry[key]);
+  }
+  assert.equal(after.writes, before.writes);
+}
+
 export async function deviceReceipt(view, document, id, text, reader, info, receipt) {
   const peer = () => receivedPage({ ...info, bodyA: text }, 'B', reader.calls, receipt);
   await waitFor(peer, 'recipient device history', 45_000);
@@ -25,6 +36,7 @@ export async function deviceReceipt(view, document, id, text, reader, info, rece
     assert.doesNotMatch(status, /已读|任务完成|已送达/);
   }
   await detail.close();
+  return { entry, status, writes: attempts(view).length };
 }
 
 export const readAndMention = () => fixture('questions', async ({ info, views: [owner, reader], control }) => {

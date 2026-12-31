@@ -4,12 +4,13 @@ import { recheckTwice } from './stream-recheck.mjs';
 import { waitFor } from '../support/home.mjs';
 import { bubble, button, input, messages, submit, token } from './support/chat.mjs';
 import { fixtureFor, receipt, Unavailable } from './support/runtime.mjs';
-import { deviceReceipt } from './receipt-progress.mjs';
+import { attempts, inspect } from './support/recheck.mjs';
+import { deviceReceipt, verifyDevicePair } from './receipt-progress.mjs';
 import { checkQueries, sameOperation, verifyAttempts, verifyMissingSend } from './delivery-proof.mjs';
 
 const send = 'message.send';
 const read = 'message.send.key_lookup';
-const { fixture } = fixtureFor('3178', [send, read, 'conversations.history', 'conversations.list']);
+const { fixture, connect } = fixtureFor('3178', [send, 'conversations.post', read, 'conversations.history', 'conversations.list']);
 const path = method => '**/daemon/request/' + method;
 
 async function open(view, name) {
@@ -17,6 +18,44 @@ async function open(view, name) {
   await button(view.page.locator('[data-org-section="members"]'), '给 ' + name + ' 发消息').click();
   await input(view.page).waitFor();
 }
+
+export async function historyEvidence(control) {
+  const snapshot = await control('history');
+  if (snapshot == null) throw new Unavailable('No conversation evidence');
+  assert.ok(!snapshot.invalid && snapshot.directId && Array.isArray(snapshot.direct));
+  return snapshot;
+}
+
+export const offlineRecheck = () => fixture('offline', async ({ views: [sender], info, control, browser }) => {
+  await open(sender, info.nameB);
+  const initial = await submit(sender, token());
+  const baseline = attempts(sender).length;
+  if (await control('receiver-offline') !== true) throw new Unavailable('Receiver cannot be stopped');
+  const text = token();
+  const { result } = await submit(sender, text);
+  const id = result.messageId;
+  assert.equal(result.conversationId, initial.result.conversationId);
+  assert.notEqual(id, initial.result.messageId);
+  const snapshot = await historyEvidence(control);
+  assert.deepEqual(snapshot.direct, [initial.result.messageId, id].sort());
+  const detail = await inspect(sender, snapshot.directId, id, text);
+  const before = { ...await detail.recheck(), writes: attempts(sender).length };
+  assert.equal(before.writes, baseline + 1);
+  assert.equal(before.status, '已写入原对话，送达未确认');
+  await detail.close();
+  const url = await control('receiver-online');
+  if (!url) throw new Unavailable('Receiver cannot be restarted');
+  const reader = await connect(browser, url);
+  await open(reader, info.nameA);
+  const received = bubble(reader.page, id);
+  await received.waitFor({ timeout: 45_000 });
+  assert.equal((await received.innerText()).trim(), text);
+  const after = await deviceReceipt(sender, snapshot.directId, id, text, reader, info, result);
+  verifyDevicePair(before, after);
+  assert.deepEqual(await historyEvidence(control), snapshot);
+  assert.equal(attempts(sender).length, baseline + 1);
+  assert.equal(attempts(reader).length, 0);
+});
 
 export const interrupt = key => ({ step, probe }) => fixture('direct', async ({ views: [sender, reader], info, control }) => {
   const { page, calls } = sender;
@@ -101,7 +140,7 @@ export const interrupt = key => ({ step, probe }) => fixture('direct', async ({ 
     assert.doesNotMatch(await row.innerText(), /已读|任务完成/);
     const document = calls.findLast(c => c.method === 'conversations.history' &&
       c.answer?.result?.entries?.some(entry => entry.messageId === id))?.params.conversationId;
-    const snapshot = await control('history');
+    const snapshot = await historyEvidence(control);
     assert.ok(snapshot?.directId);
     if (document) assert.equal(document, snapshot.directId);
     await deviceReceipt(sender, snapshot.directId, id, text, reader, info, actual.result);
@@ -112,22 +151,21 @@ export const interrupt = key => ({ step, probe }) => fixture('direct', async ({ 
     await bubble(reader.page, id).waitFor();
     assert.equal((await bubble(reader.page, id).innerText()).trim(), text);
     assert.equal(await messages(reader.page).filter({ hasText: text }).count(), 1);
-    await waitFor(async () => (await control('history'))?.direct.includes(id), 'committed original');
-    assert.deepEqual((await control('history')).direct, [initial.result.messageId, id].sort());
+    await waitFor(async () => (await historyEvidence(control)).direct.includes(id), 'committed original');
+    assert.deepEqual((await historyEvidence(control)).direct, [initial.result.messageId, id].sort());
     assert.equal(writes().length, attempts);
     checkQueries(original, queries(offset), expected);
   });
   if (key === 'lookup') {
     await step('detail-recheck', async () => {
-      const snapshot = await control('history');
-      if (!snapshot) throw new Unavailable('No complete conversation history');
+      const snapshot = await historyEvidence(control);
       const baseline = await control('requests');
       await recheckTwice(sender, {
         document: snapshot.directId, conversation: expected.conversationId, id, text,
         from: 'user:' + info.uidA, to: expected.target,
       }, async () => {
         assert.equal(await control('requests'), baseline);
-        assert.deepEqual(await control('history'), snapshot);
+        assert.deepEqual(await historyEvidence(control), snapshot);
         assert.equal(writes().length, attempts);
         checkQueries(original, queries(offset), expected);
       });

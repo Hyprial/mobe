@@ -2,14 +2,24 @@ import type { MessageReadApi } from '../../../chat-channels';
 
 export type RecheckMessage = (id: string, text: string, device?: boolean, signal?: AbortSignal) => Promise<string | null>;
 
-export function messageRecheck(api: Pick<MessageReadApi, 'history'>, documentId: string): RecheckMessage {
+export function messageRecheck(api: Pick<MessageReadApi, 'history'>, documentId: string, onDenied?: (error: unknown) => void): RecheckMessage {
   return async (id, text, device, signal) => {
     const visited = new Set<string>();
     let cursor: string | undefined;
     const replies = new Set<string>();
     for (let index = 0; index < 60; index++) {
       if (signal?.aborted) return null;
-      const page = await api.history(documentId, cursor, cursor ? 'older' : 'tail');
+      let page;
+      try {
+        page = await api.history(documentId, cursor, cursor ? 'older' : 'tail');
+      } catch (error) {
+        if (signal?.aborted) return null;
+        if (!error || typeof error !== 'object' || !('code' in error) ||
+            (error.code !== 'CONVERSATION_NOT_MEMBER' && error.code !== 'CONVERSATION_NOT_FOUND')) throw error;
+        onDenied?.(error);
+        return null;
+      }
+      if (signal?.aborted) return null;
       if (page.recordAvailable !== true || page.pageCompleteness !== 'complete') {
         return '记录尚不完整，暂时无法核实。';
       }

@@ -108,3 +108,35 @@ def test_namesake_cannot_read_the_selected_document(suite, monkeypatch, result, 
 
     monkeypatch.setattr(suite, "daemon_request", request)
     assert suite.denied_to_observer(observer, "u.third", "private") is expected
+
+
+def test_offline_recheck_controls_only_the_isolated_receiver(suite, monkeypatch):
+    events = []
+
+    class Receiver:
+        def stop(self):
+            events.append("stop")
+
+        def wait_stopped(self, timeout):
+            events.append("stopped")
+
+        def start(self):
+            events.append("start")
+
+    reader = Receiver()
+    monkeypatch.setattr(suite, "serve_gui", lambda peer, stack: "ready" if peer is reader else None)
+    control = suite.receiver_control(reader, None)
+    with pytest.raises(ValueError):
+        control("receiver-online")
+    assert control("receiver-offline") is True
+    assert events == ["stop", "stopped"]
+    assert control("receiver-online") == "ready"
+    assert events == ["stop", "stopped", "start"]
+    with pytest.raises(ValueError):
+        control("receiver-online")
+
+    def unavailable():
+        raise OSError
+
+    monkeypatch.setattr(reader, "stop", unavailable)
+    assert control("receiver-offline") is None

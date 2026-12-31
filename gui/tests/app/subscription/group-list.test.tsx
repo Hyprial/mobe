@@ -30,7 +30,7 @@ const direct: Row = {
 };
 
 function daemon(input: { readonly refuse?: (params: Row, count: number) => boolean; readonly refusal?: End; readonly methods?: readonly string[]; readonly supervised?: boolean } = {}) {
-  const world = { rows: [direct] as Row[], denied: '', fail: false, hold: undefined as Promise<void> | undefined };
+  const world = { rows: [direct] as Row[], denied: '', delayedDenial: undefined as Promise<void> | undefined, fail: false, hold: undefined as Promise<void> | undefined };
   const calls: string[] = [];
   const streams: { params: Row; signal: AbortSignal; emit(type: string, extra?: Row): void; end(reason?: End): void }[] = [];
   const connection = createBackendConnection({
@@ -44,6 +44,7 @@ function daemon(input: { readonly refuse?: (params: Row, count: number) => boole
         return { ok: true, participant: ALICE, conversations: rows, nextCursor: null, recordAvailable: true } as T;
       }
       if (method === 'conversations.history') {
+        if (world.delayedDenial && conversationId === world.denied) await world.delayedDenial;
         if (conversationId === world.denied) throw Object.assign(new Error('refused'), { code: 'CONVERSATION_NOT_MEMBER' });
         const entries = conversationId === DIRECT ? [{ kind: 'message', messageId: 'm', conversationId, from: WORKER, to: ALICE,
           intent: 'reply', createdAtMs: 3_000, message: 'open message', origin: {}, messageClass: 'interaction' }] : [];
@@ -131,6 +132,36 @@ async function open(input: Parameters<typeof daemon>[0] = {}, conversationId = D
   await pass(3000);
   return { d, view };
 }
+it.each([DIRECT, GROUP])('message recheck disables access on denial before any directory notice for %s', async id => {
+  const { d, view } = await open({}, id, [direct, group(GROUP, 'Open')]);
+  const actions = () => view.result.current.chat.actions;
+  d.calls.length = 0;
+  d.world.denied = id;
+  await act(async () => { await actions().onRecheck!('m', 'open message').catch(() => null); });
+  expect(actions().onRecheck).toBeUndefined();
+  expect(actions().onSend).toBeUndefined();
+  expect(d.count('conversations.history')).toBe(2);
+  d.world.denied = '';
+  await act(async () => { actions().onRetryRead?.(); });
+  await pass(1000);
+  expect(actions().onRecheck).toBeDefined();
+});
+
+it.each([DIRECT, GROUP])('message recheck ignores a late denial after leaving %s', async id => {
+  const { d, view } = await open({}, id, [direct, group(GROUP, 'Open')]);
+  let release!: () => void;
+  d.world.denied = id;
+  d.world.delayedDenial = new Promise<void>(resolve => { release = resolve; });
+  const pending = view.result.current.chat.actions.onRecheck!('m', 'open message').catch(() => null);
+  view.rerender({ route: { page: 'chat', conversationId: id === DIRECT ? GROUP : DIRECT } });
+  await pass(1000);
+  const count = d.count('conversations.history');
+  expect(view.result.current.chat.actions.onRecheck).toBeDefined();
+  await act(async () => { release(); await pending; });
+  expect(d.count('conversations.history')).toBe(count);
+  expect(view.result.current.chat.actions.onRecheck).toBeDefined();
+});
+
 const listed = (view: ReturnType<typeof page>) => view.result.current.recent.rows.map(row => row.title);
 
 it('shows a new group while a private chat stays open, with one read and nothing else changed', async () => {

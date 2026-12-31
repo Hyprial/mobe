@@ -291,6 +291,15 @@ export class GroupChatController {
     };
   }
 
+  onAccessDenied(groupId: string) {
+    const epoch = this.historyEpoch;
+    return (error: unknown) => {
+      if (epoch !== this.historyEpoch || this.snapshot.activeGroupId !== groupId) return;
+      this.historyEpoch++;
+      if (this.rejectMembership(groupId, error)) void this.recheckAccess();
+    };
+  }
+
   private rejectMembership(groupId: string, error: unknown): boolean {
     const code = errorCodeOf(error);
     const membership = code === 'CONVERSATION_NOT_MEMBER' ? (wasRemoved(error) ? 'removed' : 'not-member')
