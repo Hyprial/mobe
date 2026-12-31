@@ -104,6 +104,11 @@ export function createServiceApi({ client, methodAccess }: DeviceApisInput, org:
       model.mappings = mappings.value.services.map(({ name, state, localPort, errorCode }) => ({ name, state, localPort, errorCode }));
     }
     if (access.status === 'fulfilled') {
+      const receivedNames = new Set(previous.receivedNames);
+      access.value.received.forEach(row => {
+        if (row.serviceName) receivedNames.add(row.serviceName);
+      });
+      model.receivedNames = receivedNames;
       model.granted = access.value.granted.map(displayGrant);
       model.received = access.value.received.map(row => ({
         ...displayGrant(row), serviceName: row.serviceName, connected: row.connected,
@@ -164,7 +169,7 @@ export function createServiceApi({ client, methodAccess }: DeviceApisInput, org:
   }
 
   async function revoke(signal: AbortSignal, original: Grant) {
-    if (!active(original)) return;
+    if (!active(original) || !(await reviewRevoke(signal, original))) return;
     const { org: targetOrg, grantId } = original;
     const params = { org: targetOrg, grantId };
     check(signal, 'service.revoke', params);
@@ -196,14 +201,17 @@ export function createServiceApi({ client, methodAccess }: DeviceApisInput, org:
       && !after.model.mappings?.some(row => row.name === name) ? '已断开连接。' : undefined;
   }
 
-  async function guide(signal: AbortSignal, original: Received) {
-    const name = original.serviceName;
-    if (!name || !sameGrant(original, receivedSource(await grants(signal), name))) return;
+  async function guide(signal: AbortSignal, original: Received | string) {
+    const received = typeof original !== 'string';
+    const name = received ? original.serviceName : original;
+    if (!name || (received && !sameGrant(original, receivedSource(await grants(signal), name)))) return;
     check(signal, 'service.guide', { name });
     const { entry } = await service.guide({ name }, { signal });
     if (entry.name !== name) return;
     return (after: Snapshot) => {
-      if (!sameGrant(original, receivedSource(after.grants, name))) return;
+      if (received && !sameGrant(original, receivedSource(after.grants, name))) return;
+      if (!received && !after.mappingsReady) return;
+      if (!received && !after.model.mappings?.some(row => row.name === name)) return;
       return entry.localPort && Number.isSafeInteger(entry.localPort)
         ? '连接服务后，使用分配的本地端口 ' + entry.localPort + '。' : '连接服务后，使用分配的本地端口。';
     };

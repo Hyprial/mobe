@@ -322,6 +322,38 @@ describe('shared service grant boundaries', () => {
     expect(revoke).not.toHaveBeenCalled();
     expect(result.current.model?.notice).toBeUndefined();
   });
+
+  it('rechecks a grant after the confirmation opens before revoking it', async () => {
+    const { result, client } = await setup();
+    const row = result.current.model!.granted![0];
+    const renewed = grantPage();
+    renewed.granted[0].updatedAtMs = Date.now();
+    renewed.granted[0].expiresAtMs = Date.now() + 86_400_000;
+    const grants = vi.spyOn(client.service, 'grants');
+    grants.mockResolvedValueOnce(grantPage()).mockResolvedValue(renewed);
+    const revoke = vi.spyOn(client.service, 'revoke');
+    const submit = await result.current.actions!.onReviewRevoke!(org, row.grantId);
+    expect(submit).toBeTypeOf('function');
+    expect(await submit!()).toBe(false);
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it('keeps the guide action for a local mapping without a received grant', async () => {
+    const { result, client } = await setup();
+    const name = 'manual-local';
+    const listing = await client.service.list({});
+    vi.spyOn(client.service, 'list').mockResolvedValue({
+      ...listing, services: [{ ...listing.services[0], name }],
+    });
+    await act(async () => { result.current.actions!.onRefresh!(); });
+    await waitFor(() => expect(result.current.model?.mappings?.[0]?.name).toBe(name));
+    const guide = vi.spyOn(client.service, 'guide').mockResolvedValue({
+      entry: { name, localPort: 1234 },
+    } as never);
+    await act(async () => { result.current.actions!.onGuide!(name); });
+    await waitFor(() => expect(result.current.model?.busy).toBe(false));
+    expect(guide).toHaveBeenCalledWith({ name }, expect.anything());
+  });
 });
 
 describe('shared service cutoff during a request', () => {

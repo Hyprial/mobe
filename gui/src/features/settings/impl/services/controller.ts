@@ -37,6 +37,7 @@ export interface ServiceModel {
   partial?: boolean;
   error?: string;
   notice?: string;
+  receivedNames?: ReadonlySet<string>;
 }
 
 export interface ServiceActions {
@@ -187,10 +188,11 @@ export function useServicesController({ client, methodAccess }: DeviceApisInput,
   if (before.mappingsReady && api.can('service.disconnect', 'service.list')) {
     actions.onDisconnect = name => mapped(name) ? run(signal => api.disconnect(signal, name)) : Promise.resolve(false);
   }
-  if (before.grantsReady && api.can('service.guide', 'service.grants')) {
+  if (before.mappingsReady && api.can('service.guide')) {
     actions.onGuide = name => {
-      const source = receivedSource(before.grants, name);
+      const source = before.grantsReady ? receivedSource(before.grants, name) : undefined;
       if (source) void run(signal => api.guide(signal, source), source.expiresAtMs);
+      else if (mapped(name) && !model.receivedNames?.has(name)) void run(signal => api.guide(signal, name));
     };
   }
   return { model, actions };

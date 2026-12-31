@@ -8,10 +8,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { HttpTransport } from '../../../../src/client';
 import type { GeneratedClient } from '../../../../src/client/generated';
-import type { AgentCellGetResult, AgentDestroyPreviewResult } from '../../../../src/client/generated/types';
+import type { AgentCellGetResult, AgentDestroyPreviewResult, AgentLibraryListResult } from '../../../../src/client/generated/types';
 import { readTrialEntry } from '../../../../src/features/agents';
 import { agentsModule } from '../../../../src/app/routes/agents';
-import { connectContractMock, type Selection } from '../../../../src/dev/contract-mock/index';
+import { connectContractMock, contractExamples, type Selection } from '../../../../src/dev/contract-mock/index';
 import type { AgentDirectoryRow } from '../../../../src/features/agents/impl/api';
 import { AgentRequestError } from '../../../../src/features/agents/impl/api/agent-writes';
 import type { RuntimeActionHandler, RuntimeActionOutcome } from '../../../../src/features/agents/impl/api/contract-gateway';
@@ -27,6 +27,8 @@ import {
 } from '../../../../src/features/agents/impl/panel/use-agent-panel-controller';
 import { createAgentPorts } from '../../../../src/features/agents/impl/ports/agent-ports';
 import { createTestAgentsApi } from '../../../unified-backend/agents-test-client';
+
+const validLibraryItem = (contractExamples('agent.library.list').find(row => row.kind === 'success')!.result as unknown as AgentLibraryListResult).items[0]!;
 
 function Panel(props: AgentPanelControllerInput) {
   const { model, actions, deleteDialog } = useAgentPanelController(props);
@@ -158,6 +160,11 @@ describe('Agent panel against the Contract Mock', () => {
     { items: [] },
     { items: [], nextCursor: 'another-page' },
     { items: [{ source: 'workspace', title: 'untrusted-title' }], nextCursor: null },
+    { items: [{ ...validLibraryItem, id: '' }], nextCursor: null },
+    { items: [{ ...validLibraryItem, title: '' }], nextCursor: null },
+    { items: [{ ...validLibraryItem, title: 'x'.repeat(201) }], nextCursor: null },
+    { items: [{ ...validLibraryItem, locator: '' }], nextCursor: null },
+    { items: [{ ...validLibraryItem, locator: 'x'.repeat(2049) }], nextCursor: null },
   ])('does not report an empty or readable library on incomplete result %#', async (payload) => {
     const { connection } = await connectContractMock({ scenario: 'success' });
     const read = vi.spyOn(connection.client.agent.library, 'list').mockResolvedValue(payload as never);

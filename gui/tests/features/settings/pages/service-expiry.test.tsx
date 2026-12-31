@@ -92,19 +92,16 @@ describe('an open service window at the grant deadline', () => {
     expect(revoke).not.toHaveBeenCalled();
   });
 
-  it('reviews before confirmation and makes one unsuccessful revoke attempt when the window goes offline', async () => {
+  it('refuses to revoke when the confirmation cannot recheck the original grant', async () => {
     const { reads, revoke } = await openServices(3000);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '撤销' })); });
     const dialog = within(screen.getByRole('dialog', { name: '撤销服务授权' }));
     expect(revoke).not.toHaveBeenCalled();
     reads.mockRejectedValue(new Error('offline'));
-    revoke.mockRejectedValueOnce(new Error('offline'));
     await act(async () => { fireEvent.click(dialog.getByRole('button', { name: '确认撤销' })); });
-    expect(revoke).toHaveBeenCalledTimes(1);
-    expect(reads.mock.invocationCallOrder[1]).toBeLessThan(revoke.mock.invocationCallOrder[0]);
-    expect(reads.mock.invocationCallOrder[2]).toBeGreaterThan(revoke.mock.invocationCallOrder[0]);
+    expect(revoke).not.toHaveBeenCalled();
     expect(screen.queryByText('已撤销共享。')).toBeNull();
-    expect(dialog.getByRole('alert').textContent).toContain('未知');
+    expect(dialog.getByRole('alert').textContent).toContain('刷新');
     expect(dialog.getByRole('button', { name: '取消' })).toBeEnabled();
   });
 
@@ -117,5 +114,18 @@ describe('an open service window at the grant deadline', () => {
     expect(screen.queryByRole('dialog', { name: '撤销服务授权' })).toBeNull();
     expect(screen.getByRole('alert').textContent).toContain('刷新');
     expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it('rechecks a grant after the confirmation opens before revoking a renewal', async () => {
+    const { reads, page, revoke } = await openServices(3000);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '撤销' })); });
+    const dialog = within(screen.getByRole('dialog', { name: '撤销服务授权' }));
+    const replacement = structuredClone(page);
+    replacement.granted[0].updatedAtMs = Date.now();
+    replacement.granted[0].expiresAtMs = Date.now() + 86_400_000;
+    reads.mockResolvedValue(replacement);
+    await act(async () => { fireEvent.click(dialog.getByRole('button', { name: '确认撤销' })); });
+    expect(revoke).not.toHaveBeenCalled();
+    expect(dialog.getAllByRole('alert')[0]!.textContent).toContain('刷新');
   });
 });

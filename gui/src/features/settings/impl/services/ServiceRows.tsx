@@ -117,7 +117,7 @@ export function ServiceRows({ received, model, actions }: {
         <Icon name="plugs-connected" size="lg" />
         <div><strong>{row.name}</strong><p>{row.state === 'listening' && row.localPort
           ? `本机端口 ${row.localPort} · 正在监听` : row.errorCode ?? '映射状态待确认'}</p></div>
-        {buttons(row.name, true, false)}
+        {buttons(row.name, true, true)}
       </div>)}
     </section>}
     {confirmation && <Dialog open title={confirmation.action + '服务' + (confirmation.action === '撤销' ? '授权' : '')}

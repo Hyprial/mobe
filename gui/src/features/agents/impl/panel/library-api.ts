@@ -27,7 +27,9 @@ export interface LibraryPort {
 }
 
 function validItem(item: LibraryItem): boolean {
-  return typeof item?.id === 'string' && typeof item.title === 'string' && typeof item.locator === 'string'
+  const text = (value: unknown, maxLength: number) => typeof value === 'string'
+    && value.length >= 1 && value.length <= maxLength;
+  return text(item?.id, Number.MAX_SAFE_INTEGER) && text(item.title, 200) && text(item.locator, 2048)
     && ['file', 'folder', 'link'].includes(item.kind)
     && ['orgfs', 'web', 'workspace'].includes(item.source)
     && Number.isSafeInteger(item.updatedAtMs) && item.updatedAtMs >= 0;
