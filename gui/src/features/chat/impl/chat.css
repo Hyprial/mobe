@@ -375,6 +375,22 @@
   font-size: var(--ui-text-xs);
 }
 
+.chat-message__operations {
+  position: relative;
+}
+
+.chat-message__operations-menu {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  top: calc(100% + var(--ui-space-1));
+  min-width: 180px;
+  border: 1px solid var(--ui-line-2);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-1);
+  box-shadow: var(--ui-shadow-md);
+}
+
 .chat-message__delivery--failed {
   color: var(--ui-danger-ink);
 }

@@ -10,10 +10,10 @@
  * - (layer B) A mention is a green `@Name` token. A quoted message is a button 查看原消息 that asks the stream to
  *   find the original and highlight it; a highlighted row carries `chat-message--highlight`.
  */
-import { useContext } from 'react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { DirectPeer } from './direct-peer';
 import { Avatar, defaultMobeLook } from '../../../../components/avatar';
-import { Button, IconButton, Icon, TruncatedText } from '../../../../components/primitives';
+import { Button, IconButton, Icon, Menu, TruncatedText, type MenuItem } from '../../../../components/primitives';
 import type { MessageItemModel, TextSegment } from './message-view-model';
 import { TaskHint, type TaskHintProps } from '../assistant/TaskHint';
 import { RecapCard } from './RecapCard';
@@ -53,6 +53,32 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, onI
   const inlineMentions = new Set(item.segments.flatMap(segment => segment.kind === 'mention' ? [segment.name] : []));
   const additionalMentions = [...new Set(item.mentions)].filter(name => name && !inlineMentions.has(name));
   const className = `chat-message chat-message--${item.author}${highlighted ? ' chat-message--highlight' : ''}`;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRoot = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const canPublish = Boolean(onQuote && !item.delivery && !item.bodyNotRecorded && !item.recap && recapActions.onOpenPublication);
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const dismiss = (event: Event) => {
+      if (!menuRoot.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+    };
+  }, [menuOpen]);
+  const operationItems: MenuItem[] = [
+    ...(canPublish ? [{ id: 'publication', icon: 'share' as const, label: '引用到动态', onSelect: () => {
+      setMenuOpen(false);
+      recapActions.onOpenPublication?.(item.id);
+    } }] : []),
+    ...(onInspect ? [{ id: 'details', icon: 'info' as const, label: '消息详情', onSelect: () => {
+      setMenuOpen(false);
+      onInspect(item.id);
+    } }] : []),
+  ];
   if (item.delivery === 'unknown') {
     return (
       <li className={className}>
@@ -104,13 +130,13 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, onI
                 {DELIVERY_COPY[item.delivery]}
               </span>
             )}
-            {onInspect && <IconButton icon="dots-three" label="消息操作" onClick={() => onInspect(item.id)} />}
-            {onQuote && !item.delivery && !item.bodyNotRecorded && !item.recap && recapActions.onOpenPublication && (
-              <Button variant="text" size="sm" className="chat-message__publication"
-                onClick={() => recapActions.onOpenPublication?.(item.id)}>
-                引用到动态
-              </Button>
-            )}
+            {operationItems.length > 0 ? (
+              <div ref={menuRoot} className="chat-message__operations">
+                <IconButton icon="dots-three" label="消息操作" expanded={menuOpen} controls={menuOpen ? menuId : undefined}
+                  onClick={() => setMenuOpen(value => !value)} />
+                {menuOpen ? <div id={menuId} className="chat-message__operations-menu"><Menu label="消息操作" autoFocus items={operationItems} /></div> : null}
+              </div>
+            ) : null}
             {onQuote && !item.delivery && !item.bodyNotRecorded && (
               <Button variant="text" size="sm" className="chat-message__reply" aria-label={item.replyLabel}
                 leadingIcon={<Icon name="reply" size="sm" />} onClick={() => onQuote(item.id)}>

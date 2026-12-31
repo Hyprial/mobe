@@ -304,7 +304,8 @@ describe('Recap in the connected chat', () => {
     const { capabilities } = world({});
     render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()}
       recap={{ setPublished }} />);
-    fireEvent.click(await screen.findByRole('button', { name: '引用到动态' }));
+    fireEvent.click((await screen.findAllByRole('button', { name: '消息操作' }))[0]!);
+    fireEvent.click(screen.getByRole('menuitem', { name: '引用到动态' }));
     const quoted = within(screen.getByRole('dialog'));
     expect(quoted.getByText('群里好')).toBeInTheDocument();
     fireEvent.change(quoted.getByRole('textbox', { name: '正文' }), { target: { value: '引用草稿' } });
@@ -317,7 +318,8 @@ describe('Recap in the connected chat', () => {
     expect(blank.getByText(/发布人/)).toHaveTextContent('Owner');
     expect(blank.getByText(/可见范围/)).toHaveTextContent('项目群');
     fireEvent.click(blank.getByRole('button', { name: '取消' }));
-    fireEvent.click(screen.getByRole('button', { name: '引用到动态' }));
+    fireEvent.click((await screen.findAllByRole('button', { name: '消息操作' }))[0]!);
+    fireEvent.click(screen.getByRole('menuitem', { name: '引用到动态' }));
     expect(screen.getByRole('textbox', { name: '正文' })).toHaveValue('引用草稿');
     expect(setPublished).not.toHaveBeenCalled();
   });
@@ -327,8 +329,7 @@ describe('Recap in the connected chat', () => {
     render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()}
       recap={{ setPublished: vi.fn() }} />);
     fireEvent.click((await screen.findAllByRole('button', { name: '消息操作' }))[0]!);
-    const details = screen.getByRole('dialog', { name: '消息详情' });
-    fireEvent.click(within(details).getByRole('button', { name: '引用到动态' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '引用到动态' }));
     expect(screen.getByRole('dialog', { name: '发动态' })).toBeInTheDocument();
   });
 
@@ -1164,7 +1165,10 @@ describe('当前对话的消息操作', () => {
     ] },
   })} actions={{ ...NOOP, messageScope: scope }} />;
   const click = (label: string) => fireEvent.click(screen.getByRole('button', { name: label }));
-  const inspect = () => fireEvent.click(screen.getAllByRole('button', { name: '消息操作' })[1]!);
+  const inspect = () => {
+    fireEvent.click(screen.getAllByRole('button', { name: '消息操作' })[1]!);
+    fireEvent.click(screen.getByRole('menuitem', { name: '消息详情' }));
+  };
   afterEach(() => vi.unstubAllGlobals());
 
   it('F12.09 只复制所选正文，完成写入才确认', async () => {
