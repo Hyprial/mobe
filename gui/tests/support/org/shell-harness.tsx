@@ -259,7 +259,9 @@ export function mountOrgShell(port: OrgPortDouble, options: OrgShellOptions = {}
     });
     routeNow = state.route ?? null;
     viewedNow = state.shell?.currentOrgId ?? null;
-    return <AppShell state={state} dispatch={dispatch} registry={registry} hiddenPages={new Set(['settings', ...(options.hiddenPages ?? [])])} />;
+    const hidden = new Set<GuiPage>(options.hiddenPages);
+    if (!registry.pages.settings) hidden.add('settings');
+    return <AppShell state={state} dispatch={dispatch} registry={registry} hiddenPages={hidden} />;
   };
   const view = render(
     <GuiCapabilitiesProvider value={capabilities}>

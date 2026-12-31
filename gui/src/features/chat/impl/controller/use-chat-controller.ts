@@ -623,7 +623,7 @@ function useChatProjection({
   const blocked = groupSelected ? groupTabs.busy : state.recoveryPending || directEntry?.operation?.status === 'in-flight';
   const sessions = state.sessions.filter(row => row.peer === directSelected).reverse();
   const drafts = directSelected ? controller?.tabDrafts.ids(directSelected) ?? [] : [];
-  const items = subject && directSelected && subject.avatar.kind === 'agent' ? [
+  const items: { id: string; label: string; title?: string }[] = subject && directSelected && subject.avatar.kind === 'agent' ? [
     ...sessions.map((head, i) => ({ id: head.documentId, label: `${subject.title} · 对话 ${i + 1}` })),
     ...drafts.map((id, i) => ({ id, label: `${subject.title} · 新对话${drafts.length > 1 ? ' ' + (i + 1) : ''}` })),
   ] : [];
@@ -635,7 +635,7 @@ function useChatProjection({
   if (groupSelected && subject && groupTabs.onSelect) {
     const groupTitle = groupTabs.items?.[0]?.title ?? subject.title;
     for (const row of groupTabs.items ?? []) {
-      items.push({ id: row.conversationId, label: `${groupTitle} · ${row.title}` });
+      items.push({ id: row.conversationId, title: row.title, label: `${groupTitle} · ${row.title}` });
     }
   }
   if (subject && !activeId && !items.some(item => item.id === subject.id)) {
@@ -671,6 +671,7 @@ function useChatProjection({
       navigate({ page: 'agent-create' });
     } : undefined,
     ...recaps.actions,
+    latestReadableId: latest,
     onLatestVisible,
     onRecapDraftChange: (draft) => {
       if (groupSelected) groupSend?.setRecapDraft(groupSelected, draft);

@@ -178,6 +178,7 @@ function withRoute(state: AppState, route: GuiRoute, shell: Partial<ShellState> 
       returnToGroupForm: (route.page === 'org' || route.page === 'org-manage')
         && (state.page === 'group-new' || state.shell?.returnToGroupForm === true),
       ...shell,
+      ...(state.page === 'chat' && route.page !== 'chat' ? { panel: null } : {}),
     },
     accountMenuOpen: false,
     notice: null,

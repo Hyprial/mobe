@@ -904,6 +904,38 @@ describe('organization members on existing root groups', () => {
 });
 
 describe('person panel', () => {
+  function profile(verified: boolean, userId = 'bob') {
+    const { source } = groupDirectory(() => verified, true, true);
+    const navigate = vi.fn();
+    const close = vi.fn();
+    const chatShell = { currentOrgId: 'group-desk', navigate, openPopover: vi.fn(), closePopover: vi.fn(),
+      setCurrentOrgId: vi.fn(), popover: null, toast: vi.fn() };
+    const model = { userId, name: '小鲍', avatar: { kind: 'person' as const, name: '小鲍' }, presence: null, rows: [] };
+    render(<OrgDomainProvider source={source}>
+      <PersonPanel model={model} actions={{ onClose: close }} chatShell={chatShell} />
+    </OrgDomainProvider>);
+    return { navigate, close };
+  }
+
+  it('F07.03 #3438 opens only the verified member address from the profile, with the current organization', () => {
+    const { navigate, close } = profile(true);
+    fireEvent.click(screen.getByRole('button', { name: '发消息' }));
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({ page: 'chat', targetUri: 'user:u.ou_bbbbbbbbbbbbbbbb', orgId: 'group-desk' });
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('F07.03 #3438 does not construct a destination for an unverified account', () => {
+    const { navigate } = profile(false);
+    expect(screen.getByText(/成员身份尚未核验/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: '发消息' })).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('F07.03 hides the private chat action on my own profile', () => {
+    profile(true, 'owner');
+    expect(screen.queryByRole('button', { name: '发消息' })).toBeNull();
+  });
+
   it('names the person from the admitted people directory and draws no edit entry', async () => {
     const person = { createdAtMs: 0, updatedAtMs: 0, userKey: 'fixture-person', displayName: '小周',
       nickname: null, realName: null, owner: 'zhou', kind: 'member' as const };
