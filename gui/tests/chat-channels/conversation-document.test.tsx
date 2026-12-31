@@ -449,6 +449,19 @@ describe('ChatView renders the document', () => {
     expect(screen.getByText('本次读取仅返回本地队列中的消息。')).toBeInTheDocument();
   });
 
+  it('renders a direct answer quote from its verified question id', async () => {
+    openDoc([
+      message('question', DEFAULT, { message: '篇幅是多少？' }),
+      message('answer', DEFAULT, {
+        from: TARGET, to: OWNER, intent: 'reply', message: '三页正文。', createdAtMs: 2000,
+        replyTo: { messageId: 'question', from: OWNER, excerpt: '篇幅是多少？' },
+      }),
+    ], true);
+    const row = (await screen.findByText('三页正文。')).closest('[data-message-id]');
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByRole('button', { name: '查看原消息：我' })).toHaveAttribute('data-quote-id', 'question');
+  });
+
   it('explains an unrecorded body on a system entry', async () => {
     openDoc([message('system-omitted', DEFAULT, { messageClass: 'system', message: '', bodyOmitted: 'too-large' })], true);
     const list = await screen.findByRole('list', { name: '消息' });
