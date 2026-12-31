@@ -87,7 +87,7 @@
 
 ```json
 {
-  "confirmationStatus": "confirmed|absent|expired|denied|cancelled|unknown|target-mismatch|null",
+  "confirmationStatus": "confirmed|absent|expired|denied|cancelled|unknown|target-mismatch|record-incomplete|null",
   "confirmedReply": null | {
     "conversationId": "string",
     "blockId": "string",
@@ -107,13 +107,13 @@
 
 #### 权威查找和组织空间绑定
 
-daemon 只为已经通过群动态回复格式和目标校验的请求写入终态操作记录。校验至少包括根群 conversation 存在且属于群动态、动态 block 存在且仍是可回复的发布块、发送者当前具备该群的发言权、父回复属于同一动态块、正文满足现有消息约束、组织与空间 placement 可由 daemon 读取，以及操作键符合现有幂等键约束。格式、目标或关系不成立时直接返回 `INVALID_ARGUMENT`，不写终态记录。通过校验但被当前权限或状态拒绝的请求可以写 `denied`，显式取消可以写 `cancelled`。
+daemon 只为已经通过群动态回复格式和目标校验的请求写入终态操作记录。校验至少包括根群 conversation 存在且属于群动态、动态 block 存在且仍是可回复的发布块、发送者当前具备该群的发言权、父回复属于同一动态块、正文满足现有消息约束、组织与空间 placement 可由 daemon 读取，以及操作键符合现有幂等键约束。请求格式、字段类型、动态块/根群关系、父回复归属或组织空间目标在提交前不成立时，直接返回 `INVALID_ARGUMENT`，不写终态记录。通过这些结构和目标校验后，当前权限或发布状态发生变化才写 `denied`，同一操作键携带不同已校验目标或正文才写 `target-mismatch`，显式取消才写 `cancelled`。这三类终态都不能被后续请求覆盖。
 
-daemon 为每次进入 `conversations.post` 的合法操作键写入一条终态操作记录，而不只记录成功。记录包含 `outcome`（`confirmed`、`denied` 或 `cancelled`）、principal、认证 session、组织空间、根群 conversation ID、动态 block ID、归一化父回复编号、正文摘要、消息编号（成功时）和 `createdAtMs`。成功结算时 outcome 为 `confirmed`，权限拒绝、明确拒绝或目标冲突记录为 `denied`，显式取消记录为 `cancelled`。未派发或传输层未到达 daemon 的尝试没有服务端记录，由 GUI 保留本地 `unknown`。
+daemon 为每次进入 `conversations.post` 的合法操作键写入一条终态操作记录，而不只记录成功。记录包含 `outcome`（`confirmed`、`denied`、`target-mismatch` 或 `cancelled`）、principal、认证 session、组织空间、根群 conversation ID、动态 block ID、归一化父回复编号、正文摘要、消息编号（成功时）和 `createdAtMs`。成功结算时 outcome 为 `confirmed`，权限拒绝或明确拒绝记录为 `denied`，同键目标冲突记录为 `target-mismatch`，显式取消记录为 `cancelled`。未派发或传输层未到达 daemon 的尝试没有服务端记录，由 GUI 保留本地 `unknown`。
 
-终态记录以 `(principal, authenticatedSession, pendingOperationKey)` 建立唯一约束，并保存首次通过校验的完整目标和正文摘要。相同键和相同目标的重复请求只返回第一次终态，不产生第二条消息或第二条记录。相同键但目标、父回复或正文摘要不同的请求返回 `target-mismatch` 或 `INVALID_ARGUMENT`，不覆盖首次记录，也不产生新消息。`confirmed` 记录只在回复消息已经持久化并能按 `messageId` 读取时提交，消息和终态不能出现一方成功、另一方缺失的中间结果。
+终态记录以 `(principal, pendingOperationKey)` 建立唯一约束，并保存首次通过校验的完整目标、正文摘要和 `authenticatedSession` 绑定。相同 principal 和键的相同目标重复请求只返回第一次终态，不产生第二条消息或第二条记录。相同 principal 和键但目标、父回复或正文摘要不同的请求返回 `target-mismatch`，不覆盖首次记录，也不产生新消息。不同 session 试图重放同一 principal 的键时，服务端返回 `target-mismatch` 且不返回正文、不产生新记录或消息；查询也必须匹配记录绑定的 authenticated session，不能让新 session 借旧键清掉当前草稿。`confirmed` 记录只在回复消息已经持久化并能按 `messageId` 读取时提交，消息和终态不能出现一方成功、另一方缺失的中间结果。
 
-确认查询先按操作索引定位终态，再按记录中的 `messageId` 直接读取回复。它不扫描当前 `replies` 页，也不受当前游标、排序或分页窗口影响，因此页外回复仍可被确认。读取到记录后，daemon 重新核对当前读权、根群 conversation、动态 block、组织空间、归一化父回复和正文摘要。当前无读权返回 `denied` 且不回显正文，存储暂时不可用返回 `unknown`，记录已过期返回 `expired`，记录和消息都不存在才返回 `absent`。GUI 仍须逐项比较回包与当前草稿，不能把页外查找结果直接写入当前列表。
+确认查询先按操作索引定位终态，再按记录中的 `messageId` 直接读取回复。它不扫描当前 `replies` 页，也不受当前游标、排序或分页窗口影响，因此页外回复仍可被确认。读取到记录后，daemon 重新核对当前读权、根群 conversation、动态 block、组织空间、归一化父回复和正文摘要。当前无读权返回 `denied` 且不回显正文，存储暂时不可用返回 `unknown`，记录已过期返回 `expired`，记录不存在返回 `absent`，记录存在但 `messageId` 指向的消息缺失或无法读取返回 `record-incomplete`。`record-incomplete` 表示服务端终态记录不完整，不能降级成成功、未发送或 `absent`，也不能触发重发。GUI 仍须逐项比较回包与当前草稿，不能把页外查找结果直接写入当前列表。
 
 操作记录统一保存 `normalizedReplyTo`。发送请求的 `replyTo` 等于当前动态块 ID 时，它表示根评论并归一化为 `null`；否则保存父消息 ID。GUI 发送核对请求时使用 `composer.replyTo?.messageId ?? null`，daemon 用同一规则比较记录，响应中的 `confirmedReply.replyTo` 也按该归一化值返回。
 
@@ -129,12 +129,13 @@ GUI 还要核对 `draftScope`、当前导航代次和当前页面目标。切账
 | `not-dispatched`（GUI 本地状态） | 没有 daemon 响应，且客户端有证据证明请求从未到达 daemon | 保留草稿，等待用户显式点击手动发送 | 仅当前仍有权的页面显示 | 有原键时沿用原键；无原键时在本次显式发送生成新键 | 不自动发送；手动发送前重新核对当前目标和权限 |
 | `absent` | `confirmationStatus=absent`，不返回对象 | 保留 unknown 草稿，提示先在群聊确认 | 不回显权威记录之外的正文 | 禁止原样提交 | 不发送、不清稿 |
 | `expired` | `confirmationStatus=expired`，不返回对象 | 保留草稿，要求修改后重新确认 | 不回显 | 禁止 | 不发送 |
-| `denied` | `confirmationStatus=denied`，不返回对象且按权限过滤列表 | 隐藏原帖正文和引用，保留不泄漏的状态提示 | 不可见 | 禁止 | 不读回、不发送 |
-| `cancelled` | `confirmationStatus=cancelled`，不返回对象 | 保留草稿并标记未发送 | 草稿仅在当前有权页面显示 | 禁止 | 不发送 |
+| `denied` | `confirmationStatus=denied`，不返回对象且按权限过滤列表 | 隐藏原帖正文和引用，保留不泄漏的状态提示 | 不可见 | 禁止同键重提；若用户重新确认，必须新键 | 不读回、不发送 |
+| `cancelled` | `confirmationStatus=cancelled`，不返回对象 | 保留草稿并标记未发送 | 草稿仅在当前有权页面显示 | 禁止同键重提；若用户重新确认，必须新键 | 不发送 |
 | `unknown` | 支持该能力的 daemon 在核对后无法确定时可返回 `confirmationStatus=unknown`；请求无法发送或旧 daemon 不支持时由 GUI 保持本地 unknown，不伪造响应 | 提供刷新或稍后核对，不自动重发 | 当前已有正文可继续显示，结果不新增正文 | 禁止 | 不发送、不清稿 |
 | `target-mismatch` | `confirmationStatus=target-mismatch`，不返回对象 | 丢弃迟到回包，保留当前草稿和父回复 | 只显示当前仍有权的目标 | 禁止 | 不发送、不清稿 |
+| `record-incomplete` | `confirmationStatus=record-incomplete`，不返回对象 | 保留待核实草稿并报告服务端记录不完整，等待只读修复/核对 | 不回显缺失消息正文 | 禁止 | 不发送、不清稿 |
 
-请求格式错误只返回 `INVALID_ARGUMENT`。权限、组织空间或目标不匹配优先返回封闭的 `confirmationStatus`，不会把 `denied`、`expired` 或 `target-mismatch` 压成同一个 `null`。原帖下架、编辑、失权或成员移除按 `denied` 或 `target-mismatch` 处理，不能用旧成功记录恢复可见性。传输层在发出请求前已能证明未到达 daemon 时属于 GUI 本地 `not-dispatched`；请求发出后失败、提交后超时和旧 daemon 不支持核对属于 GUI 本地 `unknown`。支持该能力但无法确定的 daemon 查询也可以返回 `confirmationStatus=unknown`。这些状态都不是成功或取消，也不触发重放。确认成功后重复核对只返回同一记录，不产生新消息。任何结果都不触发自动重放。
+请求格式、字段类型、动态块/根群关系、父回复归属或提交目标不成立时只返回 `INVALID_ARGUMENT`，不写终态记录。通过这些结构和目标校验后的当前权限拒绝、发布状态变化或成员失效返回 `denied`，同一键的已校验目标冲突返回 `target-mismatch`，已记录取消返回 `cancelled`；这些封闭状态不会被压成同一个 `null`。原帖下架、编辑、失权或成员移除按 `denied` 或 `target-mismatch` 处理，不能用旧成功记录恢复可见性。传输层在发出请求前已能证明未到达 daemon 时属于 GUI 本地 `not-dispatched`；请求发出后失败、提交后超时和旧 daemon 不支持核对属于 GUI 本地 `unknown`。支持该能力但无法确定的 daemon 查询也可以返回 `confirmationStatus=unknown`。这些状态都不是成功或取消，也不触发重放。确认成功后重复核对只返回同一记录，不产生新消息。任何结果都不触发自动重放。
 
 断网恢复时，GUI 先区分 `not-dispatched` 与 `unknown`。只有传输层在发出请求前就能证明 daemon 未收到请求的 `not-dispatched`，才允许用户手动发送未改动的原稿。原稿有操作键时沿用该键，没操作键时在用户按下发送时生成新键；两种情况都要重新核对当前账号、组织空间、动态块、父回复和发言权。请求已经提交、提交后超时、核对返回 `absent`/`unknown`、旧 daemon 不支持核对、完整浏览器重载丢失操作键，均按 `unknown` 处理，禁止原样手动发送，即使当前没有键也不能把“无键”当作未派发。用户修改正文或父回复后，必须取得新的确认并生成新键。明确 `denied` 或 `cancelled` 也只能在新确认下重新提交。任何自动重试、自动生成新键或用相同正文替代查询都不允许。
 
@@ -156,7 +157,7 @@ GUI 还要核对 `draftScope`、当前导航代次和当前页面目标。切账
 
 `CatalogMethod.capabilities.replyConfirmation` 由目录响应契约声明，传输层保留并解析 `version`、`requestFields` 和 `responseFields`，`MethodAccess` 暴露同名只读结构。GUI 只有在版本精确为 `reply-confirm-v1` 且请求和响应字段集合均包含上表字段时才发送核对字段。旧 daemon 缺少能力对象、版本不匹配、拒绝未知字段或返回不完整 schema 时，GUI 进入 unknown 并禁用原样提交。旧客户端忽略新增可选字段，不改变旧分页。
 
-旧 daemon 的兼容边界是 fail-closed。旧 daemon 可以继续按旧契约接收一次普通回复，但它没有 `reply-confirm-v1` 时，GUI 不能向其发送核对字段，也不能从旧列表、旧回执或相同正文推断终态。旧 daemon 上发生写入回执丢失时，GUI 标记本地 `unknown`，保留草稿并禁止原样重发；只有客户端在发出请求前已经证明未派发时，才按 `not-dispatched` 规则允许用户手动发送。兼容测试必须覆盖目录缺少能力对象、能力版本不匹配、旧 daemon 拒绝未知字段、同一旧列表分页之外存在回复，以及不会产生第二条消息或改变游标的结果。
+旧 daemon 的兼容边界是 fail-closed。旧 daemon 可以继续按旧契约接收一次普通回复。若旧 daemon 返回明确成功且带有经过现有发送契约校验的消息编号，GUI 按旧发送语义显示成功并清除完全匹配的草稿；这不是 `reply-confirm-v1` 的查询结果。若旧 daemon 的成功回执丢失、请求超时或只返回无法绑定本次草稿的旧结果，GUI 标记本地 `unknown`，保留草稿并禁止原样重发，也不能把旧列表中的同文行当作成功。旧 daemon 没有 `reply-confirm-v1` 时，GUI 不能向其发送核对字段，也不能从旧列表、旧回执或相同正文推断终态；只有客户端在发出请求前已经证明未派发时，才按 `not-dispatched` 规则允许用户手动发送。兼容测试必须覆盖目录缺少能力对象、能力版本不匹配、旧 daemon 拒绝未知字段、同一旧列表分页之外存在回复，以及不会产生第二条消息或改变游标的结果。
 
 实施顺序固定如下。第一步设计 PR 合入后，第二步补 daemon 操作记录、请求目录、生成契约、GUI 生成类型和兼容测试。第三步在独立 GUI 层接入重载核对和结果矩阵。#3508 只承接前两项，即会话内存操作键和父回复切换围栏，不发送新契约字段。第四步在 #3508 之后以独立层接入 `reply-confirm-v1`，完成失败、成功、权限、过期、旧 daemon 和旧客户端回归。
 

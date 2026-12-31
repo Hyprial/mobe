@@ -49,3 +49,11 @@
 第二，断网手动发送分为 `not-dispatched` 与 `unknown`。只有客户端能证明请求在发出前未到达 daemon 时，用户才可显式手动发送未改稿。已有键沿用原键，无键在这次显式发送时生成新键。提交后超时、查询查无记录、旧 daemon 不支持核对、整页刷新丢键都属于 unknown，禁止原样发送。修改正文或父回复后必须重新确认并生成新键，任何自动重试均不允许。
 
 第三，终态记录只接受通过群动态回复格式、目标、关系、权限和组织空间校验的请求，并以 `(principal, authenticatedSession, pendingOperationKey)` 唯一约束。首次终态不可覆盖，相同键重复请求只返回同一结果，目标或正文不一致不得产生新消息。旧 daemon 缺少 `reply-confirm-v1` 时，GUI 不发送新字段、不从旧列表或旧回执推断成功，统一保留本地 unknown，只有可证明未派发时可按上述手动规则处理。
+
+## 修订 2026-12-31-r7
+
+复审进一步收紧兼容与终态边界。旧 daemon 返回带有已校验消息编号的明确成功时，GUI 可按旧发送语义清除完全匹配的草稿；旧 daemon 成功回执丢失、超时或无法绑定草稿时则是本地 unknown，保留草稿并禁止原样重发，不能用旧列表同文行替代核对。
+
+提交前的格式、字段类型、动态块/根群关系、父回复归属和目标校验失败只返回 `INVALID_ARGUMENT` 且不写记录。通过校验后的权限或发布状态失败写 `denied`，同键的已校验目标冲突写终态 `target-mismatch`，显式取消写 `cancelled`。`denied`、`target-mismatch`、`cancelled` 或其他非成功终态重新提交未改稿时必须重新确认并生成新键。
+
+终态唯一约束改为 `(principal, pendingOperationKey)`，认证 session 作为原操作绑定和查询条件。不同 session 重放同一 principal 的键返回 `target-mismatch`，不产生新记录或消息，也不能清理新会话草稿。若记录保留的 `messageId` 缺失或不可读，查询返回新的 `record-incomplete`，不降级为成功、未发送或 `absent`，不触发重发。
