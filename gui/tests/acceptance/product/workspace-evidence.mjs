@@ -16,30 +16,41 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
   function ordered(path) {
     const walker = document.createTreeWalker(path, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
+    const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    const name = cwd.split(/[\\/]/).filter(Boolean).at(-1);
     let last;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (!node.textContent) continue;
+      if (!node.length) continue;
       const span = node.parentElement;
       const box = span.getBoundingClientRect();
+      const style = getComputedStyle(span);
+      const tail = span.nextElementSibling;
+      const head = details && span.parentElement === path && path.matches('.agent-panel__path') &&
+        span === path.firstElementChild && span.matches('.agent-panel__path-head') &&
+        tail?.matches('.agent-panel__path-tail') && name && tail.textContent.replace(/[\\/]+$/, '').endsWith(name) &&
+        span.textContent + tail.textContent === cwd && style.textOverflow === 'ellipsis' &&
+        style.overflowX === 'hidden' && style.whiteSpace === 'nowrap';
       range.selectNodeContents(node);
       const text = range.getBoundingClientRect();
-      const style = getComputedStyle(span);
-      const head = details && span.parentElement === path && span === path.firstElementChild &&
-        span.matches('.agent-panel__path-head') && span.nextElementSibling?.matches('.agent-panel__path-tail') &&
-        style.textOverflow === 'ellipsis' && style.overflowX === 'hidden' && style.whiteSpace === 'nowrap';
-      const left = text.left;
       const right = head ? Math.min(text.right, box.right) : text.right;
-      const { top, bottom } = text;
-      if (left >= right || top >= bottom || left < box.left - 0.5 || right > box.right + 0.5) return false;
-      if (last && (left < last.right - 0.5 || bottom <= last.top || top >= last.bottom)) return false;
-      const dx = Math.min(1.5, (right - left) / 4);
-      const dy = Math.min(2, (bottom - top) / 4);
-      for (const x of [left + dx, (left + right) / 2, right - dx]) {
-        for (const y of [top + dy, (top + bottom) / 2, bottom - dy]) {
-          if (document.elementFromPoint(x, y) !== span) return false;
+      if (text.left >= right || text.top >= text.bottom || text.left < box.left - 0.5 || right > box.right + 0.5) return false;
+      if (last && (text.left < last.right - 0.5 || text.bottom <= last.top || text.top >= last.bottom)) return false;
+      for (const { index, segment } of segments.segment(node.data)) {
+        range.setStart(node, index);
+        range.setEnd(node, index + segment.length);
+        const glyph = range.getBoundingClientRect();
+        if (head && glyph.left >= right) continue;
+        const end = Math.min(glyph.right, right);
+        if (glyph.left >= end || glyph.top >= glyph.bottom) return false;
+        const dx = Math.min(1.5, (end - glyph.left) / 3);
+        const dy = Math.min(2, (glyph.bottom - glyph.top) / 4);
+        for (const x of [glyph.left + dx, (glyph.left + end) / 2, end - dx]) {
+          for (const y of [glyph.top + dy, (glyph.top + glyph.bottom) / 2, glyph.bottom - dy]) {
+            if (document.elementFromPoint(x, y) !== span) return false;
+          }
         }
       }
-      last = { right, top, bottom };
+      last = { right, top: text.top, bottom: text.bottom };
     }
     return !!last;
   }

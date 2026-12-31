@@ -86,18 +86,33 @@ function layout(root) {
     b.getBoundingClientRect = () => boxes.get(b);
   }
   vi.spyOn(document, 'createRange').mockImplementation(() => {
-    let parent;
+    let parent, size, from, to;
     return {
-      selectNodeContents(node) { parent = node.parentElement; },
+      selectNodeContents(node) {
+        parent = node.parentElement;
+        size = node.length;
+        from = 0;
+        to = size;
+      },
+      setStart(node, offset) {
+        this.selectNodeContents(node);
+        from = offset;
+      },
+      setEnd(node, offset) {
+        assert.equal(node.parentElement, parent);
+        to = offset;
+      },
       getBoundingClientRect() {
         const rect = parent.getBoundingClientRect();
-        return parent.matches('.cropped') ? { ...rect, right: rect.right + 12, width: rect.width + 12 } : rect;
+        const unit = (rect.width + (parent.matches('.cropped') ? 12 : 0)) / size;
+        return { ...rect, left: rect.left + unit * from, right: rect.left + unit * to, width: (to - from) * unit };
       },
     };
   });
   Object.defineProperty(document, 'elementFromPoint', {
     configurable: true,
     value: x => [...boxes].find(([node, rect]) =>
+      !(node.matches('.gap') && x >= rect.left + rect.width / 4 && x < rect.left + rect.width / 3) &&
       !node.matches('.clipped') && rect.left <= x && x < rect.right - (node.matches('.edge') ? 6 : 0))?.[0] ?? root,
   });
 }
@@ -258,6 +273,24 @@ test('only the designated panel head can be ellipsized', () => {
     .replace('<span>/work', '<span class="agent-panel__path-tail">/work');
   assert.equal(shown(shortened, { details: true }), true);
   assert.equal(shown(shortened.replace('path-tail', 'path-tail cropped'), { details: true }), false);
+});
+
+test.each(['', 'e', 'space', 'rivate-workspace'])('a shortened directory name cannot be hidden in an ellipsized head (%s)', tail => {
+  const expected = '/local/projects/private-workspace';
+  const prefix = expected.slice(0, expected.length - tail.length);
+  const html = entry('<span class="agent-panel__path"><span class="agent-panel__path-head cropped" ' +
+    'style="overflow-x:hidden;text-overflow:ellipsis;white-space:nowrap">' + prefix + '</span>' +
+    '<span class="agent-panel__path-tail">' + tail + '</span></span>');
+  assert.equal(shown(html, { details: true, expected }), false);
+});
+
+test.each([false, true])('an interior gap concealing letters invalidates the directory (details %s)', details => {
+  const expected = '/tmp/private-workspace';
+  const html = details
+    ? entry('<span class="agent-panel__path"><span>/tmp</span><span class="gap">/private-workspace</span></span>')
+    : entry(expected).replace('<dd>', '<dd class="gap">');
+  assert.equal(shown(html, { details, expected }), false);
+  assert.equal(shown(html.replace('class="gap"', ''), { details, expected }), true);
 });
 
 const journey = vi.hoisted(() => ({}));
