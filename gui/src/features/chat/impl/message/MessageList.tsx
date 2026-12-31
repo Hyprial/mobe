@@ -77,6 +77,9 @@ export function MessageList({
   const list = useRef<HTMLOListElement>(null);
   const pinned = useRef(true);
   const pendingFocus = useRef(false);
+  const requestedFocus = useRef<string | null>(null);
+  const lastFocusRequest = useRef<object | undefined>(undefined);
+  const olderRequest = useRef<{ started: boolean } | null>(null);
   const lastViewport = useRef<{ height: number; top: number } | null>(null);
   const askedAt = useRef<number | null>(null);
   const [locating, setLocating] = useState<string | null>(null);
@@ -116,7 +119,9 @@ export function MessageList({
   }, []);
 
   const locate = useCallback((messageId: string) => {
+    requestedFocus.current = messageId;
     askedAt.current = null;
+    olderRequest.current = null;
     pinned.current = false;
     pendingFocus.current = true;
     setHighlight(null);
@@ -125,26 +130,43 @@ export function MessageList({
   }, []);
 
   useEffect(() => {
-    if (focusMessageId) locate(focusMessageId);
-  }, [focusMessageId, focusRequest, locate]);
+    if (!focusMessageId) {
+      requestedFocus.current = null;
+      lastFocusRequest.current = focusRequest;
+      return;
+    }
+    const requestChanged = lastFocusRequest.current !== focusRequest;
+    lastFocusRequest.current = focusRequest;
+    if ((requestedFocus.current !== focusMessageId || requestChanged)
+      && !(pendingFocus.current && locating === focusMessageId)) locate(focusMessageId);
+  }, [focusMessageId, focusRequest, locating, locate]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!locating) return;
-    pendingFocus.current = false;
     if (items.some(item => item.kind === 'message' && item.id === locating)) {
       const node = scroller.current;
       rowOf(node, locating)?.scrollIntoView?.({ block: 'center' });
       pinned.current = !!node && bottomDistance(node) <= 1;
+      pendingFocus.current = false;
+      olderRequest.current = null;
       setHighlight(locating);
       setLocating(null);
       return;
     }
-    if (loadingOlder) return;
-    if (loadOlder && askedAt.current !== items.length) {
-      askedAt.current = items.length;
-      loadOlder();
+    if (loadingOlder) {
+      if (olderRequest.current) olderRequest.current.started = true;
       return;
     }
+    if (loadOlder) {
+      if (!olderRequest.current) olderRequest.current = { started: false };
+      if (!olderRequest.current.started || askedAt.current !== items.length) {
+        olderRequest.current.started = false;
+        askedAt.current = items.length;
+        loadOlder();
+        return;
+      }
+    }
+    pendingFocus.current = false;
     setLocating(null);
     setMissing(true);
     pinned.current = true;
