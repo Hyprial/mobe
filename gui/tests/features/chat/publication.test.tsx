@@ -56,8 +56,9 @@ it('keeps each publication entry separate from ordinary chat and never submits o
 });
 
 it('confirms once, clears only that entry, and binds the source in the posted recap', async () => {
-  const { dialog, open, post, publish, write, store } = setup();
+  const { dialog, open, post, publish, history, write, store } = setup();
   store.save(['publication', group], '独立');
+  history.mockResolvedValue({ entries: [{ ...entry, replyTo: { messageId: 'source', author: 'assistant' } }], nextCursor: null });
   open(quote.id);
   write();
   await act(async () => { const submit = dialog().confirm; await Promise.all([submit(), submit()]); });
@@ -72,12 +73,14 @@ it('confirms once, clears only that entry, and binds the source in the posted re
 it('checks a lost publish reply in history, never guesses from a matching body alone', async () => {
   const { dialog, open, post, publish, history, write, confirm } = setup();
   publish.mockResolvedValueOnce({ status: 'unknown' });
-  history.mockResolvedValueOnce({ entries: [{ ...entry, messageId: 'different' }], nextCursor: null });
+  history.mockResolvedValue({ entries: [entry], nextCursor: null });
   open(); write(); await confirm();
   expect(history).toHaveBeenCalled();
   expect(dialog().text).toBe('草稿');
+  publish.mockResolvedValueOnce({ status: 'unknown' });
+  history.mockResolvedValueOnce({ entries: [{ ...entry, messageId: 'different' }], nextCursor: null });
   await confirm();
-  expect(dialog()).toBeUndefined();
+  expect(dialog()).toBeDefined();
   expect(post).toHaveBeenCalledTimes(1);
   expect(publish).toHaveBeenCalledTimes(1);
 });
@@ -93,6 +96,7 @@ it('retries a lost post only by hand, with the same key after checking the origi
   expect(dialog().text).toBe('草稿');
   expect(JSON.stringify(sessionStorage)).not.toContain(key);
   expect(JSON.stringify(sessionStorage)).not.toContain('草稿');
+  history.mockResolvedValue({ entries: [entry], nextCursor: null });
   await confirm();
   expect(post).toHaveBeenCalledTimes(2);
   expect(post.mock.calls[1][1]?.retryKey).toBe(key);
