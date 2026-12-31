@@ -102,12 +102,14 @@ async function totals(lab, expected, { before, active, baseline }) {
   const { session: { page }, groups } = lab;
   const matches = view => before ? pairedCounts(view, expected, before, active) : exactCounts(view, expected, active);
   const view = await until(() => sidebarCounts(page, groups), matches, 11500);
-  const rows = await read(lab, baseline);
+  const valid = matches(view);
+  if (valid && baseline) baseline.view = view;
+  const rows = await read(lab, baseline?.positions);
   const backend = rows.map(row => row.unreadCount);
   console.log('chat totals', lab.pair.role, 'backend', ...backend, 'visible', view?.counts, 'total', view?.total);
   assert.deepEqual(backend, expected);
-  assert.ok(matches(view));
-  return { view, rows };
+  assert.ok(valid);
+  return rows;
 }
 
 async function checkContext(lab, space, before, bellCount) {
@@ -139,8 +141,7 @@ await pairedProduct('F27.02', async lab => {
   const { page } = session;
   const writes = () => session.count('conversations.read.mark');
   const originalWrites = writes();
-  const initialPositions = [];
-  let initialView;
+  const initial = { positions: [] };
   let complete = false;
   const verifyLater = async (phase, verify) => {
     if (complete) return step(phase, verify);
@@ -151,14 +152,13 @@ await pairedProduct('F27.02', async lab => {
     }
   };
   const afterRead = async active => {
-    const { rows } = await totals(lab, [1, 0], { before: initialView, active });
-    checkPositions(rows, ids, initialPositions);
+    const rows = await totals(lab, [1, 0], { before: initial.view, active });
+    checkPositions(rows, ids, initial.positions);
     await checkContext(lab, space, before, bellCount);
   };
   await step('action', async () => {
-    const first = (await read(lab, initialPositions)).map(position);
-    const { view, rows } = await totals(lab, [1, 1], { baseline: initialPositions });
-    initialView = view;
+    const first = (await read(lab, initial.positions)).map(position);
+    const rows = await totals(lab, [1, 1], { baseline: initial });
     first.forEach((id, i) => {
       assert.notEqual(id, undefined);
       assert.notEqual(id, ids[i]);
@@ -178,14 +178,14 @@ await pairedProduct('F27.02', async lab => {
       ]);
       assert.equal(response.status(), 200);
       assert.equal(writes(), originalWrites + 1);
-      checkPositions(await read(lab), ids, initialPositions);
+      checkPositions(await read(lab), ids, initial.positions);
       await afterRead(groups[1]);
     });
   } else {
     await control(lab, ready);
     await verifyLater('outcome', async () => {
       const synced = await until(() => read(lab), items => items[1]?.lastReadMessageId === ids[1], 90000);
-      checkPositions(synced, ids, initialPositions);
+      checkPositions(synced, ids, initial.positions);
       assert.equal(writes(), originalWrites);
       await afterRead();
     });
@@ -199,7 +199,7 @@ await pairedProduct('F27.02', async lab => {
     }
     await page.reload({ waitUntil: 'domcontentloaded' });
     const synced = await until(() => read(lab), items => items[1]?.lastReadMessageId === ids[1], 15000);
-    checkPositions(synced, ids, initialPositions);
+    checkPositions(synced, ids, initial.positions);
     const revision = await positionVersion(member, space);
     assert.ok(revision && revision !== originalVersion);
     await afterRead();

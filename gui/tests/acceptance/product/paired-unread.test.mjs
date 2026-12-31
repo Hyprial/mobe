@@ -36,8 +36,10 @@ async function scenario(role, faults) {
   const faulty = kind => faults.includes(stage + ' ' + kind);
   const page = {
     sidebar() {
-      const total = counts()[1] + 1 + (faulty('surplus') ? 2 : 0);
-      return { counts: counts(), selected: writes ? ['second'] : [], total, others: [], main: 0 };
+      const main = faulty('main increased') ? 1 : 0;
+      const others = faults.includes('extra') ? [[faulty('renamed') ? 'replacement' : 'other', 1]] : [];
+      const total = counts()[1] + 1 + main + others.length + (faulty('surplus') ? 2 : 0);
+      return { counts: counts(), selected: writes ? ['second'] : [], total, others, main };
     },
     open(id) {
       assert.equal(id, 'second');
@@ -70,6 +72,8 @@ async function scenario(role, faults) {
       if (faulty('first malformed') && samples === 1) items[1].lastReadMessageId = ' ';
       if (faulty('second conflict') && samples === 2) items[1].lastReadMessageId = 'own-control';
       if (faulty('later bad row') && samples === 2) items[0].unreadCount = -1;
+      if (faulty('later wrong count') && samples === 2) items[0].unreadCount = 0;
+      if (faulty('later missing row') && samples === 2) items.shift();
       if (faulty('second missing')) delete items[0].lastReadMessageId;
       if (faulty('second malformed')) items[0].lastReadMessageId = '';
       if (faulty('second absent')) items.shift();
@@ -98,7 +102,16 @@ for (const role of ['A', 'B']) {
   for (const [verdict, ...faults] of [
     ['PPP'],
     ['PPP', 'existing'],
+    ['PPP', 'extra'],
     ['FBB', 'before surplus'],
+    ['FBB', 'before surplus', 'synced main increased', 'reloaded main increased'],
+    ['FBB', 'before later missing row'],
+    ['FFB', 'before later missing row', 'synced main increased'],
+    ['FBF', 'before later missing row', 'reloaded main increased'],
+    ['FFF', 'before later missing row', 'synced main increased', 'reloaded main increased'],
+    ['FFB', 'before later bad row', 'synced main increased'],
+    ['FBF', 'before later wrong count', 'reloaded main increased'],
+    ['FFF', 'extra', 'before later missing row', 'synced renamed', 'reloaded renamed'],
     ['FFB', 'before surplus', 'synced surplus'],
     ['FBF', 'before surplus', 'reloaded moved'],
     ['FBB', 'before missing'],
