@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { ClientError } from '../../../../client';
-import { createServiceApi, hasReceived, type Snapshot } from './service-api';
+import { createServiceApi, grantedSource, receivedSource, type Snapshot } from './service-api';
+import { useGrantWindow } from './grant-window';
 import { resolveViewedOrgId, useOrgDomain } from '../../../org';
 import type { DeviceApisInput } from '../api/device-apis';
 
@@ -70,7 +71,7 @@ export function useServicesController({ client, methodAccess }: DeviceApisInput,
     snapshot: undefined as Snapshot | undefined,
     mounted: false,
   }), [client, methodAccess, currentOrgId]);
-  const [state, setState] = useState<{ scope: typeof scope; model: ServiceModel }>();
+  const [state, setState] = useState<{ scope: typeof scope; model: ServiceModel; noticeUntil?: number | null }>();
   const { api } = scope;
 
   async function refresh() {
@@ -103,9 +104,10 @@ export function useServicesController({ client, methodAccess }: DeviceApisInput,
     };
   }, [scope]);
 
-  const model = state?.scope === scope ? state.model : { loading: true };
+  const current = state?.scope === scope ? state : undefined;
+  const model = useGrantWindow(current?.model ?? { loading: true }, current?.noticeUntil ?? null);
   const before = scope.snapshot;
-  async function run(operation: Operation) {
+  async function run(operation: Operation, noticeUntil: number | null = null) {
     if (!scope.mounted || scope.running || !before || before !== scope.snapshot) return false;
     const task = new AbortController();
     scope.running = task;
@@ -123,7 +125,7 @@ export function useServicesController({ client, methodAccess }: DeviceApisInput,
       if (task.signal.aborted) return false;
       const notice = verify?.(next);
       scope.snapshot = next;
-      setState({ scope, model: {
+      setState({ scope, noticeUntil, model: {
         ...next.model, notice, error: notice ? undefined : error ?? '未能确认操作结果，请刷新核对。',
       } });
       return !!notice;
@@ -146,28 +148,32 @@ export function useServicesController({ client, methodAccess }: DeviceApisInput,
   if (!before) return { model, actions };
   if (before.grantsReady && currentOrgId && before.portsReady && api.can('service.grant', 'service.grants', 'network.exposures')) {
     actions.onSharePort = (port, selection) => model.exposures?.some(row => row.port === port && !row.kind)
-      ? run(signal => api.share(signal, selection, port)) : Promise.resolve(false);
+      ? run(signal => api.share(signal, selection, port), selection.expiresAtMs) : Promise.resolve(false);
     if (before.gatewayReady && model.gateway?.ready && model.gateway.port && api.can('network.modelGateway')
       && (model.gateway.exposurePort !== null || api.can('network.expose'))) {
-      actions.onShareGateway = selection => run(signal => api.share(signal, selection));
+      actions.onShareGateway = selection => run(signal => api.share(signal, selection), selection.expiresAtMs);
     }
   }
   if (before.grantsReady && api.can('service.revoke', 'service.grants')) {
-    actions.onRevoke = (org, grantId) => model.granted?.some(row => row.org === org && row.grantId === grantId && row.effective)
-      ? run(signal => api.revoke(signal, org, grantId)) : Promise.resolve(false);
+    actions.onRevoke = (org, grantId) => {
+      const source = grantedSource(before.grants, org, grantId);
+      return source ? run(signal => api.revoke(signal, source)) : Promise.resolve(false);
+    };
   }
   const mapped = (name: string) => before.mappingsReady && model.mappings?.some(row => row.name === name);
   if (before.grantsReady && before.mappingsReady && api.can('service.connect', 'service.grants', 'service.list')) {
     actions.onConnect = name => {
-      if (hasReceived(model, name)) void run(signal => api.connect(signal, name));
+      const source = receivedSource(before.grants, name);
+      if (source) void run(signal => api.connect(signal, source), source.expiresAtMs);
     };
   }
   if (before.mappingsReady && api.can('service.disconnect', 'service.list')) {
     actions.onDisconnect = name => mapped(name) ? run(signal => api.disconnect(signal, name)) : Promise.resolve(false);
   }
-  if (api.can('service.guide') && (before.mappingsReady || before.grantsReady)) {
+  if (before.grantsReady && api.can('service.guide', 'service.grants')) {
     actions.onGuide = name => {
-      if (mapped(name) || (before.grantsReady && hasReceived(model, name))) void run(signal => api.guide(signal, name));
+      const source = receivedSource(before.grants, name);
+      if (source) void run(signal => api.guide(signal, source), source.expiresAtMs);
     };
   }
   return { model, actions };
