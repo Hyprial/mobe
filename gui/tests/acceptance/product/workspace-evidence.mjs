@@ -13,34 +13,48 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
     const box = node.getBoundingClientRect();
     return document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2) === node;
   }
+  function offset(length, size) {
+    if (!length || length === 'none') return 0;
+    return length.endsWith('%') ? parseFloat(length) * size / 100 : parseFloat(length);
+  }
   function covers(path) {
     const layers = [];
+    const transparent = new Set();
     for (const node of [path, ...path.querySelectorAll('*')]) {
       for (const pseudo of [null, '::before', '::after']) {
         const style = getComputedStyle(node, pseudo);
         if (pseudo && (!style.content || ['none', 'normal'].includes(style.content))) continue;
         if (style.position !== 'absolute' && style.position !== 'fixed') continue;
-        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0' || Number(style.zIndex) < 0) continue;
+        if (style.display === 'none' || style.visibility === 'hidden' || Number(style.zIndex) < 0) continue;
         const clear = style.backgroundColor === 'transparent' || /^rgba\(.+,\s*0\)$/.test(style.backgroundColor);
-        if (clear && (!style.backgroundImage || style.backgroundImage === 'none')) continue;
+        if (style.opacity === '0' || (clear && (!style.backgroundImage || style.backgroundImage === 'none'))) {
+          if (!pseudo && node.matches(':is(span,i,b,div,em):empty')) transparent.add(node);
+          continue;
+        }
         if (!pseudo) {
           if (visible(node)) layers.push({ node, box: node.getBoundingClientRect() });
           continue;
         }
         const parent = getComputedStyle(node).position === 'static' ? node.offsetParent : node;
         const base = style.position === 'fixed' ? null : parent?.getBoundingClientRect();
-        const left = (base ? base.left + parent.clientLeft : 0) + parseFloat(style.left);
-        const top = (base ? base.top + parent.clientTop : 0) + parseFloat(style.top);
-        const right = left + parseFloat(style.width);
-        const bottom = top + parseFloat(style.height);
+        const matrix = style.transform && style.transform !== 'none' ? new DOMMatrixReadOnly(style.transform) : null;
+        const [x, y] = (style.translate || 'none').split(/\s+/);
+        const width = parseFloat(style.width);
+        const height = parseFloat(style.height);
+        const left = (base ? base.left + parent.clientLeft : 0) + parseFloat(style.left) +
+          (parseFloat(style.marginLeft) || 0) + (matrix?.m41 ?? 0) + offset(x, width);
+        const top = (base ? base.top + parent.clientTop : 0) + parseFloat(style.top) +
+          (parseFloat(style.marginTop) || 0) + (matrix?.m42 ?? 0) + offset(y, height);
+        const right = left + width;
+        const bottom = top + height;
         layers.push({ box: [left, right, top, bottom].every(Number.isFinite)
           ? { left, right, top, bottom } : node.getBoundingClientRect() });
       }
     }
-    return layers;
+    return { layers, transparent };
   }
   function ordered(path) {
-    const layers = covers(path);
+    const { layers, transparent } = covers(path);
     const walker = document.createTreeWalker(path, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -74,7 +88,9 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
         const dy = Math.min(2, (glyph.bottom - glyph.top) / 4);
         for (const x of [glyph.left + dx, (glyph.left + end) / 2, end - dx]) {
           for (const y of [glyph.top + dy, (glyph.top + glyph.bottom) / 2, glyph.bottom - dy]) {
-            if (document.elementFromPoint(x, y) !== span) return false;
+            const hit = document.elementFromPoint(x, y);
+            if (hit !== span && (!transparent.has(hit) ||
+              document.elementsFromPoint(x, y).find(element => !transparent.has(element)) !== span)) return false;
             if (layers.some(({ node, box }) => !node?.contains(span) &&
               box.left <= x && x < box.right && box.top <= y && y < box.bottom)) return false;
           }
@@ -112,7 +128,7 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
   if (paths.length !== 1) return false;
   const [path] = paths;
   path.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-  return ordered(label) && visible(path) && [...path.querySelectorAll('*')].every(visible)
+  return ordered(label) && visible(path) && [...path.querySelectorAll('*')].every(node => !node.textContent || visible(node))
     && path.textContent === cwd && ordered(path);
 }
 

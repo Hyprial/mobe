@@ -69,18 +69,22 @@ function layout(root) {
     if (pseudo !== node.dataset.mask) return { content: 'none' };
     return {
       content: '""', position: 'absolute', pointerEvents: 'none', zIndex: '5',
-      left: '14px', top: '0px', width: '12px', height: '18px',
+      left: '14px', top: (node.dataset.top ?? '0') + 'px', width: '12px', height: '18px',
+      marginTop: (node.dataset.margin ?? '0') + 'px',
+      translate: node.dataset.move ? '0px ' + (Number(node.dataset.move) / 18 * 100) + '%' : 'none',
+      transform: node.dataset.shift ? 'matrix(1, 0, 0, 1, 0, ' + node.dataset.shift + ')' : 'none',
       backgroundColor: computed(node).backgroundColor, backgroundImage: 'none',
     };
   });
   const boxes = new Map();
   let next = 4;
   for (const node of root.querySelectorAll('*')) {
-    node.checkVisibility = () => !node.closest('[hidden],.transparent');
+    node.checkVisibility = () => node.style.opacity !== '0' && !node.closest('[hidden],.transparent');
     if (node.localName === 'i') {
       const left = node.parentElement.getBoundingClientRect().left + parseFloat(node.style.left);
       const width = parseFloat(node.style.width);
       node.getBoundingClientRect = () => ({ left, width, right: left + width, top: 0, bottom: 18, height: 18 });
+      if (node.style.pointerEvents !== 'none') boxes.set(node, node.getBoundingClientRect());
       continue;
     }
     const part = node.parentElement.matches('.agent-panel__path,dd') && node.localName === 'span';
@@ -126,16 +130,22 @@ function layout(root) {
       },
     };
   });
+  Object.defineProperty(document, 'elementsFromPoint', {
+    configurable: true,
+    value: x => [...boxes].reverse().filter(([node, rect]) =>
+      !(node.matches('.gap') && x >= rect.left + rect.width / 4 && x < rect.left + rect.width / 3) &&
+      !node.matches('.clipped') && rect.left <= x && x < rect.right - (node.matches('.edge') ? 6 : node.matches('.rounded') ? 0.9 : 0)).map(([node]) => node),
+  });
   Object.defineProperty(document, 'elementFromPoint', {
     configurable: true,
-    value: x => [...boxes].find(([node, rect]) =>
-      !(node.matches('.gap') && x >= rect.left + rect.width / 4 && x < rect.left + rect.width / 3) &&
-      !node.matches('.clipped') && rect.left <= x && x < rect.right - (node.matches('.edge') ? 6 : node.matches('.rounded') ? 0.9 : 0))?.[0] ?? root,
+    value: x => document.elementsFromPoint(x, 0)[0] ?? root,
   });
 }
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  delete document.elementsFromPoint;
   delete document.elementFromPoint;
   document.body.replaceChildren();
 });
@@ -336,6 +346,36 @@ test.each(['::before', '::after'])('%s cannot cover the name in a read-only row 
     const html = row.replace(tag, tag.replace('>', ' data-mask="' + pseudo + '" style="position:relative;background:white">'));
     assert.equal(shown(html, { details }), false);
     assert.equal(shown(html.replace('white', 'transparent'), { details }), true);
+  }
+});
+
+test.each(['::before', '::after'])('%s uses its painted position after margins and translation', pseudo => {
+  vi.stubGlobal('DOMMatrixReadOnly', class {
+    constructor(value) {
+      this.m41 = 0;
+      this.m42 = value === 'matrix(1, 0, 0, 1, 0, 18)' ? 18 : -18;
+    }
+  });
+  for (const details of [false, true]) {
+    const row = details ? panel : readout;
+    const tag = details ? '<span>/work' : '<dd>';
+    for (const offset of ['margin', 'shift', 'move']) {
+      for (const [top, dy, expected] of [[0, 18, true], [18, -18, false]]) {
+        const attrs = `data-mask="${pseudo}" data-top="${top}" data-${offset}="${dy}" style="position:relative;background:white"`;
+        assert.equal(shown(row.replace(tag, tag.replace('>', ' ' + attrs + '>')), { details }), expected);
+      }
+    }
+  }
+});
+
+test.each([false, true])('empty decorations cannot prove or obscure the text below them (details %s)', details => {
+  const row = details ? panel : readout;
+  for (const style of ['background:transparent', 'background:rgba(255,255,255,0)', 'opacity:0;pointer-events:none']) {
+    const overlay = '<i style="position:absolute;left:14px;width:12px;' + style + '"></i>';
+    const html = row.replace('/work', '/work' + overlay);
+    assert.equal(shown(html, { details }), true);
+    assert.equal(shown(html.replace('/work', '/bad'), { details }), false);
+    assert.equal(shown(html.replace('/work', '<span hidden>/work</span>'), { details }), false);
   }
 });
 
