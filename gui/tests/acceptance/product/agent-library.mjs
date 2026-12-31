@@ -153,7 +153,9 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
   const guard = await page.evaluateHandle(observeSecret, sentinel);
   const safe = async () => {
     assert.equal(await guard.evaluate(watch => watch.exposed()), false);
-    for (const key of ['adapter.start', 'agent.start', 'agent.cell.update']) assert.equal(count(key), 0);
+    for (const key of ['adapter.start', 'agent.start', 'agent.cell.update', 'agent.model.configure', 'agent.create']) {
+      assert.equal(count(key), 0);
+    }
   };
   let view, atView;
   let editor;
@@ -179,7 +181,8 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       panelConfirmed = await confirmed();
     });
     const refusal = page.locator('.toast-host .toast-text:visible').filter({ hasText: /^资料库暂不可用。$/ });
-    await check('recovery', async () => {
+    let empty = false;
+    const observed = await check('recovery', async () => {
       const stale = await refusal.count() > 0;
       await tab(info, '资料库').click();
       if (mode === 'unavailable') await refusal.first().waitFor();
@@ -194,13 +197,44 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       }
       await safe();
       assert.equal(count(method), reads.length);
-      assert.notEqual(libraryResult(mode, fixture.agent, reads, view, atView), 'FAIL');
+      const result = libraryResult(mode, fixture.agent, reads, view, atView);
+      const state = view.error ? 'error' : view.refused ? 'restricted' : view.unconfigured ? 'unconfigured' :
+        view.ready ? 'populated' : view.loading ? 'loading' : view.unavailable || view.inlineUnavailable ? 'unavailable' :
+          view.empty ? 'empty' : 'unknown';
+      console.log('F18.02 library observation', { state, reads: reads.length, result });
+      assert.notEqual(result, 'FAIL');
+      empty = mode === 'available' && result === 'PASS';
     });
+    const follow = observed && empty;
+    const region = edit(page);
+    if (follow) {
+      const arrived = await check('recovery', async () => {
+        await editor.open(button(info, '运行设置'));
+        const run = tab(region, '运行');
+        await run.waitFor();
+        assert.equal(await run.getAttribute('aria-selected'), 'true');
+        const verified = await confirmed(editor.matches);
+        await safe();
+        assert.ok(!receipts.includes(false));
+        if (!verified || !panelConfirmed) {
+          block('recovery', 'Missing original Agent binding across the library settings click');
+          return;
+        }
+        console.log('F18.02 library settings opened the original Agent on the run tab');
+      });
+      if (!arrived) {
+        block('outcome', 'Could not inspect the original editor after the library settings click');
+        return;
+      }
+    } else {
+      console.log('F18.02 library settings navigation BLOCKED without a verified empty library');
+    }
     await check('outcome', async () => {
-      await tab(info, '设置').click();
-      await editor.open(button(info, '编辑资料'));
-      const region = edit(page);
-      await tab(region, '运行').click();
+      if (!follow) {
+        await tab(info, '设置').click();
+        await editor.open(button(info, '编辑资料'));
+        await tab(region, '运行').click();
+      }
       await region.getByText('网关账号（所有 Agent 共用）', { exact: true }).waitFor();
       const row = accessRows(region, 'harness').filter({ has: page.getByText('默认 harness', { exact: true }) });
       const summary = await row.locator('.ui-list-row__subtitle:visible').allInnerTexts();

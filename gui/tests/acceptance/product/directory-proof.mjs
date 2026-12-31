@@ -38,3 +38,15 @@ export function onlyNewAgent(before, after, created) {
   }
   return isDeepStrictEqual(identities([...before, created]), identities(after));
 }
+
+export function currentProvider(actor, org, orgs, targets) {
+  if (!actor?.id || !actor.uri || !org || !Array.isArray(orgs) || !Array.isArray(targets)) return false;
+  const selected = orgs.filter(entry => entry.current);
+  const space = selected[0]?.spaceId;
+  if (selected.length !== 1 || !space || selected[0].org !== org || 'group-' + space !== org ||
+    orgs.filter(entry => entry.org === org || entry.spaceId === space).length !== 1) return false;
+  const providers = targets.filter(row => row.targetUri === actor.uri || row.agentId === actor.id);
+  const [row] = providers;
+  return providers.length === 1 && row.targetUri === actor.uri && row.agentId === actor.id &&
+    row.displayName === 'project-helper' && Array.isArray(row.orgs) && row.orgs.includes(org);
+}

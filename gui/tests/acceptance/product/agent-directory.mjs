@@ -8,7 +8,7 @@ import { sidebarPill } from '../org/org-page.mjs';
 import { openContacts } from '../support/browser.mjs';
 import { agents, panel } from './agent-setup.mjs';
 import { button, from, inBrowser } from './journey.mjs';
-import { createdLocally, listedExactly, onlyNewAgent, sameOtherListings } from './directory-proof.mjs';
+import { currentProvider, createdLocally, listedExactly, onlyNewAgent, sameOtherListings } from './directory-proof.mjs';
 import { checkAccess, verifyProvider } from './service-contacts.mjs';
 
 async function available(ipc, org) {
@@ -128,6 +128,7 @@ async function management({ page, ipc, count }, org, check, candidate, fresh = f
 }
 
 await verifyProvider('F19.04', fileURLToPath(import.meta.url), async (viewer, fixture, { check, block }, browser) => {
+  console.log('provider-check directory');
   await agents(async session => {
     const { page, ipc, fixture, methods } = session;
     const { agent, conversationId, orgs } = fixture;
@@ -192,9 +193,20 @@ await verifyProvider('F19.04', fileURLToPath(import.meta.url), async (viewer, fi
       .filter(item => item.effective).map(item => item.grantId).sort();
     const before = await effective();
     assert.deepEqual(before, ungranted ? [] : [fixture.grant]);
+    const original = async () => {
+      const { orgs } = await ipc('org.list');
+      const { targets } = await ipc('targets', { kind: 'agent' });
+      assert.ok(currentProvider(actor, fixture.org, orgs, targets));
+      return orgs.find(entry => entry.current);
+    };
+    const selected = await original();
     await openContacts(page);
+    const heading = page.locator('[data-contacts-group="members"] h2');
+    assert.ok(selected.name?.trim());
+    await heading.filter({ hasText: selected.name }).waitFor();
     const row = page.locator('[data-contacts-group="agents"] .contacts__row').filter({ hasText: 'project-helper' });
     await row.waitFor();
+    assert.equal(await row.count(), 1);
     assert.match(await row.innerText(), /运行中|已停用|未运行|状态未确认/);
     await row.getByRole('button').first().click();
     const dialog = page.getByRole('dialog', { name: 'project-helper', exact: true });
@@ -202,15 +214,19 @@ await verifyProvider('F19.04', fileURLToPath(import.meta.url), async (viewer, fi
     assert.ok(text.includes(actor.owner.replace(/^user:/, '')));
     assert.doesNotMatch(text, /编辑资料|移出清单|放回清单|授予调用/);
     assert.deepEqual(await effective(), before);
+    assert.equal((await original()).spaceId, selected.spaceId);
     await checkAccess(session, fixture.rosterMappings);
     console.log('F19.04 after contact view', { ungranted, authorizedEcho: true, unauthorizedClosed: true });
     assert.ok(!session.methods.some(method => ['agent.org.add', 'agent.org.remove', 'service.grant'].includes(method)));
   };
+  console.log('provider-check recipient');
   await check('recovery', () => readOnly(viewer, false));
+  console.log('provider-check observer');
   const observer = fixture.others[1];
   await inBrowser({ root: observer, browser, socket: join(observer, 'state', 'daemon.sock'),
     visit: session => check('recovery', () => readOnly(session, true)),
   });
+  console.log('provider-check retention');
   const root = fixture.others[0];
   await inBrowser({ root, browser, socket: join(root, 'state', 'daemon.sock'), visit: async session => {
     const { page, ipc } = session;

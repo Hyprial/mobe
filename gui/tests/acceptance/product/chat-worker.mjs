@@ -119,7 +119,7 @@ async function withCleanup(run, cleanup) {
   }
 }
 
-export async function visitWorker(name, block, visit) {
+export async function withWorkerModel(name, block, visit) {
   return withRoot('journey-', async root => {
     await prepareRoot(root);
     await prepareDaemonHome(root);
@@ -132,14 +132,18 @@ export async function visitWorker(name, block, visit) {
       }
       assert.ok(setup.ready && setup.env?.MAGPIE_ADDR);
       const env = { ...setup.env, MOBE_USER_ID: undefined, MOBE_SERVICE_AUTOINSTALL: '0' };
-      return daemonVisit(root, { prepareHome: false, env }, (ipc, daemon) => withCleanup(async () => {
-        const started = await control.send({ action: 'start' });
-        assert.ok(!started.failed && started.actor, 'Conversation worker start failed');
-        return runBrowser(root, ipc, daemon, control, started.actor, name, visit);
-      }, async () => {
-        const stop = await control.send({ action: 'stop' });
-        assert.equal(stop.stopped, true, 'Conversation worker stop failed');
-      }));
+      return daemonVisit(root, { prepareHome: false, env }, (ipc, daemon) => visit({ root, ipc, daemon, control }));
     }, control.close);
   });
+}
+
+export async function visitWorker(name, block, visit) {
+  return withWorkerModel(name, block, ({ root, ipc, daemon, control }) => withCleanup(async () => {
+    const started = await control.send({ action: 'start' });
+    assert.ok(!started.failed && started.actor, 'Conversation worker start failed');
+    return runBrowser(root, ipc, daemon, control, started.actor, name, visit);
+  }, async () => {
+    const stop = await control.send({ action: 'stop' });
+    assert.equal(stop.stopped, true, 'Conversation worker stop failed');
+  }));
 }

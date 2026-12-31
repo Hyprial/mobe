@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { openContacts, chatPage } from '../support/browser.mjs';
 import { button, product } from './journey.mjs';
 import { chooseWorkspace } from './workspace-choice.mjs';
+import { startInWorkspace } from './workspace-start.mjs';
 import { readWorkspace } from './workspace-evidence.mjs';
 import { agents, agentPanel, duty, edit, editor, name, tab, writeMethods } from './agent-setup.mjs';
 
@@ -60,4 +61,5 @@ await product('F18.01', async ({ check, block }) => {
     });
   });
   await chooseWorkspace({ check, block });
+  await startInWorkspace({ check, block });
 });

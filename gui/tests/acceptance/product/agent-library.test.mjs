@@ -18,8 +18,8 @@ vi.mock('./channel-fixture.mjs', () => ({ binding: { seed: async () => ({ agent:
 vi.mock('../support/home.mjs', () => ({ delay: async () => run.tick?.() }));
 
 async function inspect(available, first, later, {
-  missing, unknownDaemon, loading, transition, combined, hidden, disabled, link,
-  emptyTitle = '暂无资料，请在运行设置中选择资料库。',
+  missing, unknownDaemon, loading, transition, combined, hidden, disabled, link, navigation, message,
+  emptyTitle = '暂无资料，请在运行设置中选择资料库。', split,
 } = {}) {
   const name = 'agent.library.list';
   const agent = { agentId: 'original', uri: 'agent:owner:device:original' };
@@ -133,13 +133,15 @@ async function inspect(available, first, later, {
     },
     isEnabled: async () => available,
     isVisible: async () => available && label === (loading ? '正在读取资料' : '运行设置'),
-    getAttribute: async () => String((label === '资料库') === (available && !left)),
+    getAttribute: async () => label === '运行'
+      ? String(left && !navigation?.wrongTab) : String((label === '资料库') === (available && !left)),
     click: async () => {
+      navigation?.clicks.push(label);
       if (link?.interrupt?.label === label) {
         await new Promise(resolve => setImmediate(resolve));
         throw link.interrupt.error;
       }
-      if (label === '编辑资料') {
+      if (label === '编辑资料' || label === '运行设置') {
         if (link?.before) describe(link.before);
         if (!link?.noClick) session.emit('Performance.metrics', {
           title: link?.otherMark ? 'unrelated' : mark, metrics: [{ name: 'Timestamp', value: 300 }],
@@ -148,7 +150,7 @@ async function inspect(available, first, later, {
         if (link?.lag) describe('hover');
       }
       if (label === '资料库') clicked = true;
-      if (label === '设置') {
+      if (label === '设置' || label === '运行设置') {
         assert.ok(clicked);
         left = true;
         for (const done of onLeave) done();
@@ -188,12 +190,18 @@ async function inspect(available, first, later, {
       };
       add('button', '资料库', { role: 'tab', 'aria-selected': String(available) });
       add('button', '设置', { role: 'tab', 'aria-selected': String(!available) });
+      if (message) add('div', message);
       if (available) {
         if (loading) add('div', '正在读取资料');
         if (!loading || combined) {
-          const group = add('div', '');
-          add('span', emptyTitle, {}, group).hidden = !!hidden;
-          add('button', '运行设置').disabled = !!disabled;
+          const group = add('div', '', { role: 'status', class: 'ui-state' });
+          add('p', split ? '暂无资料' : emptyTitle, { class: 'ui-state__title' }, group).hidden = !!hidden;
+          if (split) {
+            add('p', split.text ?? '请在运行设置中选择资料库。', { class: 'ui-state__description' },
+              split.separate ? info : group).hidden = !!split.hidden;
+            if (split.duplicate) add('p', '请在运行设置中选择资料库。', {}, group);
+          }
+          add('button', '运行设置', {}, split?.outside ? info : group).disabled = !!disabled;
         }
       } else {
         const host = add('div', '', { class: 'toast-host' }, doc.body);
@@ -245,6 +253,7 @@ async function inspect(available, first, later, {
   assert.equal(session.listenerCount('Network.requestWillBeSent'), 0);
   assert.equal(session.listenerCount('Performance.metrics'), 0);
   assert.equal(results.action, 'PASS');
+  if (navigation) return results;
   if (link) {
     assert.equal(results.recovery, 'PASS');
     return results.outcome;
@@ -252,6 +261,58 @@ async function inspect(available, first, later, {
   assert.equal(results.outcome, 'PASS');
   return results.recovery;
 }
+
+test('F18.02 follows the verified empty library to the same Agent without selecting the run tab by hand', async () => {
+  const navigation = { clicks: [] };
+  const result = await inspect(true, ['original'], [], { navigation });
+  assert.deepEqual(result, { action: 'PASS', outcome: 'PASS', recovery: 'PASS' });
+  assert.deepEqual(navigation.clicks, ['资料库', '运行设置', '平台接入']);
+});
+
+for (const [name, split, matches] of [
+  ['the complete title and description in one state', {}, true],
+  ['a description from a different panel', { separate: true }, false],
+  ['a hidden instruction', { hidden: true }, false],
+  ['duplicate instructions', { duplicate: true }, false],
+  ['a different action', { text: '请在账户设置中选择资料库。' }, false],
+  ['the settings button in another region', { outside: true }, false],
+]) test('F18.02 checks ' + name, async () => {
+  const navigation = { clicks: [] };
+  const result = await inspect(true, ['original'], [], { navigation, split });
+  assert.equal(result.recovery, matches ? 'PASS' : 'FAIL');
+  assert.equal(navigation.clicks.includes('运行设置'), matches);
+});
+
+for (const [label, change, link, expected] of [
+  ['wrong destination tab', { wrongTab: true }, {}, 'FAIL'],
+  ['read only before the click', {}, { started: 295 }, 'BLOCKED'],
+  ['untrusted click', {}, { noClick: true }, 'BLOCKED'],
+  ['unrelated target', {}, { other: 'edit' }, 'BLOCKED'],
+  ['changed version', {}, { change: (scope, row) => { if (scope === 'edit') row.revision++; } }, 'FAIL'],
+]) test('F18.02 cannot confirm a link with ' + label, async () => {
+  const navigation = { clicks: [], ...change };
+  const result = await inspect(true, ['original'], [], { link, navigation });
+  assert.equal(result.recovery, expected);
+  if (expected === 'BLOCKED') assert.equal(result.outcome, 'BLOCKED');
+  assert.equal(navigation.clicks.filter(label => label === '运行设置').length, 1);
+  assert.ok(!navigation.clicks.includes('运行'));
+});
+
+for (const hint of ['资料库未配置', '暂无权限访问资料库', '资料读取失败', '资料库暂不可用。']) {
+  test('F18.02 refuses an empty state combined with ' + hint, async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, ['original'], [], { navigation, message: hint });
+    assert.equal(result.recovery, 'FAIL');
+    assert.ok(!navigation.clicks.includes('运行设置'));
+  });
+}
+
+test('F18.02 does not infer a successful empty-library navigation from the unavailable hint', async () => {
+  const navigation = { clicks: [] };
+  const result = await inspect(false, [], [], { navigation });
+  assert.equal(result.recovery, 'PASS');
+  assert.deepEqual(navigation.clicks, ['资料库', '设置', '编辑资料', '运行', '平台接入']);
+});
 
 for (const [label, changes, verdict] of [
   ['schema', { envelope: { schemaVersion: 2 } }, 'FAIL'],
