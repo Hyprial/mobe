@@ -9,7 +9,7 @@ type Offline = Extract<MobileShellState, { status: 'disconnected' }>;
 
 export const phoneStatusUnavailable = {
   code: 'PHONE_STATUS_UNAVAILABLE', dispatch: 'not-dispatched',
-  message: '状态查询暂不可用，请重新连接以核实配对。核实前不能发送消息。',
+  message: '请重新连接以核实配对。核实后才能发送消息。',
 } as const;
 
 function identity(state: Connected) {
