@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { checkJourneys } from './support/registration.mjs';
 
 import assert from 'node:assert/strict';
@@ -340,6 +340,30 @@ it.each([
   if (mode === 'wrong-key' || mode === 'mixed-error') expect(polls).toBe(0);
   if (mode === 'last') expect(polls).toBe(1);
 });
+
+it.each([[true, 'PASS'], [false, 'FAIL']])(
+  'F16.05 joins a receipt between the final poll and deadline with the current row (ready=%s)',
+  async (visible, expected) => {
+    vi.useFakeTimers();
+    try {
+      const request = { method: 'user.provider.models', params: { provider: 'local', keyId: 'selected' } };
+      const ready = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(visible);
+      const id = 'F16.05';
+      const report = evaluate({ cases: { [id]: ['connection'] } }, {
+        [id]: ({ probe }) => probe('connection', () =>
+          waitKeyResult({ calls: [request] }, 0, 'local', 'selected', ready, 50)),
+      });
+      await vi.advanceTimersByTimeAsync(25);
+      expect(ready).toHaveBeenCalledTimes(1);
+      request.answer = { ok: true };
+      await vi.advanceTimersByTimeAsync(75);
+      expect((await report).results[id].connection).toBe(expected);
+      expect(ready).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 it('F17.03 excludes menu-time history and requires the active shared organization before asking', async () => {
   const calls = [];

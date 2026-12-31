@@ -359,8 +359,9 @@ export async function waitKeyResult(view, start, provider, keyId, ready, timeout
       return keyReadReady(reads(), provider, keyId) && visible;
     }, label, timeout);
   } catch (error) {
-    if (error.message === 'timed out waiting for ' + label) checkKeyRead(reads(), provider, keyId);
-    throw error;
+    if (error.message !== 'timed out waiting for ' + label) throw error;
+    checkKeyRead(reads(), provider, keyId);
+    if (!await ready()) throw error;
   }
   checkKeyRead(reads(), provider, keyId);
 }
