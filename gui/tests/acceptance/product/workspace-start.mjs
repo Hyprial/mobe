@@ -40,24 +40,44 @@ export function savedWorkspace(agent, cwd, rows, running) {
 }
 
 export function stoppedGuide(text) {
-  const value = text?.replace(/\s+/gu, ' ').trim();
-  if (!value || /(?:无法|不可|不能|失败|未能|禁止)/u.test(value)) return false;
-  const instruction = /(?:先停止|停止后|停止运行后).{0,24}(?:修改|更改|编辑|切换|选择)/u;
-  return instruction.test(value) && /(?:工作目录|目录只读|路径)/u.test(value) &&
-    /(?:修改|更改|编辑|切换|选择)(?:工作目录|目录|路径|[。！]|$)/u.test(value);
+  const value = text?.replace(/\s+/gu, '');
+  if (!value || !/(?:目录|路径)/u.test(value)) return false;
+  if (/(?:无需|不必|不用|无须|无法|未能|不可|不需|不能)(?:先)?停止|停止失败|(?<!不)可直接(?:修改|更改|切换|编辑)/u.test(value)) return false;
+  const stop = /(?:先停止|停止(?:运行|Agent)?后)/u.exec(value);
+  if (!stop) return false;
+  const next = value.slice(stop.index + stop[0].length);
+  if (/(?:无法|不可|不能|失败|未能|禁止|不支持)/u.test(next)) return false;
+  if (/(?:修改|更改|编辑|调整|切换|选择)(?:(?:当前|新的?|此|原有)?(?:工作)?(?:目录|路径)(?=[，,。！!?？]|$)|[。！]|$)/u.test(next)) return true;
+  return /(?:若要|如需|要|想要)(?:修改|更改|编辑|调整|切换|选择)(?:当前)?(?:工作)?(?:目录|路径)[，,]?(?:请|需|必须)?$/u.test(value.slice(0, stop.index));
+}
+
+async function request(ipc, method, params) {
+  try {
+    return await ipc(method, params);
+  } catch (error) {
+    let code;
+    try {
+      code = JSON.parse(error.message)?.code;
+    } catch {
+      throw error;
+    }
+    if (typeof code === 'string' && /^[A-Z][A-Z_0-9]*$/u.test(code)) assert.fail('Agent operation rejected: ' + code);
+    throw error;
+  }
 }
 
 async function prepare(ipc, cwd) {
-  const { agent, created } = await ipc('agent.create', { name, cwd, preferredHarness: 'pi' });
-  assert.ok(created && agent.actor === name && agent.agentId && agent.uri && agent.createdAtMs);
+  const { agent, created } = await ipc('agent.create', { name, cwd, preferredHarness: 'pi' }) ?? {};
+  assert.ok(created === true && agent?.actor === name && agent.agentId && agent.uri && agent.createdAtMs && agent.cwd === cwd);
   const identity = { name: agent.uri };
   const status = await ipc('agent.model.status', identity);
+  assert.ok(Number.isSafeInteger(status?.cell?.revision));
   const configured = await ipc('agent.model.configure', {
     ...identity, operationId: 'workspace-model', configuration,
     expectedCellRevision: status.cell.revision, expectedBindingRevision: status.binding?.bindingRevision ?? 0,
   });
-  assert.ok(configured.ok && configured.agentId === agent.agentId);
-  const observed = (await ipc('agent.model.status', identity)).binding?.configuration;
+  assert.ok(configured?.ok === true && configured.agentId === agent.agentId);
+  const observed = (await ipc('agent.model.status', identity))?.binding?.configuration;
   assert.ok(observed?.harness === configuration.harness && observed.model === configuration.model);
   return agent;
 }
@@ -65,8 +85,10 @@ async function prepare(ipc, cwd) {
 async function exercise({ page, ipc, count }, { check, block }, agent, paths) {
   const [original, selected, discarded] = paths;
   const reads = async () => (await ipc('agent.list')).agents;
-  const load = async () => (await ipc('agent.cell.get', { name: agent.uri })).cell;
+  const load = async () => (await ipc('agent.cell.get', { name: agent.uri }))?.cell;
   const fixed = await load();
+  assert.ok(fixed?.cellId && Number.isSafeInteger(fixed.revision) && fixed.params);
+  assert.deepEqual(fixed.members?.filter(member => member.role === 'harness').map(member => member.ref), [agent.uri]);
   const starts = [];
   const endpoint = new URL('/daemon/request/' + start, page.url()).href;
   const record = request => {
@@ -75,9 +97,10 @@ async function exercise({ page, ipc, count }, { check, block }, agent, paths) {
   const local = async (cwd, n, running = false) => {
     assert.ok(savedWorkspace(agent, cwd, await reads(), running));
     const cell = await load();
-    assert.ok(cell.cellId && cell.cellId === fixed.cellId && cell.revision === fixed.revision);
+    assert.ok(cell?.cellId && cell.cellId === fixed.cellId && cell.revision === fixed.revision);
+    assert.deepEqual(cell.members, fixed.members);
     assert.deepEqual(cell.params, fixed.params);
-    for (const path of paths) assert.ok(!JSON.stringify(cell.params).includes(path));
+    for (const path of paths) assert.ok(!JSON.stringify([cell.params, cell.members]).includes(path));
     for (const key of forbidden) assert.equal(count(key), 0);
     assert.equal(count(start), n);
     assert.equal(starts.length, n);
@@ -153,7 +176,7 @@ async function exercise({ page, ipc, count }, { check, block }, agent, paths) {
     await check('outcome', async () => {
       await reopen();
       await run.getByText('工作目录', { exact: true }).waitFor();
-      const hint = run.getByRole('status').filter({ hasText: '目录' });
+      const hint = run.getByText(/先停止|停止(?:运行|\s*Agent)?后/u).filter({ visible: true });
       const guidance = async () => await hint.count() === 1 && await hint.isVisible() &&
         await hint.evaluate(el => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) &&
         stoppedGuide(await hint.innerText());
@@ -179,8 +202,9 @@ async function exercise({ page, ipc, count }, { check, block }, agent, paths) {
   }
 }
 
-export async function startInWorkspace(steps) {
-  await withWorkerModel(name, steps.block, async ({ root, ipc, daemon }) => {
+async function startWithModel(steps) {
+  await withWorkerModel(name, steps.block, async ({ root, ipc: raw, daemon }) => {
+    const ipc = (method, params) => request(raw, method, params);
     const base = await realpath(root);
     const paths = ['old', 'new', 'unused'].map(path => join(base, path));
     for (const path of paths) await mkdir(path, { mode: 0o700 });
@@ -189,7 +213,7 @@ export async function startInWorkspace(steps) {
     try {
       await inBrowser({
         root, browser, socket: daemon.upstreamPath,
-        visit: session => exercise(session, steps, agent, paths),
+        visit: session => exercise({ ...session, ipc }, steps, agent, paths),
       });
     } finally {
       try {
@@ -202,4 +226,18 @@ export async function startInWorkspace(steps) {
       }
     }
   });
+}
+
+export async function startInWorkspace(steps) {
+  let finished;
+  try {
+    finished = await steps.check('action', () => startWithModel(steps));
+  } catch (error) {
+    if (!/^IPC [\w.]+ (?:timed out|closed)/u.test(error.message)) throw error;
+    steps.block('action', 'Isolated Agent communication interrupted');
+  }
+  if (!finished) {
+    steps.block('outcome', 'Agent start preparation did not complete');
+    steps.block('recovery', 'No confirmed run to reopen');
+  }
 }

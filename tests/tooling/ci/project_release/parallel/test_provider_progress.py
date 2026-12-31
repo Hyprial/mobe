@@ -70,6 +70,8 @@ def test_interruption_keeps_only_fixed_stage(monkeypatch, tmp_path, code, path, 
         (b"provider-check observer\n", {"code": "F19.06", "path": ORIGIN}),
         (b"provider-check provider-left\n", {}),
         (b"not a stage\n", {}),
+        (b"provider-check observer", {}),
+        (b"provider-check observer\r\r\n", {}),
     ],
 )
 def test_other_paths_and_arbitrary_text_keep_generic_failure(monkeypatch, tmp_path, log, change):
@@ -86,8 +88,12 @@ def test_stage_cannot_change_verdict_or_bypass_skips(monkeypatch, tmp_path):
     }
 
 
-@pytest.mark.parametrize("entry", [DIRECTORY, ORIGIN, "service-reopen.mjs", "providers.mjs"])
-def test_directory_waits_for_both_org_targets_without_implying_delivery(monkeypatch, tmp_path, capsys, entry):
+@pytest.mark.parametrize(
+    ("entry", "missing"),
+    [(DIRECTORY, None), (DIRECTORY, "b"), (DIRECTORY, "c"), (ORIGIN, None),
+     ("service-reopen.mjs", None), ("providers.mjs", None)],
+)
+def test_directory_waits_for_both_org_targets_without_implying_delivery(monkeypatch, tmp_path, capsys, entry, missing):
     directory = entry == DIRECTORY
     name = "project-helper" if directory else "shared-desk"
     org = "group-1"
@@ -112,7 +118,7 @@ def test_directory_waits_for_both_org_targets_without_implying_delivery(monkeypa
                 ]}
             assert ("b", "org.use") in calls and ("c", "org.use") in calls
             row = {"targetUri": "agent/a", "agentId": "a", "displayName": name, "orgs": [org], "deliverable": key == "b"}
-            if key == "c" and seen[key] == 1:
+            if key == missing or key == "c" and seen[key] == 1:
                 row["orgs"] = ["other"]
             if key == "c" and seen[key] == 2:
                 row["agentId"] = "other"
@@ -138,6 +144,12 @@ def test_directory_waits_for_both_org_targets_without_implying_delivery(monkeypa
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(driver["subprocess"], "run", view)
+    if missing:
+        with pytest.raises(RuntimeError, match="directory targets did not converge"):
+            driver["main"](Path(entry))
+        assert seen == {"b": 45, "c": 45}
+        assert capsys.readouterr().out.splitlines()[-1] == "provider-check targets"
+        return
     assert driver["main"](Path(entry)) == 0
     phases = capsys.readouterr().out.splitlines()
     if directory or entry == ORIGIN:
@@ -145,3 +157,32 @@ def test_directory_waits_for_both_org_targets_without_implying_delivery(monkeypa
     else:
         assert not phases
         assert calls[-1] == ("b", "org.use")
+
+
+@pytest.mark.parametrize(
+    ("path", "code", "marker", "label"),
+    [
+        (DIRECTORY, "F19.04", "targets", "组织名录同步"),
+        (ORIGIN, "F19.06", "provider-left", "提供者退出后原会话"),
+        (ORIGIN, "F19.06", "cleanup", "隔离环境清理"),
+    ],
+)
+def test_provider_stage_survives_a_real_nonzero_child(monkeypatch, tmp_path, path, code, marker, label):
+    child = """
+import sys
+print("provider-check identities", flush=True)
+print("redacted example from child", file=sys.stderr, flush=True)
+print("provider-check", sys.argv[1], flush=True)
+sys.stderr.write("provider-check browser")
+sys.exit(7)
+"""
+    launch = subprocess.run
+
+    def forward(command, **options):
+        assert command == ["node", path]
+        return launch([sys.executable, "-I", "-S", "-c", child, marker], **options)
+
+    monkeypatch.setattr(execute.subprocess, "run", forward)
+    case = catalog.Case(3180, code, "sample", path, ("action", "outcome", "recovery"))
+    result = execute.run_file(path, [case], "a" * 40, "b" * 64, tmp_path)
+    assert result[code] == {"status": "BLOCKED", "reason": f"exit 7 · {label}"}

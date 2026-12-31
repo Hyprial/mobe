@@ -131,7 +131,7 @@ def _provider_stop(path: str, cases: list[Case], log: Path, reason: str) -> str:
             with log.open("rb") as stream:
                 for line in stream:
                     if line.startswith(marker) and line.endswith(b"\n"):
-                        stage = stages.get(line[len(marker):].rstrip(b"\r\n"))
+                        stage = stages.get(line[len(marker):-1].removesuffix(b"\r"))
                         if stage:
                             result = f"{reason} · {stage}"
     except OSError:

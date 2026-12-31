@@ -293,6 +293,7 @@ for (const [label, change, link, expected] of [
   const navigation = { clicks: [], ...change };
   const result = await inspect(true, ['original'], [], { link, navigation });
   assert.equal(result.recovery, expected);
+  if (expected === 'BLOCKED') assert.equal(result.outcome, 'BLOCKED');
   assert.equal(navigation.clicks.filter(label => label === '运行设置').length, 1);
   assert.ok(!navigation.clicks.includes('运行'));
 });

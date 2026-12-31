@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
-import { approvedStart, savedWorkspace, stoppedGuide } from './workspace-start.mjs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { test, vi } from 'vitest';
+import { withWorkerModel } from './chat-worker.mjs';
+import { approvedStart, savedWorkspace, startInWorkspace, stoppedGuide } from './workspace-start.mjs';
+
+vi.mock('./chat-worker.mjs', () => ({ withWorkerModel: vi.fn() }));
 
 const agent = {
   agentId: 'a.id', actor: 'local', uri: 'agent:owner:device:a.id', createdAtMs: 399,
@@ -57,5 +63,74 @@ test('read-only guidance names the stop prerequisite, not the running state alon
   }
   for (const text of ['运行中', '只读', '停止', '工作目录', '运行中，可编辑工作目录', '停止失败', '工作目录，先停止后仍无法修改', '运行中，请先停止 Agent 再修改模型。', '目录只读，请先停止后修改网关']) {
     assert.equal(stoppedGuide(text), false);
+  }
+});
+
+for (const text of [
+  '运行中不能修改工作目录，请先停止 Agent 后再修改。',
+  '运行中不可直接修改工作目录，请先停止 Agent 后更改当前目录。',
+  '工作目录只读，请先停止 Agent，再选择新目录。',
+  '工作目录只读，请先停止 Agent 后更改当前目录。',
+  '运行中不可编辑路径。请先停止后选择新路径。',
+  'Agent 运行时无法修改目录，停止运行后可以调整工作目录。',
+  '若要更改工作目录，请先停止 Agent。',
+  '运行中禁止修改工作目录，停止后即可编辑。',
+]) test('recognises the stop prerequisite in ' + text, () => assert.equal(stoppedGuide(text), true));
+
+for (const text of [
+  '工作目录只读。无需先停止 Agent 即可修改目录。',
+  '工作目录只读。请先停止 Agent，停止后仍不能修改目录。',
+  '工作目录不可修改，停止后也无法编辑。',
+  '无法先停止 Agent 再修改工作目录。',
+  '工作目录只读，请先停止后修改当前模型。',
+  '运行中可直接编辑工作目录，请先停止后更改路径。',
+  '工作目录只读。请先停止 Agent 后再修改网关地址。',
+  '停止失败后可以修改工作目录。',
+  '运行中，先停止 Agent 后可以修改工作目录名称。',
+  '工作目录只读，请先停止后修改路径别名。',
+]) test('does not present contradictory directions as a guide in ' + text, () => assert.equal(stoppedGuide(text), false));
+
+for (const [at, expected] of [
+  ['invalid worker', 'FBB'], ['missing worker', 'BBB'], ['not created', 'FBB'],
+  ['missing cell', 'FBB'], ['model rejected', 'FBB'], ['different binding', 'FBB'],
+  ['daemon failure', 'FBB'], ['IPC closed', 'BBB'],
+]) test('workspace preparation retains a verdict for ' + at, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'workspace-start-'));
+  const phases = ['action', 'outcome', 'recovery'];
+  const results = new Map(phases.map(step => [step, 'P']));
+  const block = step => {
+    if (results.get(step) !== 'F') results.set(step, 'B');
+  };
+  const check = async (step, verify) => {
+    try {
+      await verify();
+      return true;
+    } catch (error) {
+      if (!(error instanceof assert.AssertionError)) throw error;
+      results.set(step, 'F');
+      return false;
+    }
+  };
+  const ipc = async (method, payload) => {
+    if (at === 'daemon failure') throw new Error('{"code":"DAEMON_ERROR"}');
+    if (at === 'IPC closed') throw new Error('IPC agent.create closed before response');
+    if (method === 'agent.create') return {
+      created: at !== 'not created', agent: { ...agent, actor: payload.name, cwd: payload.cwd },
+    };
+    if (method === 'agent.model.status') return at === 'missing cell' ? {} :
+      { cell: { revision: 1 }, binding: { configuration: { harness: 'other' } } };
+    if (method === 'agent.model.configure') return { ok: at !== 'model rejected', agentId: agent.agentId };
+    throw new Error('unexpected call ' + method);
+  };
+  withWorkerModel.mockImplementationOnce(async (name, stop, visit) => {
+    if (at === 'missing worker') return phases.forEach(stop);
+    if (at === 'invalid worker') assert.fail('model fixture did not start');
+    return visit({ root, ipc });
+  });
+  try {
+    await startInWorkspace({ check, block });
+    assert.equal([...results.values()].join(''), expected);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

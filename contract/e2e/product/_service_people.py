@@ -52,6 +52,8 @@ def main(script: Path) -> int:
                 if all(ready):
                     break
                 time.sleep(1)
+            else:
+                raise Unavailable("directory targets did not converge")
         else:
             for _ in range(45):
                 rows = lab.b.request("targets", {"kind": "agent"})["targets"]
