@@ -639,9 +639,14 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       && inputRef.current.mode.kind === 'edit'
       && inputRef.current.mode.agentId === agentId
       && stateRef.current.actor === s.actor;
+    const resetStaleStart = () => {
+      if (!active.current) return;
+      if (inputRef.current.mode.kind !== 'edit' || inputRef.current.mode.agentId !== agentId) return;
+      patch({ publish: IDLE });
+    };
     try {
       const listedBefore = await write.list();
-      if (!liveStart()) return;
+      if (!liveStart()) { resetStaleStart(); return; }
       const before = directoryRow(listedBefore, agentId);
       const original = directoryRow(s.agentDirectory, agentId);
       if (!before || !original || before.uri !== original.uri || before.actor !== s.actor || !cwdEditableOf(before, current.sessionIdentity)
@@ -676,14 +681,14 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         approve,
         active: () => active.current,
       });
-      if (!liveStart()) return;
+      if (!liveStart()) { resetStaleStart(); return; }
       if ('reason' in launch) {
         patch({ publish: IDLE });
         shell.notify({ tone: 'warning', text: launch.reason });
         return;
       }
       const listedConfirmed = await write.list();
-      if (!liveStart()) return;
+      if (!liveStart()) { resetStaleStart(); return; }
       const confirmed = directoryRow(listedConfirmed, agentId);
       if (!confirmed || confirmed.uri !== before.uri || confirmed.actor !== before.actor
           || !cwdEditableOf(confirmed, current.sessionIdentity)
@@ -723,11 +728,11 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       try {
         outcome = await write.start(agentId, options);
       } catch (error) {
-        if (!liveStart()) return;
+        if (!liveStart()) { resetStaleStart(); return; }
         const failure = toAgentRequestError(error);
         const restoreError = restoreErrorOf(failure);
         const result = await readback();
-        if (!liveStart()) return;
+        if (!liveStart()) { resetStaleStart(); return; }
         const observed = result?.row ?? null;
         const runtime = observed ? runStateOf(observed) ?? '状态未确认' : '状态未确认';
         const stopped = runtime === '未运行' || runtime === '已停止';
@@ -747,10 +752,10 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         shell.notify({ tone: restoredOriginal || savedNewDirectory ? 'error' : 'warning', text });
         return;
       }
-      if (!liveStart()) return;
+      if (!liveStart()) { resetStaleStart(); return; }
       if (!outcome.accepted) {
         const result = await readback();
-        if (!liveStart()) return;
+        if (!liveStart()) { resetStaleStart(); return; }
         patch({
           observedCwd: result?.row.cwd ?? null,
           observedCell: result?.cell ?? null,
@@ -760,7 +765,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         return;
       }
       const afterResult = await readback();
-      if (!liveStart()) return;
+      if (!liveStart()) { resetStaleStart(); return; }
       const after = afterResult?.row ?? null;
       const sessionLost = before.hasLastSessionId === true && (!after || after.hasLastSessionId !== true || after.newSession === true
         || (sessionRef !== undefined && after.sessionRef !== sessionRef));
@@ -788,7 +793,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       shell.toast('工作目录已保存，Agent 已受理启动。');
       shell.navigate(current.chatAfterStart?.(after.uri) ?? { page: 'chat', targetUri: after.uri });
     } catch (error) {
-      if (!liveStart()) return;
+      if (!liveStart()) { resetStaleStart(); return; }
       patch({ publish: { state: 'unknown', message: `启动结果未知，请刷新核对工作目录和运行状态。${String(error)}` } });
     } finally {
       publishing.current = false;

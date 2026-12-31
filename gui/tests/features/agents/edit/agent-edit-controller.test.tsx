@@ -1329,6 +1329,39 @@ it('drops a pending first directory list after the edit page unmounts', async ()
   expect(drafts.get(draftKey('a.lead', 'alice'))).toBeDefined();
 });
 
+it('releases the busy state when the first directory list returns after a session switch', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  let calls = 0;
+  let resolvePending: ((rows: readonly AgentDirectoryRow[]) => void) | undefined;
+  const list = vi.fn(async () => {
+    calls += 1;
+    if (calls === 1) return [row];
+    return await new Promise<readonly AgentDirectoryRow[]>((resolve) => { resolvePending = resolve; });
+  });
+  const start = vi.fn(async () => ({ accepted: true, running: false, warnings: [] }));
+  const { result, shell, drafts, input, rerender } = harness({
+    sessionIdentity: 'alice', modelPorts: launchModelPorts(),
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list, start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  act(() => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  await act(async () => { rerender({ ...input, sessionIdentity: 'bob' }); });
+  resolvePending?.([row]);
+  await waitFor(() => expect(result.current.model.publish.state).toBe('idle'));
+  expect(result.current.actions.onPublishAndStart).toBeDefined();
+  expect(start).not.toHaveBeenCalled();
+  expect(shell.notify).not.toHaveBeenCalled();
+  expect(drafts.get(draftKey('a.lead', 'alice'))).toBeDefined();
+});
+
 it.each(['session switch', 'ports switch'] as const)('drops a pending confirmation list after a %s', async (switchKind) => {
   const row: AgentDirectoryRow = {
     actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
@@ -1362,6 +1395,8 @@ it.each(['session switch', 'ports switch'] as const)('drops a pending confirmati
   }
   resolvePending?.([row]);
   await new Promise((resolve) => setTimeout(resolve, 0));
+  await waitFor(() => expect(result.current.model.publish.state).toBe('idle'));
+  expect(result.current.actions.onPublishAndStart).toBeDefined();
   expect(start).not.toHaveBeenCalled();
   expect(shell.notify).not.toHaveBeenCalled();
   expect(drafts.get(draftKey('a.lead', 'alice'))).toBeDefined();
@@ -1406,6 +1441,42 @@ it('drops a pending confirmation list after the actor and route switch', async (
   await waitFor(() => expect(replacementPorts.list).toHaveBeenCalled());
   resolvePending?.([row]);
   await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(start).not.toHaveBeenCalled();
+  expect(shell.notify).not.toHaveBeenCalled();
+  expect(drafts.get(draftKey('a.lead', 'alice'))).toBeDefined();
+});
+
+it('releases the busy state when prepareLaunch returns after a session switch', async () => {
+  const row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
+  };
+  const readyStatus = {
+    agentId: 'a.lead', member: 'lead',
+    binding: {
+      bindingRef: 'binding-1', bindingRevision: 1,
+      configuration: { harness: 'claude' as const, model: 'test/model', intentDigest: 'digest', schemaVersion: 2 as const },
+    },
+    operation: null, cell: { revision: 1, intentMatches: true }, cleanupPending: false,
+  };
+  let resolveRead: ((status: typeof readyStatus) => void) | undefined;
+  const readMember = vi.fn(() => new Promise<typeof readyStatus>((resolve) => { resolveRead = resolve; }));
+  const start = vi.fn(async () => ({ accepted: true, running: false, warnings: [] }));
+  const { result, shell, drafts, input, rerender } = harness({
+    sessionIdentity: 'alice', modelPorts: { readMember },
+    ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row], start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  act(() => { result.current.actions.onPublishAndStart?.(); });
+  await waitFor(() => expect(readMember).toHaveBeenCalled());
+  await act(async () => { rerender({ ...input, sessionIdentity: 'bob' }); });
+  resolveRead?.(readyStatus);
+  await waitFor(() => expect(result.current.model.publish.state).toBe('idle'));
+  expect(result.current.actions.onPublishAndStart).toBeDefined();
   expect(start).not.toHaveBeenCalled();
   expect(shell.notify).not.toHaveBeenCalled();
   expect(drafts.get(draftKey('a.lead', 'alice'))).toBeDefined();
