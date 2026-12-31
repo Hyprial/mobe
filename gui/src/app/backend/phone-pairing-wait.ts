@@ -3,6 +3,16 @@ import type { MobileBridgeError, MobileShellBridge, MobileShellState } from './m
 
 type Pending = Extract<MobileShellState, { status: 'pairing_pending' }>;
 
+export interface PhonePairingRound {
+  readonly targetHost: string;
+  current(): Pending | undefined;
+  beginRescan(discardingPoll: boolean): void;
+}
+
+export function isTerminalPairingError(error: MobileBridgeError | undefined) {
+  return error?.code === 'PREVIEW_EXPIRED' || error?.code === 'CALLER_NOT_AUTHORIZED';
+}
+
 export function pairingOutcome(error: MobileBridgeError | undefined): string | null {
   if (error?.code !== 'PREVIEW_EXPIRED') return null;
   const data = error.data;
@@ -13,91 +23,108 @@ export function pairingOutcome(error: MobileBridgeError | undefined): string | n
 
 export function usePhonePairingWait(
   bridge: MobileShellBridge,
-  pending: Pending | undefined,
+  round: PhonePairingRound | undefined,
+  deadline: number | undefined,
   interval: number,
-  apply: (next: MobileShellState, keepPairingPage?: boolean) => boolean,
+  apply: (next: MobileShellState, keepPairingPage: boolean, target: string) => boolean,
+  refresh: (wake: boolean, target: string) => Promise<void>,
   showForm: (open: boolean) => void,
   setError: (error: MobileBridgeError | null) => void,
   normalize: (error: unknown) => MobileBridgeError,
 ) {
-  const target = pending?.targetHost;
-  const deadline = pending?.expiresAtMs;
-  const running = useRef<symbol | null>(null);
-  const [leaving, setLeaving] = useState(false);
+  const running = useRef<{ round: PhonePairingRound; discarded: boolean } | null>(null);
+  const exiting = useRef<PhonePairingRound | null>(null);
+  const [manual, setManual] = useState<PhonePairingRound | null>(null);
+  const [leaving, setLeaving] = useState<PhonePairingRound | null>(null);
   const [expired, setExpired] = useState(false);
 
-  const check = useCallback(async () => {
-    if (!target || deadline === undefined || running.current) return;
-    if (Date.now() >= deadline) {
+  const check = useCallback(async (clicked = false) => {
+    const pending = round?.current();
+    if (!round || !pending || exiting.current === round) return;
+    if (Date.now() >= pending.expiresAtMs) {
       setExpired(true);
       return;
     }
-    const ticket = Symbol();
-    running.current = ticket;
+    if (clicked) setManual(round);
+    if (running.current?.round === round) return;
+    const ticket = running.current = { round, discarded: false };
     try {
       let next: MobileShellState;
-      let failure: MobileBridgeError | null = null;
       try {
         next = await bridge.pollPairing();
       } catch (error) {
-        if (running.current !== ticket) return;
-        failure = normalize(error);
-        next = await bridge.shellState();
+        const latest = round.current();
+        if (!latest) return;
+        const failure = normalize(error);
+        if (isTerminalPairingError(failure)) {
+          apply({ status: 'unpaired', hosts: latest.hosts, lastError: failure }, true, round.targetHost);
+        } else if (!ticket.discarded) {
+          setError(failure);
+          void refresh(false, round.targetHost);
+        }
+        return;
       }
-      if (running.current !== ticket) return;
-      if ((next.status === 'connected' || next.status === 'pairing_pending') && next.targetHost !== target) {
+      if (!round.current()) return;
+      if (ticket.discarded && !(next.status === 'unpaired' && isTerminalPairingError(next.lastError))) return;
+      if ((next.status === 'connected' || next.status === 'pairing_pending') && next.targetHost !== round.targetHost) {
         setError({ code: 'TARGET_NOT_FOUND', message: '目标电脑已变化，请重新扫码。', dispatch: 'not-dispatched' });
         return;
       }
-      setError(failure);
-      apply(next);
+      setError(null);
+      if (!apply(next, false, round.targetHost)) {
+        setError({ code: 'PAIRING_REQUIRED', dispatch: 'not-dispatched', message: '无法核实配对结果，请重新配对。' });
+      }
     } catch (error) {
-      if (running.current === ticket) setError(normalize(error));
+      if (round.current() && !ticket.discarded) setError(normalize(error));
     } finally {
-      if (running.current === ticket) running.current = null;
+      if (running.current === ticket) {
+        running.current = null;
+        if (round.current()) setManual(null);
+      }
     }
-  }, [apply, bridge, deadline, normalize, setError, target]);
+  }, [apply, bridge, normalize, refresh, round, setError, showForm]);
 
   useEffect(() => {
-    if (deadline === undefined) return;
-    setLeaving(false);
+    if (!round || deadline === undefined) return;
     const remaining = deadline - Date.now();
     setExpired(remaining <= 0);
-    const timer = remaining > 0 ? globalThis.setInterval(() => void check(), interval) : undefined;
+    if (remaining <= 0) return;
+    const timer = globalThis.setInterval(() => void check(), interval);
     const end = globalThis.setTimeout(() => {
       globalThis.clearInterval(timer);
-      setExpired(true);
-    }, Math.max(0, remaining));
+      if (round.current()?.expiresAtMs === deadline) setExpired(true);
+    }, remaining);
     return () => {
-      running.current = null;
       globalThis.clearTimeout(end);
       globalThis.clearInterval(timer);
     };
-  }, [check, deadline, interval]);
+  }, [check, deadline, interval, round]);
 
   const rescan = async () => {
-    if (!target || leaving) return;
-    const ticket = Symbol();
-    running.current = ticket;
-    setLeaving(true);
+    if (!round?.current() || exiting.current === round) return;
+    exiting.current = round;
+    setLeaving(round);
+    const poll = running.current?.round === round ? running.current : null;
+    if (poll) poll.discarded = true;
+    round.beginRescan(poll !== null);
     try {
       const next = await bridge.disconnectHost();
-      if (running.current !== ticket) return;
+      if (!round.current()) return;
       if (next.status !== 'unpaired' && next.status !== 'disconnected') {
         setError({ code: 'PAIRING_PENDING', message: '未能结束等待，请重试。', dispatch: 'unknown' });
         return;
       }
-      apply(next, true);
+      apply(next, true, round.targetHost);
       showForm(true);
     } catch (error) {
-      if (running.current === ticket) setError(normalize(error));
+      if (round.current()) setError(normalize(error));
     } finally {
-      if (running.current === ticket) {
-        running.current = null;
-        setLeaving(false);
+      if (exiting.current === round) {
+        exiting.current = null;
+        if (round.current()) setLeaving(null);
       }
     }
   };
 
-  return { check, rescan, leaving, expired };
+  return { check, rescan, checking: manual === round, leaving: leaving === round, expired };
 }

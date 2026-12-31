@@ -7,6 +7,7 @@
  * non-blocking write revision skew banner, and revocation cleanup.
  */
 
+import { useLayoutEffect, type ReactNode } from 'react';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from '../../src/App';
@@ -23,7 +24,10 @@ import {
   type MobileShellBridge,
   type MobileShellState,
 } from '../../src/app/backend';
+import * as connections from '../../src/app/backend/connection';
+import { createBackendConnection, superviseStream } from '../../src/app/backend/connection';
 import { createMobileTransport, normalizeMobileMethods } from '../../src/app/backend/mobile-shell';
+import type { QrCamera } from '../../src/components/qr';
 import { createConnectedGuiCapabilities } from '../../src/app/capabilities';
 import { SubscriptionDecoder, type SubscriptionNotice } from '../../src/client/subscription';
 
@@ -860,12 +864,15 @@ describe('Mac remote composition', () => {
   const mode = { macRemote: true };
   type Capture = MobileConnectedRenderProps & { chatDrafts?: { owner: string; store: TabDrafts } };
   function mount(initial: MobileShellState, streams: Pick<MobileShellBridge, 'streamOpen' | 'streamRead' | 'streamClose'> = {},
-    options = mode) {
+    options: { macRemote: boolean; camera?: QrCamera } = mode, child?: (props: Capture) => ReactNode) {
     const setup = makeBridge(initial);
     const bridge = { ...setup.bridge, ...streams };
     let current: Capture | undefined;
     const view = render(<MobileShellRoot {...options} bridge={bridge} pollIntervalMs={60_000}
-      renderConnected={props => { current = props; return <div data-testid="remote-session">{props.hostKey}</div>; }} />);
+      renderConnected={props => {
+        current = props;
+        return <div data-testid="remote-session">{props.hostKey}{child?.(props)}</div>;
+      }} />);
     const active = () => {
       expect(current).toBeDefined();
       return current!;
@@ -1192,6 +1199,1690 @@ describe('Mac remote composition', () => {
   });
 
   const missingPair = { code: 'PAIRING_REQUIRED', dispatch: 'not-dispatched', message: 'not paired' } as const;
+  async function catalogShell(macRemote: boolean, camera?: QrCamera, scopedPhone = false) {
+    const conversationId = `g.${'a'.repeat(26)}`;
+    const snapshot = (generation: string) => ({
+      ...ready(generation), bindingScope: macRemote || scopedPhone ? 'scope-a' : undefined,
+      hosts: macRemote || scopedPhone ? [host] : [host, { ...host, targetHost: other, active: false }],
+      descriptor: {
+        ...makeDescriptor(generation, 'u:a'), capabilities: ['server-stream'],
+        methods: [...MOBILE_METHODS.map(method => generation !== '1' && method.name === 'daemon.status'
+          ? { ...method, state: 'not-ready', callable: false } : method),
+        { name: 'daemon.subscribe', mode: 'server-stream' as const, state: 'available', callable: true, mutates: false }],
+      },
+    });
+    const notices: string[] = [];
+    function History({ connection }: Capture) {
+      useLayoutEffect(() => connection.watchHistory!(conversationId, kind => {
+        notices.push(kind);
+        if (kind === 'reset') void connection.client.conversations.history({ conversationId, mode: 'tail' });
+      }), [connection]);
+      return null;
+    }
+    let id = 0;
+    let send!: (value: Uint8Array | null) => void;
+    let fail!: (error: unknown) => void;
+    const open = vi.fn(async (_target: string, generation: string) => `${generation}/${++id}`);
+    const close = vi.fn(async (_id: string) => {});
+    const shell = mount(snapshot('1'), {
+      streamOpen: open, streamClose: close,
+      streamRead: () => new Promise((resolve, reject) => { send = resolve; fail = reject; }),
+    }, { macRemote, camera }, props => <History {...props} />);
+    await screen.findByTestId('remote-session');
+    await waitFor(() => expect(send).toBeDefined());
+    const frame = (type: string, seq: number, extra = {}) =>
+      `event: ${type}\ndata: ${JSON.stringify({ type, seq, epoch: 'e', phase: 'serving', ...extra })}\n\n`;
+    const reset = frame('reset', 1, { reason: 'open' });
+    const history = (seq: number) => frame('history', seq, { conversationId, version: 'v2' });
+    const emit = async (data: string) => { await act(async () => { send(new TextEncoder().encode(data)); }); };
+    await emit(reset);
+    expect(notices).toEqual(['reset']);
+    const old = shell.active();
+    const first = `1/${id}`;
+    const catalog = async () => {
+      await emit(frame('catalog', 2) + history(3));
+      expect(close).toHaveBeenCalledWith(first);
+      expect(notices).toEqual(['reset']);
+      expect(shell.spies.connectHost).toHaveBeenCalledExactlyOnceWith(host.targetHost);
+    };
+    const verifyLive = async (generation: string, expected = shell.active(), target = host.targetHost) => {
+      expect(screen.getByTestId('remote-session').textContent).toBe(expected.hostKey);
+      expect(expected.hostKey).not.toBe(old.hostKey);
+      expect(shell.active().connection).toBe(expected.connection);
+      expect(expected.connection).not.toBe(old.connection);
+      expect(open).toHaveBeenLastCalledWith(target, generation, 'daemon.subscribe', { conversationId });
+      const before = shell.spies.invoke.mock.calls.length;
+      await shell.active().connection.client.conversations.list({});
+      expect(shell.spies.invoke).toHaveBeenCalledTimes(before + 1);
+      expect(shell.spies.invoke).toHaveBeenLastCalledWith(target, generation, 'conversations.list', {});
+      return expected;
+    };
+    const bufferedCatalog = send.bind(null, new TextEncoder().encode(frame('catalog', 2) + history(3)));
+    return { ...shell, old, snapshot, open, close, notices, catalog, bufferedCatalog, reset, history, emit, conversationId, verifyLive,
+      end: (refuse: boolean) => act(async () => {
+        if (refuse) fail({ code: 'METHOD_NOT_CALLABLE', message: 'refused', dispatch: 'not-dispatched' });
+        else send(null);
+      }) };
+  }
+
+  it.each([false, true])('A1 replaces the catalog and rereads on the next reset (macRemote=%s)', async mac => {
+    const s = await catalogShell(mac);
+    const before = s.open.mock.calls.length;
+    s.spies.connectHost.mockResolvedValueOnce(s.snapshot('2'));
+    expect(s.old.connection.methodAccess('daemon.status')).toMatchObject({ available: true });
+    await s.catalog();
+    expect(s.spies.shellState).toHaveBeenCalledTimes(1);
+    const next = s.active().connection;
+    expect(next.beginTransition).toBeUndefined();
+    expect(next.descriptor.catalogDigest).toBe(s.old.connection.descriptor.catalogDigest);
+    expect(next.methodAccess('daemon.status')).toMatchObject({ available: false, code: 'METHOD_NOT_CALLABLE' });
+    await expect(s.old.connection.client.daemon.status({})).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED' });
+    expect(s.open).toHaveBeenCalledTimes(before + 1);
+    expect(s.open).toHaveBeenLastCalledWith(host.targetHost, '2', 'daemon.subscribe', { conversationId: s.conversationId });
+    await s.emit(s.reset + s.history(2));
+    expect(s.notices).toEqual(['reset', 'reset', 'history']);
+    expect(s.spies.invoke.mock.calls).toEqual(['1', '2'].map(generation =>
+      [host.targetHost, generation, 'conversations.history', { conversationId: s.conversationId, mode: 'tail' }]));
+  });
+
+  it.each([false, true])('A1 keeps ordinary history, EOF and refusal local (macRemote=%s)', async mac => {
+    for (const refuse of [false, true]) {
+      const s = await catalogShell(mac);
+      await s.emit(s.history(2));
+      await s.end(refuse);
+      expect(s.notices).toEqual(['reset', 'history', 'interrupted']);
+      expect(s.active().connection).toBe(s.old.connection);
+      expect(s.spies.connectHost).not.toHaveBeenCalled();
+      s.unmount();
+    }
+  });
+
+  it.each([false, true])('A1 probes the phone before reopening with backoff (refused=%s)', async refused => {
+    const s = await catalogShell(false, undefined, true);
+    s.spies.invoke.mockResolvedValueOnce({ running: true });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await s.end(refused);
+      expect(s.spies.invoke.mock.calls.map(call => call[2])).toEqual(['conversations.history', 'daemon.status']);
+      expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(199); });
+      expect(s.open).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(102); });
+      expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', '1']);
+      expect(s.active().connection).toBe(s.old.connection);
+      expect(s.spies.connectHost).not.toHaveBeenCalled();
+    } finally { s.unmount(); vi.useRealTimers(); }
+  });
+
+  it.each([false, true])('A2 ignores a late catalog result after disconnect and manual reconnect (macRemote=%s)', async mac => {
+    const s = await catalogShell(mac);
+    let finish!: (next: MobileShellState) => void;
+    s.spies.connectHost.mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce(s.snapshot('3'));
+    await s.catalog();
+    await act(async () => { wake(); wake(); });
+    expect(s.spies.shellState).toHaveBeenCalledTimes(1);
+    await expect(s.old.connection.client.daemon.status({})).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED' });
+    s.spies.disconnectHost.mockResolvedValueOnce(offline);
+    await act(async () => { s.old.capabilities.hostLink!.disconnect(); });
+    if (!mac) expect(screen.getByText('配对并连接目标电脑')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: mac ? '重新连接' : '连接' })); });
+    const manual = await s.verifyLive('3');
+    await act(async () => { finish(s.snapshot('2')); });
+    await s.verifyLive('3', manual);
+    expect(s.spies.connectHost.mock.calls).toEqual([[host.targetHost], [host.targetHost]]);
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', '3']);
+  });
+
+  async function scopedCatalog() {
+    const s = await catalogShell(false, undefined, true);
+    const oldStore = s.drafts();
+    const route = { page: 'chat', conversationId: address[2] } as const;
+    s.old.onRouteChange!(route);
+    oldStore.confirmOwner('user:op');
+    oldStore.confirmConversation(address, 'team', 'doc');
+    oldStore.save(address, 'unsent');
+    expect(oldStore.read(address)?.text).toBe('unsent');
+    const verifyDraft = (resume: boolean) => {
+      const store = s.drafts();
+      expect(store).not.toBe(oldStore);
+      expect(s.active().initialRoute).toEqual(resume ? route : undefined);
+      store.confirmOwner('user:op');
+      expect(store.read(address)).toBeUndefined();
+      store.confirmConversation(address, 'team', 'doc');
+      expect(store.read(address)?.text).toBe(resume ? 'unsent' : undefined);
+      expect(s.spies.invoke.mock.calls.filter(call => ['message.send', 'conversations.post'].includes(call[2]))).toEqual([]);
+    };
+    return { ...s, oldStore, verifyDraft };
+  }
+
+  it.each(['2', '1'])('A2 ignores a buffered catalog after accepting a projected phone snapshot in generation %s', async generation => {
+    const s = await scopedCatalog();
+    const read = heldState();
+    const projected = s.snapshot('2');
+    const next = { ...projected, descriptor: { ...projected.descriptor, generation } };
+    s.spies.invoke.mockResolvedValueOnce({ running: true });
+    s.spies.shellState.mockReturnValueOnce(read.promise);
+    await act(async () => { wake(); });
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      read.resolve(next);
+      await read.promise;
+      expect(s.oldStore.read(address)).toBeUndefined();
+      expect(s.active().connection).toBe(s.old.connection);
+      s.bufferedCatalog();
+    });
+    expect(s.spies.connectHost).not.toHaveBeenCalled();
+    expect(s.notices).toEqual(['reset']);
+    expect(s.close).toHaveBeenCalledExactlyOnceWith('1/1');
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', generation]);
+    const live = s.active();
+    expect(live.connection).not.toBe(s.old.connection);
+    expect(live.connection.methodAccess('daemon.status').available).toBe(false);
+    if (generation === '2') await s.verifyLive('2', live);
+    else {
+      expect(screen.getByTestId('remote-session').textContent).toBe(s.old.hostKey);
+      await live.connection.client.conversations.list({});
+      expect(s.spies.invoke).toHaveBeenLastCalledWith(host.targetHost, '1', 'conversations.list', {});
+    }
+    s.verifyDraft(true);
+    const store = live.chatDrafts!.store;
+    store.save(address, 'new input');
+    expect(store.read(address)?.text).toBe('new input');
+  });
+
+  it.each(['new', 'same', 'reject'])('A2 fences an ordinary version refresh before phone layout commits (%s)', async result => {
+    const s = await scopedCatalog();
+    const stale = heldState();
+    const probe = heldState();
+    const generation = result === 'same' ? '1' : '2';
+    const next = { ...s.snapshot('2'), descriptor: { ...s.snapshot('2').descriptor, generation } };
+    s.spies.shellState.mockReturnValueOnce(stale.promise).mockReturnValueOnce(probe.promise);
+    s.spies.invoke.mockRejectedValueOnce({ ...missingPair, code: 'VERSION_MISMATCH' }).mockResolvedValueOnce({ running: true });
+    await act(async () => {
+      await expect(s.old.connection.client.conversations.list({})).rejects.toMatchObject({ code: 'VERSION_MISMATCH' });
+    });
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    await act(async () => { wake(); });
+    expect(s.spies.shellState).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      probe.resolve(next);
+      await probe.promise;
+      expect(s.oldStore.read(address)).toBeUndefined();
+      expect(s.active().connection).toBe(s.old.connection);
+      if (result === 'reject') stale.reject({ ...offline.error, message: 'obsolete read' });
+      else stale.resolve(s.snapshot('1'));
+      await stale.promise.catch(() => {});
+      expect(s.active().connection).toBe(s.old.connection);
+    });
+    const live = s.active();
+    expect(live.connection).not.toBe(s.old.connection);
+    expect(live.connection.methodAccess('daemon.status').available).toBe(false);
+    expect(screen.getByTestId('remote-session').textContent).toBe(`${host.targetHost}:${generation}`);
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', generation]);
+    expect(s.close).toHaveBeenCalledExactlyOnceWith('1/1');
+    await live.connection.client.conversations.list({});
+    expect(s.spies.invoke).toHaveBeenLastCalledWith(host.targetHost, generation, 'conversations.list', {});
+    s.verifyDraft(true);
+    s.spies.shellState.mockResolvedValueOnce(next);
+    await act(async () => { wake(); });
+    expect(screen.getByText('需要重新核实配对')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('请重新连接以核实配对');
+    expect(screen.queryByText(/obsolete read/)).toBeNull();
+    expect(s.spies.connectHost).not.toHaveBeenCalled();
+  });
+
+  it('A2 preserves a new phone draft and route when a retired write settles unknown', async () => {
+    const s = await scopedCatalog();
+    const old = heldState();
+    s.spies.invoke.mockReturnValueOnce(old.promise);
+    const write = s.old.connection.client.message.send({ to: ['agent://a1'], conversationId: s.conversationId,
+      message: 'hello', summary: 'hello', idempotencyKey: 'sent-once' });
+    s.spies.connectHost.mockResolvedValueOnce(s.snapshot('2'));
+    await s.catalog();
+    const live = await s.verifyLive('2');
+    const store = s.drafts();
+    store.confirmOwner('user:op');
+    store.confirmConversation(address, 'team', 'doc');
+    store.save(address, 'new input');
+    await act(async () => {
+      old.reject(offline.error);
+      await expect(write).rejects.toMatchObject({ dispatch: 'unknown' });
+    });
+    await s.verifyLive('2', live);
+    expect(store.read(address)?.text).toBe('new input');
+    expect(s.active().initialRoute).toEqual({ page: 'chat', conversationId: address[2] });
+    expect(s.spies.invoke.mock.calls.map(call => call[2])).toEqual([
+      'conversations.history', 'message.send', 'conversations.list', 'conversations.list',
+    ]);
+    expect(s.spies.shellState).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['status', 'snapshot', 'skew'])('A2 ignores a late scoped phone %s after catalog recovery', async stage => {
+    const s = await scopedCatalog();
+    const probe = heldState();
+    if (stage === 'snapshot') {
+      s.spies.invoke.mockResolvedValueOnce({ running: true });
+      s.spies.shellState.mockReturnValueOnce(probe.promise);
+    } else s.spies.invoke.mockReturnValueOnce(probe.promise);
+    await act(async () => { wake(); });
+    expect(s.spies.invoke).toHaveBeenLastCalledWith(host.targetHost, '1', 'daemon.status', {});
+    const reads = stage === 'snapshot' ? 2 : 1;
+    expect(s.spies.shellState).toHaveBeenCalledTimes(reads);
+    const handshake = heldState();
+    s.spies.connectHost.mockReturnValueOnce(handshake.promise);
+    await s.catalog();
+    expect(s.oldStore.read(address)).toBeUndefined();
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(screen.getByText('正在重新连接…')).toBeInTheDocument();
+    s.old.onRouteChange!({ page: 'chat', conversationId: 'stale' });
+    s.oldStore.save(address, 'old input');
+    await act(async () => { handshake.resolve(s.snapshot('2')); });
+    const live = await s.verifyLive('2');
+    await act(async () => {
+      if (stage === 'skew') probe.reject({ ...missingPair, code: 'METHOD_INCOMPATIBLE' });
+      else if (stage === 'snapshot') probe.resolve({ ...s.snapshot('1'), bindingScope: 'other' });
+      else probe.reject(offline.error);
+    });
+    await s.verifyLive('2', live);
+    s.verifyDraft(true);
+    expect(s.spies.shellState).toHaveBeenCalledTimes(reads);
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', '2']);
+    expect(s.spies.connectHost).toHaveBeenCalledTimes(1);
+  });
+
+  it('A2 keeps verification manual across a paired timeout until a status-capable handshake', async () => {
+    const s = await scopedCatalog();
+    const restored = { ...s.snapshot('1'), descriptor: { ...s.snapshot('1').descriptor, generation: '3' } };
+    s.spies.connectHost.mockResolvedValueOnce(s.snapshot('2')).mockResolvedValueOnce(restored);
+    await s.catalog();
+    s.spies.shellState.mockResolvedValueOnce(offline).mockResolvedValueOnce(restored);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await act(async () => { wake(); });
+      expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+      await act(async () => { wake(); await vi.advanceTimersByTimeAsync(60_000); });
+      expect(screen.getByText('需要重新核实配对')).toBeInTheDocument();
+      expect(s.spies.connectHost).toHaveBeenCalledTimes(1);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新连接' })); });
+      const live = await s.verifyLive('3');
+      s.spies.invoke.mockResolvedValueOnce({ running: true });
+      await act(async () => { wake(); });
+      expect(s.spies.invoke).toHaveBeenLastCalledWith(host.targetHost, '3', 'daemon.status', {});
+      expect(s.spies.shellState).toHaveBeenCalledTimes(3);
+      await s.verifyLive('3', live);
+      s.verifyDraft(true);
+      expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', '2', '3']);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['same', 'owner', 'binding'])('A2 keeps a recovered phone offline when verification is disabled (%s)', async change => {
+    const s = await scopedCatalog();
+    s.spies.connectHost.mockResolvedValueOnce(s.snapshot('2')).mockResolvedValueOnce(s.snapshot('3'));
+    await s.catalog();
+    await s.verifyLive('2');
+    const held = s.drafts();
+    held.confirmOwner('user:op');
+    held.confirmConversation(address, 'team', 'doc');
+    expect(held.read(address)?.text).toBe('unsent');
+    const local = s.snapshot('local');
+    const refresh = heldState();
+    s.spies.shellState.mockReturnValueOnce(refresh.promise);
+    await act(async () => { wake(); });
+    expect(screen.getByText('需要重新核实配对')).toBeInTheDocument();
+    expect(held.read(address)).toBeUndefined();
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    await act(async () => { refresh.resolve({ ...local,
+      ...(change === 'owner' ? { descriptor: { ...local.descriptor, ownerScope: 'u:b' } } : {}),
+      ...(change === 'binding' ? { bindingScope: 'other' } : {}),
+    }); });
+    await act(async () => { wake(); });
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(s.spies.connectHost).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: change === 'same' ? '重新连接' : '连接' })); });
+    await s.verifyLive('3');
+    s.verifyDraft(change === 'same');
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', '2', '3']);
+  });
+
+  it.each(['owner', 'binding'])('A2 discards the suspended phone draft on catalog %s change even if the old scope returns', async change => {
+    const s = await scopedCatalog();
+    const next = s.snapshot('2');
+    s.spies.connectHost.mockResolvedValueOnce(change === 'binding' ? { ...next, bindingScope: 'other' }
+      : { ...next, descriptor: { ...next.descriptor, ownerScope: 'u:b' } }).mockResolvedValueOnce(s.snapshot('3'));
+    await s.catalog();
+    await act(async () => { wake(); });
+    expect(s.oldStore.read(address)).toBeUndefined();
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(s.spies.connectHost).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新连接' })); });
+    await s.verifyLive('3');
+    s.verifyDraft(false);
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', '3']);
+  });
+
+  it('A2 supersedes a stale Mac wake and preserves a late unknown write without replay', async () => {
+    const s = await catalogShell(true);
+    let finish!: (next: MobileShellState) => void;
+    let fail!: (error: unknown) => void;
+    s.spies.shellState.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    s.spies.invoke.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    const write = s.old.connection.client.message.send({ to: ['agent://a1'], conversationId: s.conversationId,
+      message: 'hello', summary: 'hello', idempotencyKey: 'sent-once' });
+    expect(s.spies.shellState).toHaveBeenCalledTimes(1);
+    act(wake);
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    expect(s.spies.invoke).toHaveBeenLastCalledWith(host.targetHost, '1', 'message.send', expect.anything());
+    s.spies.connectHost.mockResolvedValueOnce(s.snapshot('2'));
+    await s.catalog();
+    const latest = await s.verifyLive('2');
+    await act(async () => { finish(offline); });
+    await s.verifyLive('2', latest);
+    await act(async () => {
+      fail(offline.error);
+      await expect(write).rejects.toMatchObject({ dispatch: 'unknown' });
+    });
+    await s.verifyLive('2', latest);
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    expect(s.spies.connectHost).toHaveBeenCalledTimes(1);
+    expect(s.spies.invoke.mock.calls.map(call => call[2])).toEqual([
+      'conversations.history', 'message.send', 'conversations.list', 'conversations.list', 'conversations.list',
+    ]);
+  });
+
+  it.each([false, true])('A2 honors revocation while the catalog handshake is pending (macRemote=%s)', async mac => {
+    const s = await catalogShell(mac);
+    let finish!: (next: MobileShellState) => void;
+    let fail!: (error: unknown) => void;
+    s.spies.invoke.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    const pending = s.old.connection.client.daemon.status({});
+    s.spies.connectHost.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await s.catalog();
+    await act(async () => {
+      fail(revoked);
+      await expect(pending).rejects.toMatchObject({ code: revoked.code });
+    });
+    expect(screen.getByText('配对并连接目标电脑')).toBeInTheDocument();
+    await act(async () => { finish(s.snapshot('2')); wake(); });
+    expect(screen.getByText('配对并连接目标电脑')).toBeInTheDocument();
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1']);
+    expect(s.spies.connectHost).toHaveBeenCalledTimes(1);
+  });
+
+  it('A2 keeps the selected phone host after a late catalog failure', async () => {
+    const s = await catalogShell(false);
+    let fail!: (error: unknown) => void;
+    s.spies.connectHost.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    await s.catalog();
+    s.spies.switchHost.mockResolvedValueOnce({ ...s.snapshot('3'), targetHost: other, hosts: [{ ...host, targetHost: other }] });
+    await act(async () => { s.old.capabilities.hostLink!.switchTo(other); });
+    const selected = await s.verifyLive('3', s.active(), other);
+    await act(async () => { fail(revoked); });
+    expect(s.active().hostKey).toBe(`${other}:3`);
+    await s.verifyLive('3', selected, other);
+    expect(s.spies.shellState).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['manual', 'scan'])('A2 imports only phone hosts after a foreign owner was refused (%s)', async path => {
+    await importDuringRecovery(path, 'refused');
+  });
+
+  it.each(['manual', 'scan'])('A2 preserves a pending handshake across an old phone import (%s)', async path => {
+    await importDuringRecovery(path, 'recovering');
+  });
+
+  it('A2 clears the old recovery notice when a scanned pairing is confirmed first', async () => {
+    await importDuringRecovery('scan', 'pairing');
+  });
+
+  async function importDuringRecovery(path: string, order: 'refused' | 'recovering' | 'pairing') {
+    const refused = order === 'refused';
+    const added = { ...host, targetHost: `h.${'c'.repeat(26)}`, label: 'New', paired: false, active: false };
+    const link = example.pairingLink.replace(host.targetHost, added.targetHost);
+    const camera = { available: () => true, start: async () => () => {}, readFrame: () => link };
+    vi.spyOn(Date, 'now').mockReturnValue(example.expiresAtMs - 60_000);
+    const s = await catalogShell(false, camera);
+    const next = s.snapshot('2');
+    const cached = refused ? { ...next, descriptor: { ...next.descriptor, ownerScope: 'u:foreign' } } : s.snapshot('1');
+    let finish!: (value: MobileShellState) => void;
+    if (refused) s.spies.connectHost.mockResolvedValueOnce(cached);
+    else s.spies.connectHost.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await s.catalog();
+    if (refused) fireEvent.click(screen.getByText('管理或配对电脑'));
+    else act(() => { s.old.capabilities.hostLink!.addComputer(); });
+    expect(screen.getByText('配对并连接目标电脑')).toBeInTheDocument();
+    const hosts = [...cached.hosts, added];
+    const waiting = { ...pending, targetHost: added.targetHost, hosts };
+    s.spies.importIntro.mockResolvedValueOnce({ ...cached, hosts });
+    if (path === 'manual') {
+      fireEvent.change(screen.getByLabelText('引介码 JSON'), { target: { value: example.introCode.replace(host.targetHost, added.targetHost) } });
+      await act(async () => { fireEvent.click(screen.getByText('导入引介码')); });
+      expect(s.spies.startPairing).not.toHaveBeenCalled();
+    } else {
+      if (order === 'pairing') s.spies.startPairing.mockResolvedValueOnce(waiting);
+      else s.spies.startPairing.mockRejectedValueOnce({ code: 'PAIRING_REJECTED', message: 'retry scan', dispatch: 'not-dispatched' });
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      try {
+        fireEvent.click(screen.getByRole('button', { name: '扫码配对' }));
+        await screen.findByText('对准电脑上的配对二维码。');
+        await act(async () => { vi.advanceTimersByTime(300); });
+        expect(s.spies.startPairing).toHaveBeenCalledExactlyOnceWith(added.targetHost, expect.any(String), expect.any(String));
+        if (order !== 'pairing') expect(screen.getByRole('alert')).toHaveTextContent('retry scan');
+      } finally { vi.useRealTimers(); }
+    }
+    expect(s.spies.importIntro).toHaveBeenCalledTimes(1);
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1']);
+    expect(screen.queryByText('返回当前会话')).toBeNull();
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    if (order !== 'pairing') {
+      expect(screen.getByText(`New (${added.targetHost})`)).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('选择配对目标电脑'), { target: { value: added.targetHost } });
+    }
+    if (refused) {
+      s.spies.startPairing.mockResolvedValueOnce(waiting);
+      fireEvent.change(screen.getByLabelText('8 位配对短码或配对码 JSON'), { target: { value: '4821 3057' } });
+      await act(async () => { fireEvent.click(screen.getByText('发起配对')); });
+      expect(s.spies.startPairing).toHaveBeenLastCalledWith(added.targetHost, '4821 3057', expect.any(String));
+    }
+    if (order === 'recovering') {
+      await act(async () => { finish(next); });
+      expect(screen.getByLabelText('选择配对目标电脑')).toHaveValue(added.targetHost);
+      await act(async () => { fireEvent.click(screen.getByText('返回当前会话')); });
+      await s.verifyLive('2');
+    } else {
+      expect(screen.getByText('等待目标电脑确认')).toBeInTheDocument();
+      s.spies.pollPairing.mockResolvedValueOnce({ ...s.snapshot('3'), targetHost: added.targetHost,
+        hosts: [{ ...added, paired: true, active: true }] });
+      await act(async () => { fireEvent.click(screen.getByText('立即检查状态')); });
+      const paired = await s.verifyLive('3', s.active(), added.targetHost);
+      expect(screen.queryByText('正在重新连接…')).toBeNull();
+      if (order === 'pairing') {
+        await act(async () => { finish(next); });
+        await s.verifyLive('3', paired, added.targetHost);
+      }
+    }
+    expect(s.spies.connectHost).toHaveBeenCalledTimes(1);
+    expect(s.open.mock.calls.slice(1).every(call => call[1] === (order === 'recovering' ? '2' : '3'))).toBe(true);
+  }
+
+  it('A2 refuses a switch that returns the previous phone target', async () => {
+    const s = await catalogShell(false);
+    let finish!: (value: MobileShellState) => void;
+    s.spies.connectHost.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await s.catalog();
+    s.spies.switchHost.mockResolvedValueOnce(s.snapshot('1'));
+    await act(async () => { s.old.capabilities.hostLink!.switchTo(other); });
+    expect(s.spies.switchHost).toHaveBeenCalledExactlyOnceWith(other);
+    await act(async () => { finish(s.snapshot('2')); });
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1']);
+    expect(screen.getByRole('button', { name: '重新连接' })).toBeEnabled();
+    s.spies.connectHost.mockResolvedValueOnce({ ...s.snapshot('3'), targetHost: other, hosts: [{ ...host, targetHost: other }] });
+    await act(async () => { fireEvent.click(screen.getByText('重新连接')); });
+    expect(s.spies.connectHost).toHaveBeenLastCalledWith(other);
+    await s.verifyLive('3', s.active(), other);
+  });
+
+  it.each([false, true])('A2 drops a pending handshake on unmount (macRemote=%s)', async mac => {
+    const s = await catalogShell(mac);
+    let finish!: (value: MobileShellState) => void;
+    s.spies.connectHost.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await s.catalog();
+    s.unmount();
+    await act(async () => { finish(s.snapshot('2')); wake(); });
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(s.spies.shellState).toHaveBeenCalledTimes(1);
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1']);
+  });
+
+  it('A1 gives a mounted catalog handler priority over ordinary supervision', async () => {
+    const s = await catalogShell(false);
+    const check = vi.fn(async () => false);
+    const stop = superviseStream(s.old.connection, check);
+    s.spies.connectHost.mockResolvedValueOnce(s.snapshot('2'));
+    await s.catalog();
+    expect(check).not.toHaveBeenCalled();
+    await s.verifyLive('2');
+    stop?.();
+  });
+
+  async function earlyStream(end: string) {
+    const stream = vi.fn(async (_method: string, _params: object, _signal: AbortSignal, receive: (data: Uint8Array) => void) => {
+      if (end === 'catalog') receive(new TextEncoder().encode(
+        'event: reset\ndata: {"type":"reset","seq":1,"epoch":"e","phase":"serving","reason":"open"}\n\n'
+        + 'event: catalog\ndata: {"type":"catalog","seq":2,"epoch":"e","phase":"serving"}\n\n'));
+      return 'refused' as const;
+    });
+    const connection = createBackendConnection({ invoke: vi.fn(), stream }, { ...makeDescriptor('1'),
+      methods: [...MOBILE_METHODS, { name: 'daemon.subscribe', mode: 'server-stream', callable: true, state: 'available', mutates: false }] });
+    await act(async () => {});
+    expect(stream).toHaveBeenCalledTimes(1);
+    return connection;
+  }
+
+  it.each(['install', 'retire'])('A1 settles an early catalog only once before fallback (%s)', async action => {
+    const connection = await earlyStream('catalog');
+    const check = vi.fn(async () => false);
+    const recover = vi.fn();
+    try {
+      superviseStream(connection, check);
+      if (action === 'retire') connection.retire();
+      if ('onCatalogChange' in connections && typeof connections.onCatalogChange === 'function') {
+        connections.onCatalogChange(connection, recover);
+      }
+      await act(async () => {});
+      expect(recover).toHaveBeenCalledTimes(action === 'install' ? 1 : 0);
+      expect(check).not.toHaveBeenCalled();
+    } finally { connection.retire(); }
+  });
+
+  it.each(['catalog', 'refused'])('A1 defers only early catalog fallback during registration (%s)', async end => {
+    const check = vi.fn(async () => false);
+    const connection = await earlyStream(end);
+    try {
+      const stop = superviseStream(connection, check);
+      expect(check).toHaveBeenCalledTimes(end === 'catalog' ? 0 : 1);
+      await act(async () => {});
+      expect(check).toHaveBeenCalledTimes(1);
+      stop?.();
+    } finally { connection.retire(); }
+  });
+
+  it.each(['switch', 'disconnect', 'cached'])('A2 keeps a retired phone offline after failed %s', async action => {
+    const s = await catalogShell(false);
+    let finish!: (next: MobileShellState) => void;
+    s.spies.connectHost.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await s.catalog();
+    s.spies.switchHost.mockRejectedValueOnce(offline.error);
+    if (action === 'disconnect') s.spies.disconnectHost.mockRejectedValueOnce(offline.error);
+    const link = s.old.capabilities.hostLink!;
+    await act(async () => { if (action === 'switch') link.switchTo(other); else link.disconnect(); });
+    await act(async () => { finish(s.snapshot('2')); });
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    if (action === 'switch') expect(screen.getByRole('button', { name: '重新连接' })).toBeEnabled();
+    else {
+      expect(screen.getByText('配对并连接目标电脑')).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: '连接' })[0]).toBeEnabled();
+      expect(screen.queryByText('返回当前会话')).toBeNull();
+    }
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1']);
+  });
+
+  it.each([false, true])('A2 rejects stale or foreign catalog snapshots and revocation (macRemote=%s)', async mac => {
+    for (const change of ['generation', 'target', 'owner', 'revoked', ...(mac ? ['binding'] : [])]) {
+      const s = await catalogShell(mac);
+      const next = s.snapshot(change === 'generation' ? '1' : '2');
+      if (change === 'revoked') s.spies.connectHost.mockRejectedValueOnce(revoked);
+      else s.spies.connectHost.mockResolvedValueOnce({ ...next,
+        ...(change === 'target' ? { targetHost: other, hosts: [{ ...host, targetHost: other }] } : {}),
+        ...(change === 'owner' ? { descriptor: { ...next.descriptor, ownerScope: 'u:b' } } : {}),
+        ...(change === 'binding' ? { bindingScope: 'scope-b' } : {}),
+      });
+      await s.catalog();
+      await act(async () => { wake(); });
+      expect(screen.queryByTestId('remote-session')).toBeNull();
+      if (change === 'revoked') expect(screen.getByText('配对并连接目标电脑')).toBeInTheDocument();
+      expect(s.spies.connectHost).toHaveBeenCalledTimes(1);
+      expect(s.open.mock.calls.map(call => call[1])).toEqual(['1']);
+      s.unmount();
+    }
+  });
+
+  it.each([false, true])('A2 allows a manual retry after a catalog failure without trusting cached state (macRemote=%s)', async mac => {
+    const s = await catalogShell(mac);
+    s.spies.connectHost.mockRejectedValueOnce(offline.error).mockResolvedValueOnce(s.snapshot('2'));
+    await s.catalog();
+    await act(async () => { wake(); });
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(s.spies.connectHost).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(screen.getByText('重新连接')); });
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', '2']);
+  });
+
+  function heldState() {
+    let resolve!: (next: MobileShellState) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<MobileShellState>((accept, fail) => { resolve = accept; reject = fail; });
+    return { promise, resolve, reject };
+  }
+
+  async function scanPhoneLink() {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '扫码配对' }));
+      await screen.findByText('对准电脑上的配对二维码。');
+      await act(async () => { vi.advanceTimersByTime(300); });
+    } finally { vi.useRealTimers(); }
+  }
+
+  async function managementBaseline(s: Awaited<ReturnType<typeof catalogShell>>) {
+    await waitFor(() => expect(s.open).toHaveBeenCalledTimes(2));
+    expect(s.open.mock.calls).toStrictEqual([
+      [host.targetHost, '1', 'daemon.subscribe', { conversationId: s.conversationId }],
+      [host.targetHost, '1', 'daemon.subscribe', {}],
+    ]);
+    expect(s.close).toHaveBeenCalledExactlyOnceWith('1/1');
+    expect(s.close.mock.invocationCallOrder[0]).toBeLessThan(s.open.mock.invocationCallOrder[1]);
+    return s.open.mock.calls.length;
+  }
+
+  async function phonePairingPage(withCatalog = true) {
+    const added = { ...host, targetHost: `h.${'c'.repeat(26)}`, label: 'New', active: false, paired: false };
+    const link = example.pairingLink.replace(host.targetHost, added.targetHost);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(example.expiresAtMs - 60_000);
+    const s = await catalogShell(false, { available: () => true, start: async () => () => {}, readFrame: () => link });
+    const recovery = heldState();
+    if (withCatalog) {
+      s.spies.connectHost.mockReturnValueOnce(recovery.promise);
+      await s.catalog();
+    }
+    const actions = s.old.capabilities.hostLink!;
+    act(() => { actions.addComputer(); });
+    const baseline = withCatalog ? 0 : await managementBaseline(s);
+    const cached = s.snapshot('1');
+    const hosts = [...cached.hosts, added];
+    const waiting = { ...pending, hosts, targetHost: added.targetHost };
+    const confirmed = { ...s.snapshot('3'), targetHost: added.targetHost, hosts: [{ ...added, paired: true, active: true }] };
+    const start = async (path = 'manual') => {
+      s.spies.importIntro.mockResolvedValueOnce({ ...cached, hosts });
+      if (path === 'scan') await scanPhoneLink();
+      else {
+        fireEvent.change(screen.getByLabelText('引介码 JSON'), { target: { value: example.introCode.replace(host.targetHost, added.targetHost) } });
+        await act(async () => { fireEvent.click(screen.getByText('导入引介码')); });
+        fireEvent.change(screen.getByLabelText('选择配对目标电脑'), { target: { value: added.targetHost } });
+        fireEvent.change(screen.getByLabelText('8 位配对短码或配对码 JSON'), { target: { value: '4821 3057' } });
+        await act(async () => { fireEvent.click(screen.getByText('发起配对')); });
+      }
+      expect(s.spies.startPairing).toHaveBeenCalledExactlyOnceWith(added.targetHost, expect.any(String), expect.any(String));
+    };
+    return { ...s, actions, clock, start, waiting, confirmed, recovery, baseline };
+  }
+
+  it.each(['manual', 'timer'])('A2 shares a phone poll across both triggers with %s first', async first => {
+    const s = await phonePairingPage();
+    const request = heldState();
+    const approval = heldState();
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    s.spies.pollPairing.mockReturnValueOnce(request.promise).mockReturnValueOnce(approval.promise);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await s.start();
+      const manual = () => fireEvent.click(screen.getByText('立即检查状态'));
+      const tick = () => act(() => { vi.advanceTimersByTime(60_000); });
+      if (first === 'manual') manual(); else tick();
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+      if (first === 'manual') tick();
+      else {
+        expect(screen.getByRole('button', { name: '立即检查状态' })).toBeEnabled();
+        manual();
+      }
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('button', { name: '立即检查状态' })).toBeDisabled();
+      await act(async () => { request.resolve({ ...s.waiting, daemonVersion: 'updated' }); });
+      expect(screen.getByText(/updated/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '立即检查状态' })).toBeEnabled();
+      tick();
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+      await act(async () => { approval.resolve(s.confirmed); });
+      const current = await s.verifyLive('3', s.active(), s.confirmed.targetHost);
+      await act(async () => { s.recovery.resolve(s.snapshot('2')); });
+      tick();
+      await s.verifyLive('3', current, s.confirmed.targetHost);
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+      expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', '3']);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['pending', 'cached'])('A2 preserves a phone approval across a delayed %s status refresh', async result => {
+    const s = await phonePairingPage();
+    const refresh = heldState();
+    const approval = heldState();
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    s.spies.shellState.mockReturnValueOnce(refresh.promise);
+    s.spies.pollPairing.mockRejectedValueOnce(offline.error).mockReturnValueOnce(approval.promise);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await s.start();
+      await act(async () => { fireEvent.click(screen.getByText('立即检查状态')); });
+      expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+      act(() => { vi.advanceTimersByTime(60_000); });
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+      await act(async () => { refresh.resolve(result === 'pending' ? { ...s.waiting, daemonVersion: 'updated' } : s.snapshot('1')); });
+      if (result === 'pending') expect(screen.getByText(/updated/)).toBeInTheDocument();
+      expect(screen.getByText('等待目标电脑确认')).toBeInTheDocument();
+      expect(s.open.mock.calls.map(call => call[1])).toEqual(['1']);
+      await act(async () => { approval.resolve(s.confirmed); });
+      await s.verifyLive('3', s.active(), s.confirmed.targetHost);
+      expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', '3']);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['pending', 'error'])('A2 ignores a failed poll refresh after a newer pending result (%s)', async result => {
+    const s = await phonePairingPage(false);
+    const read = heldState();
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    await s.start();
+    s.spies.shellState.mockReturnValueOnce(read.promise);
+    s.spies.pollPairing.mockRejectedValueOnce(offline.error)
+      .mockResolvedValueOnce({ ...s.waiting, daemonVersion: 'new-version' }).mockResolvedValueOnce(s.confirmed);
+    const check = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: '立即检查状态' })); });
+    await check();
+    expect(screen.getByRole('alert')).toHaveTextContent('offline');
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    await check();
+    expect(screen.getByText(/new-version/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await act(async () => {
+      if (result === 'error') read.reject(offline.error);
+      else read.resolve({ ...s.waiting, daemonVersion: 'old-version' });
+    });
+    expect(screen.getByText(/new-version/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(s.open).toHaveBeenCalledTimes(s.baseline);
+    await check();
+    expect(s.spies.pollPairing).toHaveBeenCalledTimes(3);
+    await s.verifyLive('3', s.active(), s.confirmed.targetHost);
+    expect(s.open.mock.calls.slice(s.baseline).map(call => call[1])).toEqual(['3']);
+  });
+
+  it('A2 keeps the only approval in flight across a refreshed deadline', async () => {
+    const s = await phonePairingPage(false);
+    const read = heldState();
+    const approval = heldState();
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    s.spies.shellState.mockReturnValueOnce(read.promise);
+    s.spies.pollPairing.mockRejectedValueOnce(offline.error).mockReturnValueOnce(approval.promise);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await s.start();
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '立即检查状态' })); });
+      expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+      act(() => { vi.advanceTimersByTime(60_000); });
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+      await act(async () => { read.resolve({ ...s.waiting, expiresAtMs: s.waiting.expiresAtMs + 1000 }); });
+      expect(screen.getByText('等待目标电脑确认')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '立即检查状态' }));
+      act(() => { vi.advanceTimersByTime(60_000); });
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+      expect(s.open).toHaveBeenCalledTimes(s.baseline);
+      await act(async () => { approval.resolve(s.confirmed); });
+      await s.verifyLive('3', s.active(), s.confirmed.targetHost);
+      expect(s.open.mock.calls.slice(s.baseline).map(call => call[1])).toEqual(['3']);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['reject', 'cached', 'pending'])('A2 retries the real rescan button after a failed exit (%s)', async result => {
+    const s = await phonePairingPage(false);
+    const late = heldState();
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    s.spies.pollPairing.mockReturnValueOnce(late.promise);
+    await s.start();
+    fireEvent.click(screen.getByRole('button', { name: '立即检查状态' }));
+    expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+    if (result === 'reject') s.spies.disconnectHost.mockRejectedValueOnce(offline.error);
+    else s.spies.disconnectHost.mockResolvedValueOnce(result === 'cached' ? s.confirmed : s.waiting);
+    s.spies.disconnectHost.mockResolvedValueOnce(empty);
+    const rescan = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新扫码' })); });
+    await rescan();
+    expect(screen.getByRole('alert')).toHaveTextContent(result === 'reject' ? 'offline' : '未能结束等待');
+    expect(screen.getByRole('button', { name: '重新扫码' })).toBeEnabled();
+    await act(async () => { late.resolve(s.confirmed); });
+    expect(screen.getByText('等待目标电脑确认')).toBeInTheDocument();
+    await rescan();
+    expect(s.spies.disconnectHost).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: '扫码配对' })).toBeEnabled();
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(s.open).toHaveBeenCalledTimes(s.baseline);
+  });
+
+  const manualCheck = () => fireEvent.click(screen.getByRole('button', { name: '立即检查状态' }));
+  const rejectedPairing = { code: 'PREVIEW_EXPIRED', data: { reason: 'pairing-rejected' },
+    message: 'invalidated', dispatch: 'dispatched' } as const;
+
+  it.each(['slow', 'failed', 'expired', 'unauthorized'])('A2 stops a terminal phone check before another tick or click (%s)', async order => {
+    const s = await phonePairingPage(false);
+    const poll = heldState();
+    const read = heldState();
+    const error = order === 'unauthorized' ? revoked : order === 'expired' ? { ...rejectedPairing, data: undefined } : rejectedPairing;
+    const reason = order === 'unauthorized' ? 'revoked' : order === 'expired' ? '配对码已失效' : '电脑拒绝了配对';
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    s.spies.pollPairing.mockReturnValueOnce(poll.promise).mockRejectedValue({ ...missingPair, code: 'INVALID_ARGUMENT' });
+    s.spies.shellState.mockReturnValueOnce(read.promise);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await s.start();
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+        expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+        poll.reject(error);
+        await poll.promise.catch(() => {});
+        await Promise.resolve();
+        const old = screen.queryByRole('button', { name: '立即检查状态' });
+        if (old) {
+          expect(old).toBeEnabled();
+          fireEvent.click(old);
+        }
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(screen.queryByText('等待目标电脑确认')).toBeNull();
+      expect(screen.getByRole('alert')).toHaveTextContent(reason);
+      await act(async () => {
+        if (order === 'failed') {
+          void read.promise.catch(() => {});
+          read.reject(offline.error);
+        } else read.resolve(s.waiting);
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+      expect(s.spies.shellState).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('alert')).toHaveTextContent(reason);
+      expect(screen.queryByRole('button', { name: '立即检查状态' })).toBeNull();
+      expect(screen.getByRole('button', { name: '扫码配对' })).toBeEnabled();
+      expect(s.open).toHaveBeenCalledTimes(s.baseline);
+    } finally { vi.useRealTimers(); }
+    s.spies.startPairing.mockClear().mockResolvedValueOnce(s.waiting);
+    await s.start('scan');
+    expect(screen.getByText('等待目标电脑确认')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each(['pending', 'failed'])('A2 keeps rejection ahead of an outstanding transient refresh (%s)', async order => {
+    const s = await phonePairingPage(false);
+    const read = heldState();
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    s.spies.shellState.mockReturnValueOnce(read.promise);
+    s.spies.pollPairing.mockRejectedValueOnce(offline.error).mockRejectedValueOnce(rejectedPairing);
+    await s.start();
+    await act(async () => { manualCheck(); });
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('alert')).toHaveTextContent('offline');
+    await act(async () => { manualCheck(); });
+    expect(screen.getByRole('alert')).toHaveTextContent('电脑拒绝了配对');
+    await act(async () => {
+      if (order === 'failed') read.reject(offline.error);
+      else read.resolve({ ...s.waiting, expiresAtMs: s.waiting.expiresAtMs + 1000 });
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('电脑拒绝了配对');
+    expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: '扫码配对' })).toBeEnabled();
+  });
+
+  it('A2 accepts the only approval started by the old timer before deadline layout commits', async () => {
+    const s = await phonePairingPage(false);
+    const read = heldState();
+    const approval = heldState();
+    const expiresAtMs = s.waiting.expiresAtMs + 4000;
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    s.spies.shellState.mockReturnValueOnce(read.promise);
+    s.spies.pollPairing.mockRejectedValueOnce(offline.error).mockReturnValueOnce(approval.promise);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await s.start();
+      await act(async () => { manualCheck(); });
+      expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        read.resolve({ ...s.waiting, expiresAtMs });
+        await read.promise;
+        expect(screen.getByText(/截止时间戳/)).toHaveTextContent(String(s.waiting.expiresAtMs));
+        vi.advanceTimersByTime(60_000);
+        expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+      });
+      expect(screen.getByText(/截止时间戳/)).toHaveTextContent(String(expiresAtMs));
+      manualCheck();
+      expect(screen.getByRole('button', { name: '立即检查状态' })).toBeDisabled();
+      act(() => { vi.advanceTimersByTime(60_000); });
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+      await act(async () => { approval.resolve(s.confirmed); });
+      await s.verifyLive('3', s.active(), s.confirmed.targetHost);
+      expect(s.open.mock.calls.slice(s.baseline).map(call => call[1])).toEqual(['3']);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['manual', 'tick'])('A2 keeps the updated deadline across another timeout and a third check (%s)', async trigger => {
+    const s = await phonePairingPage(false);
+    const first = heldState();
+    const second = heldState();
+    const retry = heldState();
+    const approval = heldState();
+    const expiresAtMs = s.waiting.expiresAtMs + 3000;
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    s.spies.shellState.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    s.spies.pollPairing.mockRejectedValueOnce(offline.error).mockReturnValueOnce(retry.promise).mockReturnValueOnce(approval.promise);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await s.start();
+      await act(async () => { manualCheck(); });
+      manualCheck();
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        first.resolve({ ...s.waiting, expiresAtMs });
+        await first.promise;
+        retry.reject(offline.error);
+        await retry.promise.catch(() => {});
+        if (trigger === 'tick') vi.advanceTimersByTime(60_000);
+      });
+      expect(s.spies.shellState).toHaveBeenCalledTimes(3);
+      expect(screen.getByText(/截止时间戳/)).toHaveTextContent(String(expiresAtMs));
+      if (trigger === 'manual') {
+        expect(screen.getByRole('button', { name: '立即检查状态' })).toBeEnabled();
+        manualCheck();
+      }
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(3);
+      act(() => { vi.advanceTimersByTime(60_000); });
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(3);
+      await act(async () => { approval.resolve(s.confirmed); });
+      const live = await s.verifyLive('3', s.active(), s.confirmed.targetHost);
+      await act(async () => { second.resolve(s.waiting); });
+      await s.verifyLive('3', live, s.confirmed.targetHost);
+      expect(s.open.mock.calls.slice(s.baseline).map(call => call[1])).toEqual(['3']);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('A2 stops at a shortened deadline and never copies it into the next scan', async () => {
+    const s = await phonePairingPage(false);
+    const read = heldState();
+    const { clock } = s;
+    const start = s.waiting.expiresAtMs - 60_000;
+    const expiresAtMs = start + 800;
+    s.spies.startPairing.mockResolvedValue(s.waiting);
+    s.spies.shellState.mockReturnValueOnce(read.promise);
+    s.spies.pollPairing.mockRejectedValueOnce(offline.error);
+    s.spies.disconnectHost.mockResolvedValueOnce(empty);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+    try {
+      clock.mockReturnValue(start);
+      await s.start();
+      await act(async () => { manualCheck(); });
+      await act(async () => { read.resolve({ ...s.waiting, expiresAtMs }); });
+      expect(screen.getByText(/截止时间戳/)).toHaveTextContent(String(expiresAtMs));
+      clock.mockReturnValue(expiresAtMs - 1);
+      act(() => { vi.advanceTimersByTime(799); });
+      expect(screen.getByRole('button', { name: '立即检查状态' })).toBeEnabled();
+      clock.mockReturnValue(expiresAtMs);
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(screen.getByRole('alert')).toHaveTextContent('配对码已过期');
+      expect(screen.queryByRole('button', { name: '立即检查状态' })).toBeNull();
+      act(() => { vi.advanceTimersByTime(60_000); });
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新扫码' })); });
+      expect(screen.getByRole('button', { name: '扫码配对' })).toBeEnabled();
+    } finally { vi.useRealTimers(); }
+    s.spies.startPairing.mockClear();
+    await s.start('scan');
+    expect(screen.getByText(/截止时间戳/)).toHaveTextContent(String(s.waiting.expiresAtMs));
+    expect(screen.getByRole('button', { name: '立即检查状态' })).toBeEnabled();
+  });
+
+  it('A2 discards a delayed deadline and approval across a new scan for the same target', async () => {
+    const s = await phonePairingPage(false);
+    const read = heldState();
+    const old = heldState();
+    s.spies.startPairing.mockResolvedValue(s.waiting);
+    s.spies.shellState.mockReturnValueOnce(read.promise);
+    s.spies.pollPairing.mockRejectedValueOnce(offline.error).mockReturnValueOnce(old.promise).mockResolvedValueOnce(s.confirmed);
+    s.spies.disconnectHost.mockResolvedValueOnce(empty);
+    await s.start();
+    await act(async () => { manualCheck(); });
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    manualCheck();
+    expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新扫码' })); });
+    s.spies.startPairing.mockClear();
+    await s.start('scan');
+    await act(async () => {
+      read.resolve({ ...s.waiting, expiresAtMs: Date.now() - 1 });
+      old.resolve(s.confirmed);
+    });
+    expect(screen.getByText(/截止时间戳/)).toHaveTextContent(String(s.waiting.expiresAtMs));
+    expect(s.open).toHaveBeenCalledTimes(s.baseline);
+    await act(async () => { manualCheck(); });
+    expect(s.spies.pollPairing).toHaveBeenCalledTimes(3);
+    await s.verifyLive('3', s.active(), s.confirmed.targetHost);
+  });
+
+  it('A2 blocks duplicate checks until an abandoned poll settles after failed rescan', async () => {
+    const s = await phonePairingPage(false);
+    const old = heldState();
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    s.spies.disconnectHost.mockRejectedValueOnce(offline.error);
+    s.spies.pollPairing.mockReturnValueOnce(old.promise).mockResolvedValueOnce(s.confirmed);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await s.start();
+      manualCheck();
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新扫码' })); });
+      expect(screen.getByRole('button', { name: '重新扫码' })).toBeEnabled();
+      const button = screen.getByRole('button', { name: '立即检查状态' });
+      if (!button.hasAttribute('disabled')) fireEvent.click(button);
+      act(() => { vi.advanceTimersByTime(120_000); });
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+      await act(async () => { old.resolve(s.confirmed); });
+      expect(screen.getByText('等待目标电脑确认')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '立即检查状态' })).toBeEnabled();
+      await act(async () => { manualCheck(); });
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+      await s.verifyLive('3', s.active(), s.confirmed.targetHost);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['approval-first', 'exit-first'])('A2 refuses a cached abandoned approval after failed rescan (%s)', async order => {
+    const s = await phonePairingPage(false);
+    const poll = heldState();
+    const exit = heldState();
+    const next = { ...s.confirmed, descriptor: s.snapshot('4').descriptor };
+    s.spies.startPairing.mockResolvedValue(s.waiting);
+    s.spies.disconnectHost.mockReturnValueOnce(exit.promise).mockResolvedValueOnce(empty);
+    s.spies.pollPairing.mockImplementationOnce(async () => {
+      const approved = await poll.promise;
+      s.setState(approved);
+      return approved;
+    }).mockRejectedValueOnce({ ...missingPair, code: 'INVALID_ARGUMENT', message: 'no pending pairing request' })
+      .mockResolvedValueOnce(next);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await s.start();
+      manualCheck();
+      fireEvent.click(screen.getByRole('button', { name: '重新扫码' }));
+      expect(s.spies.disconnectHost).toHaveBeenCalledTimes(1);
+      const approve = () => act(async () => { poll.resolve(s.confirmed); });
+      const failExit = () => act(async () => { exit.reject(offline.error); });
+      if (order === 'approval-first') { await approve(); await failExit(); }
+      else { await failExit(); await approve(); }
+      expect(screen.getByText('等待目标电脑确认')).toBeInTheDocument();
+      expect(s.spies.shellState).toHaveBeenCalledTimes(1);
+      await act(async () => { vi.advanceTimersByTime(60_000); });
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+      expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+      await expect(s.spies.shellState.mock.results[1].value).resolves.toBe(s.confirmed);
+      expect(screen.getByText('等待目标电脑确认')).toBeInTheDocument();
+      expect(screen.queryByTestId('remote-session')).toBeNull();
+      expect(s.open).toHaveBeenCalledTimes(s.baseline);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新扫码' })); });
+      expect(s.spies.disconnectHost).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('button', { name: '扫码配对' })).toBeEnabled();
+    } finally { vi.useRealTimers(); }
+    s.spies.startPairing.mockClear();
+    await s.start('scan');
+    expect(s.open).toHaveBeenCalledTimes(s.baseline);
+    await act(async () => { manualCheck(); });
+    expect(s.spies.pollPairing).toHaveBeenCalledTimes(3);
+    await s.verifyLive('4', s.active(), next.targetHost);
+    expect(s.open.mock.calls.slice(s.baseline).map(call => call[1])).toEqual(['4']);
+  });
+
+  it.each(['exit-rejected', 'exit-unauthorized', 'poll-rejected', 'poll-unauthorized'])('A2 ends a live round on terminal failure across a failed exit (%s)', async order => {
+    const s = await phonePairingPage(false);
+    const poll = heldState();
+    const exit = heldState();
+    const exitFirst = order.startsWith('exit-');
+    const unauthorized = order.endsWith('unauthorized');
+    const reason = unauthorized ? 'revoked' : '电脑拒绝了配对';
+    s.spies.startPairing.mockResolvedValue(s.waiting);
+    s.spies.pollPairing.mockReturnValueOnce(poll.promise).mockRejectedValue({ ...missingPair, code: 'INVALID_ARGUMENT' });
+    s.spies.disconnectHost.mockReturnValueOnce(exit.promise);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await s.start();
+      act(() => { vi.advanceTimersByTime(60_000); });
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+      const old = screen.getByRole('button', { name: '立即检查状态' });
+      fireEvent.click(screen.getByRole('button', { name: '重新扫码' }));
+      expect(s.spies.disconnectHost).toHaveBeenCalledTimes(1);
+      if (exitFirst) {
+        await act(async () => { exit.reject(offline.error); });
+        expect(old).toBeEnabled();
+      }
+      await act(async () => {
+        poll.reject(unauthorized ? revoked : rejectedPairing);
+        await poll.promise.catch(() => {});
+        fireEvent.click(old);
+        vi.advanceTimersByTime(60_000);
+      });
+      if (!exitFirst) await act(async () => { exit.reject(offline.error); });
+      act(() => { vi.advanceTimersByTime(120_000); });
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+      expect(s.spies.shellState).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('等待目标电脑确认')).toBeNull();
+      expect(screen.getByRole('alert')).toHaveTextContent(reason);
+      expect(screen.getByRole('button', { name: '扫码配对' })).toBeEnabled();
+      expect(s.open).toHaveBeenCalledTimes(s.baseline);
+    } finally { vi.useRealTimers(); }
+    s.spies.startPairing.mockClear();
+    await s.start('scan');
+    expect(screen.getByText('等待目标电脑确认')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each(['rejected', 'expired', 'unauthorized'])('A2 shows a terminal refresh before the later poll rejection (%s)', async kind => {
+    const s = await phonePairingPage(false);
+    const read = heldState();
+    const poll = heldState();
+    const lastError = kind === 'unauthorized' ? revoked : kind === 'expired' ? { ...rejectedPairing, data: undefined } : rejectedPairing;
+    const reason = kind === 'unauthorized' ? 'revoked' : kind === 'expired' ? '配对码已失效' : '电脑拒绝了配对';
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    s.spies.shellState.mockReturnValueOnce(read.promise);
+    s.spies.pollPairing.mockRejectedValueOnce(offline.error).mockReturnValueOnce(poll.promise);
+    await s.start();
+    await act(async () => { manualCheck(); });
+    expect(screen.getByRole('alert')).toHaveTextContent('offline');
+    manualCheck();
+    expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+    await act(async () => { read.resolve({ ...empty, hosts: s.waiting.hosts, lastError }); });
+    expect(screen.getByRole('alert')).toHaveTextContent(reason);
+    expect(screen.getByRole('button', { name: '扫码配对' })).toBeEnabled();
+    await act(async () => { poll.reject(kind === 'rejected' ? revoked : rejectedPairing); });
+    expect(screen.getByRole('alert')).toHaveTextContent(reason);
+    expect(screen.queryByText('等待目标电脑确认')).toBeNull();
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    expect(s.open).toHaveBeenCalledTimes(s.baseline);
+  });
+
+  it.each(['exit', 'new-round'])('A2 ignores a terminal poll after successful rescan (%s)', async when => {
+    const s = await phonePairingPage(false);
+    const poll = heldState();
+    s.spies.startPairing.mockResolvedValue(s.waiting);
+    s.spies.pollPairing.mockReturnValueOnce(poll.promise).mockResolvedValueOnce(s.confirmed);
+    s.spies.disconnectHost.mockResolvedValueOnce(empty);
+    await s.start();
+    manualCheck();
+    expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新扫码' })); });
+    if (when === 'exit') await act(async () => { poll.reject(rejectedPairing); });
+    expect(screen.getByRole('button', { name: '扫码配对' })).toBeEnabled();
+    expect(screen.queryByRole('alert')).toBeNull();
+    s.spies.startPairing.mockClear();
+    await s.start('scan');
+    if (when === 'new-round') await act(async () => { poll.reject(revoked); });
+    expect(screen.getByText('等待目标电脑确认')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(s.spies.shellState).toHaveBeenCalledTimes(1);
+    await act(async () => { manualCheck(); });
+    await s.verifyLive('3', s.active(), s.confirmed.targetHost);
+  });
+
+  it.each(['extended', 'shortened'])('A2 checks the accepted deadline between two cutoffs before layout (%s)', async change => {
+    const s = await phonePairingPage(false);
+    const read = heldState();
+    const poll = heldState();
+    const extended = change === 'extended';
+    const prior = s.waiting.expiresAtMs;
+    const expiresAtMs = prior + (extended ? 4000 : -4000);
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    s.spies.shellState.mockReturnValueOnce(read.promise);
+    s.spies.pollPairing.mockRejectedValueOnce(offline.error).mockReturnValueOnce(poll.promise);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await s.start();
+      await act(async () => { manualCheck(); });
+      expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        read.resolve({ ...s.waiting, expiresAtMs });
+        await read.promise;
+        s.clock.mockReturnValue((prior + expiresAtMs) / 2);
+        expect(screen.getByText(/截止时间戳/)).toHaveTextContent(String(prior));
+        vi.advanceTimersByTime(60_000);
+        expect(s.spies.pollPairing).toHaveBeenCalledTimes(extended ? 2 : 1);
+      });
+      expect(screen.getByText(/截止时间戳/)).toHaveTextContent(String(expiresAtMs));
+      if (extended) {
+        await act(async () => { poll.resolve(s.confirmed); });
+        await s.verifyLive('3', s.active(), s.confirmed.targetHost);
+      } else {
+        expect(screen.getByRole('alert')).toHaveTextContent('配对码已过期');
+        expect(screen.queryByRole('button', { name: '立即检查状态' })).toBeNull();
+        act(() => { vi.advanceTimersByTime(60_000); });
+        expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+        expect(s.open).toHaveBeenCalledTimes(s.baseline);
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['timeout', 'terminal', 'exit-success', 'exit-failure'])('A2 releases phone wait timers and ignores late results on unmount (%s)', async result => {
+    const s = await phonePairingPage(false);
+    const poll = heldState();
+    const exit = heldState();
+    const exiting = result.startsWith('exit-');
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    s.spies.pollPairing.mockReturnValueOnce(poll.promise);
+    s.spies.disconnectHost.mockReturnValueOnce(exit.promise);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+    try {
+      await s.start();
+      manualCheck();
+      if (exiting) fireEvent.click(screen.getByRole('button', { name: '重新扫码' }));
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+      expect(s.spies.disconnectHost).toHaveBeenCalledTimes(exiting ? 1 : 0);
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      s.unmount();
+      expect(vi.getTimerCount()).toBe(0);
+      await act(async () => {
+        if (result === 'exit-success') exit.resolve(empty);
+        if (result === 'exit-failure') exit.reject(offline.error);
+        if (exiting) poll.resolve(s.confirmed);
+        else poll.reject(result === 'timeout' ? offline.error : rejectedPairing);
+      });
+      expect(vi.getTimerCount()).toBe(0);
+      act(() => { vi.advanceTimersByTime(120_000); });
+      expect(s.spies.shellState).toHaveBeenCalledTimes(1);
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+      expect(s.open).toHaveBeenCalledTimes(s.baseline);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('A2 keeps the latest pending details after an immediate failed-poll refresh', async () => {
+    const s = await phonePairingPage(false);
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    await s.start();
+    s.spies.pollPairing.mockRejectedValueOnce(offline.error).mockResolvedValueOnce(s.confirmed);
+    s.spies.shellState.mockResolvedValueOnce({ ...s.waiting, daemonVersion: 'refreshed' });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '立即检查状态' })); });
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/refreshed/)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('offline');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '立即检查状态' })); });
+    expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+    await s.verifyLive('3', s.active(), s.confirmed.targetHost);
+    expect(s.open.mock.calls.slice(s.baseline).map(call => call[1])).toEqual(['3']);
+  });
+
+  it('A2 keeps phone confirmation scoped to the current round even for the same target', async () => {
+    const s = await phonePairingPage();
+    const old = heldState();
+    const current = heldState();
+    s.spies.startPairing.mockResolvedValue(s.waiting);
+    s.spies.pollPairing.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+    await s.start();
+    fireEvent.click(screen.getByText('立即检查状态'));
+    expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+    s.spies.disconnectHost.mockResolvedValueOnce(offline);
+    await act(async () => { s.actions.disconnect(); });
+    expect(screen.getByRole('button', { name: '扫码配对' })).toBeEnabled();
+    s.spies.startPairing.mockClear();
+    await s.start();
+    fireEvent.click(screen.getByText('立即检查状态'));
+    expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+    await act(async () => { old.resolve(s.confirmed); });
+    expect(screen.getByRole('button', { name: '立即检查状态' })).toBeDisabled();
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1']);
+    await act(async () => { current.resolve({ ...s.confirmed, descriptor: s.snapshot('4').descriptor }); });
+    await s.verifyLive('4', s.active(), s.confirmed.targetHost);
+  });
+
+  it('A2 does not start phone pairing after a delayed scan import outlives its mount', async () => {
+    const s = await phonePairingPage();
+    const intro = heldState();
+    s.spies.importIntro.mockReturnValueOnce(intro.promise);
+    await scanPhoneLink();
+    expect(s.spies.importIntro).toHaveBeenCalledTimes(1);
+    expect(s.spies.startPairing).not.toHaveBeenCalled();
+    s.unmount();
+    await act(async () => { intro.resolve({ ...s.snapshot('1'), hosts: s.waiting.hosts }); });
+    expect(s.spies.startPairing).not.toHaveBeenCalled();
+    expect(s.spies.pollPairing).not.toHaveBeenCalled();
+  });
+
+  it.each(['manual', 'scan'])('A2 discards a late %s pairing after switching phone targets', async path => {
+    const s = await phonePairingPage();
+    const pairing = heldState();
+    s.spies.startPairing.mockReturnValueOnce(pairing.promise);
+    await s.start(path);
+    s.spies.switchHost.mockResolvedValueOnce({ ...s.snapshot('4'), targetHost: other, hosts: [{ ...host, targetHost: other }] });
+    await act(async () => { s.actions.switchTo(other); });
+    const current = await s.verifyLive('4', s.active(), other);
+    await act(async () => { pairing.resolve(s.waiting); });
+    await s.verifyLive('4', current, other);
+    expect(screen.queryByText('等待目标电脑确认')).toBeNull();
+  });
+
+  it.each(['manual', 'scan'])('A2 discards a late %s pairing after phone disconnect', async path => {
+    const s = await phonePairingPage();
+    const pairing = heldState();
+    s.spies.startPairing.mockReturnValueOnce(pairing.promise);
+    await s.start(path);
+    s.spies.disconnectHost.mockResolvedValueOnce(offline);
+    await act(async () => { s.actions.disconnect(); });
+    expect(s.spies.disconnectHost).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: '扫码配对' })).toBeEnabled();
+    await act(async () => { pairing.resolve(s.waiting); });
+    expect(screen.getByRole('button', { name: '扫码配对' })).toBeEnabled();
+    expect(screen.queryByText('等待目标电脑确认')).toBeNull();
+    expect(screen.queryByText('返回当前会话')).toBeNull();
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1']);
+  });
+
+  it.each(['import', 'manual', 'scan'])('A2 ignores a stale phone %s error and keeps the newer action busy', async path => {
+    const s = await phonePairingPage();
+    const stale = heldState();
+    const disconnect = heldState();
+    if (path === 'import') {
+      s.spies.importIntro.mockReturnValueOnce(stale.promise);
+      fireEvent.change(screen.getByLabelText('引介码 JSON'), { target: { value: example.introCode } });
+      fireEvent.click(screen.getByText('导入引介码'));
+      expect(s.spies.importIntro).toHaveBeenCalledTimes(1);
+    } else {
+      s.spies.startPairing.mockReturnValueOnce(stale.promise);
+      await s.start(path);
+    }
+    s.spies.disconnectHost.mockReturnValueOnce(disconnect.promise);
+    act(() => { s.actions.disconnect(); });
+    expect(s.spies.disconnectHost).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: '扫码配对' })).toBeDisabled();
+    await act(async () => { stale.reject(offline.error); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: '扫码配对' })).toBeDisabled();
+    await act(async () => { disconnect.resolve(offline); });
+    expect(screen.getByRole('button', { name: '扫码配对' })).toBeEnabled();
+  });
+
+  async function retiringPhone(revoke = false) {
+    vi.spyOn(Date, 'now').mockReturnValue(example.expiresAtMs - 60_000);
+    const s = await catalogShell(false, { available: () => true, start: async () => () => {}, readFrame: () => example.pairingLink });
+    const request = heldState();
+    const refresh = heldState();
+    s.spies.invoke.mockReturnValueOnce(request.promise);
+    s.spies.shellState.mockReturnValueOnce(refresh.promise);
+    const read = s.old.connection.client.daemon.status({});
+    expect(s.spies.invoke).toHaveBeenLastCalledWith(host.targetHost, '1', 'daemon.status', {});
+    act(() => { s.old.capabilities.hostLink!.addComputer(); });
+    expect(screen.getByText('返回当前会话')).toBeInTheDocument();
+    const baseline = await managementBaseline(s);
+    const error = revoke ? revoked : { ...missingPair, code: 'BACKEND_CONNECTION_RETIRED' };
+    await act(async () => {
+      request.reject(error);
+      await expect(read).rejects.toMatchObject({ code: error.code });
+    });
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    expect(s.open.mock.calls.slice(baseline)).toEqual([]);
+    return { ...s, refresh, baseline };
+  }
+
+  it.each(['manual', 'scan'])('A2 consumes the retired phone snapshot during a %s import', async path => {
+    const scan = path === 'scan';
+    const s = await retiringPhone(scan);
+    const intro = heldState();
+    s.spies.importIntro.mockReturnValueOnce(intro.promise);
+    if (scan) await scanPhoneLink();
+    else {
+      fireEvent.change(screen.getByLabelText('引介码 JSON'), { target: { value: example.introCode } });
+      fireEvent.click(screen.getByText('导入引介码'));
+    }
+    expect(s.spies.importIntro).toHaveBeenCalledTimes(1);
+    expect(s.spies.startPairing).not.toHaveBeenCalled();
+    await act(async () => {
+      s.refresh.resolve(scan ? { ...imported, notice: 'permission removed' }
+        : { ...offline, hosts: [{ ...host, active: false, label: 'Offline PC' }] });
+    });
+    expect(screen.queryByText('返回当前会话')).toBeNull();
+    expect(screen.getByText(scan ? 'permission removed' : 'Offline PC')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '扫码配对' })).toBeDisabled();
+    s.spies.startPairing.mockResolvedValueOnce(pending);
+    await act(async () => { intro.resolve(s.snapshot('1')); });
+    expect(screen.queryByText('返回当前会话')).toBeNull();
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    if (scan) {
+      expect(s.spies.startPairing).toHaveBeenCalledExactlyOnceWith(host.targetHost, example.pairingCode, expect.any(String));
+      s.spies.pollPairing.mockResolvedValueOnce(s.snapshot('2'));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '立即检查状态' })); });
+    } else {
+      s.spies.connectHost.mockResolvedValueOnce(s.snapshot('2'));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '连接' })); });
+      expect(s.spies.connectHost).toHaveBeenCalledExactlyOnceWith(host.targetHost);
+    }
+    await s.verifyLive('2');
+    expect(s.open.mock.calls.slice(s.baseline).map(call => call[1])).toEqual(['2']);
+  });
+
+  it.each(['cached', 'pending', 'switch', 'disconnect'])('A2 fences the retired phone status read on %s', async path => {
+    const s = await retiringPhone();
+    const link = s.old.capabilities.hostLink!;
+    if (path === 'pending') {
+      s.spies.startPairing.mockResolvedValueOnce(pending);
+      await scanPhoneLink();
+      expect(screen.getByText('等待目标电脑确认')).toBeInTheDocument();
+    } else if (path === 'switch') {
+      s.spies.switchHost.mockResolvedValueOnce({ ...s.snapshot('4'), targetHost: other, hosts: [{ ...host, targetHost: other }] });
+      await act(async () => { link.switchTo(other); });
+      await s.verifyLive('4', s.active(), other);
+    } else if (path === 'disconnect') {
+      s.spies.disconnectHost.mockResolvedValueOnce(offline);
+      await act(async () => { link.disconnect(); });
+      expect(s.spies.disconnectHost).toHaveBeenCalledTimes(1);
+    }
+    const current = s.active();
+    await act(async () => { s.refresh.resolve(path === 'cached' ? s.snapshot('1') : { ...imported, notice: 'stale retirement' }); });
+    expect(screen.queryByText('stale retirement')).toBeNull();
+    expect(screen.queryByText('返回当前会话')).toBeNull();
+    if (path === 'switch') {
+      await s.verifyLive('4', current, other);
+      expect(s.open.mock.calls.slice(s.baseline).map(call => call[1])).toEqual(['4']);
+      return;
+    }
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(s.open.mock.calls.slice(s.baseline)).toEqual([]);
+    if (path === 'pending') expect(screen.getByText('等待目标电脑确认')).toBeInTheDocument();
+    else expect(screen.getAllByRole('button', { name: '连接' })[0]).toBeEnabled();
+  });
+
+  it.each(['reject', 'cached', 'pending'])('A2 can restart phone pairing after a failed pending disconnect (%s)', async result => {
+    const s = await phonePairingPage(false);
+    const late = heldState();
+    s.spies.startPairing.mockResolvedValue(s.waiting);
+    s.spies.pollPairing.mockReturnValueOnce(late.promise);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await s.start();
+      fireEvent.click(screen.getByRole('button', { name: '立即检查状态' }));
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+      if (result === 'reject') s.spies.disconnectHost.mockRejectedValueOnce(offline.error);
+      else s.spies.disconnectHost.mockResolvedValueOnce(result === 'cached' ? s.confirmed : s.waiting);
+      await act(async () => { s.actions.disconnect(); });
+      expect(s.spies.disconnectHost).toHaveBeenCalledTimes(1);
+      await act(async () => { late.resolve(s.confirmed); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+      expect(screen.queryByText('等待目标电脑确认')).toBeNull();
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(1);
+      expect(s.open.mock.calls.slice(s.baseline)).toEqual([]);
+      expect(screen.queryByTestId('remote-session')).toBeNull();
+      expect(screen.getByRole('button', { name: '扫码配对' })).toBeEnabled();
+      s.spies.startPairing.mockClear();
+      await s.start();
+      s.spies.pollPairing.mockResolvedValueOnce({ ...s.confirmed, descriptor: s.snapshot('4').descriptor });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '立即检查状态' })); });
+      expect(s.spies.pollPairing).toHaveBeenCalledTimes(2);
+      await s.verifyLive('4', s.active(), s.confirmed.targetHost);
+      expect(s.open.mock.calls.slice(s.baseline).map(call => call[1])).toEqual(['4']);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['manual', 'scan'])('A2 rejects a foreign first pending reply to a %s phone request', async path => {
+    const s = await phonePairingPage(false);
+    s.spies.startPairing.mockResolvedValueOnce({ ...s.waiting, targetHost: other });
+    await s.start(path);
+    expect(screen.queryByText('等待目标电脑确认')).toBeNull();
+    expect(screen.queryByText('返回当前会话')).toBeNull();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(s.spies.pollPairing).not.toHaveBeenCalled();
+    expect(s.open.mock.calls.slice(s.baseline)).toEqual([]);
+    s.spies.startPairing.mockClear().mockResolvedValueOnce(s.waiting);
+    await s.start();
+    s.spies.pollPairing.mockResolvedValueOnce(s.confirmed);
+    await act(async () => { fireEvent.click(screen.getByText('立即检查状态')); });
+    await s.verifyLive('3', s.active(), s.confirmed.targetHost);
+    expect(s.open.mock.calls.slice(s.baseline).map(call => call[1])).toEqual(['3']);
+  });
+
+  it.each(['foreign', 'matching'])('A2 checks a %s phone status read after a failed poll without catalog recovery', async result => {
+    const s = await phonePairingPage(false);
+    s.spies.startPairing.mockResolvedValueOnce(s.waiting);
+    await s.start();
+    s.spies.pollPairing.mockRejectedValueOnce(offline.error).mockResolvedValueOnce(s.confirmed);
+    s.spies.shellState.mockResolvedValueOnce(result === 'matching' ? s.confirmed : s.snapshot('2'));
+    await act(async () => { fireEvent.click(screen.getByText('立即检查状态')); });
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    if (result === 'foreign') {
+      expect(screen.getByText('等待目标电脑确认')).toBeInTheDocument();
+      expect(s.open.mock.calls.slice(s.baseline)).toEqual([]);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '立即检查状态' })); });
+    }
+    await s.verifyLive('3', s.active(), s.confirmed.targetHost);
+    expect(s.open.mock.calls.slice(s.baseline).map(call => call[1])).toEqual(['3']);
+  });
+
+  it.each(['connected', 'disconnected'])('A2 refuses a foreign %s status after a failed phone switch outside recovery', async status => {
+    const s = await catalogShell(false);
+    s.spies.switchHost.mockRejectedValueOnce(offline.error);
+    s.spies.shellState.mockResolvedValueOnce(status === 'connected' ? s.snapshot('2') : offline);
+    await act(async () => { s.old.capabilities.hostLink!.switchTo(other); });
+    expect(s.spies.switchHost).toHaveBeenCalledExactlyOnceWith(other);
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(s.open).toHaveBeenCalledTimes(1);
+    s.spies.connectHost.mockResolvedValueOnce({ ...s.snapshot('4'), targetHost: other, hosts: [{ ...host, targetHost: other }] });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新连接' })); });
+    expect(s.spies.connectHost).toHaveBeenCalledExactlyOnceWith(other);
+    await s.verifyLive('4', s.active(), other);
+  });
+
+  it.each(['offline', 'error'])('A2 honors the last selected phone target across a held switch refresh (%s)', async result => {
+    const s = await catalogShell(false);
+    const read = heldState();
+    s.spies.switchHost.mockRejectedValueOnce(offline.error);
+    s.spies.shellState.mockReturnValueOnce(read.promise);
+    s.spies.connectHost.mockResolvedValueOnce(s.snapshot('4'));
+    await act(async () => { s.old.capabilities.hostLink!.switchTo(other); });
+    expect(s.spies.switchHost).toHaveBeenCalledExactlyOnceWith(other);
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
+    fireEvent.click(screen.getByRole('button', { name: '管理或配对电脑' }));
+    const choices = screen.getAllByRole('button', { name: '连接' });
+    expect(choices).toHaveLength(2);
+    expect(choices[0].closest('li')).toHaveTextContent(host.targetHost);
+    expect(choices[0]).toBeEnabled();
+    fireEvent.click(choices[0]);
+    expect(s.spies.connectHost).not.toHaveBeenCalled();
+    await act(async () => {
+      if (result === 'error') read.reject(offline.error);
+      else read.resolve({ ...offline, targetHost: other, hosts: s.snapshot('1').hosts });
+    });
+    expect(s.spies.connectHost).toHaveBeenCalledExactlyOnceWith(host.targetHost);
+    await s.verifyLive('4');
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', '4']);
+  });
+
+  it('A2 cancels a queued automatic retry on opening management without dropping retirement', async () => {
+    const s = await scopedCatalog();
+    const read = heldState();
+    s.spies.shellState.mockReturnValueOnce(read.promise);
+    s.spies.invoke.mockRejectedValueOnce(offline.error);
+    await act(async () => { wake(); });
+    expect(s.spies.shellState).toHaveBeenCalledTimes(2);
+    act(wake);
+    expect(s.spies.connectHost).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '管理或配对电脑' }));
+    await act(async () => { read.resolve({ ...offline, hosts: [{ ...host, label: 'Refreshed', active: false }] }); });
+    expect(s.spies.connectHost).not.toHaveBeenCalled();
+    expect(screen.getByText('Refreshed', { selector: 'strong' })).toBeInTheDocument();
+    s.spies.connectHost.mockResolvedValueOnce(s.snapshot('4'));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '连接' })); });
+    expect(s.spies.connectHost).toHaveBeenCalledExactlyOnceWith(host.targetHost);
+    await s.verifyLive('4');
+  });
+
+  it.each(['throw', 'offline'])('A2 shows a failed connection from the phone picker after disconnect (%s)', async kind => {
+    const s = await scopedCatalog();
+    s.spies.disconnectHost.mockResolvedValueOnce(offline);
+    await act(async () => { s.old.capabilities.hostLink!.disconnect(); });
+    const error = { ...offline.error, message: 'connection timed out' };
+    if (kind === 'throw') s.spies.connectHost.mockRejectedValueOnce(error);
+    else s.spies.connectHost.mockResolvedValueOnce({ status: 'disconnected', hosts: offline.hosts, error });
+    s.spies.connectHost.mockResolvedValueOnce(s.snapshot('4'));
+    const connect = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: '连接' })); });
+    await connect();
+    expect(screen.getByRole('alert')).toHaveTextContent('connection timed out');
+    expect(screen.getByRole('alert')).toHaveTextContent(host.label);
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(s.spies.shellState).toHaveBeenCalledTimes(1);
+    await connect();
+    expect(s.spies.connectHost.mock.calls).toEqual([[host.targetHost], [host.targetHost]]);
+    await s.verifyLive('4');
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', '4']);
+  });
+
+  it('A2 shows the protocol upgrade after disconnect without reviving the cached phone session', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(example.expiresAtMs - 60_000);
+    const s = await catalogShell(false, { available: () => true, start: async () => () => {}, readFrame: () => example.pairingLink }, true);
+    s.spies.disconnectHost.mockResolvedValueOnce(offline);
+    await act(async () => { s.old.capabilities.hostLink!.disconnect(); });
+    s.spies.importIntro.mockResolvedValueOnce(s.snapshot('1'));
+    s.spies.startPairing.mockRejectedValueOnce({ code: 'PROTOCOL_VERSION_UNSUPPORTED', dispatch: 'not-dispatched',
+      message: 'incompatible', versionMismatch: { clientVersion: 1, daemonVersion: 2, upgradeSide: 'mobile' } });
+    await scanPhoneLink();
+    expect(s.spies.startPairing).toHaveBeenCalledExactlyOnceWith(host.targetHost, expect.any(String), expect.any(String));
+    expect(screen.getByRole('heading', { name: '协议主版本不兼容' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('请升级手机应用');
+    expect(screen.getByText('手机端协议版本：v1')).toBeInTheDocument();
+    expect(screen.getByText('目标电脑 daemon 协议版本：v2')).toBeInTheDocument();
+    await act(async () => { wake(); });
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(s.spies.shellState).toHaveBeenCalledTimes(1);
+    expect(s.spies.connectHost).not.toHaveBeenCalled();
+    expect(s.open).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['connect', 'removed', 'renamed'])('A2 replaces B with A inside one picker during a refresh (%s)', async result => {
+    const s = await catalogShell(false);
+    const read = heldState();
+    s.spies.switchHost.mockRejectedValueOnce(offline.error);
+    s.spies.shellState.mockReturnValueOnce(read.promise);
+    await act(async () => { s.old.capabilities.hostLink!.switchTo(other); });
+    fireEvent.click(screen.getByRole('button', { name: '管理或配对电脑' }));
+    const [a, b] = screen.getAllByRole('button', { name: '连接' });
+    expect(b.closest('li')).toHaveTextContent(other);
+    expect(a.closest('li')).toHaveTextContent(host.targetHost);
+    expect(b).toBeEnabled();
+    fireEvent.click(b);
+    expect(a).toBeEnabled();
+    fireEvent.click(a);
+    expect(s.spies.connectHost).not.toHaveBeenCalled();
+    if (result === 'renamed') s.spies.connectHost.mockRejectedValueOnce(offline.error);
+    else s.spies.connectHost.mockResolvedValueOnce(s.snapshot('4'));
+    const hosts = [{ ...host, label: 'Latest A', paired: result !== 'removed', active: false },
+      { ...host, label: 'Second', targetHost: other, active: false }];
+    await act(async () => { read.resolve({ ...offline, targetHost: other, hosts }); });
+    if (result === 'removed') {
+      expect(s.spies.connectHost).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: '连接' }).closest('li')).toHaveTextContent(other);
+      expect(s.open).toHaveBeenCalledTimes(1);
+      return;
+    }
+    expect(s.spies.connectHost).toHaveBeenCalledExactlyOnceWith(host.targetHost);
+    if (result === 'renamed') {
+      expect(screen.getByRole('alert')).toHaveTextContent('Latest A');
+      expect(screen.getByRole('alert')).toHaveTextContent('offline');
+      expect(s.open).toHaveBeenCalledTimes(1);
+    } else await s.verifyLive('4');
+  });
+
+  it.each(['connected', 'disconnected'])('A2 reports an invalid picker reply and lets the phone retry (%s)', async result => {
+    const s = await scopedCatalog();
+    s.spies.disconnectHost.mockResolvedValueOnce(offline);
+    await act(async () => { s.old.capabilities.hostLink!.disconnect(); });
+    s.spies.connectHost.mockResolvedValueOnce(result === 'connected'
+      ? { ...s.snapshot('2'), hosts: offline.hosts } : { ...offline, targetHost: other })
+      .mockResolvedValueOnce(s.snapshot('4'));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '连接' })); });
+    expect(screen.getByRole('alert')).toHaveTextContent(host.label);
+    expect(screen.getByRole('alert')).toHaveTextContent('无法核实目标电脑');
+    expect(screen.getByRole('button', { name: '连接' })).toBeEnabled();
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(s.open).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '连接' })); });
+    expect(s.spies.connectHost.mock.calls).toEqual([[host.targetHost], [host.targetHost]]);
+    await s.verifyLive('4');
+    expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', '4']);
+  });
+
   function streamingShell(macRemote: boolean) {
     const snapshot = ready();
     let rejectOpen!: (error: unknown) => void;

@@ -9,6 +9,9 @@
  * - A scoped phone passes the same empty request object through the generated
  *   client for wake and stream verification. Only that probe suspends drafts
  *   on method skew, before a local snapshot can replace the active connection.
+ * - Catalog recovery owns the retired connection until a verified handshake, revocation or user action.
+ *   A phone poll failure releases the shared check before its independent native status read completes.
+ *   The wait round owns the check across deadline updates. Terminal errors end that round synchronously.
  * - Switching hosts, disconnecting, or encountering revocation calls
  *   `connection.retire()` on the previous `ManagedBackendConnection` before
  *   mounting the next generation so late responses cannot bleed across PCs.
@@ -55,10 +58,10 @@ import type { PairedAccount } from '../../features/account';
 import { createHostLinkStore, type HostLinkActions, type HostLinkPort } from '../../features/settings';
 import type { GuiPage, GuiRoute } from '../../state/routes';
 import { ThemeProvider } from '../theme';
-import { createBackendConnection, superviseStream } from './connection';
+import { createBackendConnection, onCatalogChange, superviseStream } from './connection';
 import { PhoneSession, phoneStatusUnavailable } from './phone-session';
 import { lostBinding, MacRemoteSession, validRemoteSnapshot } from './mac-remote-session';
-import { pairingOutcome, usePhonePairingWait } from './phone-pairing-wait';
+import { isTerminalPairingError, pairingOutcome, type PhonePairingRound, usePhonePairingWait } from './phone-pairing-wait';
 import { MacPairingLink, MobileScanPairing, defaultInstallationName, type ScannedPairing } from './mobile-pairing';
 import type { BackendMethod, ManagedBackendConnection } from './types';
 
@@ -500,11 +503,29 @@ export function MobileShellRoot({
   const [introText, setIntroText] = useState('');
   const [hostLabel, setHostLabel] = useState('');
   const [selectedHost, setSelectedHost] = useState('');
+  const [importedLabels, setImportedLabels] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const pairingTargets = new Map(state?.hosts.map(host => [host.targetHost, host.label]));
+  for (const [target, label] of importedLabels) pairingTargets.set(target, label);
+  const pairingTarget = pairingTargets.has(selectedHost) ? selectedHost : pairingTargets.keys().next().value;
   const [pairingCode, setPairingCode] = useState('');
   const defaultName = remote ? 'Mac' : defaultInstallationName(globalThis.navigator?.userAgent ?? '');
   const [installName, setInstallName] = useState(defaultName);
   const lastPageRef = useRef<GuiPage>('chat');
   const activeConnectionRef = useRef<ManagedBackendConnection | null>(null);
+  const recoveringRef = useRef<ManagedBackendConnection | null>(null);
+  const needsHandshakeRef = useRef(false);
+  const retiringPhoneRef = useRef<ManagedBackendConnection | null>(null);
+  const phoneOperationRef = useRef<{
+    round?: PhonePairingRound;
+    discardedPoll?: boolean;
+    refresh?: symbol;
+    queuedConnect?: symbol;
+  }>({});
+  const beginPhoneOperation = () => {
+    const operation = {};
+    phoneOperationRef.current = operation;
+    return () => phoneOperationRef.current === operation;
+  };
   const activeStreamsRef = useRef<Set<() => void>>(new Set());
   const hostActionsRef = useRef<HostLinkActions | null>(null);
   const hostState = remote ? state : null;
@@ -522,6 +543,8 @@ export function MobileShellRoot({
   }, []);
 
   const retireActiveConnection = useCallback(() => {
+    retiringPhoneRef.current = null;
+    recoveringRef.current = null;
     closeActiveStreams();
     if (activeConnectionRef.current) {
       activeConnectionRef.current.retire();
@@ -530,9 +553,23 @@ export function MobileShellRoot({
   }, [closeActiveStreams]);
 
   const togglePairingPage = useCallback((open: boolean) => {
+    if (open) phoneOperationRef.current.queuedConnect = undefined;
     setFormError(null);
     setShowPairingForm(open);
   }, []);
+
+  const updatePhoneHosts = (next: MobileShellState) => {
+    if (phone?.needsVerification && next.status === 'connected' && !phone.matches(next)) {
+      phone.drafts?.store.retire(true);
+      phone.route = undefined;
+    }
+    const { hosts } = next;
+    setImportedLabels(previous => {
+      const labels = new Map(previous);
+      for (const host of hosts) labels.set(host.targetHost, host.label);
+      return labels;
+    });
+  };
 
   const failClosed = useCallback(() => {
     remote?.leave();
@@ -550,6 +587,15 @@ export function MobileShellRoot({
         failClosed();
         return false;
       }
+      if (rawNext.status === 'connected') {
+        if (!expected && (needsHandshakeRef.current || recoveringRef.current)) return false;
+        if (expected && (rawNext.targetHost !== expected || !rawNext.descriptor.generation?.trim()
+          || !Array.isArray(rawNext.descriptor.verifiedWrites)
+          || !rawNext.hosts.some(host => host.targetHost === expected && host.active && host.paired))) {
+          if (remote) failClosed();
+          return false;
+        }
+      }
       const next = phone && rawNext.status === 'disconnected' ? { ...rawNext } : normalizeShellState(rawNext);
       if (remote) {
         if (!expected && next.status === 'connected' && JSON.stringify(next) === JSON.stringify(remote.current)) return true;
@@ -559,41 +605,79 @@ export function MobileShellRoot({
           return false;
         }
         if (result === 'reset') lastPageRef.current = 'chat';
+      } else if (next.status === 'pairing_pending') {
+        const operation = phoneOperationRef.current;
+        if (expected && expected !== next.targetHost) return false;
+        const { targetHost } = next;
+        if (operation.round && operation.round.targetHost !== targetHost) return false;
+        operation.round ??= {
+          targetHost,
+          current: () => {
+            const waiting = phone?.current;
+            if (operation === phoneOperationRef.current && waiting?.status === 'pairing_pending'
+              && waiting.targetHost === targetHost) return waiting;
+          },
+          beginRescan: discardingPoll => {
+            operation.refresh = undefined;
+            if (discardingPoll) operation.discardedPoll = true;
+          },
+        };
+        operation.refresh = undefined;
+      } else if (phoneOperationRef.current.round) {
+        phoneOperationRef.current = {};
+        setBusy(false);
+        if (next.status === 'unpaired' && isTerminalPairingError(next.lastError)) togglePairingPage(true);
       }
       phone?.accept(next);
-      if (remote || next.status !== 'connected') retireActiveConnection();
+      if (remote || recoveringRef.current || next.status !== 'connected') retireActiveConnection();
+      if (next.status === 'connected') needsHandshakeRef.current = false;
       setState(next);
-      if (next.status === 'pairing_pending') setShowPairingForm(false);
-      if (next.status === 'connected' && !keepPairingPage) togglePairingPage(false);
-      if (next.hosts.length > 0) {
-        setSelectedHost(prev => next.hosts.some(host => host.targetHost === prev) ? prev : next.hosts[0].targetHost);
+      if (next.status === 'pairing_pending') {
+        setPendingNotice(null);
+        setShowPairingForm(false);
       }
+      if (next.status === 'connected' && !keepPairingPage) togglePairingPage(false);
       return true;
     }, [failClosed, phone, remote, retireActiveConnection, togglePairingPage],
   );
 
-  const applySnapshot = useCallback((next: MobileShellState, importing = false, expected?: string) => {
-    const current = phone?.current;
-    if (phone && current && current.status !== 'connected' && next.status === 'connected') {
-      if (phone.needsVerification && !phone.matches(next)) {
-        return applyShellState({ status: 'unpaired', hosts: next.hosts }, importing);
-      }
-      if (importing) return applyShellState({ ...current, hosts: next.hosts }, true);
-      if (current.status === 'disconnected') return false;
-    }
-    return applyShellState(next, importing, expected);
-  }, [applyShellState, phone]);
-
-  const refreshState = useCallback(async (wake = false) => {
-    if (wake && !remote?.canWake()) return;
-    const ticket = remote?.begin(!wake) ?? phone?.begin();
-    if (!ticket) return;
+  const refreshState = useCallback(async (wake = false, expected?: string, retired?: ManagedBackendConnection) => {
+    if (recoveringRef.current || (wake && (needsHandshakeRef.current || !remote?.canWake()))) return;
+    const owner = activeConnectionRef.current;
+    const source = phone?.current;
+    const ticket = remote?.begin(!wake);
+    if (remote && !ticket) return;
+    const operation = phoneOperationRef.current;
+    const refresh = Symbol();
+    if (!retired) operation.refresh = refresh;
+    const current = () => ticket ? ticket.current()
+      : retired ? retiringPhoneRef.current === retired
+      : owner === activeConnectionRef.current && operation === phoneOperationRef.current && operation.refresh === refresh
+        && (source?.status !== 'connected' || phone?.current === source);
+    let request: Promise<MobileShellState> | undefined;
     try {
-      const request = bridge.shellState();
+      request = bridge.shellState();
       if (phone?.current?.status === 'disconnected') phone.refreshing = request;
       const next = await request;
-      if (!ticket.current()) return;
-      if (!applySnapshot(next)) return;
+      if (!current()) return;
+      if (phone && next.status === 'connected') {
+        if (operation.discardedPoll) return;
+        if (phone.needsVerification && !phone.matches(next)) {
+          applyShellState({ status: 'unpaired', hosts: next.hosts });
+          return;
+        }
+        if (retired || needsHandshakeRef.current || phone.current?.status === 'disconnected') return;
+      }
+      if (retired && next.status !== 'unpaired' && next.status !== 'disconnected') return;
+      if (phone && expected && next.status === 'disconnected' && next.targetHost && next.targetHost !== expected) return;
+      if (phone?.needsVerification && next.status === 'disconnected' && next.targetHost === expected
+        && next.hosts.some(host => host.targetHost === expected && host.paired)
+        && !next.versionMismatch && !next.error.versionMismatch && !lostBinding(next.error)
+        && ['IPC_TIMEOUT', 'HOST_BRIDGE_TRANSPORT_ERROR', 'BACKEND_CONNECTION_RETIRED'].includes(next.error.code)) {
+        applyShellState({ ...next, error: phoneStatusUnavailable });
+        return;
+      }
+      if (!applyShellState(next, false, phone ? expected : undefined)) return;
       if (wake && remote?.canReconnect(next)) {
         setBusy(true);
         try {
@@ -609,18 +693,37 @@ export function MobileShellRoot({
         }
       }
     } catch (error) {
-      if (ticket && !ticket.current()) return;
+      if (!current()) return;
       if (remote) failClosed();
-      else setFormError(normalizeBridgeError(error));
+      else if (!retired) setFormError(normalizeBridgeError(error));
     } finally {
-      if (phone && ticket.current()) phone.refreshing = undefined;
-      ticket.finish();
+      if (phone && phone.refreshing === request) phone.refreshing = undefined;
+      if (retired && retiringPhoneRef.current === retired) retiringPhoneRef.current = null;
+      ticket?.finish();
     }
-  }, [applyShellState, applySnapshot, bridge, failClosed, phone, remote]);
+  }, [applyShellState, bridge, failClosed, phone, remote]);
 
-  useEffect(() => {
+  const catalogFailure = useCallback((previous: { targetHost: string; hosts: readonly MobileHostSummary[] }, error: MobileBridgeError) => {
+    needsHandshakeRef.current = true;
+    const { targetHost } = previous;
+    const revoked = lostBinding(error);
+    const hosts = previous.hosts.map(host => ({
+      ...host, active: false, paired: host.paired && !(host.targetHost === targetHost && revoked),
+    }));
+    if (revoked) remote?.leave();
+    setPendingNotice(null);
+    applyShellState(revoked ? { status: 'unpaired', hosts, lastError: error }
+      : { status: 'disconnected', targetHost, hosts, error });
+  }, [applyShellState, remote]);
+
+  useLayoutEffect(() => {
+    needsHandshakeRef.current = false;
+    setImportedLabels(new Map());
+    setSelectedHost('');
     void refreshState();
     return () => {
+      phoneOperationRef.current = {};
+      hostActionsRef.current = null;
       remote?.leave();
       phone?.leave();
       retireActiveConnection();
@@ -657,9 +760,10 @@ export function MobileShellRoot({
     return () => globalThis.clearTimeout(timer);
   }, [refreshState, retryTarget]);
 
+  const waiting = phone && state?.status === 'pairing_pending' ? state : undefined;
   const phoneWait = usePhonePairingWait(
-    bridge, !remote && state?.status === 'pairing_pending' ? state : undefined,
-    pollIntervalMs, applyShellState, togglePairingPage, setFormError, normalizeBridgeError,
+    bridge, waiting && phoneOperationRef.current.round, waiting?.expiresAtMs, pollIntervalMs,
+    applyShellState, refreshState, togglePairingPage, setFormError, normalizeBridgeError,
   );
 
   const pollPairing = useCallback(async (manual: boolean, cancelled: () => boolean) => {
@@ -704,13 +808,15 @@ export function MobileShellRoot({
         targetHost,
         descriptor,
         onRetire: error => {
-          if (remote && remote.current !== state) return;
+          if (recoveringRef.current === connection && lostBinding(error)) return catalogFailure(state, error);
+          if (activeConnectionRef.current !== connection || (remote && remote.current !== state)) return;
           if (phone) {
-            if (phone.current !== state || activeConnectionRef.current !== connection) return;
-            const offline = { status: 'disconnected', targetHost, hosts: state.hosts, error } as const;
-            phone.accept(offline);
-            setState(offline);
-            void refreshState();
+            if (phone.current !== state) return;
+            needsHandshakeRef.current = true;
+            applyShellState({ status: 'disconnected', targetHost, hosts: state.hosts, error });
+            retiringPhoneRef.current = connection;
+            void refreshState(false, targetHost, connection);
+            return;
           }
           if (remote) {
             remote.retire(error);
@@ -721,7 +827,9 @@ export function MobileShellRoot({
           connection.retire();
         },
         onRefreshState: () => {
-          if ((phone?.current === state || remote?.current === state) && activeConnectionRef.current === connection) void refreshState();
+          if ((phone?.current === state || remote?.current === state) && activeConnectionRef.current === connection) {
+            void refreshState(false, targetHost);
+          }
         },
         isMethodAvailable: (method, params) => connection.methodAccess(method, params).available,
         closePriorStreams: closeActiveStreams,
@@ -749,16 +857,54 @@ export function MobileShellRoot({
       connection,
       capabilities,
     };
-  }, [bridge, closeActiveStreams, hostLink, macRemote, phone, refreshState, remote, state]);
+  }, [applyShellState, bridge, catalogFailure, closeActiveStreams, hostLink, macRemote, phone, refreshState, remote, state]);
 
   useLayoutEffect(() => {
     const previous = activeConnectionRef.current;
-    const next = connectedBinding?.connection ?? null;
-    if (previous && previous !== next) {
-      previous.retire();
-    }
-    activeConnectionRef.current = next;
-  }, [connectedBinding]);
+    const connection = connectedBinding?.connection ?? null;
+    if (previous && previous !== connection) previous.retire();
+    activeConnectionRef.current = connection;
+    if (!connection || state?.status !== 'connected') return;
+    const { targetHost, descriptor, bindingScope } = state;
+    return onCatalogChange(connection, async () => {
+      const ownsSnapshot = () => phone ? phone.current === state : remote?.current === state;
+      if (activeConnectionRef.current !== connection || !ownsSnapshot()) return;
+      const ticket = remote?.begin(true);
+      const current = () => recoveringRef.current === connection && ownsSnapshot() && (!ticket || ticket.current());
+      retireActiveConnection();
+      recoveringRef.current = connection;
+      phone?.drafts?.store.suspend();
+      needsHandshakeRef.current = true;
+      setPendingNotice('正在重新连接…');
+      try {
+        const next = await bridge.connectHost(targetHost);
+        if (!current()) return;
+        setPendingNotice(null);
+        if (remote && !validRemoteSnapshot(next)) return failClosed();
+        if (next.status === 'disconnected' && next.targetHost === targetHost) {
+          return catalogFailure(state, { ...next.error, versionMismatch: next.versionMismatch ?? next.error.versionMismatch });
+        }
+        if (next.status === 'unpaired') return catalogFailure(state, {
+          code: 'PAIRING_REQUIRED', dispatch: 'not-dispatched', message: '请重新配对目标电脑。', ...next.lastError, revoked: true,
+        });
+        if (next.status !== 'connected' || next.targetHost !== targetHost || next.bindingScope !== bindingScope
+          || next.descriptor.ownerScope !== descriptor.ownerScope || !next.descriptor.generation?.trim()
+          || next.descriptor.generation === descriptor.generation || !Array.isArray(next.descriptor.verifiedWrites)
+          || !next.hosts.some(host => host.targetHost === targetHost && host.active && host.paired)) {
+          if (remote) return failClosed();
+          if (bindingScope && !phone?.matches(next)) phone?.leave();
+          return catalogFailure(state, {
+            code: 'BACKEND_CONNECTION_RETIRED', dispatch: 'not-dispatched', message: '无法核实连接，请重新连接。',
+          });
+        }
+        applyShellState(next, true, targetHost);
+      } catch (error) {
+        if (current()) catalogFailure(state, normalizeBridgeError(error));
+      } finally {
+        ticket?.finish();
+      }
+    });
+  }, [applyShellState, bridge, catalogFailure, connectedBinding, failClosed, phone, remote, retireActiveConnection, state]);
 
   const rememberPage = useCallback((page: GuiPage) => {
     if (!remote || remote.current === state) lastPageRef.current = page;
@@ -766,51 +912,71 @@ export function MobileShellRoot({
 
   const handleImportIntro = async (event: FormEvent) => {
     event.preventDefault();
+    const current = beginPhoneOperation();
     setBusy(true);
     setFormError(null);
     try {
       const next = await bridge.importIntro(introText.trim(), hostLabel.trim() || null);
+      if (!current()) return;
       setIntroText('');
       setHostLabel('');
-      applySnapshot(next, true);
+      updatePhoneHosts(next);
     } catch (error) {
-      setFormError(normalizeBridgeError(error));
+      if (current()) setFormError(normalizeBridgeError(error));
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   };
 
-  const showPairingFailure = (error: unknown) => {
+  const showPairingFailure = (error: unknown, expected?: string) => {
     const normalized = normalizeBridgeError(error);
-    setFormError(normalized);
-    if (normalized.versionMismatch) {
-      setShowPairingForm(false);
-      void refreshState();
+    if (phone && expected && normalized.versionMismatch && needsHandshakeRef.current
+      && !recoveringRef.current && !retiringPhoneRef.current) {
+      togglePairingPage(false);
+      applyShellState({ status: 'disconnected', targetHost: expected, hosts: state?.hosts ?? [], error: normalized });
+      return;
     }
+    setFormError(normalized);
+    if (normalized.versionMismatch && !needsHandshakeRef.current) {
+      setShowPairingForm(false);
+      void refreshState(false, expected);
+    }
+  };
+
+  const acceptPairingStart = (next: MobileShellState, expected?: string) => {
+    if (remote && next.status !== 'pairing_pending') return failClosed();
+    if (next.status !== 'connected' && applyShellState(next, false, expected)) return;
+    if (remote) return;
+    const error = { code: 'BACKEND_CONNECTION_RETIRED', dispatch: 'not-dispatched', message: '无法核实配对目标，请重新配对。' } as const;
+    if (expected) catalogFailure({ targetHost: expected, hosts: state?.hosts ?? [] }, error);
+    setFormError(error);
   };
 
   const handleStartPairing = async (event: FormEvent) => {
     event.preventDefault();
+    const current = beginPhoneOperation();
     setBusy(true);
     setFormError(null);
     try {
       const next = await bridge.startPairing(
-        selectedHost || null,
+        pairingTarget || null,
         pairingCode.trim(),
         installName.trim() || defaultName,
       );
+      if (!current()) return;
       setPairingCode('');
-      applyShellState(next);
+      acceptPairingStart(next, pairingTarget);
     } catch (error) {
-      showPairingFailure(error);
+      if (current()) showPairingFailure(error, pairingTarget);
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   };
 
   const handleScanned = async (scanned: ScannedPairing) => {
     const ticket = remote?.begin();
     if (remote && !ticket) return;
+    const current = ticket?.current ?? beginPhoneOperation();
     setBusy(true);
     setFormError(null);
     try {
@@ -819,34 +985,53 @@ export function MobileShellRoot({
         return;
       }
       const imported = await bridge.importIntro(scanned.introCode, null);
-      if (ticket && !ticket.current()) return;
-      if (remote && imported.status !== 'unpaired' && imported.status !== 'disconnected') return failClosed();
-      if (!applySnapshot(imported, true, scanned.targetHost)) return;
+      if (!current()) return;
+      if (remote) {
+        if (imported.status !== 'unpaired' && imported.status !== 'disconnected') return failClosed();
+        if (!applyShellState(imported, true, scanned.targetHost)) return;
+      } else updatePhoneHosts(imported);
+      if (!current()) return;
       const next = await bridge.startPairing(scanned.targetHost, scanned.pairingCode, installName.trim() || defaultName);
-      if (ticket && !ticket.current()) return;
-      if (remote && next.status !== 'pairing_pending') return failClosed();
-      applyShellState(next, false, scanned.targetHost);
+      if (!current()) return;
+      acceptPairingStart(next, scanned.targetHost);
     } catch (error) {
-      if (!ticket || ticket.current()) {
+      if (current()) {
         setBusy(false);
-        showPairingFailure(error);
+        showPairingFailure(error, scanned.targetHost);
       }
     } finally {
-      if (!ticket || ticket.current()) setBusy(false);
+      if (current()) setBusy(false);
       ticket?.finish();
     }
   };
 
   const handleConnectOrSwitch = useCallback(async (targetHost: string, isSwitch: boolean, automatic = false) => {
     if (remote && (isSwitch || !state?.hosts.some(host => host.targetHost === targetHost && host.paired))) return;
-    if (phone?.refreshing && state?.status === 'disconnected') {
+    if (recoveringRef.current && state?.status === 'connected' && state.targetHost === targetHost) return;
+    if (!isSwitch && phone?.refreshing && state?.status === 'disconnected') {
+      const operation = phoneOperationRef.current;
+      if (automatic && operation.queuedConnect) return;
+      const intent = operation.queuedConnect = Symbol();
       await phone.refreshing.catch(() => {});
-      if (phone.current?.status !== 'disconnected' || phone.current.targetHost !== state.targetHost) return;
+      if (operation !== phoneOperationRef.current || operation.queuedConnect !== intent) return;
+      operation.queuedConnect = undefined;
+      if (phone.current?.status !== 'disconnected' || phone.current.targetHost !== state.targetHost
+        || !phone.current.hosts.some(host => host.targetHost === targetHost && host.paired)
+        || document.visibilityState === 'hidden') return;
     }
     if (automatic && (phone?.retry?.target !== targetHost || document.visibilityState === 'hidden')) return;
     const ticket = remote?.begin() ?? phone?.begin();
     if (!ticket) return;
-    const label = state?.hosts.find((host) => host.targetHost === targetHost)?.label || targetHost;
+    if (phone) {
+      beginPhoneOperation();
+      phone.refreshing = undefined;
+      if (isSwitch) phone.drafts?.store.retire(true);
+    }
+    const hosts = phone?.current?.hosts ?? state?.hosts ?? [];
+    const label = hosts.find(host => host.targetHost === targetHost)?.label || targetHost;
+    const showConnectionError = (error: MobileBridgeError) => {
+      if (phone && showPairingForm) setFormError({ ...error, message: `${label}：${error.message}` });
+    };
     setBusy(true);
     setPendingNotice(isSwitch ? `正在切换到 ${label}…` : `正在连接 ${label}…`);
     setFormError(null);
@@ -854,26 +1039,40 @@ export function MobileShellRoot({
     try {
       const next = isSwitch ? await bridge.switchHost(targetHost) : await bridge.connectHost(targetHost);
       if (!ticket.current()) return;
-      if (phone && next.status === 'connected' && (next.targetHost !== targetHost || (automatic && !phone.matches(next)))) {
+      if (phone && next.status === 'connected' && ((!isSwitch && next.targetHost !== targetHost)
+        || (automatic && !phone.matches(next)))) {
         applyShellState({ status: 'unpaired', hosts: next.hosts });
         togglePairingPage(true);
         setFormError({ code: 'PAIRING_REQUIRED', dispatch: 'not-dispatched', message: '电脑或账号已变化，请重新核对配对。' });
         await bridge.disconnectHost().catch(() => {});
         return;
       }
-      if (next.status === 'disconnected') phone?.backoff();
-      applyShellState(next, false, targetHost);
+      if (next.status === 'disconnected') {
+        phone?.backoff();
+        if (!next.targetHost || next.targetHost === targetHost) showConnectionError(next.error);
+      }
+      if ((phone && next.status === 'disconnected' && next.targetHost && next.targetHost !== targetHost)
+        || !applyShellState(next, false, targetHost)) {
+        if (phone) {
+          const failure = { code: 'BACKEND_CONNECTION_RETIRED', dispatch: 'not-dispatched', message: '无法核实目标电脑，请重新连接。' } as const;
+          showConnectionError(failure);
+          catalogFailure({ targetHost, hosts }, failure);
+        }
+      }
     } catch (error) {
-      if (!ticket || ticket.current()) {
+      if (ticket.current()) {
         const failure = normalizeBridgeError(error);
         if (lostBinding(failure)) remote?.stop(true);
         if (phone) {
+          showConnectionError(failure);
           if (lostBinding(failure)) {
-            applyShellState({ status: 'disconnected', targetHost, hosts: state?.hosts ?? [], error: failure });
+            applyShellState({ status: 'disconnected', targetHost, hosts, error: failure });
             return;
           }
           phone.backoff();
-          ticket.finish();
+          applyShellState({ status: 'disconnected', targetHost, hosts, error: failure });
+          if (!needsHandshakeRef.current) void refreshState(false, targetHost);
+          return;
         }
         setFormError(failure);
         setBusy(false);
@@ -881,13 +1080,13 @@ export function MobileShellRoot({
         void refreshState();
       }
     } finally {
-      if (!ticket || ticket.current()) {
+      if (ticket.current()) {
         setBusy(false);
         setPendingNotice(null);
       }
-      ticket?.finish();
+      ticket.finish();
     }
-  }, [applyShellState, bridge, phone, refreshState, remote, retireActiveConnection, state, togglePairingPage]);
+  }, [applyShellState, bridge, catalogFailure, phone, refreshState, remote, retireActiveConnection, showPairingForm, state, togglePairingPage]);
 
   useLayoutEffect(() => {
     if (!phone || busy || showPairingForm || phone.current !== state) return;
@@ -907,7 +1106,8 @@ export function MobileShellRoot({
         };
         if (state.bindingScope && !connection.methodAccess('daemon.status', {}).available) {
           unavailable(phoneStatusUnavailable);
-          void refreshState();
+          retiringPhoneRef.current = connection;
+          void refreshState(false, state.targetHost, connection);
           return Promise.resolve(false);
         }
         const request = state.bindingScope ? phoneVerificationRequest : {};
@@ -925,7 +1125,8 @@ export function MobileShellRoot({
               applyShellState({ status: 'unpaired', hosts: latest.hosts });
               return false;
             }
-            if (latest.descriptor.generation === connection.descriptor.generation) return true;
+            const descriptor = { ...latest.descriptor, methods: normalizeMobileMethods(latest.descriptor) };
+            if (JSON.stringify(descriptor) === JSON.stringify(state.descriptor)) return true;
           }
           applyShellState(latest);
           return false;
@@ -958,6 +1159,8 @@ export function MobileShellRoot({
     remote?.stop(false);
     phone?.leave();
     if (phone) {
+      beginPhoneOperation();
+      needsHandshakeRef.current = true;
       setState({ status: 'unpaired', hosts: state?.hosts ?? [] });
       togglePairingPage(true);
     }
@@ -969,7 +1172,7 @@ export function MobileShellRoot({
     try {
       const next = await bridge.disconnectHost();
       if (ticket && !ticket.current()) return;
-      if (next.status === 'connected') {
+      if (next.status === 'connected' || next.status === 'pairing_pending') {
         if (remote) failClosed();
         else setFormError({ code: 'DISCONNECT_UNKNOWN', dispatch: 'unknown', message: '未能核实断开状态，请重新连接后检查。' });
         return;
@@ -1049,13 +1252,13 @@ export function MobileShellRoot({
           </div>
         )}
         <div className="mobile-shell__content">
-          {renderConnected({
+          {(!phone || !pendingNotice) && renderConnected({
             hostKey: connectedBinding.hostKey,
             connection: connectedBinding.connection,
             capabilities: connectedBinding.capabilities,
             chatDrafts: remote?.drafts ?? phone?.drafts,
             initialRoute: phone?.route,
-            onRouteChange: route => phone?.remember(state, route),
+            onRouteChange: route => { if (!recoveringRef.current) phone?.remember(state, route); },
             initialPage: lastPageRef.current,
             onPageChange: rememberPage,
           })}
@@ -1086,8 +1289,8 @@ export function MobileShellRoot({
           )}
           <div className="mobile-shell__form-actions">
             {(remote || !phoneWait.expired) && (
-              <Button variant="primary" disabled={busy || phoneWait.leaving}
-                onClick={() => void (remote ? pollPairing(true, () => false) : phoneWait.check())}>
+              <Button variant="primary" disabled={busy || phoneWait.leaving || phoneWait.checking}
+                onClick={() => void (remote ? pollPairing(true, () => false) : phoneWait.check(true))}>
                 立即检查状态
               </Button>
             )}
@@ -1201,8 +1404,10 @@ export function MobileShellRoot({
                 </li>
               ))}
             </ul>
-            {state.status === 'connected' && (
-              <Button variant="ghost" onClick={() => togglePairingPage(false)}>
+            {state.status === 'connected' && !pendingNotice && (
+              <Button variant="ghost" onClick={() => {
+                if (!needsHandshakeRef.current && activeConnectionRef.current === connectedBinding?.connection) togglePairingPage(false);
+              }}>
                 返回当前会话
               </Button>
             )}
@@ -1252,17 +1457,17 @@ export function MobileShellRoot({
 
           <form className="mobile-shell__form" onSubmit={(event) => void handleStartPairing(event)}>
             <h2 className="mobile-shell__section-title">2. 输入配对短码或配对码</h2>
-            {state.hosts.length > 0 && (
+            {pairingTargets.size > 0 && (
               <label className="mobile-shell__field">
                 <span>目标电脑</span>
                 <select
                   aria-label="选择配对目标电脑"
-                  value={selectedHost}
+                  value={pairingTarget}
                   onChange={(event) => setSelectedHost(event.target.value)}
                 >
-                  {state.hosts.map((host) => (
-                    <option key={host.targetHost} value={host.targetHost}>
-                      {host.label} ({host.targetHost})
+                  {Array.from(pairingTargets, ([target, label]) => (
+                    <option key={target} value={target}>
+                      {label} ({target})
                     </option>
                   ))}
                 </select>
