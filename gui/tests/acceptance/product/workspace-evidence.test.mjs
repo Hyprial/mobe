@@ -90,7 +90,7 @@ function layout(root) {
     }
     const outer = node.matches('.agent-panel__path-row');
     const part = !outer && node.parentElement.matches('.agent-panel__path,dd') && node.localName === 'span';
-    const index = [...root.querySelectorAll('label,dt,input,dd')].indexOf(node);
+    const index = [...root.querySelectorAll('label:not([data-overlay]),dt,input,dd')].indexOf(node);
     const left = part || outer ? next : (index + 1) * 135;
     if (part) next += 42;
     const width = node.matches('.zero') ? 0 : part ? 40 : 120;
@@ -349,6 +349,33 @@ test.each(['::before', '::after'])('a hit on a fully transparent decoration with
   assert.equal(shown(overlay('', ''), options), false);
   assert.equal(shown(overlay('', 'opacity:0').replace('path-tail', 'path-tail clipped'), options), false);
   assert.equal(shown(overlay('', 'opacity:0').replace('data-hit', 'role="button" data-hit'), options), false);
+});
+
+test.each(['::before', '::after'])('a %s hit outside a narrow icon cannot hide a control', pseudo => {
+  const options = { details: true };
+  const overlay = (tag, attributes, width, hit = true) => detailLine(
+    '<' + tag + ' ' + attributes + ' data-overlay style="opacity:0;pointer-events:none"><i data-mask="' + pseudo +
+    '" data-left="0" ' + (hit ? 'data-hit="yes"' : '') + ' style="position:relative;left:49px;width:' +
+    width + 'px;pointer-events:none;background:white"></i></' + tag + '>');
+  for (const width of [0, 1, 40]) {
+    for (const [tag, attrs] of [['button', 'type="submit"'], ['a', 'href="#copy"'], ['span', 'role="button"'],
+      ['span', 'tabindex="0"'], ['label', 'for="copy"']]) {
+      assert.equal(shown(overlay(tag, attrs, width), options), false, tag + ' ' + attrs);
+      assert.equal(shown(overlay(tag, attrs, width, false), options), true);
+    }
+    assert.equal(shown(overlay('span', '', width), options), true);
+  }
+});
+
+test.each(['::before', '::after'])('a clear %s on a passive icon still requires the original text', pseudo => {
+  const icon = '<i data-mask="' + pseudo + '" data-hit="yes" data-left="0" ' +
+    'style="position:relative;left:45px;width:40px;background:transparent;pointer-events:none"></i>';
+  const html = detailLine(icon);
+  const options = { details: true };
+  assert.equal(shown(html, options), true);
+  assert.equal(shown(html.replace('path-tail', 'path-tail clipped'), options), false);
+  assert.equal(shown(html.replace('transparent', 'white'), options), false);
+  assert.equal(shown(html.replace('<i ', '<i role="button" '), options), false);
 });
 
 test.each(['::before', '::after'])('%s padding covers the tail and contributes to percentage translation', pseudo => {

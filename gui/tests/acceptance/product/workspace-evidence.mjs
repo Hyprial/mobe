@@ -54,10 +54,6 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
     }
     return null;
   }
-  function emptyDecoration(node) {
-    return node.matches(':is(span,i,b,div,em):empty:not([role],[tabindex],[contenteditable])') &&
-      !node.closest('button,a[href],input,select,textarea,[role="button"],[role="link"]');
-  }
   function pseudoBox(style, node, parent, borders) {
     const base = parent?.getBoundingClientRect();
     const matrix = style.transform && style.transform !== 'none' ? new DOMMatrixReadOnly(style.transform) : null;
@@ -119,7 +115,11 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
     const cell = path.closest('dd');
     const scope = cell?.parentElement?.matches('div') ? cell.parentElement : cell ?? path;
     for (const node of [scope, ...scope.querySelectorAll('*')]) {
-      if (emptyDecoration(node)) {
+      const control = node.closest('button,a[href],label,summary,input,select,textarea,[onclick],[tabindex],' +
+        '[contenteditable],[role]:not([role="presentation"],[role="none"])');
+      const passive = !control || !scope.contains(control);
+      const ornament = passive && node.matches(':is(span,i,b,div,em):empty');
+      if (ornament) {
         for (let ancestor = node; ancestor; ancestor = ancestor.parentElement) {
           if (getComputedStyle(ancestor).opacity === '0') {
             transparent.add(node);
@@ -138,9 +138,10 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
         const bounds = paintBounds(node, parent, box, style);
         const invisible = style.opacity === '0' || !bounds;
         if (!pseudo) {
-          if ((invisible || !fill) && emptyDecoration(node)) transparent.add(node);
+          if (ornament && (invisible || !fill)) transparent.add(node);
           if (!visible(node)) continue;
-        } else if (style.pointerEvents !== 'none' && (invisible || (!fill && style.content === '""'))) {
+        } else if (passive && style.pointerEvents !== 'none' && (invisible || (!fill && style.content === '""'))) {
+          if (ornament && paint(getComputedStyle(node)).empty) transparent.add(node);
           hosts.push({ node, box, owner: node.getBoundingClientRect() });
         }
         if (!invisible && !empty) layers.push({ node, pseudo, box, bounds, painted });
