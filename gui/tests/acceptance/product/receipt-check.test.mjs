@@ -118,7 +118,7 @@ it('F28.03 临时故障不撤权，详情关闭后明确拒绝仍交给控制器
   const denied = [];
   const controller = new AbortController();
   const check = code => messageRecheck({ history: async () => { throw { code }; } }, 'doc',
-    error => denied.push(error.code))('selected', '原文', true, controller.signal);
+    () => ({ granted() {}, denied(error) { denied.push(error.code); return true; } }))('selected', '原文', true, controller.signal);
   await expect(check('REQUEST_TIMEOUT')).rejects.toMatchObject({ code: 'REQUEST_TIMEOUT' });
   expect(denied).toEqual([]);
   expect(await check('CONVERSATION_NOT_FOUND')).toBeNull();

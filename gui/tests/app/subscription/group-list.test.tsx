@@ -51,7 +51,7 @@ function daemon(input: { readonly refuse?: (params: Row, count: number) => boole
         }
         const entries = conversationId === DIRECT ? [{ kind: 'message', messageId: 'm', conversationId, from: WORKER, to: ALICE,
           intent: 'reply', createdAtMs: 3_000, message: 'open message', origin: {}, messageClass: 'interaction' }] : [];
-        return { ok: true, conversationId, entries, nextCursor: null } as T;
+        return { ok: true, conversationId, entries, nextCursor: null, recordAvailable: true, pageCompleteness: 'complete' } as T;
       }
       if (method === 'conversations.get') {
         return { ok: true, conversationId, groupId: conversationId, kind: 'group', title: 'g', createdBy: ALICE, createdAtMs: 1,
@@ -164,6 +164,34 @@ it.each([DIRECT, GROUP])('message recheck handles denial after closing details w
   expect(view.result.current.chat.actions.onRecheck).toBeUndefined();
   expect(view.result.current.chat.actions.onSend).toBeUndefined();
   expect(d.count('conversations.history')).toBe(2);
+});
+
+it.each(['reopen', 'refresh', 'older refresh'])('preserves the current direct conversation after successful %s', async order => {
+  const { d, view } = await open();
+  const actions = () => view.result.current.chat.actions;
+  const dialog = new AbortController();
+  let release!: () => void;
+  d.world.denied = DIRECT;
+  d.world.delayedDenial = new Promise<void>(resolve => { release = resolve; });
+  const check = actions().onRecheck!;
+  const pending = order === 'older refresh' ? actions().onRefreshHistory!() : check('m', 'open message', false, dialog.signal);
+  dialog.abort();
+  d.world.denied = '';
+  if (order === 'refresh') {
+    await act(async () => { actions().onRefreshHistory!(); });
+  } else {
+    expect(await check('m', 'open message')).toBe('已写入原对话');
+  }
+  await act(async () => { actions().onDraftChange!('new draft'); });
+  const items = view.result.current.chat.model.items;
+  expect(items.length).toBeGreaterThan(0);
+  const count = d.count('conversations.history');
+  await act(async () => { release(); await pending; });
+  expect(d.count('conversations.history')).toBe(count);
+  expect(view.result.current.chat.model.items).toEqual(items);
+  expect(view.result.current.chat.model.composer.draft).toBe('new draft');
+  expect(actions().onRecheck).toBeDefined();
+  expect(actions().onSend).toBeDefined();
 });
 
 it.each([DIRECT, GROUP])('ignores an old denial after restoring history in the same conversation %s', async id => {
