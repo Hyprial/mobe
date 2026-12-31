@@ -25,6 +25,7 @@ export {
   type MobilePairingStatus,
 } from './impl/api/mobile-pairing-api';
 export { MobilePairingDialog, type MobilePairingDialogProps } from './impl/mobile-pairing/MobilePairingDialog';
+export { usePairingNotice } from './impl/mobile-pairing/pairing-notice';
 export type {
   DeviceAgent,
   DeviceRecord,

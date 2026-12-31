@@ -51,6 +51,7 @@ import {
 import { MessageLookup, SearchView, useSearchController } from '../../features/chat-search';
 import { resolveViewedOrgId, useJoinOrCreate, useOrgDomain } from '../../features/org';
 import { useCallback, useRef } from 'react';
+import { localUserAddress } from '../../lib/user-address';
 import { unavailableNotice } from '../../components/notifications';
 import type { ChatRoute, GuiRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
@@ -81,7 +82,11 @@ function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
     if (next.page === 'chat' && (next.conversationId || next.draftId) && !inGroup.current) moveChat(next);
     else open(next);
   }, [moveChat, open]);
+  const { snapshot } = useOrgDomain();
+  const owner = localUserAddress(ctx.state.sessionIdentity);
   const chat = useChatController({
+    draftOrg: owner && owner === ctx.capabilities.chatDrafts?.store.localOwner && snapshot.status === 'ready' && snapshot.orgs
+      ? JSON.stringify([resolveViewedOrgId(ctx.shell.currentOrgId, snapshot)]) : null,
     capabilities: ctx.capabilities,
     route,
     navigate,

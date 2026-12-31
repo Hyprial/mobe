@@ -4,27 +4,71 @@ use super::{
 };
 use mobe_mobile_bridge::{
     AtomicJsonStore, BridgeError, InMemoryVault, MobileController, MobileControllerConfig,
-    SecretVault, ShellState,
+    SecretVault, ShellState, VaultError,
 };
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 use tempfile::TempDir;
 
 const OWNER: &str = "u:owner-binding";
 const WAIT: Duration = Duration::from_secs(10);
-type Controller = MobileController<ScriptedStreamTransport, InMemoryVault, AtomicJsonStore>;
+type Controller = MobileController<ScriptedStreamTransport, ScriptedVault, AtomicJsonStore>;
+
+#[derive(Clone, Default)]
+struct ScriptedVault {
+    inner: InMemoryVault,
+    fail_next_read: Arc<AtomicBool>,
+}
+
+impl SecretVault for ScriptedVault {
+    fn get_or_create_master_key(&self) -> Result<[u8; 32], VaultError> {
+        self.inner.get_or_create_master_key()
+    }
+
+    fn load_bearer(&self, host: &str) -> Result<Option<String>, VaultError> {
+        if self.fail_next_read.swap(false, Ordering::SeqCst) {
+            return Err(VaultError::Platform("temporary".into()));
+        }
+        self.inner.load_bearer(host)
+    }
+
+    fn store_bearer(&self, host: &str, bearer: &str) -> Result<(), VaultError> {
+        self.inner.store_bearer(host, bearer)
+    }
+
+    fn delete_bearer(&self, host: &str) -> Result<(), VaultError> {
+        self.inner.delete_bearer(host)
+    }
+
+    fn load_intro_address(&self, host: &str) -> Result<Option<String>, VaultError> {
+        self.inner.load_intro_address(host)
+    }
+
+    fn store_intro_address(&self, host: &str, address: &str) -> Result<(), VaultError> {
+        self.inner.store_intro_address(host, address)
+    }
+
+    fn delete_intro_address(&self, host: &str) -> Result<(), VaultError> {
+        self.inner.delete_intro_address(host)
+    }
+}
 
 struct Fixture {
     ctrl: Arc<Controller>,
     transport: ScriptedStreamTransport,
-    vault: InMemoryVault,
+    vault: ScriptedVault,
     host: String,
     sp: String,
     _dir: TempDir,
 }
 
 impl Fixture {
+    fn phone() -> Self {
+        Self::with_config(MobileControllerConfig::default())
+    }
+
     fn new() -> Self {
         Self::with_config(MobileControllerConfig {
             single_host: true,
@@ -35,7 +79,7 @@ impl Fixture {
     fn with_config(config: MobileControllerConfig) -> Self {
         let dir = TempDir::new().unwrap();
         let transport = ScriptedStreamTransport::default();
-        let vault = InMemoryVault::new();
+        let vault = ScriptedVault::default();
         let sp = server_pub(11);
         let (host, intro) = intro_json(OWNER, &sp, 7462);
         let ctrl =
@@ -159,6 +203,27 @@ fn missing_binding_retires_existing_stream_before_dial() {
     before_open(true);
 }
 
+fn restore_phone_binding_after_open_failure(remove: bool) {
+    let f = Fixture::phone();
+    let (generation, scope) = f.connect();
+    let old = f.subscribe(&generation).unwrap();
+    let bearer = f.vault.load_bearer(&f.host).unwrap().unwrap();
+    f.replace(remove);
+    assert_retired_before_dial(&f, &generation, &old, remove);
+    f.vault.store_bearer(&f.host, &bearer).unwrap();
+    f.recover(&generation, scope);
+}
+
+#[test]
+fn default_phone_rotates_scope_after_missing_binding_is_restored() {
+    restore_phone_binding_after_open_failure(true);
+}
+
+#[test]
+fn default_phone_rotates_scope_after_replaced_binding_is_restored() {
+    restore_phone_binding_after_open_failure(false);
+}
+
 #[test]
 fn missing_intro_and_binding_retire_stream_and_rotate_scope_on_same_binding_restore() {
     let f = Fixture::new();
@@ -179,7 +244,7 @@ fn missing_intro_and_binding_retire_stream_and_rotate_scope_on_same_binding_rest
 
 #[test]
 fn default_phone_keeps_intro_error_first_when_both_entries_are_missing() {
-    let f = Fixture::with_config(MobileControllerConfig::default());
+    let f = Fixture::phone();
     let (generation, _) = f.connect();
     let old = f.subscribe(&generation).unwrap();
     f.vault.delete_intro_address(&f.host).unwrap();
@@ -198,8 +263,85 @@ fn default_phone_keeps_intro_error_first_when_both_entries_are_missing() {
     assert_eq!(f.transport.closed_event_streams(), closed + 1);
 }
 
-fn during_open(revoked: bool, trigger_retirement: bool) {
-    let f = Fixture::new();
+#[test]
+fn default_phone_keeps_scope_after_vault_read_error() {
+    let f = Fixture::phone();
+    let (generation, scope) = f.connect();
+    f.vault.fail_next_read.store(true, Ordering::SeqCst);
+    let before = f.transport_counts();
+    let err = f
+        .ctrl
+        .stream_open(&f.host, &generation, "daemon.subscribe", json!({}))
+        .unwrap_err();
+    assert_eq!(err.code, "VAULT_ERROR");
+    assert_eq!(err.dispatch, "not-dispatched");
+    assert_eq!(f.transport_counts(), before);
+    assert_eq!(json!(f.ctrl.shell_state())["bindingScope"], scope);
+    f.read_and_close(&f.subscribe(&generation).unwrap());
+    assert_eq!(f.connect().1, scope);
+}
+
+fn revoked_response(req: &Value) -> StreamScript {
+    StreamScript::Json(json!({
+        "wire": WIRE_VERSION, "type": "response", "requestId": req["requestId"],
+        "ok": false, "dispatch": "not-dispatched", "code": "CALLER_NOT_AUTHORIZED",
+        "message": "binding revoked", "data": {"reason": "binding-revoked"}
+    }))
+}
+
+fn revocation_with_vault_read_error(stream: bool) {
+    let f = Fixture::phone();
+    let (generation, scope) = f.connect();
+    let old = f.subscribe(&generation).unwrap();
+    let bearer = f.vault.load_bearer(&f.host).unwrap().unwrap();
+    if stream {
+        push_hello_reply(&f.transport, &f.sp, OWNER, 1, true);
+    }
+    let vault = f.vault.clone();
+    f.transport.push(
+        &f.sp,
+        Box::new(move |req| {
+            vault.fail_next_read.store(true, Ordering::SeqCst);
+            revoked_response(req)
+        }),
+    );
+    let err = if stream {
+        f.ctrl
+            .stream_open(&f.host, &generation, "daemon.subscribe", json!({}))
+            .unwrap_err()
+    } else {
+        f.ctrl
+            .invoke(&f.host, &generation, "daemon.status", json!({}))
+            .unwrap_err()
+    };
+    assert_eq!(err.code, "CALLER_NOT_AUTHORIZED");
+    assert!(err.revoked);
+    let state = json!(f.ctrl.shell_state());
+    assert_eq!(state["status"], "unpaired");
+    assert_eq!(state["lastError"]["data"]["reason"], "binding-revoked");
+    assert!(state.get("bindingScope").is_none());
+    assert_eq!(f.ctrl.active_stream_count(), 0);
+    assert!(f.ctrl.stream_read(&old).unwrap().is_none());
+    let stale = f
+        .ctrl
+        .invoke(&f.host, &generation, "daemon.status", json!({}))
+        .unwrap_err();
+    assert_eq!(stale.code, "BACKEND_CONNECTION_RETIRED");
+    assert!(f.vault.load_bearer(&f.host).unwrap() == Some(bearer));
+    f.recover(&generation, scope);
+}
+
+#[test]
+fn default_phone_honors_stream_revocation_on_vault_read_error() {
+    revocation_with_vault_read_error(true);
+}
+
+#[test]
+fn default_phone_honors_invoke_revocation_on_vault_read_error() {
+    revocation_with_vault_read_error(false);
+}
+
+fn during_open(f: Fixture, revoked: bool, trigger_retirement: bool) {
     let (generation, scope) = f.connect();
     let (entered, waiting) = mpsc::channel();
     let (release, blocked) = mpsc::channel();
@@ -211,11 +353,7 @@ fn during_open(revoked: bool, trigger_retirement: bool) {
             entered.send(()).unwrap();
             blocked.recv_timeout(WAIT).unwrap();
             if revoked {
-                return StreamScript::Json(json!({
-                    "wire": WIRE_VERSION, "type": "response", "requestId": req["requestId"],
-                    "ok": false, "dispatch": "not-dispatched", "code": "CALLER_NOT_AUTHORIZED",
-                    "message": "binding revoked", "data": {"reason": "binding-revoked"}
-                }));
+                return revoked_response(req);
             }
             StreamScript::JsonAndRaw(
                 json!({
@@ -280,20 +418,24 @@ fn during_open(revoked: bool, trigger_retirement: bool) {
 
 #[test]
 fn retired_open_cannot_register_a_late_success() {
-    during_open(false, true);
+    during_open(Fixture::new(), false, true);
+    during_open(Fixture::phone(), false, true);
 }
 
 #[test]
 fn retired_open_cannot_purge_the_replacement_on_late_revocation() {
-    during_open(true, true);
+    during_open(Fixture::new(), true, true);
+    during_open(Fixture::phone(), true, true);
 }
 
 #[test]
 fn changed_binding_during_open_is_rechecked_before_registration() {
-    during_open(false, false);
+    during_open(Fixture::new(), false, false);
+    during_open(Fixture::phone(), false, false);
 }
 
 #[test]
 fn changed_binding_during_open_is_rechecked_before_purge() {
-    during_open(true, false);
+    during_open(Fixture::new(), true, false);
+    during_open(Fixture::phone(), true, false);
 }

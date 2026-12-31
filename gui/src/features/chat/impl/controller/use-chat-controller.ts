@@ -48,7 +48,6 @@ import {
   EMPTY_GROUP_CHAT_SNAPSHOT,
   EMPTY_GROUP_SEND_SNAPSHOT,
   GROUP_POST_UNKNOWN_NOTICE,
-  GroupSendController,
   historyNotice,
   isCanonicalAgentUri,
   mergeGroupDisplayedMessages,
@@ -73,11 +72,11 @@ import { chatRouteKey, routeForTarget, selectionForRoute, type ChatRouteRef, typ
 import { isCanonicalUserUri, userAddress } from '../../../../lib/user-address';
 import { usePeopleNames } from '../new/use-conversation-people';
 import type { ConversationPorts, RecapPorts } from '../ports';
-import { useSharedConnectedChat } from './shared-connected-chat';
+import { currentGroupSender, groupSender, useSharedConnectedChat } from './shared-connected-chat';
+import { invalidateMembershipRead } from '../departure/progress';
 import { useSharedGroupAdmin } from './shared-group-admin';
 import { prepareAssistantDraft } from '../../../agents';
 import { usePageAvailable } from '../../../../app/page-availability';
-import { usePublication } from '../publication/use-publication';
 import { useRecapController } from './use-recap-controller';
 import { useGroupTabs } from './group-tabs';
 import { useReadMarker } from './use-read-marker';
@@ -90,39 +89,10 @@ import { useMainAgentChat, type MainAgentChat } from '../main-agent/use-main-age
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
 
-interface GroupSender {
-  readonly controller: GroupSendController;
-  port: GroupSendPort;
-}
-
-const GROUP_SENDERS = new WeakMap<GuiCapabilities, GroupSender>();
-
-export function clearGroupTransient(capabilities: GuiCapabilities, id: string) {
-  GROUP_SENDERS.get(capabilities)?.controller.clearTransient(id);
-}
-
-function groupSender(capabilities: GuiCapabilities, port: GroupSendPort | undefined): GroupSendController | null {
-  if (!port) return null;
-  const cached = GROUP_SENDERS.get(capabilities);
-  if (cached) {
-    cached.port = port;
-    return cached.controller;
-  }
-  const entry: GroupSender = {
-    port,
-    controller: new GroupSendController({
-      ...port,
-      reportUnavailable: (subject, detail) => entry.port.reportUnavailable?.(subject, detail),
-      resolveMemberName: (groupId, memberId) => entry.port.resolveMemberName?.(groupId, memberId) ?? memberId,
-    }),
-  };
-  GROUP_SENDERS.set(capabilities, entry);
-  return entry.controller;
-}
-
 export interface ChatControllerInput {
+  readonly draftOrg?: string | null;
   readonly capabilities: GuiCapabilities;
-  readonly route: ChatRouteRef & { readonly focusMessageId?: string };
+  readonly route: ChatRouteRef & { readonly focusMessageId?: string; readonly orgId?: string };
   readonly navigate: (route: GuiRoute) => void;
   readonly openPanel?: (subject: ObjectPanelSubject) => void;
   readonly avatar?: AvatarPorts;
@@ -201,14 +171,9 @@ export function useChatController(input: ChatControllerInput): ChatController {
 }
 
 function useChatProjection({
-  capabilities, controller, route, navigate: open, openPanel, avatar, recap, readPorts, findConversation, toast,
+  capabilities, controller, route, navigate, openPanel, avatar, recap, readPorts, findConversation, toast, draftOrg,
   reportUnavailable,
 }: ProjectionInput): ChatController {
-  const navigate = useCallback((next: GuiRoute) => {
-    if ((next.page === 'chat' || next.page === 'feed') && next.orgId === undefined && route.orgId !== undefined) {
-      open({ ...next, orgId: route.orgId });
-    } else open(next);
-  }, [open, route.orgId]);
   const state = useSyncExternalStore(controller?.subscribe ?? noSubscription, controller?.getSnapshot ?? (() => NO_CHAT));
   const identity = capabilities.chatSession?.actor;
   const trusted = typeof identity === 'string' && identity.length > 0;
@@ -222,9 +187,16 @@ function useChatProjection({
   const participant = identity?.startsWith('u.') ? state.participant ?? userAddress(identity) : identity;
   const groupPort = useMemo<GroupChatPort | undefined>(() => (
     capabilities.groupChatRead && controller
-      ? { read: capabilities.groupChatRead, refreshDirectory, reportUnavailable, identity: participant }
+      ? {
+        read: capabilities.groupChatRead, refreshDirectory, reportUnavailable, identity: participant,
+        onRemoved: (id, related) => {
+          invalidateMembershipRead(capabilities);
+          if (capabilities.chatDrafts) capabilities.chatDrafts.store.discardGroup(id, related);
+          else related.forEach(key => currentGroupSender(capabilities)?.discardDraft(key));
+        },
+      }
       : undefined
-  ), [capabilities.groupChatRead, controller, refreshDirectory, reportUnavailable, participant]);
+  ), [capabilities, controller, refreshDirectory, reportUnavailable, participant]);
   const groupController = useGroupChat(groupPort, state.groups, state.targets);
   const groupState = useSyncExternalStore(
     groupController?.subscribe ?? noSubscription,
@@ -267,9 +239,9 @@ function useChatProjection({
   const foundId = listedDraft?.documentId ?? (resolution.kind === 'found' ? resolution.id : undefined);
   const startNew = Boolean(draftId) || resolution.kind === 'new';
   const recipient = startNew ? state.targets.find(row => row.id === target || row.agentId === target)?.id : undefined;
-  const ref = useMemo<ChatRouteRef>(() => ({ conversationId: route.conversationId ?? foundId, draftId, orgId: route.orgId,
+  const ref = useMemo<ChatRouteRef>(() => ({ conversationId: route.conversationId ?? foundId, draftId,
     targetUri: foundId ? undefined : recipient ?? route.targetUri }),
-    [route.conversationId, foundId, route.targetUri, route.orgId, recipient, draftId]);
+    [route.conversationId, foundId, route.targetUri, recipient, draftId]);
   const recentMember = capabilities.chatTargets && !capabilities.hostLink && isCanonicalUserUri(listed)
     ? listed : undefined;
   const checkTarget = recentMember ?? (draftId ? undefined : agent);
@@ -352,17 +324,16 @@ function useChatProjection({
       return;
     }
     if (state.status !== 'ready' || selection.kind !== 'session') return;
-    const key = chatRouteKey(ref);
-    if (redirected.current === key) return;
-    redirected.current = key;
+    if (redirected.current === foundId) return;
+    redirected.current = foundId;
     navigate({ page: 'chat', conversationId: foundId, ...(route.focusMessageId ? { focusMessageId: route.focusMessageId } : {}) });
-  }, [foundId, navigate, ref, route.focusMessageId, selection.kind, state.status, target]);
+  }, [foundId, navigate, route.focusMessageId, selection.kind, state.status, target]);
 
   useEffect(() => {
     if (state.status !== 'ready' || !activeTargetId || activeGroupId) return;
     if (selection.kind !== 'target' || selection.targetId !== activeTargetId) return;
     const entryForRoute = controller?.getSnapshot().entries[activeTargetId];
-    const next = routeForTarget(activeTargetId, entryForRoute, state.sessions, ref.orgId);
+    const next = routeForTarget(activeTargetId, entryForRoute, state.sessions);
     if (!next.conversationId || appliedRoute.current === chatRouteKey(next)) return;
     leavingRoute.current = chatRouteKey(ref);
     appliedRoute.current = chatRouteKey(next);
@@ -433,9 +404,9 @@ function useChatProjection({
     ? groupSendState.pendingMessages[groupSelected] : directEntry?.pendingMessage;
   const hasRecapBlock = groupMessages.some(message => message.blockKind === 'recap');
   useEffect(() => {
-    if (!groupSelected || (!hasRecapBlock && !recap?.setPublished) || !groupAdmin) return;
+    if (!groupSelected || !hasRecapBlock || !groupAdmin) return;
     void groupAdmin.ensureMembersLoaded(groupSelected);
-  }, [groupSelected, hasRecapBlock, groupAdmin, recap?.setPublished]);
+  }, [groupSelected, hasRecapBlock, groupAdmin]);
   useEffect(() => {
     if (!groupController) return undefined;
     const recheck = () => { if (document.visibilityState !== 'hidden') void groupController.recheckAccess(); };
@@ -473,6 +444,37 @@ function useChatProjection({
       || Boolean(verified.row && verified.row.uri === directSelected)
       || (selection.kind === 'session' && confirmed && isCanonicalAgentUri(selection.peer)));
   const groupSendable = capabilities.groupPost !== undefined && trusted && groupSend !== null;
+  const draftStore = capabilities.chatDrafts?.store;
+  const draftAddress = groupSelected ? ['group', groupSelected] as const
+    : directSelected && confirmed ? ['direct', directSelected, directEntry.conversationId!] as const : null;
+  const draftVerified = useSyncExternalStore(
+    draftStore?.verifyOnResume ? draftStore.watchVerification : noSubscription,
+    () => !draftStore?.verifyOnResume || (draftStore.identified && (!draftAddress
+      || !!(draftOrg && historyDocumentId && !state.groupsUnknown && draftStore.verified(draftAddress, draftOrg, historyDocumentId)))),
+  );
+  useEffect(() => {
+    if (!draftStore?.verifyOnResume || !draftOrg || !historyDocumentId || state.groupsUnknown) return;
+    if (groupSelected && groupSendable && groupEntry?.historyStatus === 'ready' && !groupEntry.stale) {
+      const address = ['group', groupSelected] as const;
+      const membership = groupTabs.membership;
+      if (membership && membership.self === draftStore.localOwner) {
+        draftStore.linkGroup(groupSelected, membership.groupId, membership.local);
+      }
+      draftStore.confirmConversation(address, draftOrg, historyDocumentId);
+      const current = groupSend?.getSnapshot();
+      draftStore.keepEdit(address, current?.drafts[groupSelected], current?.recapDrafts[groupSelected]);
+      groupSend?.restore(groupSelected);
+    } else if (directSelected && sendable && directEntry?.conversationId && directEntry.historyStatus === 'ready') {
+      const address = ['direct', directSelected, directEntry.conversationId] as const;
+      draftStore.confirmConversation(address, draftOrg, historyDocumentId);
+      draftStore.keepEdit(address, state.drafts[directSelected], state.recapDrafts[directSelected]);
+      const saved = draftStore.read(address);
+      if (!saved || state.drafts[directSelected] || state.recapDrafts[directSelected]) return;
+      controller?.setDraft(directSelected, saved.text);
+      if (saved.recap) controller?.setRecapDraft(directSelected, saved.recap);
+    }
+  }, [draftStore, draftVerified, draftOrg, historyDocumentId, state.groupsUnknown, groupSelected, groupSendable, groupEntry,
+    groupSend, groupTabs.membership, directSelected, sendable, directEntry, state.drafts, state.recapDrafts, controller]);
   const groupOperation = groupSelected ? groupSendState.operations[groupSelected] : undefined;
   const unknownGroupOperation = groupOperation?.status === 'unknown' ? groupOperation.requestId : undefined;
   useEffect(() => {
@@ -485,18 +487,10 @@ function useChatProjection({
     if (groupSelected) void groupController?.refresh();
     else if (directSelected) void controller?.refresh();
   }, [controller, directSelected, groupController, groupSelected]);
-  const rereadGroup = useCallback((origin: string) => {
-    if (!activeGroupReader) return;
-    const { activeGroupId, entries } = activeGroupReader.getSnapshot();
-    if (activeGroupId !== origin || !entries[origin] || entries[origin].membershipStatus) return;
-    return activeGroupReader.reconcile();
-  }, [activeGroupReader]);
   const recaps = useRecapController({
     ports: recap,
     conversationId,
     identity: participant,
-    generation: capabilities.chatSession?.generation,
-    rereadGroup,
     toast,
     report: reportUnavailable,
     viewBlock: (blockId) => {
@@ -630,14 +624,6 @@ function useChatProjection({
   });
   const groupComposing = groupSelected !== null && groupSend !== null && model.composer.capability === 'ready';
 
-  const publication = usePublication({
-    group: groupComposing && groupSendable && !groupEntry?.membershipStatus ? groupSelected : null,
-    title: subject?.title ?? '当前群聊', author: participant,
-    name: selfGroupMember?.displayName || '我', allowed: canPublishRecap && !groupEntry?.stale,
-    scope: capabilities, store: capabilities.chatDrafts?.store, messages: groupMessages,
-    post: capabilities.groupPost, read: capabilities.groupChatRead, publish: recap?.setPublished,
-    refresh: refreshActiveHistory,
-  });
   const panel = subject?.panel ?? null;
   const createShown = usePageAvailable('agent-create');
   const contactsShown = usePageAvailable('contacts');
@@ -694,7 +680,6 @@ function useChatProjection({
       navigate({ page: 'agent-create' });
     } : undefined,
     ...recaps.actions,
-    ...publication,
     latestReadableId: latest,
     onLatestVisible,
     onRecapDraftChange: (draft) => {
@@ -711,7 +696,7 @@ function useChatProjection({
         controller?.setDraft(directSelected, draft);
       }
     },
-    onSend: groupSelected
+    onSend: !draftVerified ? undefined : groupSelected
       ? (groupSendable && model.composer.capability === 'ready'
         ? (text, options) => { void groupSend?.send(groupSelected, text, options); }
         : undefined)
