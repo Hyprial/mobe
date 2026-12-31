@@ -324,6 +324,33 @@ function detailLine(extra = '', row = '') {
     '</span><button aria-label="复制工作目录"></button>' + extra + '</span></dd></div></dl>';
 }
 
+test.each(['::before', '::after'])('a static translated host positions and clips its own %s', pseudo => {
+  const options = { details: true };
+  for (const effect of ['transform:translate(0)', 'translate:0px 0px']) {
+    const mask = ' data-mask="' + pseudo + '" style="position:static;background:white;' + effect + '"';
+    const sibling = detailLine('<i data-left="-70" ' + mask.replace('static;', 'static;display:block;left:116px;width:40px;pointer-events:none;') + '></i>');
+    assert.equal(shown(sibling, options), false, effect);
+    assert.equal(shown(sibling.replace('data-mask', 'data-move="18" data-mask'), options), true, effect);
+    const head = detailLine().replace('path-head"', 'path-head" data-left="43"' +
+      mask.replace('static;', 'static;display:block;overflow-x:hidden;'));
+    assert.equal(shown(head, options), true, effect);
+    assert.equal(shown(head.replace('43', '10'), options), false, effect);
+  }
+});
+
+test.each(['::before', '::after'])('a hit on a fully transparent decoration with %s still needs the text beneath it', pseudo => {
+  const options = { details: true };
+  const outer = 'position:absolute;left:42px;width:40px;pointer-events:none;';
+  const overlay = (ancestor, host) => detailLine('<i style="' + outer + ancestor + '"><i data-left="0" data-hit="yes" ' +
+    'data-mask="' + pseudo + '" style="position:relative;left:0;width:40px;pointer-events:none;background:white;' +
+    host + '"></i></i>');
+  assert.equal(shown(overlay('', 'opacity:0'), options), true);
+  assert.equal(shown(overlay('opacity:0', ''), options), true);
+  assert.equal(shown(overlay('', ''), options), false);
+  assert.equal(shown(overlay('', 'opacity:0').replace('path-tail', 'path-tail clipped'), options), false);
+  assert.equal(shown(overlay('', 'opacity:0').replace('data-hit', 'role="button" data-hit'), options), false);
+});
+
 test.each(['::before', '::after'])('%s padding covers the tail and contributes to percentage translation', pseudo => {
   const options = { details: true };
   const mask = props => detailLine('', 'data-mask="' + pseudo + '" data-left="42" style="position:relative" ' +

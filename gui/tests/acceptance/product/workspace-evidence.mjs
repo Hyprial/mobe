@@ -43,6 +43,21 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
     }
     return { borders, painted, fill, empty: !fill && !edges.some(Boolean) && !shadows.length };
   }
+  function containingBlock(host, fixed) {
+    for (let node = host; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (!fixed && style.position && style.position !== 'static') return node;
+      const transforms = [style.transform, style.translate, style.rotate, style.scale, style.perspective];
+      if (transforms.some(value => value && value !== 'none')) return node;
+      if ([style.filter, style.backdropFilter].some(value => value && value !== 'none')) return node;
+      if (/\b(layout|paint|strict|content)\b/.test(style.contain)) return node;
+    }
+    return null;
+  }
+  function emptyDecoration(node) {
+    return node.matches(':is(span,i,b,div,em):empty:not([role],[tabindex],[contenteditable])') &&
+      !node.closest('button,a[href],input,select,textarea,[role="button"],[role="link"]');
+  }
   function pseudoBox(style, node, parent, borders) {
     const base = parent?.getBoundingClientRect();
     const matrix = style.transform && style.transform !== 'none' ? new DOMMatrixReadOnly(style.transform) : null;
@@ -104,19 +119,26 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
     const cell = path.closest('dd');
     const scope = cell?.parentElement?.matches('div') ? cell.parentElement : cell ?? path;
     for (const node of [scope, ...scope.querySelectorAll('*')]) {
+      if (emptyDecoration(node)) {
+        for (let ancestor = node; ancestor; ancestor = ancestor.parentElement) {
+          if (getComputedStyle(ancestor).opacity === '0') {
+            transparent.add(node);
+            break;
+          }
+        }
+      }
       for (const pseudo of [null, '::before', '::after']) {
         const style = getComputedStyle(node, pseudo);
         if (pseudo && (!style.content || ['none', 'normal'].includes(style.content))) continue;
         if (style.position !== 'absolute' && style.position !== 'fixed') continue;
         if (style.display === 'none' || style.visibility === 'hidden' || Number(style.zIndex) < 0) continue;
         const { borders, painted, fill, empty } = paint(style);
-        const container = pseudo && getComputedStyle(node).position !== 'static' ? node : node.offsetParent;
-        const parent = style.position === 'fixed' ? null : container;
+        const parent = containingBlock(pseudo ? node : node.parentElement, style.position === 'fixed');
         const box = pseudo ? pseudoBox(style, node, parent, borders) : node.getBoundingClientRect();
         const bounds = paintBounds(node, parent, box, style);
         const invisible = style.opacity === '0' || !bounds;
         if (!pseudo) {
-          if ((invisible || !fill) && node.matches(':is(span,i,b,div,em):empty')) transparent.add(node);
+          if ((invisible || !fill) && emptyDecoration(node)) transparent.add(node);
           if (!visible(node)) continue;
         } else if (style.pointerEvents !== 'none' && (invisible || (!fill && style.content === '""'))) {
           hosts.push({ node, box, owner: node.getBoundingClientRect() });
