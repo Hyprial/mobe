@@ -43,6 +43,60 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
     }
     return { borders, painted, fill, empty: !fill && !edges.some(Boolean) && !shadows.length };
   }
+  function pseudoBox(style, node, parent, borders) {
+    const base = parent?.getBoundingClientRect();
+    const matrix = style.transform && style.transform !== 'none' ? new DOMMatrixReadOnly(style.transform) : null;
+    const [x, y] = (style.translate || 'none').split(/\s+/);
+    function extent(size, first, last, border) {
+      const extra = border + (parseFloat(first) || 0) + (parseFloat(last) || 0);
+      return style.boxSizing === 'border-box' ? Math.max(size, extra) : size + extra;
+    }
+    const width = extent(parseFloat(style.width), style.paddingLeft, style.paddingRight, borders[0] + borders[2]);
+    const height = extent(parseFloat(style.height), style.paddingTop, style.paddingBottom, borders[1] + borders[3]);
+    const left = (base ? base.left + parent.clientLeft - parent.scrollLeft : 0) + parseFloat(style.left) +
+      (parseFloat(style.marginLeft) || 0) + (matrix?.m41 ?? 0) + offset(x, width);
+    const top = (base ? base.top + parent.clientTop - parent.scrollTop : 0) + parseFloat(style.top) +
+      (parseFloat(style.marginTop) || 0) + (matrix?.m42 ?? 0) + offset(y, height);
+    const right = left + width;
+    const bottom = top + height;
+    return [left, right, top, bottom].every(Number.isFinite)
+      ? { left, right, top, bottom } : node.getBoundingClientRect();
+  }
+  function paintBounds(host, parent, box, style) {
+    let { left, top, right, bottom } = box;
+    function inset(path, rect) {
+      const match = path?.match(/^inset\(([^)]+)\)$/);
+      if (!match) return;
+      const [t, r = t, b = t, l = r] = match[1].split(' round ')[0].trim().split(/\s+/);
+      const width = rect.right - rect.left;
+      const height = rect.bottom - rect.top;
+      left = Math.max(left, rect.left + offset(l, width));
+      right = Math.min(right, rect.right - offset(r, width));
+      top = Math.max(top, rect.top + offset(t, height));
+      bottom = Math.min(bottom, rect.bottom - offset(b, height));
+    }
+    inset(style.clipPath, box);
+    let constrain = false;
+    for (let node = host; node; node = node.parentElement) {
+      const css = getComputedStyle(node);
+      if (css.opacity === '0' || css.display === 'none') return null;
+      if (node === parent) constrain = true;
+      const cx = constrain && /^(hidden|auto|scroll|clip)$/.test(css.overflowX || css.overflow);
+      const cy = constrain && /^(hidden|auto|scroll|clip)$/.test(css.overflowY || css.overflow);
+      if (!cx && !cy && (!css.clipPath || css.clipPath === 'none')) continue;
+      const rect = node.getBoundingClientRect();
+      inset(css.clipPath, rect);
+      if (cx) {
+        left = Math.max(left, rect.left + (parseFloat(css.borderLeftWidth) || 0));
+        right = Math.min(right, rect.right - (parseFloat(css.borderRightWidth) || 0));
+      }
+      if (cy) {
+        top = Math.max(top, rect.top + (parseFloat(css.borderTopWidth) || 0));
+        bottom = Math.min(bottom, rect.bottom - (parseFloat(css.borderBottomWidth) || 0));
+      }
+    }
+    return left < right && top < bottom ? { left, right, top, bottom } : null;
+  }
   function covers(path) {
     const layers = [];
     const transparent = new Set();
@@ -56,35 +110,24 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
         if (style.position !== 'absolute' && style.position !== 'fixed') continue;
         if (style.display === 'none' || style.visibility === 'hidden' || Number(style.zIndex) < 0) continue;
         const { borders, painted, fill, empty } = paint(style);
-        const invisible = style.opacity === '0';
+        const container = pseudo && getComputedStyle(node).position !== 'static' ? node : node.offsetParent;
+        const parent = style.position === 'fixed' ? null : container;
+        const box = pseudo ? pseudoBox(style, node, parent, borders) : node.getBoundingClientRect();
+        const bounds = paintBounds(node, parent, box, style);
+        const invisible = style.opacity === '0' || !bounds;
         if (!pseudo) {
           if ((invisible || !fill) && node.matches(':is(span,i,b,div,em):empty')) transparent.add(node);
-          if (!invisible && !empty && visible(node)) layers.push({ node, box: node.getBoundingClientRect(), painted });
-          continue;
+          if (!visible(node)) continue;
+        } else if (style.pointerEvents !== 'none' && (invisible || (!fill && style.content === '""'))) {
+          hosts.push({ node, box, owner: node.getBoundingClientRect() });
         }
-        const passes = style.pointerEvents !== 'none' && (invisible || (!fill && style.content === '""'));
-        if (!passes && (invisible || empty)) continue;
-        const parent = getComputedStyle(node).position === 'static' ? node.offsetParent : node;
-        const base = style.position === 'fixed' ? null : parent?.getBoundingClientRect();
-        const matrix = style.transform && style.transform !== 'none' ? new DOMMatrixReadOnly(style.transform) : null;
-        const [x, y] = (style.translate || 'none').split(/\s+/);
-        const outer = style.boxSizing === 'border-box';
-        const width = parseFloat(style.width) + (outer ? 0 : borders[0] + borders[2]);
-        const height = parseFloat(style.height) + (outer ? 0 : borders[1] + borders[3]);
-        const left = (base ? base.left + parent.clientLeft : 0) + parseFloat(style.left) +
-          (parseFloat(style.marginLeft) || 0) + (matrix?.m41 ?? 0) + offset(x, width);
-        const top = (base ? base.top + parent.clientTop : 0) + parseFloat(style.top) +
-          (parseFloat(style.marginTop) || 0) + (matrix?.m42 ?? 0) + offset(y, height);
-        const right = left + width;
-        const bottom = top + height;
-        const box = [left, right, top, bottom].every(Number.isFinite)
-          ? { left, right, top, bottom } : node.getBoundingClientRect();
-        if (passes) hosts.push({ node, box, owner: node.getBoundingClientRect() });
-        if (!invisible && !empty) layers.push({ painted, box });
+        if (!invisible && !empty) layers.push({ node, pseudo, box, bounds, painted });
       }
     }
     return (span, x, y) => {
-      if (layers.some(({ node, box, painted }) => !node?.contains(span) && painted(box, x, y))) return false;
+      if (layers.some(({ node, pseudo, box, bounds, painted }) =>
+        (pseudo || !node.contains(span)) && x >= bounds.left && x < bounds.right && y >= bounds.top &&
+        y < bounds.bottom && painted(box, x, y))) return false;
       const hit = document.elementFromPoint(x, y);
       if (hit === span) return true;
       const overlapsPixel = box => box.left < x + 1 && x < box.right && box.top < y + 1 && y < box.bottom;
@@ -112,7 +155,7 @@ export function showsWorkspace(region, { cwd, details = false, editor, readOnly 
         span === path.firstElementChild && span.matches('.agent-panel__path-head') &&
         tail?.matches('.agent-panel__path-tail') && suffix && tail.textContent.endsWith(suffix) &&
         span.textContent + tail.textContent === cwd && style.textOverflow === 'ellipsis' &&
-        style.overflowX === 'hidden' && style.whiteSpace === 'nowrap';
+        ['hidden', 'clip'].includes(style.overflowX) && style.whiteSpace === 'nowrap';
       range.selectNodeContents(node);
       const text = range.getBoundingClientRect();
       const right = head ? Math.min(text.right, box.right) : text.right;

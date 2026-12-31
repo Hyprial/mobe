@@ -74,6 +74,7 @@ function layout(root) {
       translate: node.dataset.move ? '0px ' + (Number(node.dataset.move) / 18 * 100) + '%' : 'none',
       transform: node.dataset.shift ? 'matrix(1, 0, 0, 1, 0, ' + node.dataset.shift + ')' : 'none',
       backgroundColor: computed(node).backgroundColor, backgroundImage: 'none',
+      ...JSON.parse(node.dataset.paint ?? '{}'),
     };
   });
   const boxes = new Map();
@@ -322,6 +323,55 @@ function detailLine(extra = '', row = '') {
     '<span class="agent-panel__path-head">/local</span><span class="agent-panel__path-tail">/work</span>' +
     '</span><button aria-label="复制工作目录"></button>' + extra + '</span></dd></div></dl>';
 }
+
+test.each(['::before', '::after'])('%s padding covers the tail and contributes to percentage translation', pseudo => {
+  const options = { details: true };
+  const mask = props => detailLine('', 'data-mask="' + pseudo + '" data-left="42" style="position:relative" ' +
+    "data-paint='" + JSON.stringify({ backgroundColor: 'white', boxSizing: 'content-box', ...props }) + "'");
+  const padding = { width: '0px', height: '0px', paddingLeft: '18px', paddingRight: '22px',
+    paddingTop: '10px', paddingBottom: '8px' };
+  assert.equal(shown(mask(padding), options), false);
+  for (const translate of ['100% 0px', '0px 100%']) {
+    assert.equal(shown(mask({ ...padding, translate }), options), true);
+  }
+  const sized = { ...padding, width: '10px', height: '9px' };
+  assert.equal(shown(mask({ ...sized, translate: '0px 100%' }), options), true);
+  assert.equal(shown(mask({ ...sized, translate: '100% 0px' }), options), true);
+  assert.equal(shown(mask({ ...sized, translate: '0px -100%', top: '27px' }), options), false);
+  assert.equal(shown(mask({ ...sized, translate: '-100% 0px', left: '92px' }), options), false);
+  assert.equal(shown(mask({ boxSizing: 'border-box', width: '40px', paddingLeft: '15px', left: '128px',
+    translate: '-100% 0px' }), options), true);
+});
+
+test.each(['::before', '::after'])('the %s host and its ancestors limit the visible paint', pseudo => {
+  const cover = (parent, host) => {
+    const frame = 'position:absolute;width:40px;pointer-events:none;';
+    const mask = '<i data-mask="' + pseudo + '" data-left="0" data-paint=\'{"backgroundColor":"white"}\' ' +
+      'style="' + frame + 'left:0;' + host + '"></i>';
+    return shown(detailLine('<i style="' + frame + 'left:42px;' + parent + '">' + mask + '</i>'), { details: true });
+  };
+  for (const effect of ['opacity:0', 'clip-path:inset(100%)']) {
+    assert.equal(cover('', effect), true);
+    assert.equal(cover(effect, ''), true);
+  }
+  assert.equal(cover('opacity:1', 'clip-path:inset(0)'), false);
+});
+
+test.each(['::before', '::after'])('the %s from an ellipsized prefix is clipped at its padding edge', pseudo => {
+  const options = { details: true, expected: '/storage/original/abc/work' };
+  const html = detailLine().replace('path-head">/local', 'path-head cropped" data-mask="' + pseudo +
+    '" data-left="43" style="position:relative;background:white;overflow-x:hidden;text-overflow:ellipsis;' +
+    'white-space:nowrap">/storage/original').replace('path-tail">/work', 'path-tail">/abc/work');
+  assert.equal(shown(html, options), true);
+  assert.equal(shown(html.replace('43', '10'), options), false);
+  const clipped = html.replace('overflow-x:hidden', 'overflow-x:clip');
+  assert.equal(shown(clipped, options), true);
+  assert.equal(shown(clipped.replace('43', '10'), options), false);
+  assert.equal(shown(clipped.replace('text-overflow:ellipsis', 'text-overflow:clip'), options), false);
+  const plain = html.replace('head cropped', 'head');
+  assert.equal(shown(plain, options), true);
+  assert.equal(shown(plain.replace('overflow-x:hidden', 'overflow-x:visible'), options), false);
+});
 
 test.each(['::before', '::after'])('the outer path row can paint over the tail with %s', pseudo => {
   const row = 'data-mask="' + pseudo + '" data-left="48" style="position:relative;background:white"';
