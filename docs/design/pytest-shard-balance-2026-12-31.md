@@ -1,6 +1,6 @@
 # Linux Gate 的 pytest 四分片按历史耗时分配
 
-当前状态：部分实现（#3528；未实现：合入后的五轮线上对照）
+当前状态：已由 #3535 实现
 
 讨论见 [#3526](https://github.com/Hyprial/mobe/issues/3526)，设计由 [#3527](https://github.com/Hyprial/mobe/issues/3527) 跟踪，实施及线上验收由 [#3528](https://github.com/Hyprial/mobe/issues/3528) 跟踪。
 
