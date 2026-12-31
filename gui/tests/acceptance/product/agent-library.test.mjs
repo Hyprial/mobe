@@ -17,20 +17,31 @@ vi.mock('./agent-setup.mjs', () => ({
 vi.mock('./channel-fixture.mjs', () => ({ binding: { seed: async () => ({ agent: { uri: 'original' } }) }, channel: 'alpha', sentinel: 'synthetic-value' }));
 vi.mock('../support/home.mjs', () => ({ delay: async () => run.tick?.() }));
 
-async function inspect(available, first, later, { missing, unknownDaemon, loading, transition, combined, hidden, disabled } = {}) {
+async function inspect(available, first, later, {
+  missing, unknownDaemon, loading, transition, combined, hidden, disabled, link,
+  emptyTitle = '暂无资料，请在运行设置中选择资料库。',
+} = {}) {
   const name = 'agent.library.list';
   const agent = { agentId: 'original', uri: 'agent:owner:device:original' };
   const catalog = { digest: 'original', methods: [available
     ? { name, state: 'available', callable: true }
     : { name, state: 'unsupported', reason: 'DECLARED_ONLY', callable: false }] };
   const page = new EventEmitter();
+  const session = Object.assign(new EventEmitter(), {
+    send: async method => method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top' } } } : {},
+    detach: async () => {
+      session.removeAllListeners();
+      link?.onDetach?.();
+    },
+  });
+  let mark;
   const root = 'http://localhost/';
   const frame = {};
   let count = 0, clicked = false, left = false, stopped = false;
   const onLeave = [];
-  let finishRead;
+  let finishRead, finishCell, finishDuringFinal;
   let ticks = 0;
-  run.tick = () => { if (++ticks === 2) finishRead?.(); };
+  run.tick = () => { if (++ticks === 2) finishRead?.(); finishCell?.(); };
   const emptyPage = { schemaVersion: 1, method: name, requestId: 'first-read', dispatch: 'dispatched', ok: true, result: { items: [], nextCursor: null } };
   const emit = target => {
     count += 1;
@@ -63,6 +74,47 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
       },
     });
   };
+  const saved = {
+    cellId: 'bound-cell', revision: 3,
+    members: [{ role: 'harness', ref: agent.uri }, { role: 'adapter', ref: 'alpha' }],
+    params: { 'cell.members': { [agent.uri]: { model: 'library-model-test' }, alpha: { adapter: 'alpha' } } },
+  };
+  const cell = scope => {
+    const copy = structuredClone(saved);
+    link?.change?.(scope, copy);
+    return copy;
+  };
+  const describe = scope => {
+    if (link?.missing === scope) return;
+    const target = link?.other === scope ? 'other' : scope === 'panel' ? agent.agentId : agent.uri;
+    const digest = { 'x-mobe-catalog-digest': 'original' };
+    const get = 'agent.cell.get';
+    const started = scope === 'edit' ? link?.started ?? 301 : 200;
+    const event = {
+      request: { url: root + 'daemon/request/' + get, method: 'POST', postData: JSON.stringify({ name: target }) },
+      frameId: 'top', timestamp: started,
+    };
+    if (link?.noEvent !== scope) session.emit('Network.requestWillBeSent', event);
+    if (link?.extra === scope) session.emit('Network.requestWillBeSent', event);
+    if (link?.subframe === scope) session.emit('Network.requestWillBeSent', { ...event, frameId: 'other', timestamp: 304 });
+    page.emit('request', {
+      headers: () => digest, method: () => 'POST', frame: () => frame, url: () => root + 'daemon/request/' + get,
+      postDataJSON: () => ({ name: target }),
+      timing: () => ({ startTime: scope === 'edit' ? link?.wallTime ?? started : link?.hoverWallTime ?? started }),
+      response: async () => ({
+        status: () => 200, headers: () => digest,
+        json: async () => {
+          if (link?.pending === scope) return new Promise(() => {});
+          if (link?.slow === scope) await new Promise(done => { finishCell = done; });
+          if (link?.afterPanel === scope) await new Promise(done => onLeave.push(done));
+          if (link?.duringFinal === scope) await new Promise(done => { finishDuringFinal = done; });
+          const receipt = { ...emptyPage, method: get, result: { ok: true, cell: cell(scope) } };
+          if (link?.wrongMethod === scope) receipt.method = 'agent.list';
+          return receipt;
+        },
+      }),
+    });
+  };
   const locator = label => ({
     first() { return this; },
     filter() { return this; },
@@ -72,10 +124,29 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
         throw Object.assign(new Error('empty view still loading'), { name: 'TimeoutError' });
       }
     },
+    evaluateHandle: async (_fn, title) => {
+      mark = title;
+      return {
+        evaluate: fn => fn({ stop: () => link?.noClick ? null : 300 }),
+        dispose: async () => {},
+      };
+    },
     isEnabled: async () => available,
     isVisible: async () => available && label === (loading ? '正在读取资料' : '运行设置'),
     getAttribute: async () => String((label === '资料库') === (available && !left)),
     click: async () => {
+      if (link?.interrupt?.label === label) {
+        await new Promise(resolve => setImmediate(resolve));
+        throw link.interrupt.error;
+      }
+      if (label === '编辑资料') {
+        if (link?.before) describe(link.before);
+        if (!link?.noClick) session.emit('Performance.metrics', {
+          title: link?.otherMark ? 'unrelated' : mark, metrics: [{ name: 'Timestamp', value: 300 }],
+        });
+        describe('edit');
+        if (link?.lag) describe('hover');
+      }
       if (label === '资料库') clicked = true;
       if (label === '设置') {
         assert.ok(clicked);
@@ -86,19 +157,21 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
     },
     count: async () => {
       const shown = Number(clicked && !left && (available
-        ? label === (loading ? '正在读取资料' : '暂无资料，请在运行设置中选择资料库。') : label === '.toast-host .toast-text:visible'));
+        ? label === (loading ? '正在读取资料' : emptyTitle) : label === '.toast-host .toast-text:visible'));
       if (transition && label === '正在读取资料') loading = false;
       return shown;
     },
-    evaluate: async () => ({ platform: ['alpha'], credentials: ['网关账号'], model: ['library-model-test'] }),
+    evaluate: async () => ({ platform: ['alpha'], credentials: ['网关账号'], model: link ? [] : ['library-model-test'] }),
     allInnerTexts: async () => {
-      if (label === '.ui-list-row__title:visible') return ['alpha'];
+      if (label === '.ui-list-row__title:visible') return [link?.title ?? 'alpha'];
+      if (label === '.ui-list-row__subtitle:visible' && link?.mismatch) return ['alpha · different'];
       return ['alpha · library-model-test'];
     },
   });
   Object.assign(page, {
+    context: () => ({ newCDPSession: async () => session }),
     page: () => page, url: () => root, mainFrame: () => frame,
-    panel: () => { first.forEach(emit); return page; },
+    panel: () => { describe('panel'); first.forEach(emit); return page; },
     evaluate: async fn => {
       assert.ok(clicked && !left);
       const doc = document.implementation.createHTMLDocument();
@@ -119,7 +192,7 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
         if (loading) add('div', '正在读取资料');
         if (!loading || combined) {
           const group = add('div', '');
-          add('span', '暂无资料，请在运行设置中选择资料库。', {}, group).hidden = !!hidden;
+          add('span', emptyTitle, {}, group).hidden = !!hidden;
           add('button', '运行设置').disabled = !!disabled;
         }
       } else {
@@ -133,14 +206,26 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
     locator, getByText: locator, getByRole: locator, control: locator,
     evaluateHandle: async () => ({
       evaluate: fn => fn({ exposed: () => false, stop: () => { stopped = true; } }),
-      dispose() {},
+      dispose: async () => link?.onDispose?.(),
     }),
   });
   run.browser = {
-    fixture: { agent }, ipc: async () => unknownDaemon ? null : catalog, page, initialSession: { catalog: missing ? null : catalog },
+    fixture: { agent, reference: { cellId: saved.cellId, revision: saved.revision } },
+    ipc: async (method, params) => {
+      if (method === 'daemon.catalog') return unknownDaemon ? null : catalog;
+      assert.equal(method, 'agent.cell.get');
+      assert.deepEqual(params, { name: agent.uri });
+      if (finishDuringFinal) {
+        finishDuringFinal();
+        await new Promise(done => setImmediate(done));
+      }
+      if (link?.finalRead) return link.finalRead();
+      return { ok: !link?.failedFinal, cell: cell('final') };
+    },
+    page, initialSession: { catalog: missing ? null : catalog },
     count: key => key === name ? count : 0,
   };
-  const results = {};
+  const results = link?.results ?? {};
   await run.exercise({
     block: key => { if (results[key] !== 'FAIL') results[key] = 'BLOCKED'; },
     check: async (key, fn) => {
@@ -154,11 +239,16 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
         return false;
       }
     },
-  });
-  delete run.tick;
+  }).finally(() => { delete run.tick; });
   assert.equal(page.listenerCount('request'), 0);
   assert.ok(left && stopped);
+  assert.equal(session.listenerCount('Network.requestWillBeSent'), 0);
+  assert.equal(session.listenerCount('Performance.metrics'), 0);
   assert.equal(results.action, 'PASS');
+  if (link) {
+    assert.equal(results.recovery, 'PASS');
+    return results.outcome;
+  }
   assert.equal(results.outcome, 'PASS');
   return results.recovery;
 }
@@ -209,6 +299,7 @@ for (const [label, before, after, state, expected] of [
   ['loading makes way for empty between samples', ['original'], [], { loading: true, transition: true }, 'PASS'],
   ['simultaneous empty and loading', ['original'], [], { loading: true, combined: true }, 'FAIL'],
   ['hidden original empty state', ['original'], [], { hidden: true }, 'FAIL'],
+  ['short empty title despite an enabled settings action', ['original'], [], { emptyTitle: '暂无资料' }, 'FAIL'],
   ['disabled settings action', ['original'], [], { disabled: true }, 'FAIL'],
   ['a first read can finish on the active page after the placeholder', [{ status: 200, slow: true }], [], {}, 'PASS'],
   ['a completed prefetch is valid', ['original'], [], {}, 'PASS'],
@@ -253,12 +344,120 @@ for (const [label, available, before, after, verdict] of [
   assert.equal(await inspect(available, before, after), verdict);
 });
 
+for (const [label, link, verdict] of [
+  ['matching platform and model across views', {}, 'PASS'],
+  ['contradictory platform', { title: 'other' }, 'FAIL'],
+  ['contradictory model', { mismatch: true }, 'FAIL'],
+  ['panel evidence absent', { missing: 'panel' }, 'BLOCKED'],
+  ['slow panel still open', { slow: 'panel' }, 'PASS'],
+  ['slow editor still open', { slow: 'edit' }, 'PASS'],
+  ['first panel response after navigation', { afterPanel: 'panel' }, 'BLOCKED'],
+  ['failed final response with matching data', { failedFinal: true }, 'FAIL'],
+  ['unrelated editor request', { other: 'edit' }, 'BLOCKED'],
+  ['unresolved edit response', { pending: 'edit' }, 'BLOCKED'],
+  ['panel refresh while waiting for the edit button', { before: 'waiting', missing: 'edit' }, 'BLOCKED'],
+  ['panel request on hover completed after the click', { before: 'hover', slow: 'hover', missing: 'edit' }, 'BLOCKED'],
+  ['panel request event delivered after the click', { lag: true, missing: 'edit' }, 'BLOCKED'],
+  ['editor read on the click after hover', { before: 'hover', slow: 'hover' }, 'PASS'],
+  ['failed hover response with a good editor', { before: 'hover', wrongMethod: 'hover' }, 'FAIL'],
+  ['unconfirmed click', { noClick: true }, 'BLOCKED'],
+  ['unknown editor start time', { started: -1 }, 'BLOCKED'],
+  ['ambiguous boundary', { started: 300 }, 'BLOCKED'],
+  ['synchronous editor read despite negative clock skew', { started: 300.0001, wallTime: 299.974 }, 'PASS'],
+  ['late hover despite wall clock skew', { lag: true, missing: 'edit', hoverWallTime: 301 }, 'BLOCKED'],
+  ['another timestamp cannot mark the editor', { otherMark: true }, 'BLOCKED'],
+  ['missing browser request', { noEvent: 'edit' }, 'BLOCKED'],
+  ['extra browser request', { extra: 'edit' }, 'BLOCKED'],
+  ['another frame cannot prove the editor', { lag: true, subframe: 'hover', missing: 'edit' }, 'BLOCKED'],
+  ['wrong method', { wrongMethod: 'panel' }, 'FAIL'],
+  ['wrong method with a pending read', { wrongMethod: 'edit', pending: 'panel' }, 'FAIL'],
+]) test('F18.02 separate views: ' + label, async () => {
+  assert.equal(await inspect(false, [], [], { link }), verdict);
+});
+
+for (const conflict of [true, false]) {
+  test('F18.02 interrupted editor and failed cleanup' + (conflict ? ' after a conflict' : ' without a conflict'), async () => {
+    const results = {};
+    const interrupt = { label: '运行', error: new Error('page closed') };
+    const cleanup = new Error('session closed');
+    const onDetach = vi.fn(() => { throw cleanup; });
+    const onDispose = vi.fn();
+    const change = (scope, cell) => { if (conflict && scope === 'edit') cell.revision++; };
+    const finalRead = vi.fn();
+    const link = { interrupt, results, change, onDetach, onDispose, finalRead };
+    await assert.rejects(inspect(false, [], [], { link }), error => error === cleanup || error === interrupt.error);
+    assert.equal(results.outcome, conflict ? 'FAIL' : undefined);
+    assert.equal(finalRead.mock.calls.length, 0);
+    assert.equal(run.browser.page.listenerCount('request'), 0);
+    assert.equal(onDetach.mock.calls.length, 1);
+    assert.equal(onDispose.mock.calls.length, 1);
+  });
+}
+
+for (const [label, stage] of [['资料库', 'panel'], ['编辑资料', 'panel'], ['运行', 'edit']]) {
+  for (const conflict of [true, false]) {
+    test('F18.02 interrupts at ' + label + (conflict ? ' after a revision conflict' : ' without a conflict'), async () => {
+      const results = {};
+      const finalRead = vi.fn();
+      const interrupt = { label, error: new Error('page closed') };
+      const change = (scope, c) => { if (conflict && scope === stage) c.revision += 1; };
+      const link = { change, interrupt, results, finalRead };
+      await assert.rejects(inspect(false, [], [], { link }), error => error === interrupt.error);
+      assert.equal(results.outcome, conflict ? 'FAIL' : undefined);
+      assert.equal(finalRead.mock.calls.length, 0);
+      assert.equal(run.browser.page.listenerCount('request'), 0);
+    });
+  }
+}
+
+for (const stage of ['panel', 'edit']) {
+  for (const timing of ['before', 'during']) {
+    test('F18.02 retains the ' + stage + ' conflict ' + timing + ' a rejected final read', async () => {
+      const finalRead = vi.fn().mockRejectedValue(new Error('IPC unavailable'));
+      const link = {
+        finalRead, duringFinal: timing === 'during' ? stage : undefined,
+        change: (scope, c) => { if (scope === stage) c.revision += 1; },
+      };
+      assert.equal(await inspect(false, [], [], { link }), 'FAIL');
+      assert.equal(finalRead.mock.calls.length, timing === 'during' ? 1 : 0);
+    });
+  }
+}
+
+for (const [label, state] of [
+  ['matching reads', {}],
+  ['pending read', { pending: 'edit' }],
+  ['late matching read', { duringFinal: 'panel' }],
+]) test('F18.02 blocks on final read rejection with ' + label, async () => {
+  const finalRead = vi.fn().mockRejectedValue(new Error('IPC unavailable'));
+  assert.equal(await inspect(false, [], [], { link: { ...state, finalRead } }), 'BLOCKED');
+  assert.equal(finalRead.mock.calls.length, 1);
+});
+
+test('F18.02 a missing result in a completed final read is a failure', async () => {
+  assert.equal(await inspect(false, [], [], { link: { finalRead: async () => undefined } }), 'FAIL');
+});
+
+for (const stage of ['panel', 'edit', 'final']) {
+  for (const [field, alter] of Object.entries({
+    cell: c => { c.cellId = 'different'; },
+    revision: c => { c.revision += 1; },
+    agent: c => { c.members[0].ref = 'another'; },
+    adapter: c => { c.params['cell.members'].alpha.adapter = 'other'; },
+    duplicate: c => { c.members.push(c.members[1]); },
+    model: c => { c.params['cell.members'][c.members[0].ref].model += '-old'; },
+  })) test('F18.02 separate views reject changed ' + field + ' at ' + stage, async () => {
+    const change = (scope, c) => { if (scope === stage) alter(c); };
+    assert.equal(await inspect(false, [], [], { link: { change } }), 'FAIL');
+  });
+}
+
 for (const kind of [undefined, 'pi']) {
   test('F18.02 changes only the sample model and preserves the existing harness choice ' + (kind ?? 'unset'), async () => {
     const original = kind ? { kind, model: 'before' } : {};
     const members = [{ ref: 'original', role: 'harness' }, { ref: 'alpha', role: 'adapter' }];
     let cell = {
-      revision: 2,
+      cellId: 'bound-cell', revision: 2,
       members,
       params: { 'cell.members': { original, alpha: { adapter: 'alpha' } } },
     };
