@@ -238,7 +238,7 @@ def append_message(
 def _message(app: Any, read: GroupRead, *, group_id: str, entry_id: str,
              author: str, sender: str, text: str, summary: str,
              reply_to: GroupEntry | None, mentions: tuple[str, ...],
-             operation_id: str, kind: str = "message", tags: tuple[str, ...] = ()) -> GroupEntry:
+             operation_id: str | None = None, kind: str = "message", tags: tuple[str, ...] = ()) -> GroupEntry:
     body = _encode_utf8(text)
     joins = dict(read.state.join_ids)
     return GroupEntry(
@@ -260,7 +260,10 @@ def _message(app: Any, read: GroupRead, *, group_id: str, entry_id: str,
         reply_to=None if reply_to is None else ReplyTo(
             reply_to.entry_id, reply_to.sender, _excerpt(reply_to, read.overlays)),
         mentions=mentions,
-        operation_key_sha256=hashlib.sha256(operation_id.encode("utf-8")).hexdigest(),
+        operation_key_sha256=(
+            hashlib.sha256((operation_id or entry_id).encode("utf-8")).hexdigest()
+            if kind == "recap" else None
+        ),
         mention_joins=tuple(joins[mid] for mid in mentions),
     )
 
