@@ -513,6 +513,29 @@ describe('organisation overview page', () => {
     expect(port.calls.some(call => call.method === 'message.send')).toBe(false);
   });
 
+  it('F07.03 #3438 filters the organization roster and opens the verified profile without writing', async () => {
+    const uidRef = 'u.00000000-0000-4000-8000-000000000002';
+    const port = backend({ 'orgfs.members': async (_, params) => ({
+      members: [
+        selfSeat(params.spaceId),
+        { space_id: params.spaceId, user: 'user:bob', uidRef, mode: 'ro', added_by: 'user:me', added_at: '2' },
+        { space_id: params.spaceId, user: 'user:ann', mode: 'ro', added_by: 'user:me', added_at: '3' },
+      ],
+    }) });
+    await openOrg(port, { page: 'org', tab: 'members' });
+    const list = within(await screen.findByRole('tabpanel', { name: '成员' }));
+    await list.findByText('bob');
+    const search = list.getByRole('searchbox', { name: '搜索成员' });
+    fireEvent.change(search, { target: { value: ' BOB ' } });
+    expect(list.queryByText('ann')).toBeNull();
+    fireEvent.click(list.getByText('bob'));
+    const dialog = within(screen.getByRole('dialog', { name: 'bob' }));
+    expect(dialog.getByText('acme')).toBeVisible();
+    fireEvent.click(dialog.getByRole('button', { name: '发消息' }));
+    expect(harnessRoute()).toEqual({ page: 'chat', targetUri: `user:${uidRef}`, orgId: 'group-acme' });
+    expect(port.calls.some(call => ['message.send', 'conversations.post'].includes(call.method))).toBe(false);
+  });
+
   it('shows one pending read, explains the roster failure and permits a fresh retry', async () => {
     let release: (() => void) | undefined;
     let pause = false;

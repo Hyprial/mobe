@@ -59,6 +59,8 @@ function TabBody({
       }
       return (
         <MembersTab
+          key={model.org?.id}
+          orgName={model.org?.name ?? ''}
           people={people ?? model.people ?? []}
           avatars={avatars}
           onMessage={controller.onMessage}
