@@ -134,10 +134,7 @@ def test_golden_cc_interactive_attach_is_channel() -> None:
 def test_golden_pi_interactive_attach_capabilities_are_extension(
     capability: Capability,
 ) -> None:
-    """Unlocked by feat/tui-attach: the pi_harness_attach.ts carrier plus the
-    generalized daemon carrier protocol (register/refresh/heartbeat over the
-    closed SESSION_CARRIER_SOURCES set) make the interactive pi session a
-    first-class Harness citizen."""
+    """Pi terminal startup supplies its tool extension and session arguments."""
 
     entry = support("pi", capability=capability)
     assert entry is not None

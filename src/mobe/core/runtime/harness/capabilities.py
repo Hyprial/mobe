@@ -119,7 +119,7 @@ _DECLARATIONS: dict[str, dict[Capability, CapabilitySupport]] = {
         ),  # the launcher owns --session-id (sanitized at the boundary)
         Capability.TOOL_INJECTION: _native(
             "extension"
-        ),  # -e pi_harness_attach.ts carries the harness_* toolset
+        ),
         Capability.PLUGIN_INJECTION: _native(
             "extension",
             plugin_kinds=frozenset({"skill", "pi-extension"}),

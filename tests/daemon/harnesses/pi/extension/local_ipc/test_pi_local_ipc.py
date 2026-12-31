@@ -23,12 +23,11 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.edge.adapters.harness.pi import PI_HARNESS_ATTACH_EXTENSION
+from mobe.core.edge.adapters.harness.pi import PI_TERMINAL_EXTENSION
 from tests.daemon.harnesses.pi.extension._pi_test_support import RecordingDaemon, node_environment
 
-PI_MOBE_EXTENSION = PI_HARNESS_ATTACH_EXTENSION.with_name("pi_mobe.ts")
-PI_LOCAL_IPC = PI_MOBE_EXTENSION.with_name("pi_local_ipc.ts")
-PI_DAEMON_IPC = PI_MOBE_EXTENSION.with_name("pi_daemon_ipc.ts")
+PI_LOCAL_IPC = PI_TERMINAL_EXTENSION.with_name("pi_local_ipc.ts")
+PI_DAEMON_IPC = PI_TERMINAL_EXTENSION.with_name("pi_daemon_ipc.ts")
 CONTRACT = (
     Path(__file__).resolve().parents[6] / "contract" / "wire"
 )
@@ -177,3 +176,35 @@ def test_win32_call_daemon_rejects_an_invalid_endpoint_file(win32_call_rig) -> N
     assert payload["ok"] is False, payload
     assert "invalid local Windows IPC endpoint" in str(payload["error"])
     assert daemon.frames == []
+
+
+HOME_DRIVER = """
+import { homedir } from "node:os";
+import { daemonSocketPath } from "./pi_daemon_ipc.ts";
+
+for (const name of ["HOME", "MOBE_HOME", "HARNESS_STATE_DIR", "HARNESS_SOCKET_PATH"]) {
+  delete process.env[name];
+}
+const fallback = daemonSocketPath();
+process.env.HARNESS_SOCKET_PATH = "explicit.sock";
+const explicit = daemonSocketPath();
+process.env.MOBE_HOME = process.argv[2];
+const fromHome = daemonSocketPath();
+process.env.HARNESS_STATE_DIR = process.argv[3];
+const fromStateDir = daemonSocketPath();
+process.stdout.write(JSON.stringify({ home: homedir(), fallback, explicit, fromHome, fromStateDir }));
+"""
+
+
+def test_daemon_socket_uses_node_home_when_no_location_is_provided(tmp_path: Path) -> None:
+    _stage(tmp_path, "home_driver.ts", HOME_DRIVER)
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    mobe_home = tmp_path / "mobe"
+    state_dir = tmp_path / "state"
+    result = _run_node(tmp_path, "home_driver.ts", str(mobe_home), str(state_dir), env={"USERPROFILE": str(profile)})
+    assert result["fallback"] == f'{result["home"]}/.mobe/state/daemon.sock'
+    assert "undefined" not in str(result["fallback"])
+    assert result["explicit"] == "explicit.sock"
+    assert result["fromHome"] == f"{mobe_home}/state/daemon.sock"
+    assert result["fromStateDir"] == f"{state_dir}/daemon.sock"
