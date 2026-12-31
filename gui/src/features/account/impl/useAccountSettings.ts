@@ -73,8 +73,6 @@ import { unavailableNotice, useNotify, type Notify } from '../../../components/n
 import type { AccountActionResult, AccountActions, AccountLogoutResult, AccountProgress, AccountSnapshot, LoginAttemptOptions, LoginEnding } from './account-types';
 import { safeAuthorizationUrl } from './authorization-url';
 
-export const ACCOUNT_UNAVAILABLE_COPY = '账号服务不可用，请检查本机服务后刷新状态。';
-
 type LoginObserver = Pick<LoginAttemptOptions, 'onOperation'> & { onResult: (result: AccountActionResult) => void };
 
 const unknown: AccountSnapshot = {
