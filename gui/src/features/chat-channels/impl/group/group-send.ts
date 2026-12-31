@@ -129,15 +129,17 @@ export class GroupSendController {
     port.draftStore?.onGroupResume(group => this.restore(group));
     port.draftStore?.onDiscard(address => {
       if (!address) this.update(EMPTY_GROUP_SEND_SNAPSHOT);
-      else if (address[0] === 'group') {
-        const drafts = { ...this.snapshot.drafts };
-        const recapDrafts = { ...this.snapshot.recapDrafts };
-        delete drafts[address[1]];
-        delete recapDrafts[address[1]];
-        this.update({ drafts, recapDrafts });
-        this.clearTransient(address[1]);
-      }
+      else if (address[0] === 'group') this.discardDraft(address[1]);
     });
+  }
+
+  discardDraft(groupId: string): void {
+    const drafts = { ...this.snapshot.drafts };
+    const recapDrafts = { ...this.snapshot.recapDrafts };
+    delete drafts[groupId];
+    delete recapDrafts[groupId];
+    this.update({ drafts, recapDrafts });
+    this.clearTransient(groupId);
   }
 
   restore(groupId: string): void {

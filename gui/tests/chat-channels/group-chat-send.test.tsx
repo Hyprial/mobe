@@ -25,6 +25,7 @@ import { ChatView, ConnectedRecents, useChatController } from '../../src/feature
 import {
   GROUP_POST_UNKNOWN_NOTICE,
   GroupSendController,
+  TabDrafts,
   createChatSendApi,
   createGroupPostApiFromClient,
   type ChatSendStorage,
@@ -101,10 +102,12 @@ function ChatShell({
   capabilities,
   initialConversationId = GROUP_ID,
   withRecents = false,
+  draftOrg,
 }: {
   readonly capabilities: GuiCapabilities;
   readonly initialConversationId?: string | null;
   readonly withRecents?: boolean;
+  readonly draftOrg?: string;
 }) {
   const [conversationId, setConversationId] = useState<string | null>(initialConversationId);
   const navigate = (route: GuiRoute) => {
@@ -113,6 +116,7 @@ function ChatShell({
   const chat = useChatController({
     capabilities,
     route: conversationId ? { conversationId } : {},
+    draftOrg,
     navigate,
   });
   return (
@@ -211,6 +215,119 @@ function makeCapabilities(options: {
 
   return { capabilities, postCalls, directCalls };
 }
+
+it.each([['group', 'team'], ['direct', 'team'], ['group', 'other'], ['direct', 'other']])(
+  'reopens a phone %s composer only in a verified org (%s) and sends on a click', async (kind, org) => {
+    let cache: string | null = null;
+    const memory = {
+      getItem: () => cache,
+      setItem: (_: string, value: string) => { cache = value; },
+      removeItem: () => { cache = null; },
+    };
+    const history = [...baseEntries];
+    const conversationId = kind === 'group' ? GROUP_ID : 'c.1';
+    const message = '手动发送前保持原文';
+    const open = (generation: string) => {
+      const store = new TabDrafts(memory, 'phone', generation !== 'one', true);
+      const fixture = makeCapabilities({
+        groupHistory: async () => ({ entries: [...history], nextCursor: null }),
+      });
+      const capabilities: GuiCapabilities = {
+        ...fixture.capabilities,
+        chatSession: { actor: OWNER, generation },
+        chatDrafts: { owner: OWNER, store },
+      };
+      store.groupAccess(GROUP_ID, 'first join', true);
+      const view = render(<ChatShell capabilities={capabilities} initialConversationId={conversationId} draftOrg={generation === 'one' ? 'team' : org} />);
+      return { store, ...fixture, ...view };
+    };
+    const before = open('one');
+    const input = await screen.findByRole('textbox', { name: '发消息' });
+    await waitFor(() => expect(input).toBeEnabled());
+    fireEvent.change(input, { target: { value: message } });
+    expect(cache).toContain(message);
+    before.store.retire(false);
+    before.unmount();
+    const missing = ['first', 'second', 'third'];
+    history.push(...missing.map((messageId, index) => ({
+      ...baseEntries[1], messageId, createdAtMs: 3000 + index, message: messageId,
+    })));
+    const after = open('two');
+    const restored = await screen.findByRole('textbox', { name: '发消息' });
+    if (org !== 'team') {
+      expect(restored).toHaveValue('');
+      expect(cache).toBeNull();
+      return;
+    }
+    await waitFor(() => expect(restored).toHaveValue(message));
+    if (kind === 'group') {
+      const ids = [...after.container.querySelectorAll('[data-message-id]')].map(row => row.getAttribute('data-message-id'));
+      expect(ids.filter(id => id && missing.includes(id))).toEqual(missing);
+    }
+    expect([...before.postCalls, ...before.directCalls, ...after.postCalls, ...after.directCalls]).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(restored).toHaveValue(''));
+    expect([...after.postCalls, ...after.directCalls]).toEqual([expect.objectContaining({ message })]);
+    expect(cache).toBeNull();
+  },
+);
+
+it.each(['group', 'direct', 'rejoined', 'other org'])('checks the original identity before retaining new text typed during %s verification', async kind => {
+  let cache: string | null = null;
+  const memory = {
+    getItem: () => cache,
+    setItem: (_: string, value: string) => { cache = value; },
+    removeItem: () => { cache = null; },
+  };
+  const group = kind === 'group' || kind === 'rejoined';
+  const open = (generation: string, pending: boolean) => {
+    const store = new TabDrafts(memory, 'phone', true, true);
+    const fixture = makeCapabilities();
+    const capabilities = {
+      ...fixture.capabilities,
+      chatSession: { actor: OWNER, generation },
+      chatDrafts: { owner: OWNER, store },
+    };
+    const chat = (draftOrg?: string) => <ChatShell capabilities={capabilities}
+      initialConversationId={group ? GROUP_ID : 'c.1'} draftOrg={draftOrg} />;
+    if (group && !pending) store.groupAccess(GROUP_ID, 'first join', true);
+    const view = render(chat(group || !pending ? 'team' : undefined));
+    return {
+      ...fixture, ...view, store,
+      verify: () => {
+        if (group) store.groupAccess(GROUP_ID, kind === 'rejoined' ? 'second join' : 'first join', true);
+        else view.rerender(chat(kind === 'other org' ? 'other' : 'team'));
+      },
+    };
+  };
+  const first = open('first', false);
+  const original = await screen.findByRole('textbox', { name: '发消息' });
+  fireEvent.change(original, { target: { value: '旧输入' } });
+  expect(cache).toContain('旧输入');
+  first.store.retire(false);
+  first.unmount();
+  const second = open('second', true);
+  const input = await screen.findByRole('textbox', { name: '发消息' });
+  expect(input).toHaveValue('');
+  fireEvent.change(input, { target: { value: '核对中本人新增' } });
+  expect(cache ?? '').not.toContain('核对中本人新增');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect([...second.postCalls, ...second.directCalls]).toEqual([]);
+  await act(async () => second.verify());
+  if (kind === 'rejoined' || kind === 'other org') {
+    expect(cache).toBeNull();
+    expect(input).toHaveValue('');
+    return;
+  }
+  await waitFor(() => expect(cache).toContain('核对中本人新增'));
+  expect(input).toHaveValue('核对中本人新增');
+  second.store.retire(false);
+  second.unmount();
+  const last = open('third', false);
+  const restored = await screen.findByRole('textbox', { name: '发消息' });
+  await waitFor(() => expect(restored).toHaveValue('核对中本人新增'));
+  expect([...last.postCalls, ...last.directCalls]).toEqual([]);
+});
 
 describe('GroupSendController request budget', () => {
   it('issues 1 port call for send and 0 for draft, reply target, clear, and dismiss', async () => {

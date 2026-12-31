@@ -14,7 +14,7 @@
 import { useEffect } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { accessRefusal } from '../../../../client';
-import { ConnectedChatController, type ConnectedChatPort } from '../../../chat-channels';
+import { ConnectedChatController, GroupSendController, type ConnectedChatPort, type GroupSendPort } from '../../../chat-channels';
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
 
@@ -32,6 +32,36 @@ type ChatSessionScope = NonNullable<GuiCapabilities['chatSession']> & {
 
 const SHARED = new WeakMap<GuiCapabilities, SharedEntry>();
 let activeSession: ChatSessionScope | undefined;
+
+interface GroupSender {
+  readonly controller: GroupSendController;
+  port: GroupSendPort;
+}
+
+const GROUP_SENDERS = new WeakMap<GuiCapabilities, GroupSender>();
+
+export function currentGroupSender(capabilities: GuiCapabilities) {
+  return GROUP_SENDERS.get(capabilities)?.controller;
+}
+
+export function groupSender(capabilities: GuiCapabilities, port: GroupSendPort | undefined): GroupSendController | null {
+  if (!port) return null;
+  const cached = GROUP_SENDERS.get(capabilities);
+  if (cached) {
+    cached.port = port;
+    return cached.controller;
+  }
+  const entry: GroupSender = {
+    port,
+    controller: new GroupSendController({
+      ...port,
+      reportUnavailable: (subject, detail) => entry.port.reportUnavailable?.(subject, detail),
+      resolveMemberName: (groupId, memberId) => entry.port.resolveMemberName?.(groupId, memberId) ?? memberId,
+    }),
+  };
+  GROUP_SENDERS.set(capabilities, entry);
+  return entry.controller;
+}
 
 function activateChatSession({ chatSession, chatSend }: GuiCapabilities): ChatSessionScope | undefined {
   if (activeSession?.actor !== chatSession?.actor || activeSession?.generation !== chatSession?.generation) {

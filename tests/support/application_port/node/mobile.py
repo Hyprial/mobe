@@ -35,5 +35,5 @@ class FakeMobilePort(FakeDaemonServiceReadinessPort):
     def mobile_expose(self, port: int, target: str, *, unexpose_previous: bool = False) -> None:
         raise NotImplementedError('mobile_expose')
 
-    def mobile_unexpose(self, port: int | None = None) -> None:
+    def mobile_unexpose(self, port: int | None = None) -> bool:
         raise NotImplementedError('mobile_unexpose')

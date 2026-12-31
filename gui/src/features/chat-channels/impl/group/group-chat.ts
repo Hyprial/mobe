@@ -45,6 +45,7 @@ export interface GroupTargetNameSource {
 
 export interface GroupChatPort {
   readonly read: GroupChatReadApi;
+  readonly onRemoved?: (conversation: string, related: ReadonlySet<string>) => void;
   readonly refreshDirectory?: () => Promise<void>;
   readonly reportUnavailable?: (subject: string, detail: UnavailableDetail) => void;
   readonly identity?: string;
@@ -206,6 +207,8 @@ export class GroupChatController {
   private context: GroupContext = { groups: [], targets: [], membersByGroup: {}, entryNamesByGroup: {} };
   private rawEntries = new Map<string, readonly HistoryPage['entries'][number][]>();
 
+  private readonly topicRoots = new Map<string, string>();
+
   constructor(private readonly port: GroupChatPort) {}
 
   getSnapshot = (): GroupChatSnapshot => this.snapshot;
@@ -217,6 +220,9 @@ export class GroupChatController {
 
   setContext(groups: readonly GroupHead[], targets: readonly GroupTargetNameSource[]): void {
     if (this.context.groups === groups && this.context.targets === targets) return;
+    for (const group of groups) {
+      if (group.groupId) this.topicRoots.set(group.conversationId, group.groupId);
+    }
     this.context = { ...this.context, groups, targets };
     this.reprojectAll();
   }
@@ -296,18 +302,30 @@ export class GroupChatController {
     const membership = code === 'CONVERSATION_NOT_MEMBER' ? (wasRemoved(error) ? 'removed' : 'not-member')
       : code === 'CONVERSATION_NOT_FOUND' ? 'not-found' : null;
     if (membership === null) return false;
+    const related = new Set([groupId]);
+    if (membership === 'removed') {
+      const root = this.topicRoots.get(groupId) ?? groupId;
+      related.add(root);
+      for (const [topic, parent] of this.topicRoots) if (parent === root) related.add(topic);
+      this.port.onRemoved?.(groupId, related);
+    }
     this.rechecking = false;
     this.reads.clear();
-    this.rawEntries.delete(groupId);
-    this.mergeEntryNames(groupId, undefined, true);
-    this.entry(groupId, {
-      ...EMPTY_HISTORY_PROGRESS,
-      historyStatus: 'error',
-      membershipStatus: membership,
-      historyError: '暂时无法访问群聊。',
-      messages: [],
-      loadingMore: false,
-    });
+    const entries = { ...this.snapshot.entries };
+    for (const id of related) {
+      if (id !== groupId && !entries[id]) continue;
+      this.rawEntries.delete(id);
+      this.mergeEntryNames(id, undefined, true);
+      entries[id] = {
+        ...EMPTY_HISTORY_PROGRESS,
+        historyStatus: 'error',
+        membershipStatus: membership,
+        historyError: '暂时无法访问群聊。',
+        messages: [],
+        loadingMore: false,
+      };
+    }
+    this.update({ entries });
     return true;
   }
 
