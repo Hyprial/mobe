@@ -18,6 +18,8 @@ import { useNotifyUnavailable } from '../../../../components/notifications';
 import { isCanonicalUserUri } from '../../../../lib/user-address';
 import { avatarKey, useAvatars, type AvatarKey, type AvatarPorts, type ResolvedAvatar } from '../../../avatar';
 import { useOrgDomain } from '../domain/context';
+import { membershipRevoked } from '../domain/roster/access';
+import { useVisibleRoster } from '../domain/roster/use-visible-roster';
 import { resolveViewedOrgId } from '../domain/selectors';
 import { useJoinOrCreate, type OrgEntryShell } from '../entry/use-org-entry-controller';
 import type { OrgManageTab, OrgTab } from '../../../../state/routes';
@@ -35,6 +37,7 @@ export interface OrgPageAccess {
 }
 
 export interface OrgOverviewController {
+  readonly checking?: boolean;
   readonly model: OrgOverviewModel;
   readonly avatars: ReadonlyMap<AvatarKey, ResolvedAvatar>;
   readonly currentOrgId: string | null;
@@ -60,6 +63,7 @@ export function agentAvatarKey(agentId: string): AvatarKey {
 }
 
 export interface ViewedOrgDetail {
+  readonly checking: boolean;
   readonly retryState: OrgOverviewController['identityRetry'];
   readonly viewedId: string | null;
   readonly detailError: string | null;
@@ -72,6 +76,7 @@ export function useViewedOrgDetail(
   routeOrgId: string | undefined,
   tab?: OrgTab | OrgManageTab,
   navigationInstance?: number,
+  
 ): ViewedOrgDetail {
   const { snapshot, gateway } = useOrgDomain();
   const viewedId = routeOrgId ?? resolveViewedOrgId(shell.currentOrgId, snapshot);
@@ -81,6 +86,7 @@ export function useViewedOrgDetail(
   const request = useRef<{ readonly scope: typeof scope } | null>(null);
   const visit = useRef<{ scope: typeof scope; tab: typeof tab } | null>(null);
   const [manualRead, setManualRead] = useState<{ scope: typeof scope; pending: boolean } | null>(null);
+  const checking = useVisibleRoster(viewedId, listed && !(manualRead?.scope === scope && manualRead.pending));
   const [failure, setFailure] = useState<{ readonly scope: typeof scope; readonly message: string } | null>(null);
   const [membersRead, setMembersRead] = useState<{ readonly scope: typeof scope; readonly status: ViewedOrgDetail['membersReadStatus'] }>({ scope, status: 'loading' });
 
@@ -91,10 +97,12 @@ export function useViewedOrgDetail(
   useEffect(() => {
     if (visit.current?.scope === scope && visit.current.tab === tab) return;
     if (listed && loaded && snapshot.status === 'loading') return;
+    const firstListing = visit.current?.scope.gateway === gateway && !visit.current.scope.listed;
     visit.current = { scope, tab };
     setMembersRead({ scope, status: 'loading' });
     if (!listed || !loaded || viewedId === null || snapshot.status !== 'ready') return;
-    if (tab !== 'overview' && tab !== 'members' && tab !== 'machines' && tab !== 'roster') return;
+    if (tab !== 'overview' && tab !== 'members' && tab !== 'machines' && tab !== 'roster' && tab !== 'contacts') return;
+    if (tab === 'contacts' && firstListing) return;
     void gateway.refresh(viewedId, { requireApplied: true }).then(result => {
       if (visit.current?.scope === scope) setMembersRead({ scope, status: result.kind === 'ok' ? 'ready' : 'error' });
     });
@@ -123,12 +131,14 @@ export function useViewedOrgDetail(
   });
 
   return {
+    checking,
     viewedId,
     retryState: manualRead?.scope !== scope ? 'idle' : manualRead.pending ? 'pending' : 'done',
     detailError: failure?.scope === scope ? failure.message : null,
     membersReadStatus: membersRead.scope === scope ? membersRead.status : 'loading',
     retry: () => {
-      if (snapshot.status === 'error' || !listed || viewedId === null) {
+      if (snapshot.status === 'loading' || checking) return;
+      if (snapshot.status === 'error' || !listed || viewedId === null || membershipRevoked(snapshot.details[viewedId])) {
         setMembersRead({ scope, status: 'loading' });
         const refreshResult = listed && viewedId !== null
           ? gateway.refresh(viewedId, { requireApplied: true })
@@ -198,6 +208,7 @@ export function useOrgOverview(
     requestedTab: route.tab,
     detailError,
     inviteOffered: domain.refusal('createInvite') === null,
+    membersRefused: domain.tabRefusal('members') !== null,
     filesRefused: domain.tabRefusal('files') !== null,
     membersReadStatus: viewed.membersReadStatus,
   });
@@ -210,12 +221,13 @@ export function useOrgOverview(
   const joinOrCreate = useJoinOrCreate(shell);
   const pinned = route.orgId === undefined ? {} : { orgId: route.orgId };
   const invitedFromToolbar = route.orgId === undefined && access.toolbarInviteOrgId === viewedId;
-  const owner = model.org?.owner === true;
+  const owner = !viewed.checking && model.org?.owner === true;
   const onManage = owner && access.manage && model.org
     ? () => shell.navigate({ page: 'org-manage', orgId: model.org!.id })
     : undefined;
 
   return {
+    checking: viewed.checking,
     model,
     avatars,
     currentOrgId: shell.currentOrgId,

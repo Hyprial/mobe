@@ -13,6 +13,7 @@ import type {
 import { UNWIRED_SNAPSHOT } from '../../../src/features/org';
 import {
   createOrgLiveSourceForPort,
+  createOrgfsRequestApiForPort,
   createOrgRequestApiForPort,
 } from '../../support/org-backend';
 import { CREATE_TO_REPEAT, createToRepeat, domainError } from '../../support/org/shell-harness';
@@ -115,6 +116,41 @@ describe('org list rows carry the tree', () => {
       ['group-acme-design', 'group-acme', 'tn-acme'],
       ['group-beta', null, null],
     ]);
+  });
+});
+
+describe('roster detail lifetime', () => {
+  it('rejects a mixed roster instead of displaying rows from another space', async () => {
+    const port = fakePort(() => ({ members: ['space-acme', 'space-other'].map(space_id => ({
+      space_id, user: 'user:me', mode: 'rw', added_by: 'user:me', added_at: '1',
+    })) }));
+    await expect(createOrgfsRequestApiForPort(port).members('space-acme')).rejects.toThrow(/格式不正确/);
+  });
+
+  it.each([{ spaceId: 'space-new' }, { role: 'member' }])('discards a delayed read when the same id changes %o', async change => {
+    const row = LIST.orgs[0]!;
+    let changed = false;
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    const port = fakePort(async method => {
+      if (method === 'org.list') return { ...LIST, orgs: [changed ? { ...row, ...change } : row] };
+      if (method === 'targets') return { targets: [] };
+      if (method === 'orgfs.members') {
+        await waiting;
+        return { members: [] };
+      }
+      throw new Error('unused');
+    });
+    const source = createOrgLiveSourceForPort(port);
+    const store = memoryStore(source.initial);
+    const gateway = source.createGateway(store);
+    await gateway.refresh(null, { listOnly: true });
+    const pending = gateway.loadOrgDetail(row.org);
+    changed = true;
+    await gateway.refresh(null, { listOnly: true });
+    release();
+    await pending;
+    expect(store.get().details[row.org]).toBeUndefined();
   });
 });
 

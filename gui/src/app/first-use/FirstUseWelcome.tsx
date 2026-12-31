@@ -2,12 +2,9 @@
  * Decision record (first-use onboarding, #522 F01 / B01, 2026-12-12):
  * - Welcoming transition and setup progress for signed-out confirmed users on
  *   LoginRequiredPage. Uses the shared Avatar mobe figure and Stepper primitive.
- * - Keeps the direct 去登录 action and 请先登录 cue intact for existing shell routes
- *   and callers, while offering 立即加入 -> 登录 mobe 账号 with 首次设置进度 and
- *   重新开始 back to the welcome hero.
  * - Unconfirmed accounts stay on the honest 账号状态未确认 path with 刷新账号状态.
  */
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Avatar } from '../../components/avatar';
 import { Button, Card, EmptyState, Stepper } from '../../components/primitives';
 import { SIGNED_OUT_STEPS } from './first-use-model';
@@ -20,19 +17,19 @@ const MOBE_WELCOME_SUBJECT = {
 };
 
 export interface FirstUseWelcomeProps {
+  readonly children?: ReactNode;
   readonly confirmed: boolean;
   readonly onLogin: () => void;
   readonly onRefresh: () => void;
 }
 
-export function FirstUseWelcome({ confirmed, onLogin, onRefresh }: FirstUseWelcomeProps) {
+export function FirstUseWelcome({ confirmed, onLogin, onRefresh, children }: FirstUseWelcomeProps) {
   const [stage, setStage] = useState<'welcome' | 'login'>('welcome');
   const stageHeadingRef = useRef<HTMLHeadingElement>(null);
   const transitioned = useRef(false);
 
   useEffect(() => {
     if (!confirmed) {
-      setStage('welcome');
       transitioned.current = false;
       return;
     }
@@ -58,19 +55,18 @@ export function FirstUseWelcome({ confirmed, onLogin, onRefresh }: FirstUseWelco
     );
   }
 
-  return (
+  return <>
     <Card padding="lg" className="first-use-welcome">
       {stage === 'welcome' ? (
         <div className="first-use-welcome__hero">
           <Avatar subject={MOBE_WELCOME_SUBJECT} size={72} decorative />
           <h2 ref={stageHeadingRef} tabIndex={-1} className="first-use-welcome__title">
-            你好，我是 mobe
+            你好，我是 mobé
           </h2>
-          <p className="first-use-welcome__tagline">欢迎加入新世纪的 agent 网络。</p>
+          <p className="first-use-welcome__tagline">让每个人都能调动一支 Agent 团队</p>
           <p className="first-use-welcome__cue">请先登录</p>
           <div className="first-use__actions">
             <Button variant="primary" onClick={() => moveStage('login')}>立即加入</Button>
-            <Button variant="secondary" onClick={onLogin}>去登录</Button>
           </div>
         </div>
       ) : (
@@ -94,5 +90,6 @@ export function FirstUseWelcome({ confirmed, onLogin, onRefresh }: FirstUseWelco
         </div>
       )}
     </Card>
-  );
+    {stage === 'login' && children}
+  </>;
 }

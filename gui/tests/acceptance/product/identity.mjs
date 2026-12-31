@@ -3,6 +3,7 @@
  * Invitations and the retry challenge travel only through private pipes.
  */
 import assert from 'node:assert/strict';
+import { contactProfileText } from './contacts/evidence.mjs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -37,6 +38,7 @@ async function login(page, data) {
   const observer = invitation ? observeInvitations(page, invitation) : null;
   async function begin() {
     if (invitation) {
+      if (await button(page, '立即加入').isVisible()) await button(page, '立即加入').click();
       await page.getByLabel('邀请码或邀请链接').fill(invitation);
     } else if (await button(page, '立即加入').isVisible()) {
       await button(page, '立即加入').click();
@@ -71,6 +73,11 @@ async function login(page, data) {
     return { code: receipt.user_code, url: opened.url(), operationId };
   }
   await button(page, '立即加入').waitFor();
+  const hero = page.locator('.first-use-page');
+  const tagline = hero.getByText('让每个人都能调动一支 Agent 团队', { exact: true });
+  const welcomeReady = await hero.getByRole('heading', { name: '你好，我是 mobé', exact: true }).isVisible()
+    && await tagline.isVisible() && await tagline.evaluate(el => getComputedStyle(el).fontWeight === '400')
+    && await hero.getByRole('button').count() === 1 && await button(hero, '立即加入').isVisible();
   const first = await begin();
   if (!first) return { opened: false, codeChanged: false };
   const { body } = await nextResponse(page, 'auth.operation.cancel', () =>
@@ -87,7 +94,7 @@ async function login(page, data) {
   process.stdout.write(JSON.stringify({ userCode: retry.code }) + '\n');
   try {
     const landing = await checkLanding(page, data, observer);
-    return { ...landing, opened: true, cancelled: true, codeChanged: true };
+    return { ...landing, welcomeReady, opened: true, cancelled: true, codeChanged: true };
   } catch (error) {
     if (error.name !== 'TimeoutError') throw error;
     return {
@@ -328,6 +335,7 @@ async function contacts(page) {
   const account = rows.filter({ hasText: accountToken(config.username) });
   const other = rows.filter({ hasText: accountToken(config.other) });
   const details = page.locator('aside.ui-object-panel');
+  const memberText = () => contactProfileText(details, config.common, accountToken(config.username), accountToken(config.other), visible);
   if (available) {
     await search.fill('not-a-real-contact-3176');
     result.empty = await visible(directory.getByText(/没有匹配|无结果|未找到/).first())
@@ -342,7 +350,7 @@ async function contacts(page) {
     if (result.searched) {
       await account.getByText(config.common, { exact: true }).click();
       if (await visible(details)) {
-        const profile = await details.innerText();
+        const profile = await memberText();
         result.profile = [config.common, config.username, config.organization].every(s => profile.includes(s))
           && !profile.includes(config.other);
         await button(details, '关闭面板').click();
@@ -379,7 +387,7 @@ async function contacts(page) {
   if (result.memberAccount) {
     await member.getByText(config.common, { exact: true }).click();
     if (await visible(details)) {
-      const profile = await details.innerText();
+      const profile = await memberText();
       result.memberProfile = profile.includes(config.common) && accountToken(config.username).test(profile)
         && !accountToken(config.other).test(profile) && profile.includes(config.organization);
       await button(details, '关闭面板').click();
@@ -394,7 +402,7 @@ async function contacts(page) {
   const agentProfile = details.or(agentDialog);
   result.ownerProfile = false;
   if (await visible(agentProfile)) {
-    const profile = await agentProfile.innerText();
+    const profile = await contactProfileText(agentProfile, 'Code', owned, accountToken(config.username), visible);
     result.ownerProfile = /\bCode\b/.test(profile) && owned.test(profile)
       && !accountToken(config.username).test(profile);
     if (await details.isVisible()) await button(details, '关闭面板').click();
@@ -407,7 +415,9 @@ async function contacts(page) {
     result.correctChat = await verifyPerson(page, member.getByRole('button', { name: /发消息/ }));
   }
   if (!await directory.isVisible()) await openContacts(page);
-  if (await visible(chatAgent) && await chatAgent.isEnabled()) {
+  const enabled = chatAgent.and(page.locator('button:enabled'));
+  if (await visible(enabled) && await code.count() === 1 && owned.test(await code.innerText())
+      && await chatAgent.count() === 1 && await chatAgent.isVisible() && await chatAgent.isEnabled()) {
     const ids = [];
     page.on('request', r => {
       if (new URL(r.url()).pathname.endsWith('/conversations.history')) ids.push(r.postDataJSON().conversationId);
