@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { checkJourneys } from './support/registration.mjs';
 
 import assert from 'node:assert/strict';
-import { Unavailable } from './support/runtime.mjs';
-import { verifyAgentSend, verifyCancelledHistory, hasExchange, waitSharedAgent,
+import { evaluate, Unavailable } from './support/runtime.mjs';
+import { cancelledChats, monitorOriginal, verifiedSwitch, waitKeyResult, verifyAgentSend, verifyCancelledHistory, hasExchange, waitSharedAgent,
   checkKeyRead, checkOrgChange, orgRoster, recheckDisabled, completeDirectory, verifyDeletedChats, verifyLastMember, verifyCorrection, keyForLabel, disabledOutcome, verifyChoice, verifyRemoval, verifyRetry, verifyRename, verifyNoResend } from './support/agent-coverage.mjs';
 
 describe('agent release coverage', () => checkJourneys({
@@ -281,4 +281,90 @@ it('F17.03 distinguishes a still syncing directory from a complete roster missin
   const wait = status => waitSharedAgent(async () => [page(status), page('ok')], 'shared', agent, 50);
   await expect(wait('syncing')).rejects.toThrow(Unavailable);
   await expect(wait('ok')).rejects.toThrow(assert.AssertionError);
+});
+
+const pageRead = entries => ({ method: 'conversations.history', params: { conversationId: 'doc' },
+  answer: { ok: true, result: { ...history, entries } } });
+
+it.each(['reply', 'replied', 'unavailable', 'valid'])('F16.05 rechecks cumulative history after %s', async mode => {
+  const target = { ...question, agentId: agent.agentId, uri: agent.uri, actor };
+  const failure = { reason: 'provider-disabled' };
+  const old = { ...sent, executionFailure: failure };
+  const pending = pageRead([old]);
+  const calls = [pageRead([old]), { ...pending, answer: undefined }];
+  const operation = monitorOriginal(calls, 0, target, failure, async () => {
+    if (mode === 'unavailable') {
+      calls[1].answer = pageRead([{ ...reply, replyTo: { messageId: sent.messageId } }]).answer;
+      throw new Unavailable();
+    }
+    const other = { ...reply, messageId: 'new', replyTo: { messageId: 'retry' } };
+    const entries = [old, other];
+    if (mode === 'reply') entries.push({ ...reply, replyTo: { messageId: sent.messageId } });
+    if (mode === 'replied') entries[0] = { ...old, states: [{ state: 'replied' }] };
+    calls.push(pageRead(entries));
+  });
+  if (mode === 'valid') await operation;
+  else await expect(operation).rejects.toThrow(assert.AssertionError);
+});
+
+it('F16.05 keeps a missing recheck blocked when the original has no reply', async () => {
+  const target = { ...question, agentId: agent.agentId, uri: agent.uri, actor };
+  const failure = { reason: 'provider-disabled' };
+  const calls = [pageRead([{ ...sent, executionFailure: failure }])];
+  await expect(monitorOriginal(calls, 0, target, failure, async () => {
+    throw new Unavailable();
+  })).rejects.toThrow(Unavailable);
+});
+
+it.each([
+  ['pending', 'BLOCKED'], ['wrong-key', 'FAIL'], ['stuck', 'FAIL'], ['ready', 'PASS'], ['late', 'PASS'],
+])('F16.05 connection step for %s receipt reports %s', async (mode, expected) => {
+  const request = { method: 'user.provider.models', params: {
+    provider: 'local', keyId: mode === 'wrong-key' ? 'other' : 'selected',
+  } };
+  if (['ready', 'stuck'].includes(mode)) request.answer = { ok: true };
+  let polls = 0;
+  const id = 'F16.05';
+  const report = await evaluate({ cases: { [id]: ['connection'] } }, {
+    [id]: ({ probe }) => probe('connection', () => waitKeyResult({ calls: [request] }, 0, 'local', 'selected', async () => {
+      polls++;
+      if (mode === 'late' && polls > 1) request.answer = { ok: true };
+      return mode === 'ready' || mode === 'late';
+    }, mode === 'late' ? 1000 : 50)),
+  });
+  expect(report.results[id].connection).toBe(expected);
+  if (mode === 'wrong-key') expect(polls).toBe(0);
+});
+
+it('F17.03 excludes menu-time history and requires the active shared organization before asking', async () => {
+  const calls = [];
+  const page = {
+    getByRole: () => ({ click: async () => calls.push(pageRead([sent, reply])) }),
+    locator: () => ({ getAttribute: async () => 'shared' }),
+    keyboard: { press: async () => {} },
+  };
+  const select = async () => calls.push(pageRead([sent, reply]));
+  await expect(verifiedSwitch({ calls, page }, select, 'local')).rejects.toThrow(assert.AssertionError);
+  const start = await verifiedSwitch({ calls, page }, select, 'shared');
+  expect(hasExchange(calls.slice(start), question, agent.uri, actor)).toBe(false);
+  calls.push(pageRead([sent, reply]));
+  expect(hasExchange(calls.slice(start), question, agent.uri, actor)).toBe(true);
+});
+
+it('F17.08 checks both histories against the confirmed directory during a pending refresh', async () => {
+  const chats = [question, { ...question, chat: 'another', documentId: 'other' }];
+  const request = { method: 'conversations.list', params: { kinds: ['direct', 'group'] } };
+  const calls = [{ ...request, answer: { ok: true, result: { ok: true, participant: actor, nextCursor: null,
+    recordAvailable: true, conversations: chats.map(chat => ({
+      conversationId: chat.documentId, legacyConversationId: chat.chat,
+    })) } } }];
+  const reads = [];
+  await cancelledChats(() => completeDirectory(calls, actor), chats, async key => {
+    reads.push(key);
+    if (reads.length === 1) calls.push(request);
+    const chat = chats[reads.length - 1];
+    return { ...history, conversationId: chat.documentId, legacyConversationId: chat.chat, nextCursor: null,
+      entries: [sent, reply].map(row => ({ ...row, message: chat.expected })) };
+  });
+  expect(reads).toEqual(['history:doc', 'history:other']);
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
-import { available, checkKeyRead, disabledOutcome, fixture, keyForLabel, recheckDisabled, verifyAgentSend, verifyNoResend, verifyReadOnly, writes } from './support/agent-coverage.mjs';
+import { available, monitorOriginal, waitKeyResult, disabledOutcome, fixture, keyForLabel, recheckDisabled, verifyAgentSend, verifyNoResend, verifyReadOnly, writes } from './support/agent-coverage.mjs';
 import { question, state, verifyBinding } from './support/agents.mjs';
 import { button, submit, token } from './support/chat.mjs';
 import { receipt, run, Unavailable } from './support/runtime.mjs';
@@ -136,10 +136,8 @@ await run({
         }
         await check.click();
         const status = row.getByRole('status').filter({ hasNotText: '正在核对账号' });
-        await waitFor(async () => await status.isVisible() ||
-          await row.getByText(/尚未核实此账号/).isVisible(), 'credential check result');
-        const reads = writes(view, 'user.provider.models', start);
-        checkKeyRead(reads, provider, keyId);
+        await waitKeyResult(view, start, provider, keyId, async () => await status.isVisible() ||
+          await row.getByText(/尚未核实此账号/).isVisible());
         if (!await status.isVisible()) throw new Unavailable();
         const result = await status.innerText();
         if (result.includes('尚未核实此账号')) {
@@ -155,15 +153,13 @@ await run({
       }
       assert.equal(checked.size, 2);
     });
-    await step('original', async () => {
-      verifyNoResend(view.calls.slice(recovery));
-      if (!target || !failure) throw new Unavailable();
+    const recheckAndRetry = async inspect => {
       await openTargetChat(page, agent.actor);
       const row = page.locator('li[data-message-id=' + JSON.stringify(target.sent) + ']');
       const beforeChecks = view.calls.length;
       for (let i = 0; i < 2; i++) {
         await recheckDisabled(view.calls, target, failure, () => button(row, '重新核对').click());
-        assert.deepEqual(disabledOutcome(view.calls.slice(since), target), failure);
+        if (!inspect()) throw new Unavailable();
         await row.getByText('模型账号已停用，本次提问未完成', { exact: false }).waitFor();
         verifyNoResend(view.calls.slice(recovery));
         assert.equal(await control('requests'), requests);
@@ -176,6 +172,10 @@ await run({
       assert.equal(sends.length, 1);
       assert.ok(target.key && sends[0].params.idempotencyKey && target.key !== sends[0].params.idempotencyKey);
       verifyAgentSend(sends[0], agent, await state(control, 'Code'), actor, retry);
+    };
+    await step('original', async () => {
+      verifyNoResend(view.calls.slice(recovery));
+      await monitorOriginal(view.calls, since, target, failure, recheckAndRetry);
     });
   }),
 });

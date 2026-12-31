@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
-import { completeDirectory, edit, fixture, verifyCancelledHistory, verifyDeletedChats, waitEvidence, writes } from './support/agent-coverage.mjs';
+import { completeDirectory, edit, fixture, cancelledChats, verifyDeletedChats, waitEvidence, writes } from './support/agent-coverage.mjs';
 import { panel, question, state } from './support/agents.mjs';
 import { button, input, submit, token } from './support/chat.mjs';
 import { receipt, run, Unavailable } from './support/runtime.mjs';
@@ -48,12 +48,7 @@ await run({
       const since = calls.length;
       await page.reload();
       const list = () => completeDirectory(calls.slice(since), 'user:' + info.uidA);
-      await waitEvidence(list, 'complete directory after cancellation');
-      for (const chat of chats) {
-        assert.ok(list().some(head => head.conversationId === chat.documentId && head.legacyConversationId === chat.chat));
-        const history = await control('history:' + chat.documentId);
-        verifyCancelledHistory(history, chat);
-      }
+      await cancelledChats(list, chats, control);
       assert.equal(writes(view, 'agent.destroy').length, 0);
     });
     const checkWaiting = async () => {

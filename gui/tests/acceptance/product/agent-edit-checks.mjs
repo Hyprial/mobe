@@ -3,7 +3,7 @@ import { openContacts, openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import {
   available, checkOrgChange, connect, edit, field, fixture, orgRoster, publish, tab,
-  hasExchange, verifyAgentSend, verifyCorrection, verifyRename, waitEvidence, waitSharedAgent, writes,
+  hasExchange, verifiedSwitch, verifyAgentSend, verifyCorrection, verifyRename, waitEvidence, waitSharedAgent, writes,
 } from './support/agent-coverage.mjs';
 import { question, state } from './support/agents.mjs';
 import { bubble, button, token } from './support/chat.mjs';
@@ -57,7 +57,7 @@ async function isolatedChats({ views, control, info }) {
         row.targetUri === agent.uri || row.agentId === agent.agentId));
       const since = calls.length;
       await page.reload();
-      await switchTo(page, '首轮验收组织');
+      await verifiedSwitch(view, () => switchTo(page, '首轮验收组织'), info.org);
       const actor = 'user:' + [info.uidA, info.uidB][i];
       const start = calls.length;
       const chat = await question(view, agent);
@@ -74,21 +74,14 @@ async function isolatedChats({ views, control, info }) {
         await bubble(page, old.sent).waitFor();
         assert.equal((await bubble(page, old.id).innerText()).trim(), old.expected);
       } else chats.push([]);
-      await switchTo(page, '本机对照组织');
-      await button(page, '当前组织，点击切换').click();
-      const chosen = page.locator('[data-org]:has([aria-current="true"])');
-      assert.equal(await chosen.getAttribute('data-org'), info.localOrgs[i]);
-      await page.keyboard.press('Escape');
-      const back = calls.length;
-      await switchTo(page, '首轮验收组织');
-      await button(page, '当前组织，点击切换').click();
-      assert.equal(await chosen.getAttribute('data-org'), info.org);
-      await page.keyboard.press('Escape');
+      await verifiedSwitch(view, () => switchTo(page, '本机对照组织'), info.localOrgs[i]);
+      const returning = calls.length;
+      const back = await verifiedSwitch(view, () => switchTo(page, '首轮验收组织'), info.org);
       await openTargetChat(page, agent.actor);
       await waitEvidence(() => hasExchange(calls.slice(back), chat, agent.uri, actor), 'history after returning');
       await bubble(page, chat.sent).waitFor();
       assert.equal((await bubble(page, chat.id).innerText()).trim(), chat.expected);
-      assert.equal(writes(view, 'message.send', back).length, 0);
+      assert.equal(writes(view, 'message.send', returning).length, 0);
       chats[i].push({ ...chat, since });
     }
     for (const [i, { page, calls }] of views.entries()) {

@@ -287,15 +287,20 @@ export function checkOrgChange(cancelled, active, from, to) {
   assert.equal(active, cancelled ? from : to);
 }
 
-export function checkKeyRead(reads, provider, keyId) {
+function keyReadReady(reads, provider, keyId) {
   for (const { params } of reads) {
     if (params.provider) assert.equal(params.provider, provider);
     if (params.keyId) assert.equal(params.keyId, keyId);
   }
-  if (!reads.length || reads.some(c => !c.params.provider || !c.params.keyId)) throw new Unavailable();
+  if (!reads.length || reads.some(c => !c.params.provider || !c.params.keyId)) return false;
   assert.equal(reads.length, 1);
-  if (!reads[0].answer) throw new Unavailable();
+  if (!reads[0].answer) return false;
   assert.equal(reads[0].answer.ok, true);
+  return true;
+}
+
+export function checkKeyRead(reads, provider, keyId) {
+  if (!keyReadReady(reads, provider, keyId)) throw new Unavailable();
 }
 
 export async function waitEvidence(predicate, label, timeout) {
@@ -323,5 +328,59 @@ export async function recheckDisabled(calls, target, failure, click, timeout) {
     }, 'original execution read', timeout);
   } finally {
     verifyReadOnly(calls.slice(start));
+  }
+}
+
+export async function monitorOriginal(calls, since, target, failure, operation) {
+  if (!target) throw new Unavailable();
+  const inspect = () => {
+    const observed = disabledOutcome(calls.slice(since), target);
+    if (observed && failure) assert.deepEqual(observed, failure);
+    return observed;
+  };
+  if (!inspect() || !failure) throw new Unavailable();
+  let final;
+  try {
+    await operation(inspect);
+  } finally {
+    final = inspect();
+  }
+  if (!final) throw new Unavailable();
+}
+
+export async function waitKeyResult(view, start, provider, keyId, ready, timeout) {
+  const reads = () => writes(view, 'user.provider.models', start);
+  const label = 'credential check result';
+  try {
+    await waitFor(async () => {
+      const received = keyReadReady(reads(), provider, keyId);
+      return await ready() && received;
+    }, label, timeout);
+  } catch (error) {
+    if (error.message === 'timed out waiting for ' + label) checkKeyRead(reads(), provider, keyId);
+    throw error;
+  }
+  checkKeyRead(reads(), provider, keyId);
+}
+
+export async function verifiedSwitch({ page, calls }, select, expected) {
+  await select();
+  await button(page, '当前组织，点击切换').click();
+  const chosen = page.locator('[data-org]:has([aria-current="true"])');
+  assert.equal(await chosen.getAttribute('data-org'), expected);
+  await page.keyboard.press('Escape');
+  return calls.length;
+}
+
+export async function cancelledChats(list, chats, control) {
+  let directory;
+  await waitEvidence(() => {
+    directory = list();
+    return directory;
+  }, 'complete directory after cancellation');
+  for (const chat of chats) {
+    assert.ok(directory.some(head => head.conversationId === chat.documentId && head.legacyConversationId === chat.chat));
+    const history = await control('history:' + chat.documentId);
+    verifyCancelledHistory(history, chat);
   }
 }
