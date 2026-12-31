@@ -12,6 +12,7 @@ import { launchBrowser } from '../support/browser.mjs';
 import { ipcCall } from '../support/daemon.mjs';
 import { cleanEnvironment, delay, PYTHON, REPO_ROOT, run, waitFor } from '../support/home.mjs';
 import { bar, button, daemonVisit, desktop, inBrowser } from './journey.mjs';
+import { operator } from './reader-identity.mjs';
 
 export const bell = page => button(bar(page), /^通知/);
 export const popup = page => page.locator('.notifications-popover');
@@ -64,7 +65,8 @@ export async function noticeDesk(size, visit, seed, names) {
   });
 }
 
-export async function joinedNotices(visit) {
+async function localMembers(visit) {
+  assert.equal(process.env.MOBE_NETWORK_ISOLATED, '1');
   const driver = join(REPO_ROOT, 'contract/e2e/product/_local_members.py');
   const child = spawn(PYTHON, [driver], { stdio: ['pipe', 'pipe', 'inherit'], cwd: REPO_ROOT });
   const finished = once(child, 'exit');
@@ -72,32 +74,9 @@ export async function joinedNotices(visit) {
   try {
     const line = await lines[Symbol.asyncIterator]().next();
     if (line.done) throw new Error('Isolated group membership prerequisite unavailable');
-    const { root, org, peers, peerRoots } = JSON.parse(line.value);
     const browser = await launchBrowser();
     try {
-      await inBrowser({
-        root, browser, socket: join(root, 'state', 'daemon.sock'),
-        visit: async session => {
-          const events = (await list(session.ipc)).reverse();
-          assert.equal(events.length, 2);
-          assert.equal(new Set(peers).size, 2);
-          assert.notEqual(events[0].id, events[1].id);
-          assert.ok(events[0].seq < events[1].seq);
-          for (const [index, event] of events.entries()) {
-            assert.equal(event.kind, 'org-member-joined');
-            assert.equal(event.target.org, org);
-            assert.equal(event.target.tab, 'members');
-            assert.ok(event.unseen && event.text.includes(peers[index]));
-          }
-          assert.equal(await status(session.ipc), 2);
-          await badge(session.page, 2);
-          console.log('verified two independent member joins in one organisation');
-          assert.equal(new Set([root, ...peerRoots]).size, 3);
-          const clients = peerRoots.map(dir => (method, params = {}) =>
-            ipcCall(join(dir, 'state', 'daemon.sock'), method, params));
-          return visit({ ...session, fixture: { events, org, clients, peers } }, peers[1]);
-        },
-      });
+      return await visit({ ...JSON.parse(line.value), browser });
     } finally {
       await browser.close();
     }
@@ -107,6 +86,73 @@ export async function joinedNotices(visit) {
     const [code] = await finished;
     if (code !== 0) throw new Error('Isolated membership scenario did not complete');
   }
+}
+
+export async function joinedAccounts(steps, exercise) {
+  try {
+    await localMembers(async ({ root, peerRoots, org, peers, browser }) => {
+      assert.equal(new Set([root, ...peerRoots]).size, 3);
+      const actors = await Promise.all([root, ...peerRoots].map(operator));
+      const [a, b, c] = actors;
+      assert.equal(new Set(actors.map(user => user.from)).size, 3);
+      assert.deepEqual([b.from, c.from], peers.map(name => 'user:' + name));
+      for (const actor of actors) {
+        assert.equal((await actor.ipc('org.use', { org })).current, org);
+        const selected = (await actor.ipc('org.list')).orgs.filter(row => row.current);
+        assert.equal(selected.length, 1);
+        assert.equal(selected[0].org, org);
+        const { spaceId } = selected[0];
+        assert.equal('group-' + spaceId, org);
+        const { members } = await actor.ipc('orgfs.members', { spaceId });
+        for (const user of actors) {
+          const matches = members.filter(m => m.user === user.from);
+          assert.equal(matches.length, 1);
+          assert.equal(matches[0].space_id, spaceId);
+          assert.match(matches[0].uidRef, /^u\..+/);
+          assert.equal(members.filter(m => m.uidRef === matches[0].uidRef).length, 1);
+          const address = 'user:' + matches[0].uidRef;
+          if (user.address) assert.equal(user.address, address);
+          user.address = address;
+        }
+      }
+      assert.equal(new Set(actors.map(user => user.address)).size, 3);
+      await exercise({ a, b, c, browser, org }, steps);
+    });
+  } catch (error) {
+    const code = error.message?.match(/^\{"code":"([A-Z_]+)"/)?.[1] ??
+      error.message?.match(/^IPC ([a-z.]+ (?:timed out|closed))/)?.[1];
+    const frame = error.stack?.match(/acceptance\/(?:product|support)\/([\w-]+\.mjs:\d+:\d+)/)?.[1];
+    console.error('isolated member check interrupted', error.name, code, frame);
+    for (const phase of ['action', 'outcome', 'recovery']) steps.block(phase, 'Member scenario incomplete');
+  }
+}
+
+export async function joinedNotices(visit) {
+  return localMembers(async ({ root, org, peers, peerRoots, browser }) => {
+    await inBrowser({
+      root, browser, socket: join(root, 'state', 'daemon.sock'),
+      visit: async session => {
+        const events = (await list(session.ipc)).reverse();
+        assert.equal(events.length, 2);
+        assert.equal(new Set(peers).size, 2);
+        assert.notEqual(events[0].id, events[1].id);
+        assert.ok(events[0].seq < events[1].seq);
+        for (const [index, event] of events.entries()) {
+          assert.equal(event.kind, 'org-member-joined');
+          assert.equal(event.target.org, org);
+          assert.equal(event.target.tab, 'members');
+          assert.ok(event.unseen && event.text.includes(peers[index]));
+        }
+        assert.equal(await status(session.ipc), 2);
+        await badge(session.page, 2);
+        console.log('verified two independent member joins in one organisation');
+        assert.equal(new Set([root, ...peerRoots]).size, 3);
+        const clients = peerRoots.map(dir => (method, params = {}) =>
+          ipcCall(join(dir, 'state', 'daemon.sock'), method, params));
+        return visit({ ...session, fixture: { events, org, clients, peers } }, peers[1]);
+      },
+    });
+  });
 }
 
 export async function badge(page, count) {

@@ -1,22 +1,12 @@
 /** F24.04. Probe each published edit in isolation, and withdraw from both user-facing entry points. */
 import assert from 'node:assert/strict';
-import { delay, waitFor } from '../support/home.mjs';
 import { button, desktop, from, postCard, product } from './journey.mjs';
-import { ownsOpenMenu } from './daily-checks.mjs';
+import { canWithdraw, cardMenu, confirmWithdrawal, editOffered } from './publication-actions.mjs';
+import { whileRefreshing } from './pending-publication.mjs';
 import { seedUnread } from './unread-state.mjs';
 import { item, method, select } from './publication.mjs';
 import { history } from './feed-comments.mjs';
 import { authorText, openList, preserved, room, thread, withdraw } from './post-room.mjs';
-
-const edit = /^(编辑|编辑小结|编辑动态|请求改稿|请求他人改稿|请作者改稿)$/;
-
-async function editOffered(area) {
-  const controls = button(area, edit).or(area.getByRole('menuitem', { name: edit }));
-  for (const control of await controls.all()) {
-    if (await control.isVisible() && await control.isEnabled()) return true;
-  }
-  return false;
-}
 
 async function locked(session, ref, changes) {
   const { page, call } = session;
@@ -39,31 +29,19 @@ async function locked(session, ref, changes) {
   assert.ok(!offered && refused);
 }
 
-async function menuLocked(page, card) {
-  await card.hover();
-  const trigger = button(card, /^(更多|动态菜单)/);
-  await trigger.first().waitFor({ timeout: 4000 });
-  assert.equal(await trigger.count(), 1);
-  await trigger.click();
-  try {
-    const menu = card.getByRole('menu');
-    await menu.first().waitFor({ timeout: 4000 });
-    assert.equal(await menu.count(), 1);
-    assert.ok(await trigger.evaluate(ownsOpenMenu));
-    await menu.getByRole('menuitem', { name: '下架', exact: true }).waitFor({ timeout: 4000 });
-    assert.equal(await editOffered(card), false);
-    assert.equal(await editOffered(menu), false);
-    console.log('card menu opened and verified');
-  } finally {
-    await page.keyboard.press('Escape');
-  }
+async function menuLocked(session, ref, card) {
+  const { item: post } = await session.call('feed.blocks.get', ref);
+  const before = session.count(method);
+  await cardMenu(session.page, card, ref, post);
+  assert.equal(session.count(method), before);
+  assert.equal(session.count('conversations.block.edit'), 0);
 }
 
 async function otherAuthor(check) {
   await desktop({
     options: { env: { MOBE_USER_ID: undefined, MOBE_SENDER_AUTH_MODE: 'observe' } },
     seed: ipc => seedUnread(ipc),
-  }, async ({ ipc, page, fixture: [ref] }) => {
+  }, async ({ ipc, page, count, fixture: [ref] }) => {
     const { item: post } = await ipc('feed.blocks.get', { from, ...ref });
     if (post.author.kind !== 'agent') throw new Error('Independent author required');
     await check('action', async () => {
@@ -71,10 +49,12 @@ async function otherAuthor(check) {
       const source = item(page, ref.blockId);
       await source.waitFor();
       assert.equal(await editOffered(source), false);
+      assert.equal(await button(source, '下架').count(), Number(canWithdraw(ref, post)));
       await openList(page);
       const card = postCard(page, ref);
       await card.waitFor();
-      await menuLocked(page, card);
+      await cardMenu(page, card, ref, post);
+      assert.equal(count(method) + count('conversations.block.edit'), 0);
       console.log('another member’s published recap has no edit or revision action');
     });
   });
@@ -91,24 +71,15 @@ async function fromChat(session) {
   assert.ok((await visible()).includes(ref.blockId));
   const source = item(page, ref.blockId);
   const start = session.count(method);
-  const remove = button(source, '下架');
-  const dialog = page.getByRole('dialog').filter({ hasText: '下架' });
-  await remove.click();
-  await waitFor(async () => await dialog.isVisible() || session.count(method) > start, 'chat withdrawal decision', 4000);
-  const prompted = await dialog.isVisible();
-  console.log('chat withdrawal', { prompted, writesBeforeDecision: session.count(method) - start });
-  assert.ok(prompted);
-  assert.match(await dialog.innerText(), /下架后，动态列表将不再显示这条内容。聊天里的原文和引用仍可见。/);
-  assert.equal(session.count(method), start);
-  await button(dialog, '取消').click();
-  await dialog.waitFor({ state: 'hidden' });
-  await delay(250);
-  assert.equal(session.count(method), start);
-  assert.deepEqual(await read(), initial);
-  assert.ok((await visible()).includes(ref.blockId));
-  await remove.click();
-  assert.equal(session.count(method), start);
-  await button(dialog, /^(确认下架|下架)$/).click();
+  const { item: post } = await call('feed.blocks.get', ref);
+  assert.ok(canWithdraw(ref, post));
+  assert.equal(await editOffered(source), false);
+  await confirmWithdrawal(session, ref, () => button(source, '下架').click(), async () => {
+    assert.deepEqual(await read(), initial);
+    assert.ok((await visible()).includes(ref.blockId));
+    assert.ok(await source.isVisible());
+    assert.equal(session.count('conversations.block.edit'), 0);
+  });
   await button(source, '发布到动态').waitFor();
   const after = await read();
   assert.equal(after.published, false);
@@ -128,12 +99,12 @@ await product('F24.04', async ({ check, block }) => {
     await check('action', () => locked(session, session.posts[1], { tags: ['改写'] }));
   }, { startInChat: true });
   await room(async session => {
-    await check('action', () => menuLocked(session.page, session.cards[0]));
+    await check('action', () => menuLocked(session, session.posts[0], session.cards[0]));
     const ids = await thread(session);
     const before = (await history(session)).find(entry => entry.messageId === session.posts[0].blockId);
     let result;
     await check('recovery', async () => {
-      result = await withdraw(session);
+      result = await whileRefreshing(session, withdraw, block);
       assert.deepEqual(result, { prompted: true, copy: true, cancelled: true });
     });
     if (!result) {

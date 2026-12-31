@@ -15,8 +15,8 @@ await product('F26.02', async ({ check, block }) => {
     });
     await openList(page);
     await card.waitFor();
-    const result = await withdraw(session);
     await check('outcome', async () => {
+      const result = await withdraw(session);
       await preserved(session, ids);
       console.log('original and both quote relationships retained after withdrawal');
       assert.equal(result.prompted, true);
