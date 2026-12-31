@@ -2,8 +2,13 @@ import type { MessageReadApi } from '../../../chat-channels';
 
 export type RecheckMessage = (id: string, text: string, device?: boolean, signal?: AbortSignal) => Promise<string | null>;
 
-export function messageRecheck(api: Pick<MessageReadApi, 'history'>, documentId: string, onDenied?: (error: unknown) => void): RecheckMessage {
+export function messageRecheck(
+  api: Pick<MessageReadApi, 'history'>,
+  documentId: string,
+  beginAccess?: () => { granted(): void; denied(error: unknown): boolean },
+): RecheckMessage {
   return async (id, text, device, signal) => {
+    const access = beginAccess?.();
     const visited = new Set<string>();
     let cursor: string | undefined;
     const replies = new Set<string>();
@@ -15,7 +20,7 @@ export function messageRecheck(api: Pick<MessageReadApi, 'history'>, documentId:
       } catch (error) {
         if (error && typeof error === 'object' && 'code' in error &&
             (error.code === 'CONVERSATION_NOT_MEMBER' || error.code === 'CONVERSATION_NOT_FOUND')) {
-          onDenied?.(error);
+          if (access?.denied(error) === false && !signal?.aborted) return '记录已更新，请重新核实。';
           return null;
         }
         if (signal?.aborted) return null;
@@ -25,6 +30,7 @@ export function messageRecheck(api: Pick<MessageReadApi, 'history'>, documentId:
       if (page.recordAvailable !== true || page.pageCompleteness !== 'complete') {
         return '记录尚不完整，暂时无法核实。';
       }
+      access?.granted();
       for (const row of page.entries) {
         if (row.kind === 'message' && row.replyTo?.messageId === id && !row.bodyOmitted && row.message) {
           replies.add(row.from);

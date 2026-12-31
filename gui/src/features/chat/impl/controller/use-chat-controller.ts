@@ -673,7 +673,7 @@ function useChatProjection({
     } : undefined,
     messageScope: JSON.stringify([identity, capabilities.chatSession?.generation, route.orgId]),
     onRecheck: historyDocumentId && historyApi && activeHistoryReader
-      ? messageRecheck(historyApi, historyDocumentId, activeHistoryReader.onAccessDenied(historyDocumentId)) : undefined,
+      ? messageRecheck(historyApi, historyDocumentId, activeHistoryReader.observeRecheck(historyDocumentId)) : undefined,
     assistantOwner: identity,
     onCreateAssistant: client && trusted ? task => {
       if (!createShown) {
