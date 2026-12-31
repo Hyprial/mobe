@@ -22,7 +22,7 @@
  *   notices that stay sit directly above it. The assistant dialog's composer does not.
  */
 import './chat.css';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '../../../components/avatar';
 import { Button, Chip, Dialog, EmptyState, ErrorState, Field, IconButton, LoadingState, Tabs, TruncatedText } from '../../../components/primitives';
 import { useRootLength } from '../../../components/notifications';
@@ -33,6 +33,7 @@ import { PeerMore } from './admission/PeerMore';
 import type { PeerApplication } from './admission/use-peer-application';
 import type { ChatActions, ChatTabs, ChatViewModel } from './chat-view-model';
 import { Composer } from './composer/Composer';
+import { DirectPeer, groupRequestReply } from './message/direct-peer';
 import { MessageList } from './message/MessageList';
 import { MainAgentAssist } from './main-agent/MainAgentAssist';
 import type { MainAgentChat } from './main-agent/use-main-agent-chat';
@@ -68,12 +69,16 @@ function Outgoing({ model, actions, onAbandon }: ChatViewProps & { readonly onAb
   return (
     <div className="chat-view__line chat-view__line--unknown" role="status">
       <span>{outgoing.error ?? '结果未知'}</span>
+      {model.subject?.kind === 'group' && model.membership !== 'removed' && actions.onRefreshHistory && (
+        <Button size="sm" variant="ghost" onClick={actions.onRefreshHistory}
+          title="重新读取群聊记录，不会再次发送。请核对原消息。">重新核实</Button>
+      )}
       {actions.onDismissUnknown && <Button size="sm" variant="ghost" onClick={actions.onDismissUnknown}>关闭提示</Button>}
     </div>
   );
 }
 
-function Body({ model, actions, mainAgent }: ChatViewProps) {
+function Body({ model, actions, mainAgent, focusRequest }: ChatViewProps) {
   if (model.membership === 'removed') {
     return (
       <div role="status">
@@ -116,6 +121,11 @@ function Body({ model, actions, mainAgent }: ChatViewProps) {
         description={model.subject && model.composer.capability === 'ready' ? `给 ${model.subject.title} 发第一条消息。` : undefined} />;
     case 'ready':
       return (
+        <DirectPeer.Provider value={model.subject?.kind === 'direct' && model.subject.avatar.kind === 'agent' ? {
+          avatar: model.subject.avatar,
+          replyId: actions.onNewGroup ? groupRequestReply(model.items) : null,
+          onNewGroup: actions.onNewGroup,
+        } : {}}>
         <MessageList
           key={model.subject?.id ?? 'none'}
           scope={JSON.stringify([actions.messageScope, actions.tabs?.selected, model.membership])}
@@ -129,12 +139,15 @@ function Body({ model, actions, mainAgent }: ChatViewProps) {
           loadingOlder={model.history.loadingOlder}
           historyNotice={model.history.notice}
           onLoadOlder={actions.onLoadOlder}
+          latestReadableId={actions.latestReadableId}
           onLatestVisible={actions.onLatestVisible}
           onOpenReference={actions.onOpenReference}
           onQuote={actions.onQuote}
           focusMessageId={model.focusMessageId}
+          focusRequest={focusRequest}
           recapActions={actions}
         />
+        </DirectPeer.Provider>
       );
   }
 }
@@ -143,6 +156,7 @@ function ConversationStrip({ subject, tabs, closed }: {
   subject: NonNullable<ChatViewModel['subject']>; tabs: ChatTabs; closed: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [duplicate, setDuplicate] = useState(false);
   const [title, setTitle] = useState('');
   const [waiting, setWaiting] = useState(false);
   const [unknown, setUnknown] = useState(false);
@@ -157,11 +171,16 @@ function ConversationStrip({ subject, tabs, closed }: {
   const close = () => {
     if (pending.current) return;
     setOpen(false);
+    setDuplicate(false);
     setTitle('');
     setUnknown(false);
   };
   async function create() {
     if (!title.trim() || !tabs.create || tabs.blocked || pending.current || unknown) return;
+    if (tabs.items.some(item => (item.title ?? item.label).trim() === title.trim())) {
+      setDuplicate(true);
+      return;
+    }
     pending.current = true;
     setWaiting(true);
     try {
@@ -192,7 +211,11 @@ function ConversationStrip({ subject, tabs, closed }: {
       actions={[{ label: '取消', disabled: waiting, onClick: close }, { label: '创建对话', variant: 'primary',
         disabled: !tabs.create || !title.trim() || tabs.blocked || waiting || unknown, loading: waiting, onClick: create }]}>
       <Field htmlFor={fieldId} label="对话标题">
-        <input id={fieldId} value={title} disabled={waiting} onChange={event => setTitle(event.target.value)} />
+        <input id={fieldId} value={title} disabled={waiting} onChange={event => {
+          setDuplicate(false);
+          setTitle(event.target.value);
+        }} />
+        {duplicate && <span role="alert">群里已有同名对话，请换个标题。</span>}
       </Field>
       {unknown ? <p role="alert">结果未确认，请重新读取对话列表。</p> : tabs.error && <p role="alert">{tabs.error}</p>}
     </Dialog>}
@@ -218,6 +241,8 @@ function PeerAddress({ address }: { readonly address: string }) {
 }
 
 export interface ChatViewProps {
+  readonly focusRequest?: object;
+  readonly returnSearch?: ReactNode;
   readonly model: ChatViewModel;
   readonly actions: ChatActions;
   readonly mainAgent?: MainAgentChat;
@@ -225,7 +250,7 @@ export interface ChatViewProps {
   readonly waiting?: readonly WaitingAgent[];
 }
 
-export function ChatView({ model, actions, mainAgent, application, waiting }: ChatViewProps) {
+export function ChatView({ model, actions, mainAgent, application, waiting, focusRequest, returnSearch }: ChatViewProps) {
   const [applyingTo, setApplyingTo] = useState<string | null>(null);
   const removed = model.membership === 'removed';
   const closed = model.membership !== null && model.membership !== 'member';
@@ -242,26 +267,29 @@ export function ChatView({ model, actions, mainAgent, application, waiting }: Ch
   }
   return (
     <section className="chat-view" data-page="chat" data-chat-status={model.status}
+      onKeyDown={event => {
+        if (event.key !== 'Backspace' || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+        const target = event.target;
+        if (target instanceof HTMLElement && !target.isContentEditable && !target.closest('input, textarea, select, [role="textbox"]')) {
+          event.preventDefault();
+        }
+      }}
       data-chat-kind={model.subject?.kind ?? 'none'} ref={root} tabIndex={-1} aria-labelledby={headingId}>
       <header className="chat-view__head">
         <ShellBackButton />
         <SubjectPill model={model} onOpenPanel={removed ? undefined : actions.onOpenPanel} />
-        {(application || actions.onRefreshHistory || actions.onNewGroup) && (
+        {application && (
           <div className="chat-view__actions">
-            {actions.onRefreshHistory && <IconButton icon="arrow-clockwise" label="刷新消息" onClick={actions.onRefreshHistory} />}
-            {actions.onNewGroup && (
-              <Button size="sm" variant="ghost" className="chat-view__new-group" onClick={actions.onNewGroup}
-                title="如果 Agent 无法代办，你可以自己选择成员并确认建群">
-                新建群聊
-              </Button>
-            )}
-            {application && <PeerMore key={application.recipient} onApply={() => setApplyingTo(application.recipient)} />}
+            <PeerMore key={application.recipient} onApply={() => setApplyingTo(application.recipient)} />
           </div>
         )}
       </header>
       <h1 className="sr-only" id={headingId}>{model.subject?.title ?? '聊天'}</h1>
+      {returnSearch && <div className="chat-view__line">{returnSearch}</div>}
       {model.subject && actions.tabs && <ConversationStrip key={model.subject.id} subject={model.subject} tabs={actions.tabs} closed={closed} />}
-      {model.historyInterrupted && <p className="chat-view__line" role="status">实时消息更新已中断。</p>}
+      {model.historyInterrupted && <p className="chat-view__line" role="status">实时消息更新已中断。
+        {actions.onRefreshHistory && <Button variant="ghost" size="sm" onClick={actions.onRefreshHistory}>重新读取消息</Button>}
+      </p>}
       {model.notice && <p className="chat-view__line" role="status">{model.notice}</p>}
       {waiting?.map(agent => agent.needsUser
         ? <WaitingNotice key={agent.agentId} text={agent.text} command={agent.command}
@@ -277,7 +305,7 @@ export function ChatView({ model, actions, mainAgent, application, waiting }: Ch
         <ApplyForGroup key={`${application.via.org}:${application.recipient}`} {...application} onClose={() => setApplyingTo(null)} />
       )}
       <div className="chat-view__body">
-        <Body model={model} actions={actions} mainAgent={mainAgent} />
+        <Body focusRequest={focusRequest} model={model} actions={actions} mainAgent={mainAgent} />
       </div>
       <Outgoing model={model} actions={actions} onAbandon={abandon} />
       {closed && !removed && <p className="chat-view__line" role="note">{MEMBERSHIP_COPY}</p>}
