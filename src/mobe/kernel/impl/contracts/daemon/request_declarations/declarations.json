@@ -7486,6 +7486,7 @@
       "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
       "replyCount": 1,
       "saved": false,
+      "sourceMessage": null,
       "tags": [
        "release",
        "tagging"
@@ -7530,6 +7531,7 @@
       "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
       "replyCount": 0,
       "saved": true,
+      "sourceMessage": null,
       "tags": [
        "design"
       ],
@@ -7688,6 +7690,7 @@
        "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
        "replyCount": 0,
        "saved": true,
+       "sourceMessage": null,
        "tags": [
         "design"
        ],
@@ -7720,6 +7723,7 @@
        "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
        "replyCount": 1,
        "saved": false,
+       "sourceMessage": null,
        "tags": [
         "release",
         "tagging"
@@ -7767,6 +7771,7 @@
        "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
        "replyCount": 1,
        "saved": false,
+       "sourceMessage": null,
        "tags": [
         "release",
         "tagging"
@@ -7814,6 +7819,7 @@
        "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
        "replyCount": 0,
        "saved": true,
+       "sourceMessage": null,
        "tags": [
         "design"
        ],
@@ -7862,6 +7868,7 @@
        "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
        "replyCount": 0,
        "saved": true,
+       "sourceMessage": null,
        "tags": [
         "design"
        ],
@@ -7910,6 +7917,7 @@
        "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
        "replyCount": 1,
        "saved": false,
+       "sourceMessage": null,
        "tags": [
         "release",
         "tagging"
@@ -8185,6 +8193,7 @@
        "remoteOnly": false,
        "replyCount": 0,
        "saved": true,
+       "sourceMessage": null,
        "tags": [
         "design"
        ],
@@ -8218,6 +8227,7 @@
        "remoteOnly": false,
        "replyCount": 1,
        "saved": false,
+       "sourceMessage": null,
        "tags": [
         "release",
         "tagging"
@@ -52429,6 +52439,36 @@
        "saved": {
         "type": "boolean"
        },
+       "sourceMessage": {
+        "oneOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "authorName": {
+            "minLength": 1,
+            "type": "string"
+           },
+           "excerpt": {
+            "maxLength": 280,
+            "type": "string"
+           },
+           "messageId": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "authorName",
+           "excerpt",
+           "messageId"
+          ],
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
        "tags": {
         "items": {
          "maxLength": 32,
@@ -52462,6 +52502,7 @@
        "ref",
        "replyCount",
        "saved",
+       "sourceMessage",
        "tags",
        "unread"
       ],
@@ -53171,6 +53212,36 @@
         "saved": {
          "type": "boolean"
         },
+        "sourceMessage": {
+         "oneOf": [
+          {
+           "additionalProperties": false,
+           "properties": {
+            "authorName": {
+             "minLength": 1,
+             "type": "string"
+            },
+            "excerpt": {
+             "maxLength": 280,
+             "type": "string"
+            },
+            "messageId": {
+             "minLength": 1,
+             "type": "string"
+            }
+           },
+           "required": [
+            "authorName",
+            "excerpt",
+            "messageId"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
         "tags": {
          "items": {
           "maxLength": 32,
@@ -53204,6 +53275,7 @@
         "ref",
         "replyCount",
         "saved",
+        "sourceMessage",
         "tags",
         "unread"
        ],
@@ -54242,6 +54314,36 @@
         "saved": {
          "type": "boolean"
         },
+        "sourceMessage": {
+         "oneOf": [
+          {
+           "additionalProperties": false,
+           "properties": {
+            "authorName": {
+             "minLength": 1,
+             "type": "string"
+            },
+            "excerpt": {
+             "maxLength": 280,
+             "type": "string"
+            },
+            "messageId": {
+             "minLength": 1,
+             "type": "string"
+            }
+           },
+           "required": [
+            "authorName",
+            "excerpt",
+            "messageId"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
         "tags": {
          "items": {
           "maxLength": 32,
@@ -54272,6 +54374,7 @@
         "publishedBy",
         "ref",
         "remoteOnly",
+        "sourceMessage",
         "tags"
        ],
        "type": "object"

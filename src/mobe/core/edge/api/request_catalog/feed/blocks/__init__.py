@@ -61,6 +61,7 @@ AUDIENCE_ALL = ("local-operator", "bound-agent")
 ORG = {**STRING, "description": "The organisation name; omitted, every readable conversation."}
 REF = {"type": "string", "pattern": r"^mobe://feed/[cg]\.[a-z2-7]{26}/[^\s/]+$"}
 BLOCK_REF = obj(conversationId=CONVERSATION_ID, blockId=STRING)
+REPLY_TO = obj(messageId=STRING, authorName=STRING, excerpt={"type": "string", "maxLength": 280})
 
 FEED_ITEM = obj(
     conversationId=CONVERSATION_ID,
@@ -83,8 +84,8 @@ FEED_ITEM = obj(
     saved={"type": "boolean"},
     replyCount=COUNT,
     unread={"type": "boolean"},
+    sourceMessage=nullable(REPLY_TO),
 )
-REPLY_TO = obj(messageId=STRING, authorName=STRING, excerpt={"type": "string", "maxLength": 280})
 REPLY = obj(
     messageId=STRING, **{"from": PARTY}, message={"type": "string"}, createdAtMs=AT_MS,
     replyTo=nullable(REPLY_TO),

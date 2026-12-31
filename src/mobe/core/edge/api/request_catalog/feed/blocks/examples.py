@@ -75,6 +75,7 @@ def _item(conversation_id: str, block_id: str, **fields: object) -> dict:
         "saved": False,
         "replyCount": 0,
         "unread": False,
+        "sourceMessage": None,
     }
     record.update(fields)
     return record

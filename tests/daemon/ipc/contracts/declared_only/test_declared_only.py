@@ -201,7 +201,7 @@ def test_feed_blocks_contracts_use_block_identity_without_legacy_post_id() -> No
         "conversationId", "blockId", "ref", "conversationKind", "conversationTitle",
         "org", "canReply", "author", "message", "tags", "createdAtMs", "editedAtMs",
         "publishedBy", "publishedAtMs", "canUnpublish", "likeCount", "liked", "saved",
-        "replyCount", "unread",
+        "replyCount", "unread", "sourceMessage",
     }
 
     get_spec = METHOD_REGISTRY.get("feed.blocks.get").spec  # type: ignore[union-attr]
