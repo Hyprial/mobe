@@ -160,7 +160,9 @@ function replyDrafts(scope?: string) {
       else memory.delete(id);
       if (scope) {
         if (value.operationKey === null) {
+          const previous = REPLY_OPERATION_KEYS.get(operationKey(id));
           REPLY_OPERATION_KEYS.delete(operationKey(id));
+          if (previous !== undefined) REPLY_UNCERTAIN_MESSAGES.delete(previous);
         } else {
           REPLY_OPERATION_KEYS.set(operationKey(id), value.operationKey);
         }
