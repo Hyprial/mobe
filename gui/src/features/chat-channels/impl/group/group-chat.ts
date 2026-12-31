@@ -447,10 +447,10 @@ export class GroupChatController {
     const fresh = () => epoch === this.historyEpoch && this.snapshot.activeGroupId === groupId;
     const reset = kind === 'reset' || (kind === 'retry' && !historyNeedsRetry(entry));
     const retry = reset ? 'reset' : 'history';
-    const access = this.reads.beginAccess();
+    const access = this.reads.observePages(fresh);
     try {
       const incomplete = await refreshHistory({
-        read: (...query) => this.port.read.history(groupId, ...query),
+        read: (...query) => access.read(() => this.port.read.history(groupId, ...query)),
         current: () => this.snapshot.entries[groupId],
         fresh,
         apply: (query, page) => this.applyPage(groupId, query, page, query[1] === 'older'),
@@ -468,10 +468,8 @@ export class GroupChatController {
         },
       }, reset, entry.messages);
       if (!fresh()) return;
-      if (!incomplete) {
-        if (this.snapshot.entries[groupId].recordAvailable !== false) access.granted();
-        this.reads.settled();
-      } else if (!this.reads.retry(retry)) this.entry(groupId, { historyError: HISTORY_RETRY_NOTICE, stale: true });
+      if (!incomplete) this.reads.settled();
+      else if (!this.reads.retry(retry)) this.entry(groupId, { historyError: HISTORY_RETRY_NOTICE, stale: true });
     } catch (error) {
       if (!fresh() || access.superseded(error) || this.rejectMembership(groupId, error)) return;
       const refusal = methodRefusal(error);

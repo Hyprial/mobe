@@ -166,6 +166,30 @@ it.each([DIRECT, GROUP])('message recheck handles denial after closing details w
   expect(d.count('conversations.history')).toBe(2);
 });
 
+it('keeps direct history when both details close before the newer read succeeds', async () => {
+  const { d, view } = await open();
+  const actions = () => view.result.current.chat.actions;
+  const check = actions().onRecheck!;
+  const first = new AbortController();
+  const second = new AbortController();
+  let release!: () => void;
+  d.world.denied = DIRECT;
+  d.world.delayedDenial = new Promise<void>(resolve => { release = resolve; });
+  const old = check('m', 'open message', false, first.signal);
+  first.abort();
+  d.world.denied = '';
+  const latest = check('m', 'open message', false, second.signal);
+  second.abort();
+  expect(await latest).toBeNull();
+  const before = view.result.current.chat.model.items;
+  const count = d.count('conversations.history');
+  await act(async () => { release(); await old; });
+  expect(d.count('conversations.history')).toBe(count);
+  expect(view.result.current.chat.model.items).toEqual(before);
+  expect(actions().onRecheck).toBeDefined();
+  expect(actions().onSend).toBeDefined();
+});
+
 it.each(['reopen', 'refresh', 'older refresh'])('preserves the current direct conversation after successful %s', async order => {
   const { d, view } = await open();
   const actions = () => view.result.current.chat.actions;

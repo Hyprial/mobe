@@ -121,7 +121,7 @@ function setup(phone = false, topic?: string, client?: GeneratedClient) {
 const composer = () => screen.queryByRole('textbox', { name: '发消息' });
 
 describe('the open group after the reader was removed', () => {
-  it.each(['reopen', 'refresh', 'older refresh'])('keeps details and both drafts after a newer success: %s', async order => {
+  async function withTopicDraft() {
     const topic = 'g.5nwm5tv7i6fkxiryphjufinzva';
     const chat = setup(false, topic);
     const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
@@ -131,6 +131,79 @@ describe('the open group after the reader was removed', () => {
     fireEvent.change(composer()!, { target: { value: 'topic draft' } });
     await chat.show(GROUP_ID);
     await screen.findByText('shared draft');
+    return { chat, click, topic };
+  }
+
+  const nextPage: HistoryPage = {
+    ...page, entries: [{ ...page.entries[0]!, messageId: 'm-2' }], nextOlderCursor: 'older',
+  };
+
+  it.each(['closed checks', 'refresh in progress'])('records a readable page before a late removal: %s', async order => {
+    const { chat, click, topic } = await withTopicDraft();
+    let deny!: () => void;
+    chat.history.mockImplementationOnce(() => new Promise((_, reject) => { deny = () => reject(removed()); }));
+    click('消息操作');
+    click('重新核实');
+    click('关闭对话框');
+    fireEvent.change(composer()!, { target: { value: 'root draft' } });
+    let resolve!: (value: HistoryPage) => void;
+    const pending = new Promise<HistoryPage>(done => { resolve = done; });
+    if (order === 'closed checks') {
+      chat.history.mockReturnValueOnce(pending);
+      click('消息操作');
+      click('重新核实');
+      click('关闭对话框');
+      const before = chat.history.mock.calls.length;
+      await act(async () => resolve(nextPage));
+      expect(chat.history).toHaveBeenCalledTimes(before);
+    } else {
+      chat.history.mockResolvedValueOnce(nextPage).mockReturnValueOnce(pending);
+      await chat.historyNotice();
+      expect(chat.history).toHaveBeenLastCalledWith(GROUP_ID, 'older', 'older');
+    }
+    const count = chat.history.mock.calls.length;
+    await act(async () => deny());
+    expect(chat.history).toHaveBeenCalledTimes(count);
+    if (order === 'refresh in progress') await act(async () => resolve(page));
+    expect(composer()).toHaveValue('root draft');
+    expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
+    await chat.show(topic);
+    await screen.findByText('shared draft');
+    expect(composer()).toHaveValue('topic draft');
+  });
+
+  it.each(['details', 'refresh'])('honors removal on the page requested after a newer success: %s', async order => {
+    const { chat, click, topic } = await withTopicDraft();
+    fireEvent.change(composer()!, { target: { value: 'root draft' } });
+    let resolve!: (value: HistoryPage) => void;
+    chat.history.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    if (order === 'details') {
+      click('消息操作');
+      click('重新核实');
+      await chat.historyNotice();
+    } else {
+      await chat.historyNotice();
+      click('消息操作');
+      click('重新核实');
+      await screen.findByText('已写入原对话');
+    }
+    chat.state.fail = removed();
+    await act(async () => resolve(nextPage));
+    expect(chat.history).toHaveBeenCalledWith(GROUP_ID, 'older', 'older');
+    expect(await screen.findByText(REMOVED)).toBeVisible();
+    expect(composer()).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    chat.state.fail = null;
+    await chat.listNotice();
+    await screen.findByText('shared draft');
+    expect(composer()).toHaveValue('');
+    await chat.show(topic);
+    await screen.findByText('shared draft');
+    expect(composer()).toHaveValue('');
+  });
+
+  it.each(['reopen', 'refresh', 'older refresh'])('keeps details and both drafts after a newer success: %s', async order => {
+    const { chat, click, topic } = await withTopicDraft();
     let deny!: () => void;
     chat.history.mockImplementationOnce(() => new Promise((_, reject) => { deny = () => reject(removed()); }));
     if (order === 'older refresh') await chat.historyNotice();
@@ -161,7 +234,7 @@ describe('the open group after the reader was removed', () => {
     expect(composer()).toHaveValue('topic draft');
   });
 
-  it('still clears drafts when the newer lookup times out and the earlier removal is valid', async () => {
+  it.each(['timeout', 'syncing', 'local'])('still honors removal after a newer incomplete read: %s', async kind => {
     const chat = setup();
     await screen.findByText('shared draft');
     fireEvent.change(composer()!, { target: { value: 'remove me' } });
@@ -170,7 +243,10 @@ describe('the open group after the reader was removed', () => {
     fireEvent.click(screen.getByRole('button', { name: '消息操作' }));
     fireEvent.click(screen.getByRole('button', { name: '重新核实' }));
     fireEvent.click(screen.getByRole('button', { name: '关闭对话框' }));
-    chat.history.mockRejectedValueOnce(domain('REQUEST_TIMEOUT', {}));
+    if (kind === 'timeout') chat.history.mockRejectedValueOnce(domain('REQUEST_TIMEOUT', {}));
+    else chat.history.mockResolvedValueOnce(kind === 'syncing'
+      ? { ...page, pageCompleteness: 'syncing' }
+      : { ...page, recordAvailable: false });
     await chat.historyNotice();
     chat.state.fail = removed();
     await act(async () => deny());

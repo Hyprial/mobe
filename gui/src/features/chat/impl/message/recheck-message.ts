@@ -5,15 +5,16 @@ export type RecheckMessage = (id: string, text: string, device?: boolean, signal
 export function messageRecheck(
   api: Pick<MessageReadApi, 'history'>,
   documentId: string,
-  beginAccess?: () => { granted(): void; denied(error: unknown): boolean },
+  beginAccess?: () => { current(): boolean; granted(): void; denied(error: unknown): boolean },
 ): RecheckMessage {
   return async (id, text, device, signal) => {
-    const access = beginAccess?.();
     const visited = new Set<string>();
     let cursor: string | undefined;
     const replies = new Set<string>();
     for (let index = 0; index < 60; index++) {
       if (signal?.aborted) return null;
+      const access = beginAccess?.();
+      if (access && !access.current()) return null;
       let page;
       try {
         page = await api.history(documentId, cursor, cursor ? 'older' : 'tail');
@@ -26,11 +27,11 @@ export function messageRecheck(
         if (signal?.aborted) return null;
         throw error;
       }
+      if (access && !access.current()) return null;
+      const complete = page.recordAvailable === true && page.pageCompleteness === 'complete';
+      if (complete) access?.granted();
       if (signal?.aborted) return null;
-      if (page.recordAvailable !== true || page.pageCompleteness !== 'complete') {
-        return '记录尚不完整，暂时无法核实。';
-      }
-      access?.granted();
+      if (!complete) return '记录尚不完整，暂时无法核实。';
       for (const row of page.entries) {
         if (row.kind === 'message' && row.replyTo?.messageId === id && !row.bodyOmitted && row.message) {
           replies.add(row.from);
@@ -56,9 +57,10 @@ export function messageRecheck(
         }
         return status.join('，');
       }
-      if (!page.nextOlderCursor) return null;
-      if (visited.has(page.nextOlderCursor)) break;
-      cursor = page.nextOlderCursor;
+      const next = page.nextOlderCursor === undefined ? page.nextCursor : page.nextOlderCursor;
+      if (!next) return null;
+      if (visited.has(next)) break;
+      cursor = next;
       visited.add(cursor);
     }
     return '未在已检查的历史中找到原消息。';
