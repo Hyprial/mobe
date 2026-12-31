@@ -11,11 +11,13 @@ HTTP route activation while retiring the post-based publish operation.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from mobe import __version__
+from mobe.core.app.application.messaging.inbox_surface.blocks import publish as publish_module
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _ContentDocument
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.core.edge.api.request_catalog.daemon.catalog import daemon_catalog_handler
@@ -156,6 +158,48 @@ def test_group_feed_publish_and_unpublish_policy_for_human_and_agents(
     assert after_unpub["message"] == "alpha updated summary"
 
     assert _publish(booted, "beta", group, beta_recap["messageId"], False)["published"] is False
+
+
+def test_group_publish_rechecks_live_block_kind_before_write(
+    golden_daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    recap = send(booted, group, "draft recap", OWNER, key="publish-recheck", kind="recap")
+    block_id = recap["messageId"]
+    original_fold = publish_module.fold_group_values
+
+    def changed_kind(*args: Any, **kwargs: Any):
+        entries, state = original_fold(*args, **kwargs)
+        return tuple(replace(entry, kind="message") if entry.entry_id == block_id else entry for entry in entries), state
+
+    monkeypatch.setattr(publish_module, "fold_group_values", changed_kind)
+    with pytest.raises(DaemonRequestError) as caught:
+        _publish(booted, OWNER, group, block_id, True)
+    assert caught.value.code == ipc_errors.BLOCK_NOT_PUBLISHABLE
+    entry = next(item for item in messages(booted, group) if item["messageId"] == block_id)
+    assert entry["published"] is False
+
+
+def test_direct_publish_rechecks_live_membership_before_write(
+    golden_daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    booted = record_daemon(golden_daemon, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
+    sent = booted.app.handle("message.send", {
+        "from": BOUND_TARGET, "to": [ALPHA], "summary": "owner recap", "message": "for owner direct",
+        "kind": "recap", "tags": ["owner"], "conversationId": "direct-recheck", "idempotencyKey": "direct-recheck-1",
+    })
+    cell = cell_of(BOUND_TARGET, ALPHA, "direct-recheck")
+    booted.settle()
+
+    original_load = publish_module.load_direct
+    monkeypatch.setattr(publish_module, "load_direct", lambda app, conversation_id, caller_subject: (
+        frozenset(), *original_load(app, conversation_id, caller_subject)[1:]
+    ))
+    with pytest.raises(DaemonRequestError) as caught:
+        _publish(booted, BOUND_TARGET, cell, sent["messageId"], True)
+    assert caught.value.code == ipc_errors.CONVERSATION_NOT_MEMBER
 
 
 def _continue(booted, group, source, parent, key):
