@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { chatPage } from '../support/browser.mjs';
 import { delay, waitFor } from '../support/home.mjs';
+import { concurrentPublication, publishConfirmed } from './concurrent-publication.mjs';
 import { checkDraft, openDraft } from './draft-dialog.mjs';
 import { confirmAfterRefusal, plainMessage, readPublishedCard, rejectedBeforeDispatch, sameAttempt } from './publication-actions.mjs';
 import { matchesPublication, readOriginalPost, samePublisher, visibleText } from './daily-checks.mjs';
@@ -152,8 +153,7 @@ await observedProduct('F24.03', async ({ check, block }) => {
       const { dialog } = await fillPublication(session);
       assert.equal(session.count('conversations.post'), before);
       assert.equal(session.count(method), 0);
-      await button(dialog, '确认发布').click();
-      await dialog.waitFor({ state: 'hidden' });
+      await publishConfirmed(session, dialog);
     });
     await check('outcome', async () => {
       if (!direct) {
@@ -255,4 +255,5 @@ await observedProduct('F24.03', async ({ check, block }) => {
       console.log('direct publication after lost receipt', { manualRetry: true, sameKey: true, stored: 1 });
     });
   }, { throughProxy: true, dropMethod: 'conversations.post', env: { MOBE_USER_ID: undefined } });
+  await concurrentPublication(check, fillPublication);
 });

@@ -204,3 +204,59 @@ export async function confirmAfterRefusal(page, confirm, attempt) {
   ]);
   assert.ok(sameAttempt(attempt, request.postDataJSON()));
 }
+
+function sameRecap(ref, job) {
+  return typeof job?.idempotencyKey === 'string' && job.idempotencyKey.trim().length > 0 &&
+    job.kind === 'recap' && !job.replyTo && job.conversationId === ref.conversationId &&
+    job.message === ref.message && isDeepStrictEqual(job.tags, ref.tags);
+}
+
+export function confirmedPost(ref, job, response) {
+  return sameRecap(ref, job) && response?.schemaVersion === 1 && response.method === 'conversations.post' &&
+    response.ok === true && response.dispatch === 'dispatched' && response.result?.messageId === ref.blockId &&
+    response.result.conversationId === ref.conversationId;
+}
+
+export function confirmedVersion(ref, job, publication) {
+  return sameRecap(ref, job) && publication?.conversationId === ref.conversationId && publication.blockId === ref.blockId &&
+    publication.published === true && publication.expectedMessage === ref.message &&
+    isDeepStrictEqual(publication.expectedTags, ref.tags) && publication.expectedEditedAtMs === null &&
+    publication.expectedOperationKey === job.idempotencyKey;
+}
+
+export function protectedDraft(ref, delta, observation) {
+  const { history, items, draft, posts, publishes, response, failed } = observation;
+  const early = observation.beforeRead === true;
+  if (posts !== 1 || publishes !== (early ? 0 : 1) || draft?.notice !== true || draft.settled !== true ||
+    draft.message !== ref.message || draft.tags !== ref.tags.join(', ')) return false;
+  if (!Array.isArray(history) || history.length !== 1 || !Array.isArray(items)) return false;
+  const [row] = history;
+  const published = delta === null;
+  if (row?.kind !== 'recap' || row.replyTo || row.conversationId !== ref.conversationId ||
+    row.messageId !== ref.blockId || row.blockId !== ref.blockId || row.author !== ref.from ||
+    row.from !== ref.from || row.published !== published ||
+    row.message !== (delta?.message ?? ref.message) || !isDeepStrictEqual(row.tags, delta?.tags ?? ref.tags)) return false;
+  if (delta?.restored && (!Number.isSafeInteger(row.editedAtMs) || row.editedAtMs <= 0)) return false;
+  if (!published) return !early && failed === false && response?.ok === false && !response.result &&
+    ['CONFLICT', 'INVALID_ARGUMENT'].includes(response.code) && items.length === 0;
+  const [post] = items;
+  return failed === !early && response === null && items.length === 1 && post?.blockId === ref.blockId &&
+    post.conversationId === ref.conversationId && samePublisher(row, post, ref.from) &&
+    post.message === ref.message && isDeepStrictEqual(post.tags, ref.tags) && post.sourceMessage == null;
+}
+
+export function publishedOnce(ref, writes) {
+  if (writes.length !== 2 || !writes.every(write => write?.main === true && write.status === 200)) return false;
+  const [post, publication] = writes;
+  const { body } = publication;
+  const result = body?.result;
+  return confirmedPost(ref, post.params, post.body) && confirmedVersion(ref, post.params, publication.params) &&
+    body?.ok === true && body.method === method && body.dispatch === 'dispatched' && body.schemaVersion === 1 &&
+    result?.conversationId === ref.conversationId && result.blockId === ref.blockId &&
+    result.published === true && result.publishedBy?.kind === 'user' && result.publishedBy.id === ref.from;
+}
+
+export function verificationNotice(value) {
+  return typeof value === 'string' && !/发布成功|已成功发布/u.test(value) &&
+    /未能发布|发布失败|不确定|结果未知|无法确认|无法核实|未确认|未核实|冲突|暂时无法核对/u.test(value);
+}

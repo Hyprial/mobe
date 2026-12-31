@@ -267,3 +267,170 @@ test('a clean 415 cannot silently rotate the original operation or change the co
     await assert.rejects(retry(patch), assert.AssertionError);
   }
 });
+
+const draftRef = { blockId: 'b', conversationId: 'g.one', from: 'user:test', message: '原稿', tags: ['一', '二'] };
+const written = {
+  messageId: 'b', kind: 'recap', ...draftRef, author: draftRef.from, published: false, message: '改稿',
+};
+const edited = {
+  history: [written], items: [], draft: { message: draftRef.message, tags: '一, 二', notice: true, settled: true },
+  posts: 1, publishes: 1, response: { ok: false, code: 'CONFLICT' }, failed: false,
+};
+const other = {
+  ...edited, response: null, failed: true,
+  history: [{ ...written, message: draftRef.message, published: true, publishedBy: draftRef.from }],
+  items: [{ ...draftRef, publishedBy: { kind: 'user', id: draftRef.from }, author: { kind: 'user', id: draftRef.from } }],
+};
+
+test('accept rejection after only the body or only the tags changed before dispatch', () => {
+  assert.ok(actions.protectedDraft(draftRef, { message: '改稿' }, edited));
+  assert.ok(actions.protectedDraft(draftRef, { tags: ['新'] }, {
+    ...edited, history: [{ ...written, message: draftRef.message, tags: ['新'] }],
+  }));
+});
+
+test('a separate successful publication cannot confirm the interrupted operation', () => {
+  assert.ok(actions.protectedDraft(draftRef, null, other));
+  assert.equal(actions.protectedDraft(draftRef, null, { ...other, failed: false }), false);
+  assert.equal(actions.protectedDraft(draftRef, null, { ...other, response: { ok: true } }), false);
+  assert.equal(actions.protectedDraft(draftRef, null, { ...other, items: [] }), false);
+  assert.equal(actions.protectedDraft(draftRef, null, { ...other, items: [...other.items, ...other.items] }), false);
+  for (const field of ['blockId', 'author', 'publishedBy', 'message', 'tags', 'conversationId']) {
+    const items = [{ ...other.items[0], [field]: 'wrong' }];
+    assert.equal(actions.protectedDraft(draftRef, null, { ...other, items }), false);
+  }
+});
+
+for (const [reason, delta] of Object.entries({
+  accepted: { response: { ok: true, result: { published: true } } },
+  silence: { response: null }, connection: { failed: true }, empty: { response: { ok: false } },
+  listed: { items: other.items }, exposed: { history: [{ ...written, published: true }] },
+  reverted: { history: [{ ...written, message: draftRef.message }] },
+  extra: { history: [written, { ...written, messageId: 'another', blockId: 'another' }] },
+  duplicate: { history: [written, written] }, partial: { history: null }, wrong: { history: [null] },
+  different: { history: [{ ...written, conversationId: 'g.two' }] },
+  author: { history: [{ ...written, author: 'other' }] },
+  identity: { history: [{ ...written, messageId: 'another' }] },
+  original: { history: [{ ...written, replyTo: { messageId: 'other' } }] },
+  tags: { history: [{ ...written, tags: ['二', '一'] }] },
+})) {
+  test('refuse an unverified version conflict: ' + reason, () => {
+    assert.equal(actions.protectedDraft(draftRef, { message: '改稿' }, { ...edited, ...delta }), false);
+  });
+}
+
+for (const [reason, delta] of Object.entries({
+  duplicatePost: { posts: 2 }, repeated: { publishes: 2 }, hidden: { draft: null },
+  lost: { draft: { ...edited.draft, message: '' } }, replaced: { draft: { ...edited.draft, message: '改稿' } },
+  tags: { draft: { ...edited.draft, tags: '二, 一' } }, busy: { draft: { ...edited.draft, settled: false } },
+  silent: { draft: { ...edited.draft, notice: false } },
+})) {
+  test('preserve the exact draft and avoid a second write: ' + reason, () => {
+    assert.equal(actions.protectedDraft(draftRef, { message: '改稿' }, { ...edited, ...delta }), false);
+    assert.equal(actions.protectedDraft(draftRef, null, { ...other, ...delta }), false);
+  });
+}
+
+test('a publication observed before the first history read is not a receipt', () => {
+  const early = { ...other, beforeRead: true, publishes: 0, failed: false };
+  assert.ok(actions.protectedDraft(draftRef, null, early));
+  for (const bad of [{ failed: true }, { response: {} }, { publishes: 1 }, { beforeRead: false }, { draft: null }]) {
+    assert.equal(actions.protectedDraft(draftRef, null, { ...early, ...bad }), false);
+  }
+  assert.equal(actions.protectedDraft(draftRef, { message: '改稿' }, { ...edited, beforeRead: true }), false);
+});
+
+const job = { conversationId: draftRef.conversationId, kind: 'recap', idempotencyKey: 'op-1',
+  message: draftRef.message, tags: draftRef.tags };
+const publication = { conversationId: draftRef.conversationId, blockId: draftRef.blockId, published: true,
+  expectedMessage: draftRef.message, expectedTags: draftRef.tags, expectedEditedAtMs: null, expectedOperationKey: 'op-1' };
+
+test('bind the first publication to the exact post, ordered tags and unedited version', () => {
+  assert.ok(actions.confirmedVersion(draftRef, job, publication));
+  for (const key of Object.keys(publication)) {
+    const copy = { ...publication };
+    delete copy[key];
+    assert.equal(actions.confirmedVersion(draftRef, job, copy), false);
+  }
+  for (const change of [
+    { blockId: 'x' }, { conversationId: 'g.two' }, { expectedMessage: '改稿' }, { published: false },
+    { expectedTags: ['二', '一'] }, { expectedEditedAtMs: 345 }, { expectedOperationKey: 'op-2' },
+  ]) assert.equal(actions.confirmedVersion(draftRef, job, { ...publication, ...change }), false);
+  for (const change of [
+    { idempotencyKey: '' }, { kind: 'message' }, { conversationId: 'g.two' }, { message: '改稿' }, { tags: [] },
+  ]) assert.equal(actions.confirmedVersion(draftRef, { ...job, ...change }, publication), false);
+});
+
+test('reject an unrelated application error, a missing reply or a purported successful result', () => {
+  for (const response of [
+    { ok: false, code: 'PERMISSION_DENIED' }, { ok: false, code: 'UNKNOWN' },
+    { ok: false, code: 'INVALID_ARGUMENT', result: { published: true } },
+  ]) assert.equal(actions.protectedDraft(draftRef, { message: '改稿' }, { ...edited, response }), false);
+});
+
+test('a restored draft needs evidence of an edit even when the text and tags match', () => {
+  const restored = { ...written, message: draftRef.message, editedAtMs: 37 };
+  const readback = row => actions.protectedDraft(draftRef, { restored: true }, { ...edited, history: [row] });
+  assert.ok(readback(restored));
+  for (const editedAtMs of [undefined, null, 0, -1, true, '37', 0.5]) {
+    assert.equal(readback({ ...restored, editedAtMs }), false);
+  }
+});
+
+test('the group post, the reply and the main-frame publish must identify the same action', () => {
+  const posted = { ...job, method: 'conversations.post', ok: true, dispatch: 'dispatched', schemaVersion: 1,
+    result: { conversationId: draftRef.conversationId, messageId: draftRef.blockId } };
+  assert.ok(actions.confirmedPost(draftRef, job, posted));
+  for (const delta of [
+    { dispatch: 'not-dispatched' }, { method: 'message.send' }, { ok: false }, { schemaVersion: 2 },
+    { result: { ...posted.result, conversationId: 'g.other' } }, { result: { ...posted.result, messageId: 'other' } },
+  ]) assert.equal(actions.confirmedPost(draftRef, job, { ...posted, ...delta }), false);
+  for (const delta of [
+    { idempotencyKey: ' ' }, { idempotencyKey: 42 }, { replyTo: { messageId: 'any' } },
+    { message: '改稿' }, { tags: ['一'] }, { conversationId: 'other' }, { kind: 'message' },
+  ]) assert.equal(actions.confirmedPost(draftRef, { ...job, ...delta }, posted), false);
+});
+
+const packet = (method, params, result) => ({
+  main: true, status: 200, params,
+  body: { method, schemaVersion: 1, ok: true, dispatch: 'dispatched', result },
+});
+const acceptedPost = packet('conversations.post', job, { conversationId: 'g.one', messageId: 'b' });
+const acceptedPublish = packet('feed.blocks.publish', publication, {
+  conversationId: 'g.one', blockId: 'b', published: true, publishedBy: { kind: 'user', id: 'user:test' },
+});
+
+test('a fresh publication needs its own two matching receipts in order', () => {
+  const verify = writes => actions.publishedOnce(draftRef, writes);
+  assert.ok(verify([acceptedPost, acceptedPublish]));
+  for (const wrong of [
+    [], [acceptedPost], [acceptedPublish], [acceptedPublish, acceptedPost], [acceptedPost, acceptedPublish, acceptedPublish],
+  ]) assert.equal(verify(wrong), false);
+  for (const i of [0, 1]) {
+    const pair = [acceptedPost, acceptedPublish];
+    const entry = pair[i];
+    for (const override of [
+      { main: false }, { status: 404 }, { body: null }, { params: null },
+      ...[{ ok: false }, { method: 'message.send' }, { dispatch: 'not-dispatched' },
+        { schemaVersion: 2 }, { result: null }, { result: { ...entry.body.result, conversationId: 'g.two' } }]
+        .map(body => ({ body: { ...entry.body, ...body } })),
+    ]) assert.equal(verify(pair.with(i, { ...entry, ...override })), false);
+  }
+  for (const override of [
+    { published: false }, { blockId: 'x' }, { publishedBy: { kind: 'user', id: 'other' } },
+    { publishedBy: { kind: 'agent', id: draftRef.from } },
+  ]) {
+    const { body } = acceptedPublish;
+    const result = { ...body.result, ...override };
+    assert.equal(verify([acceptedPost, { ...acceptedPublish, body: { ...body, result } }]), false);
+  }
+});
+
+test('retained text needs a visible failure or uncertainty explanation, not success or a spinner', () => {
+  for (const value of ['发布结果还不确定，请核对群聊记录。', '小结已发到群里，未能发布到动态。', '检测到版本冲突，请核实原消息。']) {
+    assert.ok(actions.verificationNotice(value));
+  }
+  for (const value of ['', '发布成功，请核对。', '正在核对群聊记录。', '已发布', '确认发布', '核对中', null]) {
+    assert.equal(actions.verificationNotice(value), false);
+  }
+});
