@@ -76,11 +76,20 @@ def reply(daemon, model, actor, session, task):
     assert len(delivered) == 1
     row = delivered[0]
     assert row.get("to") == actor and row.get("from") == task["inbox"]
-    assert row.get("body") == task["question"]
     worker = SimpleNamespace(
         executable=daemon.executable,
         env={**daemon.env, "MOBE_WORKER_ACTOR": actor, "MOBE_WORKER_SESSION_REF": session},
     )
+    if row.get("body") is None:
+        code, _, _, body = run_cli(worker, "message", "read", mid, "--from", actor, "--json", timeout=20)
+        assert code == 0 and body and body.get("ok") is True
+        assert body.get("messageId") == mid and body.get("from") == task["inbox"] and body.get("to") == actor
+        assert row.get("conversationId") and body.get("conversationId") == row["conversationId"]
+        assert body.get("fetched") is True and body.get("pending") is True
+        assert body.get("message") == task["question"]
+        assert body.get("bodyBytes") == row.get("bodyBytes") == len(task["question"].encode())
+    else:
+        assert row["body"] == task["question"]
     answer = task["answer"]
     code, _, _, result = run_cli(
         worker, "message", "reply", mid, "--from", actor, "--summary", answer, answer, "--json", timeout=40

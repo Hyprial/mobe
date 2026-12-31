@@ -33,9 +33,41 @@ export function onlyDelivery(stores, expected) {
 
 export function adviceVisible(samples) {
   return samples.some(({ text, visible, notice, inContent }) => visible && notice && !inContent &&
-    /(?:核对|检查|确认)[^。！？\n]{0,16}账号/.test(text));
+    /^原服务不可用，请核对账号和组织。?$/u.test(text?.trim()));
 }
 
 export function sameConversation(rows, id) {
   return Boolean(id) && rows.length === 1 && rows[0].visible && rows[0].id === id;
+}
+
+export function lostService(view, original, expected) {
+  const matches = view.conversations.filter(row => row.conversationId === original);
+  return Boolean(original) && view.refreshed === true && view.selected && view.guidance && view.disabled && view.sameDocument &&
+    view.attempts === 1 && matches.length === 1 && matches[0].peer === expected.peer &&
+    matches[0].legacyConversationId === expected.legacy && onlyDelivery(view.deliveries, expected);
+}
+
+export function sendingUnavailable(editable, enabled) {
+  if (editable.length > 1 || enabled.length > 1) return false;
+  return enabled.length ? enabled[0] === false : !editable.includes(true);
+}
+
+export function targetRefresh(namesake, departed, org) {
+  let current;
+  const reset = () => { current = null; };
+  function begin() {
+    const request = { ready: false };
+    current = request;
+    return result => {
+      if (current !== request) return;
+      const rows = result?.result?.targets;
+      if (result?.ok !== true || !Array.isArray(rows)) return;
+      const retained = rows.filter(row => row?.targetUri === namesake.uri);
+      const removed = rows.filter(row => row?.targetUri === departed.uri);
+      request.ready = retained.length === 1 && retained[0].agentId === namesake.id &&
+        retained[0].deliverable === true && Array.isArray(retained[0].orgs) && retained[0].orgs.includes(org) &&
+        removed.length <= 1 && removed.every(row => row.agentId === departed.id && row.deliverable === false);
+    };
+  }
+  return { begin, reset, ready: () => current?.ready === true };
 }

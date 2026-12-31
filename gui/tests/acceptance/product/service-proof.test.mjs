@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { adviceVisible, onlyDelivery, sameConversation, deliveries, grantPair } from './service-proof.mjs';
+import { adviceVisible, lostService, targetRefresh, sendingUnavailable, onlyDelivery, sameConversation, deliveries, grantPair } from './service-proof.mjs';
 
 const original = { text: 'test-question', id: 'question1', sender: 'user:viewer', peer: 'provider2', legacy: 'dm1' };
 const actual = { message: original.text, message_id: 'question1', sender: 'user:viewer', recipient: 'provider2', conversation_id: 'dm1' };
@@ -61,7 +61,7 @@ for (const [name, entries] of Object.entries({
   });
 }
 
-const advice = { text: '原服务不可用，请核对账号。', visible: true, notice: true, inContent: false };
+const advice = { text: '原服务不可用，请核对账号和组织。', visible: true, notice: true, inContent: false };
 const selection = { id: 'recent1', visible: true };
 
 test('the intended provider alone stores the original question', () => {
@@ -86,15 +86,19 @@ for (const [name, rows] of Object.entries({
   });
 }
 
-test('accept account guidance in a visible notice only', () => {
+test('require the original service, account and organisation together in one notice', () => {
   assert.equal(adviceVisible([advice]), true);
-  assert.equal(adviceVisible([{ ...advice, text: '请确认当前登录的账号' }]), true);
+  assert.equal(adviceVisible([{ ...advice, text: '原服务不可用，请核对账号和组织' }]), true);
+  assert.equal(adviceVisible([{ ...advice, text: '原服务不可用，请核对账号。' },
+    { ...advice, text: '核对组织' }]), false);
   assert.equal(adviceVisible([]), false);
 });
 
 for (const [name, update] of Object.entries({
-  message: { inContent: true, text: '请核对测试服务所属账号' },
-  draft: { notice: false, text: '请核对测试服务所属账号' }, hidden: { visible: false },
+  message: { inContent: true },
+  draft: { notice: false }, hidden: { visible: false },
+  generic: { text: '请确认当前登录的账号' }, wrong: { text: '组织服务不可用，请核对账号和组织。' },
+  loginOnly: { text: '原服务不可用，请核对账号。' }, negative: { text: '无需确认账号和组织。' },
   unrelated: { text: '核对了服务状态' }, account: { text: '当前账号在线' },
 })) {
   test('do not accept a match from ' + name, () => {
@@ -108,3 +112,84 @@ test('after the provider disconnects only the original conversation may be selec
     assert.equal(sameConversation(rows, 'recent1'), false);
   }
 });
+
+const lost = {
+  refreshed: true, selected: true, guidance: true, disabled: true, sameDocument: true, attempts: 1,
+  conversations: [{ conversationId: 'recent1', peer: original.peer, legacyConversationId: original.legacy }],
+  deliveries: [[], [], [actual]],
+};
+
+test('leaving the organisation preserves the original disabled conversation with one delivery', () => {
+  assert.equal(lostService(lost, 'recent1', original), true);
+});
+
+for (const [reason, fields] of Object.entries({
+  stale: { refreshed: false }, lost: { selected: false }, hidden: { guidance: false }, enabled: { disabled: false },
+  reload: { sameDocument: false }, resend: { attempts: 2 }, missing: { conversations: [] },
+  duplicate: { conversations: [...lost.conversations, ...lost.conversations] },
+  replaced: { conversations: [{ ...lost.conversations[0], peer: 'provider1' }] },
+  moved: { conversations: [{ ...lost.conversations[0], conversationId: 'new' }] },
+  changed: { conversations: [{ ...lost.conversations[0], legacyConversationId: 'other' }] },
+  rerouted: { deliveries: [[actual], [], [actual]] },
+})) {
+  test('reject a reopened or reconnected conversation: ' + reason, () => {
+    assert.equal(lostService({ ...lost, ...fields }, 'recent1', original), false);
+  });
+}
+
+test('the service can be read-only without a composer or with a disabled send button', () => {
+  assert.equal(sendingUnavailable([], []), true);
+  assert.equal(sendingUnavailable([false], []), true);
+  assert.equal(sendingUnavailable([false], [false]), true);
+  assert.equal(sendingUnavailable([true], [false]), true);
+  for (const [inputs, buttons] of [[[true], []], [[], [true]], [[false], [true]],
+    [[true], [true]], [[true, false], [false]], [[false], [false, true]]]) {
+    assert.equal(sendingUnavailable(inputs, buttons), false);
+  }
+});
+
+const available = { targetUri: 'service1', agentId: 'a', orgs: ['team'], deliverable: true };
+const departed = { targetUri: 'service2', agentId: 'b', orgs: ['team'], deliverable: false };
+const refresh = () => targetRefresh({ id: 'a', uri: 'service1' }, { id: 'b', uri: 'service2' }, 'team');
+const read = targets => ({ ok: true, result: { targets } });
+
+test('a new browser read must confirm the retained namesake after each transition', () => {
+  const current = refresh();
+  assert.equal(current.ready(), false);
+  const reopen = current.begin();
+  assert.equal(current.ready(), false);
+  reopen(read([available, departed]));
+  assert.equal(current.ready(), true);
+  current.reset();
+  assert.equal(current.ready(), false);
+  current.begin()(read([available]));
+  assert.equal(current.ready(), true);
+});
+
+test('a delayed pre-reconnect or superseded receipt cannot prove the current provider binding', () => {
+  const current = refresh();
+  const old = current.begin();
+  current.reset();
+  const delayed = current.begin();
+  const fresh = current.begin();
+  old(read([available]));
+  delayed(read([available]));
+  assert.equal(current.ready(), false);
+  fresh(read([available, { ...departed, deliverable: true }]));
+  assert.equal(current.ready(), false);
+});
+
+for (const [key, data] of Object.entries({
+  empty: read([]), unavailable: null, malformed: { ok: true }, failed: { ...read([available]), ok: false },
+  stale: read([available, { ...departed, deliverable: true }]), missing: read([departed]),
+  duplicate: read([available, available]), renamed: read([{ ...available, agentId: 'b' }]),
+  denied: read([{ ...available, deliverable: false }]), moved: read([{ ...available, orgs: ['elsewhere'] }]),
+  substituted: read([available, { ...departed, agentId: 'z' }]),
+})) {
+  test('do not trust an unverified provider refresh: ' + key, () => {
+    const current = refresh();
+    current.begin()(read([available]));
+    current.begin()(data);
+    assert.equal(current.ready(), false);
+  });
+}

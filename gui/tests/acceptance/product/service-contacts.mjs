@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
-import { adviceVisible, deliveries, onlyDelivery, sameConversation } from './service-proof.mjs';
+import { adviceVisible, deliveries, lostService, onlyDelivery, sameConversation, sendingUnavailable, targetRefresh } from './service-proof.mjs';
 import { join } from 'node:path';
 import { chatPage, launchBrowser, openContacts, recentConversation } from '../support/browser.mjs';
 import { ipcCall } from '../support/daemon.mjs';
@@ -33,12 +33,58 @@ async function originalSelected(page, original) {
 }
 
 async function hasGuidance(page) {
-  const notices = chatPage(page).locator('[role="alert"],[role="status"],[data-inline-feedback],.chat-view__notice');
+  const notices = chatPage(page).locator('[role="alert"],[role="status"],[role="note"]');
   return adviceVisible(await notices.evaluateAll(nodes => nodes.map(node => ({
     text: node.innerText, notice: true,
     visible: node.getClientRects().length > 0 && node.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
     inContent: Boolean(node.closest('[data-message-id],textarea,[contenteditable="true"],.chat-quote-chip')),
   }))));
+}
+
+function observeTargets(page, state) {
+  const url = new URL('/daemon/request/targets', page.url()).href;
+  const observe = request => {
+    if (request.url() !== url || request.method() !== 'POST' || request.frame() !== page.mainFrame()) return;
+    if (request.postDataJSON()?.kind !== 'agent') return;
+    const accept = state.begin();
+    void request.response().then(response => response?.status() === 200 ? response.json() : null)
+      .then(accept).catch(() => accept(null));
+  };
+  page.on('request', observe);
+  return () => page.off('request', observe);
+}
+
+async function verifyLostService(session, original, documentHandle, evidence, stable, lookup, targets) {
+  const { page, count } = session;
+  const chat = chatPage(page);
+  const box = chat.getByRole('textbox', { name: '发消息', exact: true });
+  const submit = button(chat, '发送');
+  await waitFor(() => targets.ready() && hasGuidance(page), 'updated service list and original account and organisation notice', 8500);
+  assert.ok(await box.count() <= 1);
+  if (await box.count() && await box.isEditable()) await box.fill('只检查发送状态，不发送');
+  await delay(350);
+  const view = {
+    refreshed: targets.ready(),
+    selected: await originalSelected(page, original),
+    guidance: await hasGuidance(page),
+    disabled: sendingUnavailable(
+      await Promise.all((await box.all()).map(node => node.isEditable())),
+      await Promise.all((await submit.all()).map(node => node.isEnabled())),
+    ),
+    sameDocument: await documentHandle.evaluate(node => node === document).catch(() => false),
+    conversations: await lookup(),
+    deliveries: evidence.onHosts(),
+    attempts: count('message.send'),
+  };
+  assert.ok(lostService(view, original, evidence.expected));
+  const rows = (await evidence.read()).filter(row => row.messageId === evidence.expected.id ||
+    row.message === evidence.expected.text);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].messageId, evidence.expected.id);
+  assert.equal(rows[0].message, evidence.expected.text);
+  await stable();
+  assert.ok(targets.ready());
+  assert.equal(count('message.send'), 1);
 }
 
 export async function checkAccess(session, ports) {
@@ -102,6 +148,7 @@ async function exercise(session, fixture, code, { check, block }) {
   };
   const text = '请告知共享项目的时间表';
   const lookup = async () => (await ipc('conversations.list', { from: sender })).conversations;
+  let evidence;
   let records, original;
   await check('action', async () => {
     for (const item of [first, second]) {
@@ -157,6 +204,7 @@ async function exercise(session, fixture, code, { check, block }) {
     const onHosts = () => [fixture.others[0], fixture.root, fixture.others[1]].map(root => delivery(root, result.messageId, text));
     await waitFor(() => onHosts()[2].length > 0, 'selected provider received message', 16000);
     const expected = { id: result.messageId, text, sender, peer: second.uri, legacy: result.conversationId };
+    evidence = { onHosts, expected, read };
     const stores = onHosts();
     console.log('deliveries by ID or body at namesake, local and target', stores.map(rows => rows.length),
       'question matches', stores[2][0]?.message === text,
@@ -192,16 +240,33 @@ async function exercise(session, fixture, code, { check, block }) {
       return rows.some(t => t.targetUri === first.uri && t.deliverable) &&
         !rows.some(t => t.targetUri === second.uri && t.deliverable);
     }, 'original provider unavailable and namesake retained', 40000);
-    await recentConversation(page, original).click();
-    await delay(700);
-    assert.equal(count('message.send'), 1);
-    await stable();
-    assert.equal((await lookup()).find(item => item.conversationId === original)?.peer, second.uri);
-    assert.ok(await originalSelected(page, original));
-    if (code === 'F21.01') {
-      await waitFor(() => hasGuidance(page), 'visible service account notice outside message content', 7000);
+    const refreshed = targetRefresh(first, second, org);
+    const handle = code === 'F21.01' ? await page.evaluateHandle(() => document) : null;
+    const stop = handle && observeTargets(page, refreshed);
+    try {
+      await recentConversation(page, original).click();
+      await delay(700);
+      assert.equal(count('message.send'), 1);
+      await stable();
+      assert.equal((await lookup()).find(item => item.conversationId === original)?.peer, second.uri);
       assert.ok(await originalSelected(page, original));
-      assert.ok(await hasGuidance(page));
+      if (!handle) return;
+      const verify = () => verifyLostService(session, original, handle, evidence, stable, lookup, refreshed);
+      const reopened = await check('recovery', verify);
+      await page.context().setOffline(true);
+      try {
+        await page.waitForFunction(() => !navigator.onLine);
+        assert.equal(count('message.send'), 1);
+      } finally {
+        refreshed.reset();
+        await page.context().setOffline(false);
+      }
+      await page.waitForFunction(() => navigator.onLine);
+      const reconnected = await check('recovery', verify);
+      console.log('original service after loss', { reopened, reconnected, sends: count('message.send') });
+    } finally {
+      stop?.();
+      await handle?.dispose();
     }
   });
 }
