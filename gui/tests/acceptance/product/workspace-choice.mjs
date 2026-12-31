@@ -5,6 +5,7 @@ import { openContacts, openFromPlus } from '../support/browser.mjs';
 import { CONNECTED_READY } from '../support/home.mjs';
 import { button, desktop } from './journey.mjs';
 import { duty, tab, writeMethods } from './agent-setup.mjs';
+import { discardWorkspace, readWorkspace } from './workspace-evidence.mjs';
 
 export async function chooseWorkspace({ check, block }) {
   await desktop({ options: { registryDouble: true } }, async ({ page, root, ipc, count }) => {
@@ -12,7 +13,7 @@ export async function chooseWorkspace({ check, block }) {
     const cwd = join(root, 'private-workspace');
     const alternate = join(root, 'discard-workspace');
     for (const path of [cwd, alternate]) await mkdir(path, { mode: 0o700 });
-    const directory = region => region.getByRole('textbox', { name: '工作目录', exact: true });
+    const localRun = region => region.getByRole('region', { name: '本机运行', exact: true });
     const current = async () => {
       const matches = (await ipc('agent.list')).agents.filter(agent => agent.actor === actor);
       assert.equal(matches.length, 1);
@@ -42,9 +43,7 @@ export async function chooseWorkspace({ check, block }) {
       await tab(form, '身份').click();
       assert.equal(await form.getByRole('textbox', { name: /职责/ }).inputValue(), duty);
       await tab(form, '运行').click();
-      const field = directory(form);
-      if (await field.isVisible()) assert.equal(await field.inputValue(), cwd);
-      else assert.equal(await form.getByText(cwd, { exact: true }).count(), 1);
+      assert.ok(await readWorkspace(form, cwd));
       await local();
     };
     if (!await check('action', async () => {
@@ -53,7 +52,12 @@ export async function chooseWorkspace({ check, block }) {
       await create.getByRole('textbox', { name: '名字', exact: true }).fill(actor);
       await create.getByRole('textbox', { name: /职责/ }).fill(duty);
       await tab(create, '运行').click();
-      await directory(create).fill(cwd);
+      const run = localRun(create);
+      assert.equal(await run.count(), 1);
+      const path = run.getByRole('textbox', { name: '工作目录', exact: true });
+      assert.equal(await path.count(), 1);
+      await path.fill(cwd);
+      assert.ok(await readWorkspace(create, cwd));
       const [response, saved] = await Promise.all([
         page.waitForResponse(r => r.url().endsWith('/agent.create')),
         page.waitForResponse(r => r.url().endsWith('/agent.cell.update')),
@@ -76,15 +80,7 @@ export async function chooseWorkspace({ check, block }) {
       return;
     }
     await check('recovery', async () => {
-      const field = directory(form);
-      const editable = await field.count() === 1 && await field.isVisible() && await field.isEditable();
-      console.log('F18.01 existing directory editable', editable);
-      assert.ok(editable);
-      await field.fill(alternate);
-      assert.equal(await field.inputValue(), alternate);
-      await button(form, '放弃改动').click();
-      await button(form, '放弃改动').waitFor({ state: 'hidden' });
-      if (await field.isVisible()) assert.equal(await field.inputValue(), cwd);
+      assert.ok(await discardWorkspace(form, cwd, alternate));
       await local();
       await reopen();
     });
