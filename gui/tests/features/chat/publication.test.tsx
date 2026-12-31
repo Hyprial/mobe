@@ -88,6 +88,16 @@ it('checks a lost publish reply in history, never guesses from a matching body a
   expect(publish).toHaveBeenCalledTimes(1);
 });
 
+it('keeps the draft when another operation publishes before this operation publishes', async () => {
+  const { dialog, open, post, publish, history, write, confirm } = setup();
+  history.mockResolvedValueOnce({ entries: [{ ...entry, published: true }], nextCursor: null });
+  open(); write(); await confirm();
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(publish).not.toHaveBeenCalled();
+  expect(dialog()).toBeDefined();
+  expect(dialog().notice).toContain('结果还不确定');
+});
+
 it('keeps the draft when an unknown publish is followed by another operation publishing the same block', async () => {
   const { dialog, open, publish, history, write, confirm } = setup();
   publish.mockResolvedValueOnce({ status: 'unknown' });

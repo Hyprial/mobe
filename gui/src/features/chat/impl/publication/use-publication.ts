@@ -70,7 +70,7 @@ function valid(choice: Choice, input: PublicationInput) {
     && (!source || (!!choice.source && choice.source === sourceText(input, source)));
 }
 
-async function inspect(input: PublicationInput, choice: Choice) {
+async function inspect(input: PublicationInput, choice: Choice): Promise<'unavailable' | 'retry' | 'ambiguous' | 'published'> {
   const { block, text, tags, address: [, group, source] } = choice.draft;
   const page = await input.read?.history(group, undefined, 'tail');
   if (!page || page.recordAvailable === false) return 'unavailable';
@@ -82,8 +82,8 @@ async function inspect(input: PublicationInput, choice: Choice) {
     return 'unavailable';
   }
   choice.draft.expectedEditedAtMs = found.editedAtMs ?? null;
-  if (found.published && choice.draft.awaitingConfirmation) return 'ambiguous';
-  return found.published ? 'published' : 'retry';
+  if (found.published) return 'ambiguous';
+  return 'retry';
 }
 
 const VERIFY = '发布结果还不确定，请核对群聊记录。再次确认会先检查原记录。';
