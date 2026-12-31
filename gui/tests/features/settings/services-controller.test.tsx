@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ServiceGrantsResult } from '../../../src/client/generated/types';
 import { connectContractMock, contractExamples } from '../../../src/dev/contract-mock/index.ts';
 import { useServicesController } from '../../../src/features/settings/impl/services/controller';
 
@@ -114,6 +115,9 @@ describe('service operation confirmation', () => {
     const name = result.current.model!.received![0].serviceName!;
     act(() => result.current.actions!.onConnect!('not-received'));
     expect(connect).not.toHaveBeenCalled();
+    const connected = grantPage();
+    connected.received[0].connected = true;
+    grants.mockImplementation(async () => connect.mock.calls.length ? connected : grantPage());
     act(() => result.current.actions!.onConnect!(name));
     await waitFor(() => expect(result.current.model?.notice).toContain('监听'));
     expect(connect).toHaveBeenCalledTimes(1);
@@ -127,7 +131,9 @@ describe('service operation confirmation', () => {
     const { result, client } = await setup();
     const empty = await connectContractMock({ scenario: 'success', cases: { 'service.grants': 'empty', 'service.list': 'empty' } });
     const { grantId } = result.current.model!.granted![0];
-    vi.spyOn(client.service, 'grants').mockImplementation(empty.connection.client.service.grants);
+    const revoke = vi.spyOn(client.service, 'revoke');
+    vi.spyOn(client.service, 'grants').mockImplementation(async params =>
+      revoke.mock.calls.length ? empty.connection.client.service.grants(params) : grantPage());
     await act(async () => {
       expect(await result.current.actions!.onRevoke!(org, grantId)).toBe(true);
     });
@@ -212,4 +218,173 @@ it('uses the organization shown by the share dialog before any shell selection',
   });
   await waitFor(() => expect(result.current.actions?.onShareGateway).toBeTypeOf('function'));
   expect(reads.mock.calls.at(-1)?.[0]).toEqual({ org: expected });
+});
+
+type Received = ServiceGrantsResult['received'][number];
+
+function grantPage() {
+  return structuredClone(contractExamples('service.grants').find(row => row.kind === 'success')!.result as unknown as ServiceGrantsResult);
+}
+
+const changedOrigin: [string, (row: Received) => void][] = [
+  ['organization', row => { row.org = 'other'; }],
+  ['grantor', row => { row.grantor += '-other'; }],
+  ['grant ID', row => { row.grantId += 'b'; }],
+  ['grant device', row => { row.service!.deviceId += '-other'; }],
+  ['port', row => { row.service!.port += 1; }],
+  ['service kind', row => { delete row.service!.kind; }],
+  ['protocol', row => { row.service!.protocol = 'tcp'; }],
+  ['recipient', row => { row.recipient = '@members'; }],
+  ['recipient device', row => {
+    if (row.recipient && row.recipient !== '@members') row.recipient.deviceId += '-other';
+  }],
+  ['renewal', row => { row.updatedAtMs = Date.now(); }],
+  ['deadline', row => { row.expiresAtMs = Date.now() + 86_400_000; }],
+  ['revocation', row => { row.revokedAtMs = Date.now(); }],
+];
+
+describe('shared service grant boundaries', () => {
+  it.each(changedOrigin)('rejects an alias with a different %s before connect or guide', async (_, change) => {
+    for (const action of ['onConnect', 'onGuide'] as const) {
+      const { result, client, unmount } = await setup();
+      const replacement = grantPage();
+      change(replacement.received[0]);
+      const name = result.current.model!.received![0].serviceName!;
+      vi.spyOn(client.service, 'grants').mockResolvedValue(replacement);
+      const connect = vi.spyOn(client.service, 'connect');
+      const guide = vi.spyOn(client.service, 'guide');
+      await act(async () => { result.current.actions![action]!(name); });
+      await waitFor(() => expect(result.current.model?.busy).toBe(false));
+      expect(connect).not.toHaveBeenCalled();
+      expect(guide).not.toHaveBeenCalled();
+      expect(result.current.model?.notice).toBeUndefined();
+      unmount();
+    }
+  });
+
+  it.each(['missing', 'ambiguous', 'limited'] as const)('does not trust a listener when its source is %s', async (state) => {
+    const { result, client } = await setup();
+    const page = grantPage();
+    const name = page.received[0].serviceName!;
+    if (state === 'missing') page.received = [];
+    if (state === 'ambiguous') page.received.push({ ...page.received[0], grantor: 'other' });
+    if (state === 'limited') page.unreadableOrgs.push(org);
+    vi.spyOn(client.service, 'grants').mockResolvedValue(page);
+    const guide = vi.spyOn(client.service, 'guide');
+    const connect = vi.spyOn(client.service, 'connect');
+    await act(async () => { result.current.actions!.onRefresh!(); });
+    await waitFor(() => expect(result.current.model?.loading).toBe(false));
+    expect(result.current.model?.mappings?.[0].name).toBe(name);
+    await act(async () => { result.current.actions?.onGuide?.(name); });
+    await act(async () => { result.current.actions?.onConnect?.(name); });
+    expect(guide).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+    expect(result.current.actions?.onDisconnect).toBeTypeOf('function');
+  });
+
+  it.each(['connect', 'guide'] as const)('does not confirm %s against a replacement in flight', async (method) => {
+    const { result, client } = await setup();
+    const name = result.current.model!.received![0].serviceName!;
+    const other = grantPage();
+    other.received[0].connected = true;
+    other.received[0].grantId += 'b';
+    const action = method === 'connect' ? result.current.actions!.onConnect! : result.current.actions!.onGuide!;
+    const call = vi.spyOn(client.service, method);
+    vi.spyOn(client.service, 'grants').mockImplementation(async () => call.mock.calls.length ? other : grantPage());
+    act(() => action(name));
+    await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(result.current.model?.busy).toBe(false));
+    expect(result.current.model?.notice).toBeUndefined();
+    expect(result.current.model?.error).toBeTruthy();
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not report connection success from an unbound same-name listening port', async () => {
+    const { result, client } = await setup();
+    const connect = vi.spyOn(client.service, 'connect');
+    act(() => result.current.actions!.onConnect!(result.current.model!.received![0].serviceName!));
+    await waitFor(() => expect(connect).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(result.current.model?.busy).toBe(false));
+    expect(result.current.model?.notice).toBeUndefined();
+    expect(result.current.model?.error).toBeTruthy();
+  });
+
+  it('does not revoke a renewal on behalf of an older confirmation', async () => {
+    const { result, client } = await setup();
+    const renewed = grantPage();
+    renewed.granted[0].updatedAtMs = Date.now();
+    renewed.granted[0].expiresAtMs = Date.now() + 86_400_000;
+    vi.spyOn(client.service, 'grants').mockResolvedValue(renewed);
+    const revoke = vi.spyOn(client.service, 'revoke');
+    await act(async () => {
+      expect(await result.current.actions!.onRevoke!(org, renewed.granted[0].grantId)).toBe(false);
+    });
+    expect(revoke).not.toHaveBeenCalled();
+    expect(result.current.model?.notice).toBeUndefined();
+  });
+});
+
+describe('shared service cutoff during a request', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each(['connect', 'guide'] as const)('never reports %s when the original grant expires in flight', async method => {
+    const { result, client } = await setup();
+    const deadline = Date.now() + 60_000;
+    const page = grantPage();
+    const name = page.received[0].serviceName!;
+    page.received[0].expiresAtMs = deadline;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(deadline - 1);
+    const call = vi.spyOn(client.service, method);
+    vi.spyOn(client.service, 'grants').mockImplementation(async () => {
+      if (call.mock.calls.length) clock.mockReturnValue(deadline);
+      return page;
+    });
+    act(() => result.current.actions!.onRefresh!());
+    await waitFor(() => expect(result.current.model?.received?.[0].expiresAtMs).toBe(deadline));
+    const action = method === 'connect' ? result.current.actions!.onConnect! : result.current.actions!.onGuide!;
+    act(() => action(name));
+    await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(result.current.model?.busy).toBe(false));
+    expect(result.current.model?.received?.[0].effective).toBe(false);
+    expect(result.current.model?.notice).toBeUndefined();
+    expect(result.current.model?.error).toBeTruthy();
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not expose a gateway when discovery reaches the requested deadline', async () => {
+    const { result, client } = await setup();
+    const deadline = Date.now() + 60_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(deadline - 1);
+    const discover = client.network.modelGateway;
+    vi.spyOn(client.network, 'modelGateway').mockImplementationOnce(async (...args) => {
+      const gateway = await discover(...args);
+      clock.mockReturnValue(deadline);
+      return { ...gateway, exposurePort: null };
+    });
+    const expose = vi.spyOn(client.network, 'expose');
+    const grant = vi.spyOn(client.service, 'grant');
+    await act(async () => {
+      expect(await result.current.actions!.onShareGateway!({ ...selection, expiresAtMs: deadline })).toBe(false);
+    });
+    expect(expose).not.toHaveBeenCalled();
+    expect(grant).not.toHaveBeenCalled();
+  });
+
+  it('does not send an expired grant after exposure reads', async () => {
+    const { result, client } = await setup();
+    const deadline = Date.now() + 60_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(deadline - 1);
+    const exposures = client.network.exposures;
+    vi.spyOn(client.network, 'exposures').mockImplementationOnce(async (...args) => {
+      const rows = await exposures(...args);
+      clock.mockReturnValue(deadline);
+      return rows;
+    });
+    const grant = vi.spyOn(client.service, 'grant');
+    await act(async () => {
+      expect(await result.current.actions!.onShareGateway!({ ...selection, expiresAtMs: deadline })).toBe(false);
+    });
+    expect(grant).not.toHaveBeenCalled();
+    expect(result.current.model?.notice).toBeUndefined();
+  });
 });
