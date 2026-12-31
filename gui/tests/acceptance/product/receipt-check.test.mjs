@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { evaluate, Unavailable } from './support/runtime.mjs';
-import { historyEvidence } from './delivery-interruption.mjs';
+import { historyEvidence, restoreReceiver } from './delivery-interruption.mjs';
 import { verifyDevicePair } from './receipt-progress.mjs';
 import { verifyClick, requireRecheck, verifiedRow } from './support/recheck.mjs';
 import { messageRecheck } from '../../../src/features/chat/impl/message/recheck-message';
@@ -67,6 +67,9 @@ it('F28.03 / F29.01 每次点击只有对应会话的一次读取', () => {
     answer: { ok: true, result: { ...page(original), ok: true, conversationId: 'doc' } } };
   const verify = calls => verifyClick(calls, 'doc', 'selected', '原文');
   expect(verify([read]).entry).toEqual(original);
+  const extra = { method: 'message.send.key_lookup', params: { operationKey: 'settled' } };
+  expect(() => verify([read, extra])).toThrow();
+  expect(() => verify([extra, read])).toThrow();
   for (const params of [read.params, { ...read.params, conversationId: 'other' }, { ...read.params, mode: 'older' }]) {
     const extra = { ...read, params };
     expect(() => verify([read, extra])).toThrow();
@@ -111,7 +114,7 @@ it('F29.01 读取不到证据与已确定的历史不一致分别报告', async 
   expect(result.results.trial).toEqual({ missing: 'BLOCKED', wrong: 'FAIL' });
 });
 
-it('F28.03 临时故障不撤权，迟到的失权结果不切换当前会话', async () => {
+it('F28.03 临时故障不撤权，详情关闭后明确拒绝仍交给控制器判断当前会话', async () => {
   const denied = [];
   const controller = new AbortController();
   const check = code => messageRecheck({ history: async () => { throw { code }; } }, 'doc',
@@ -122,5 +125,15 @@ it('F28.03 临时故障不撤权，迟到的失权结果不切换当前会话', 
   const late = check('CONVERSATION_NOT_MEMBER');
   controller.abort();
   expect(await late).toBeNull();
-  expect(denied).toEqual(['CONVERSATION_NOT_FOUND']);
+  expect(denied).toEqual(['CONVERSATION_NOT_FOUND', 'CONVERSATION_NOT_MEMBER']);
+  expect(await check('CONVERSATION_NOT_FOUND')).toBeNull();
+  expect(denied).toHaveLength(2);
+});
+
+it('F28.03 已离线的接收设备恢复失败必须报错', async () => {
+  expect(await restoreReceiver(async () => 'ready')).toBe('ready');
+  for (const failed of [null, { failed: true }]) {
+    await expect(restoreReceiver(async () => failed)).rejects.not.toBeInstanceOf(Unavailable);
+  }
+  await expect(restoreReceiver(async () => { throw new Unavailable(); })).rejects.not.toBeInstanceOf(Unavailable);
 });

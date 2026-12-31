@@ -148,12 +148,30 @@ it.each([DIRECT, GROUP])('message recheck disables access on denial before any d
   expect(actions().onRecheck).toBeDefined();
 });
 
+it.each([DIRECT, GROUP])('message recheck handles denial after closing details while still in %s', async id => {
+  const { d, view } = await open({}, id, [direct, group(GROUP, 'Open')]);
+  let release!: () => void;
+  const dialog = new AbortController();
+  d.calls.length = 0;
+  d.world.denied = id;
+  d.world.delayedDenial = new Promise<void>(resolve => { release = resolve; });
+  const pending = view.result.current.chat.actions.onRecheck!('m', 'open message', false, dialog.signal);
+  expect(d.count('conversations.history')).toBe(1);
+  dialog.abort();
+  await act(async () => { release(); await pending; });
+  expect(view.result.current.chat.actions.onRecheck).toBeUndefined();
+  expect(view.result.current.chat.actions.onSend).toBeUndefined();
+  expect(d.count('conversations.history')).toBe(2);
+});
+
 it.each([DIRECT, GROUP])('message recheck ignores a late denial after leaving %s', async id => {
   const { d, view } = await open({}, id, [direct, group(GROUP, 'Open')]);
   let release!: () => void;
   d.world.denied = id;
   d.world.delayedDenial = new Promise<void>(resolve => { release = resolve; });
-  const pending = view.result.current.chat.actions.onRecheck!('m', 'open message').catch(() => null);
+  const dialog = new AbortController();
+  const pending = view.result.current.chat.actions.onRecheck!('m', 'open message', false, dialog.signal);
+  dialog.abort();
   view.rerender({ route: { page: 'chat', conversationId: id === DIRECT ? GROUP : DIRECT } });
   await pass(1000);
   const count = d.count('conversations.history');

@@ -22,11 +22,10 @@ export async function deviceReceipt(view, document, id, text, reader, info, rece
   const peer = () => receivedPage({ ...info, bodyA: text }, 'B', reader.calls, receipt);
   await waitFor(peer, 'recipient device history', 45_000);
   assert.equal(peer().entries.filter(row => row.messageId === id).length, 1);
-  const detail = await inspect(view, document, id, text);
+  const detail = await inspect(view, document, id, text, {
+    from: 'user:' + info.uidA, to: 'user:' + info.uidB, conversation: receipt.conversationId,
+  });
   const { entry, status } = await detail.recheck();
-  assert.equal(entry.from, 'user:' + info.uidA);
-  assert.equal(entry.to, 'user:' + info.uidB);
-  assert.equal(entry.conversationId, receipt.conversationId);
   const state = entry.states?.length === 1 && !entry.states[0].agent ? entry.states[0].state : undefined;
   if (state === 'read') assert.equal(status, '已写入原对话，对方已读');
   else if (state === 'delivered' || (!entry.states && entry.deliveryReceipt === 'delivered')) {
@@ -53,7 +52,8 @@ export const readAndMention = () => fixture('questions', async ({ info, views: [
     const row = await control('read-progress');
     return row?.latest === id && row.unread > 0 && row.last !== id;
   }, 'unread at recipient');
-  const detail = await inspect(owner, info.group, id, text);
+  const expected = { from: 'user:' + info.uidA, conversation: info.group };
+  const detail = await inspect(owner, info.group, id, text, expected);
   assert.equal((await detail.recheck()).status, '已写入原对话');
   const since = beforeOpen(reader.calls, info.group, id);
   await group(reader, info);
@@ -78,7 +78,7 @@ export const readAndMention = () => fixture('questions', async ({ info, views: [
   const question = attempts(owner)[n].answer.result.messageId;
   const original = entries(owner.calls, info.group).find(row => row.messageId === question);
   assert.ok(original && original.mentions.includes(info.agent));
-  const task = await inspect(owner, info.group, question, original.message);
+  const task = await inspect(owner, info.group, question, original.message, expected);
   const result = await task.recheck();
   assert.match(result.status, /已收到被提及成员的回复/);
   assert.ok(entries(owner.calls, info.group).some(row => row.messageId === reply &&

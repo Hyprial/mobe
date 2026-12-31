@@ -35,28 +35,30 @@ export function sameOperation(original, lookups, accepted, expected) {
   assert.equal(accepted.messageId, expected.messageId);
 }
 
+export function proveRecheck(expected, answer) {
+  assert.equal(answer.ok, true);
+  const page = answer.result;
+  assert.equal(page.ok, true);
+  assert.equal(page.conversationId, expected.document);
+  assert.equal(page.legacyConversationId, expected.conversation);
+  assert.equal(page.recordAvailable, true);
+  assert.equal(page.pageCompleteness, 'complete');
+  assert.equal(page.nextCursor, null);
+  assert.ok(page.nextOlderCursor == null);
+  const matching = page.entries.filter(row => row.messageId === expected.id);
+  assert.equal(matching.length, 1);
+  const [row] = matching;
+  assert.equal(row.kind, 'message');
+  assert.ok(!row.bodyOmitted);
+  assert.equal(row.message, expected.text);
+  assert.equal(row.from, expected.from);
+  assert.equal(row.conversationId, expected.conversation);
+  if (expected.to) assert.equal(row.to, expected.to);
+}
+
 export function proveRechecks(expected, answers) {
   assert.equal(answers.length, 2);
-  for (const answer of answers) {
-    assert.equal(answer.ok, true);
-    const page = answer.result;
-    assert.equal(page.ok, true);
-    assert.equal(page.conversationId, expected.document);
-    assert.equal(page.legacyConversationId, expected.conversation);
-    assert.equal(page.recordAvailable, true);
-    assert.equal(page.pageCompleteness, 'complete');
-    assert.equal(page.nextCursor, null);
-    assert.ok(page.nextOlderCursor == null);
-    const matching = page.entries.filter(row => row.messageId === expected.id);
-    assert.equal(matching.length, 1);
-    const [row] = matching;
-    assert.equal(row.kind, 'message');
-    assert.ok(!row.bodyOmitted);
-    assert.equal(row.message, expected.text);
-    assert.equal(row.from, expected.from);
-    assert.equal(row.conversationId, expected.conversation);
-    if (expected.to) assert.equal(row.to, expected.to);
-  }
+  for (const answer of answers) proveRecheck(expected, answer);
 }
 
 export function proveTask({ id, agent, reply }, turns, rows) {
