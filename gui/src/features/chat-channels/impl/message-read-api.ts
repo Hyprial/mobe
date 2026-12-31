@@ -47,6 +47,7 @@ export interface ConversationHead {
 }
 export interface GroupHead {
   readonly conversationId: string;
+  readonly groupId?: string;
   readonly title: string;
   readonly memberCount: number;
   readonly lastMessageAtMs: number;
@@ -269,6 +270,7 @@ export function createMessageReadApiFromClient(
           }
           groups.push({
             conversationId: entry.conversationId,
+            ...(nonempty(entry.groupId) && entry.groupId !== entry.conversationId ? { groupId: entry.groupId } : {}),
             title: entry.title,
             memberCount: entry.memberCount,
             lastMessageAtMs: entry.lastMessageAtMs,

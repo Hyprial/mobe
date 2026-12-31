@@ -101,6 +101,7 @@ it('separates group heads from direct heads when kinds includes group and valida
         conversations: [
           {
             kind: 'group',
+            groupId: 'g.5nwm5tv7i6fkxiryphjufinzva',
             conversationId: 'g.5nwm5tv7i6fkxiryphjufinzvu',
             legacyConversationId: 'g.5nwm5tv7i6fkxiryphjufinzvu',
             title: 'release',
@@ -172,7 +173,7 @@ it('separates group heads from direct heads when kinds includes group and valida
   expect(listed).toEqual({
     participant: 'user:alice',
     entries: [{ documentId: 'c.cell', conversationId: 'conv-1', peer: 'agent:alice:node:worker', lastMessageAtMs: 10 }],
-    groups: [{ conversationId: 'g.5nwm5tv7i6fkxiryphjufinzvu', title: 'release', memberCount: 3, lastMessageAtMs: 20 }],
+    groups: [{ conversationId: 'g.5nwm5tv7i6fkxiryphjufinzvu', groupId: 'g.5nwm5tv7i6fkxiryphjufinzva', title: 'release', memberCount: 3, lastMessageAtMs: 20 }],
     nextCursor: null,
     recordAvailable: true,
   });
