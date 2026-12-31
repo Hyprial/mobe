@@ -77,6 +77,7 @@ import { invalidateMembershipRead } from '../departure/progress';
 import { useSharedGroupAdmin } from './shared-group-admin';
 import { prepareAssistantDraft } from '../../../agents';
 import { usePageAvailable } from '../../../../app/page-availability';
+import { usePublication } from '../publication/use-publication';
 import { useRecapController } from './use-recap-controller';
 import { useGroupTabs } from './group-tabs';
 import { useReadMarker } from './use-read-marker';
@@ -624,6 +625,15 @@ function useChatProjection({
   });
   const groupComposing = groupSelected !== null && groupSend !== null && model.composer.capability === 'ready';
 
+  const publication = usePublication({
+    group: groupComposing && groupSendable && !groupEntry?.membershipStatus ? groupSelected : null,
+    title: subject?.title ?? '当前群聊', author: participant,
+    name: selfGroupMember?.displayName || '我', allowed: canPublishRecap && !groupEntry?.stale,
+    scope: capabilities, store: capabilities.chatDrafts?.store, messages: groupMessages,
+    post: capabilities.groupPost, read: capabilities.groupChatRead, publish: recap?.setPublished,
+    refresh: refreshActiveHistory,
+  });
+
   const panel = subject?.panel ?? null;
   const createShown = usePageAvailable('agent-create');
   const contactsShown = usePageAvailable('contacts');
@@ -680,6 +690,7 @@ function useChatProjection({
       navigate({ page: 'agent-create' });
     } : undefined,
     ...recaps.actions,
+    ...publication,
     latestReadableId: latest,
     onLatestVisible,
     onRecapDraftChange: (draft) => {
