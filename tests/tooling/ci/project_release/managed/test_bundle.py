@@ -2,12 +2,14 @@
 
 from hashlib import sha256
 import io
+import os
 import zipfile
 
 import pytest
+import yaml
 
 from scripts.ci.project_release import __main__ as cli
-from scripts.ci.project_release import catalog, packages, report, source
+from scripts.ci.project_release import catalog, managed, packages, report, source
 from scripts.ci.verify_tailcat_wheels import TARGETS, verify_wheel
 from tests.tooling.ci.tailcat_wheel.test_verify import write_wheel
 
@@ -17,7 +19,7 @@ VERSION = "0.5.7+gbbbbbbb"
 
 
 @pytest.fixture
-def build(tmp_path, monkeypatch):
+def storage(tmp_path, monkeypatch):
     monkeypatch.delenv("MOBE_TAILCAT_ALLOW_MISSING", raising=False)
     for key, value in {
         "GITHUB_EVENT_NAME": "workflow_dispatch",
@@ -44,7 +46,7 @@ def build(tmp_path, monkeypatch):
     }
     records, bodies = [], {}
 
-    def upload(target, **options):
+    def upload(target, *, name=None, **options):
         index = list(TARGETS).index(target)
         path = write_wheel(
             tmp_path, target, version=VERSION, abi="cp312-abi3", **options
@@ -54,24 +56,25 @@ def build(tmp_path, monkeypatch):
             z.write(path, path.name)
         data = out.getvalue()
         bodies[f"actions/artifacts/{index + 10}/zip"] = data
-        records[index : index + 1] = [
+        records[:] = [row for row in records if row["id"] != index + 10]
+        records.append(
             {
-                "name": "wheel-part-" + target.replace("/", "-"),
+                "name": name
+                if name is not None
+                else "wheel-part-" + target.replace("/", "-"),
                 "id": index + 10,
                 "digest": "sha256:" + sha256(data).hexdigest(),
                 "size_in_bytes": len(data),
                 "created_at": "2026-12-10T09:05:00Z",
                 "expired": False,
-                "workflow_run": {"id": 55, "head_sha": CONTROL},
+                "workflow_run": {"id": 55, "head_sha": job["head_sha"]},
             }
-        ]
-
-    for target in TARGETS:
-        upload(target, commit=SHA)
+        )
 
     def api(path):
+        attempt = os.environ["GITHUB_RUN_ATTEMPT"]
         return {
-            "actions/runs/55/attempts/3/jobs?per_page=100": {"jobs": [job]},
+            f"actions/runs/55/attempts/{attempt}/jobs?per_page=100": {"jobs": [job]},
             "actions/runs/55/artifacts?per_page=100": {"artifacts": records},
         }[path]
 
@@ -85,34 +88,86 @@ def build(tmp_path, monkeypatch):
     return job, records, bodies, upload
 
 
+@pytest.fixture
+def build(storage):
+    *_, upload = storage
+    for target in TARGETS:
+        upload(target, commit=SHA)
+    return storage
+
+
 def plan(tmp_path):
     cli.plan(tmp_path)
     assert "build=false" in (tmp_path / "output").read_text()
     return cli.read(tmp_path / "report/identity.json")
 
 
-def test_scheduled_whole_run_uses_one_admitted_native_set(tmp_path, build, monkeypatch):
-    job, records, *_ = build
+def publish_diagnostic_parts(admission, upload):
+    caller = ".github/workflows/project-release.yml"
+    flow = yaml.load((catalog.ROOT / caller).read_text(), Loader=yaml.BaseLoader)
+    assert "schedule" in flow["on"]
+    call = flow["jobs"]["pair-build"]
+    assert call["needs"] == "pair-admission"
+    assert "github.event_name == 'schedule'" in call["if"]
+    assert "needs.pair-admission.outputs.published == ''" in call["if"]
+    assert call["with"] == {
+        "source_sha": "${{ needs.pair-admission.outputs.sha }}",
+        "track": "internal",
+        "expected_version": "${{ needs.pair-admission.outputs.version }}",
+    }
+    callee = yaml.load(
+        (catalog.ROOT / call["uses"]).read_text(), Loader=yaml.BaseLoader
+    )
+    assert set(call["with"]) <= set(callee["on"]["workflow_call"]["inputs"])
+    build = callee["jobs"]["build"]
+    (step,) = [
+        s
+        for s in build["steps"]
+        if s.get("uses", "").startswith("actions/upload-artifact@")
+    ]
+    assert "github.event_name == 'schedule'" in step["if"]
+    assert (
+        f"github.workflow_ref == '{source.REPO}/{caller}@refs/heads/dev'" in step["if"]
+    )
+    assert step["with"]["if-no-files-found"] == "error"
+    assert step["with"]["path"] == "${{ runner.temp }}/wheels/*.whl"
+    rows = build["strategy"]["matrix"]["include"]
+    assert len(rows) == 5 and {r["target"] for r in rows} == set(TARGETS)
+    for row in rows:
+        name = step["with"]["name"].replace("${{ matrix.slug }}", row["slug"])
+        upload(row["target"], name=name, commit=admission["sha"])
+
+
+def test_scheduled_whole_run_uses_one_admitted_native_set(
+    tmp_path, storage, monkeypatch
+):
+    job, records, _, upload = storage
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
     monkeypatch.setenv("GITHUB_SHA", SHA)
     monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
     monkeypatch.setenv("MOBE_PRODUCT_DAILY_PAIR", "enabled")
+    monkeypatch.setenv("MOBE_PRODUCT_PAIR_READY_AT", "1801000000")
+    monkeypatch.setenv("TARGET_SHA", "")
+    monkeypatch.delenv("PAIR_PUBLICATION", raising=False)
     monkeypatch.setenv("PRODUCT_SUITE", "all")
+    monkeypatch.setattr(managed, "now", lambda: 1801000001)
+    monkeypatch.setattr(source, "daily_manifest", lambda *args: {})
     job.update(head_sha=SHA, run_attempt=1)
-    for record in records:
-        record["workflow_run"]["head_sha"] = SHA
-    api = source.api
 
     def select(control, target):
         assert control == target == SHA
         return {"version": "0.5.7", "gate": 123, "controller": control, "sha": target}
 
-    def current(path):
-        assert "/attempts/3/" not in path
-        return api(path.replace("/attempts/1/", "/attempts/3/"))
-
     monkeypatch.setattr(source, "select_target", select)
-    monkeypatch.setattr(source, "api", current)
+    managed.admit()
+    admission = dict(
+        line.split("=", 1) for line in (tmp_path / "output").read_text().splitlines()
+    )
+    assert admission == {"sha": SHA, "version": VERSION}
+    assert records == []
+    publish_diagnostic_parts(admission, upload)
+    assert len(records) == 5
+    monkeypatch.setenv("TARGET_SHA", admission["sha"])
     info = plan(tmp_path)
     assert (
         info["suite"] == "all"
@@ -120,6 +175,8 @@ def test_scheduled_whole_run_uses_one_admitted_native_set(tmp_path, build, monke
         and info["sha"] == info["controller"] == SHA
     )
     assert info["parts"]["wheels"]["run"] == "55/1"
+    assert len(info["parts"]["wheels"]["files"]) == 5
+    assert set(info["parts"]["wheels"]["parts"]) == set(TARGETS)
     for target in ("darwin/arm64", "linux/amd64"):
         host = tmp_path / target
         host.mkdir(parents=True)

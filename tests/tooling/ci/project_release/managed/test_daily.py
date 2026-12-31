@@ -15,6 +15,7 @@ from scripts.ci.project_release import (
     source,
 )
 from tests.tooling.ci.project_release.devices.samples import receipts, with_adapters
+from tests.tooling.ci.project_release.managed.test_dispatch import workflow
 from tests.tooling.ci.project_release.managed.test_native import setup_pair
 
 CONTROL = "b" * 40
@@ -110,18 +111,31 @@ def test_no_private_job_if_gate_is_missing(clock, monkeypatch, tmp_path):
 def test_schedule_reuses_verified_internal_publish_without_rereading_other_commits(
     clock, tmp_path, monkeypatch
 ):
+    jobs = workflow()["jobs"]
+    assert "needs.pair-admission.outputs.published == ''" in jobs["pair-build"]["if"]
+    host = jobs["acceptance"]
+    assert (
+        "needs.pair-admission.outputs.published != '' ||" in host["env"]["PAIR_MANAGED"]
+    )
+    (plan,) = [s for s in host["steps"] if s.get("id") == "plan"]
+    assert (
+        plan["env"]["PAIR_PUBLICATION"]
+        == "${{ needs.pair-admission.outputs.published }}"
+    )
     original = {"track": "internal", "pointer": {"sha256": "f" * 64}}
     monkeypatch.setattr(source, "daily_manifest", lambda sha, version: original)
     managed.admit()
-    assert outputs(tmp_path)["published"] == "f" * 64
-    monkeypatch.setenv("PAIR_PUBLICATION", "f" * 64)
-    monkeypatch.setenv("TARGET_SHA", CONTROL)
+    admission = outputs(tmp_path)
+    assert admission["published"] == "f" * 64
+    monkeypatch.setenv("PAIR_PUBLICATION", admission["published"])
+    monkeypatch.setenv("TARGET_SHA", admission["sha"])
     used = []
     monkeypatch.setattr(
         packages, "acquire", lambda work, info, refs: used.append(refs) or refs
     )
     cli.plan(tmp_path)
     assert used == [original]
+    assert outputs(tmp_path)["build"] == "false"
     assert cli.read(tmp_path / "report/identity.json")["managed"] is True
     assert clock == [CONTROL, CONTROL]
 
@@ -147,7 +161,7 @@ def for_daily():
 
 def prepare(tmp_path, monkeypatch, info):
     folder = tmp_path / "report"
-    folder.mkdir()
+    folder.mkdir(exist_ok=True)
     (folder / "product-cases.json").write_bytes(catalog.SOURCE.read_bytes())
     cli.save(folder / "identity.json", info)
     cli.save(folder / "results.json", {"F27.02": {"status": "FAIL"}})
@@ -184,6 +198,44 @@ def test_unavailable_pair_retains_hosted_evidence(clock, tmp_path, monkeypatch):
         cli.read(tmp_path / "report/verdict.json")["cases"]["F27.02"]["status"]
         == "FAIL"
     )
+
+
+def test_failed_pair_build_runs_single_host_without_consuming_partial_wheels(
+    clock, tmp_path, monkeypatch
+):
+    managed.admit()
+    assert "published" not in outputs(tmp_path)
+    host = workflow()["jobs"]["acceptance"]
+    assert "!cancelled() && (!inputs.managed_pair ||" in host["if"]
+    assert "needs.pair-build.result == 'success'" in host["env"]["PAIR_MANAGED"]
+    monkeypatch.setenv("PAIR_MANAGED", "false")
+    monkeypatch.setattr(packages, "acquire", lambda *args: pytest.fail("partial build"))
+    select = source.select_target
+
+    def daily(control, requested):
+        assert requested == ""
+        return select(control, control)
+
+    def git(*args):
+        if args[0] == "show":
+            return "go 1.25.0"
+        assert args[:3] == ("worktree", "add", "--detach") and args[-1] == CONTROL
+
+    monkeypatch.setattr(source, "select_target", daily)
+    monkeypatch.setattr(source, "git", git)
+    cli.plan(tmp_path)
+    assert outputs(tmp_path)["build"] == "true"
+    info = cli.read(tmp_path / "report/identity.json")
+    assert not info.get("managed") and info["parts"] == {}
+    info["installed"] = for_daily()["installed"]
+    info["batch"] = packages.batch(info)
+    saved = prepare(tmp_path, monkeypatch, info)
+    assert saved["pair_unavailable"] and not (tmp_path / "handoff.json").exists()
+    assert cli.summarize(tmp_path) == 1
+    final = cli.read(tmp_path / "report/verdict.json")
+    assert final["cases"]["F27.02"]["status"] == "FAIL"
+    assert final["cases"]["F26.04"]["paired"]["status"] == "BLOCKED"
+    assert final["verdict"] == "BLOCKED"
 
 
 def test_scheduled_pair_uses_same_batch_and_only_desktop_adapters(
