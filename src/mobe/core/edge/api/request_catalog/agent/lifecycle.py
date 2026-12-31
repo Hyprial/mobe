@@ -269,6 +269,26 @@ _CREATE_PARAMS = {
             **_COMPAT_VALUE,
             "description": "Only exact true attaches the resume snapshot pair.",
         },
+        "expectedAgent": {
+            "type": "object",
+            "properties": {
+                "uri": _STRING,
+                "actor": _STRING,
+                "createdAtMs": {"type": "integer", "minimum": 0},
+            },
+            "required": ["uri", "actor", "createdAtMs"],
+            "additionalProperties": False,
+            "description": "Optional incarnation fence for an existing Agent row.",
+        },
+        "expectedCwd": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "description": "Optional working-directory fence for an existing Agent row.",
+        },
+        "expectedStopped": {
+            "type": "boolean",
+            "description": "Require the selected member to remain stopped before create/update.",
+        },
         "capabilities": {
             "type": ["object", "null"],
             "additionalProperties": _COMPAT_VALUE,

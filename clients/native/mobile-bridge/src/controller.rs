@@ -92,7 +92,7 @@ struct ControllerState<T: TunnelTransport, B: StoreBackend> {
     ledger: WriteLedger<B>,
     cursors: CursorStore<B>,
     bridge_generation: u64,
-    binding: Option<binding::Binding>,
+    bindings: binding::BindingScopes,
     phase: RuntimePhase<T>,
     streams: Arc<Mutex<StreamRegistry<T::Client, <T::Client as TunnelClient>::Stream>>>,
 }
@@ -165,7 +165,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
                 ledger,
                 cursors,
                 bridge_generation: 0,
-                binding: None,
+                bindings: binding::BindingScopes::default(),
                 phase: RuntimePhase::Unpaired {
                     notice: None,
                     last_error: None,
@@ -348,10 +348,10 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
                 Ok(snapshot_state(&guard))
             }
             PairStatusOutcome::Confirmed { bearer, .. } => {
+                guard.bindings.forget(&pairing.target_host);
                 self.vault
                     .store_bearer(&pairing.target_host, &bearer)
                     .map_err(|err| BridgeError::not_dispatched("VAULT_ERROR", err.to_string()))?;
-                guard.binding = None;
                 if let Some(host) = guard.hosts.get_mut(&pairing.target_host) {
                     host.paired = true;
                 }
@@ -412,7 +412,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             ));
         }
 
-                    let (mutates, owner_scope, daemon_generation) = {
+        let (mutates, owner_scope, daemon_generation) = {
             let missing_desc = matches!(
                 &guard.phase,
                 RuntimePhase::Connected { session, .. } if session.descriptor().is_none()
@@ -500,10 +500,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             transition_to_disconnected(
                 guard,
                 target_host,
-                BridgeError::not_dispatched(
-                    "HOST_BRIDGE_TRANSPORT_ERROR",
-                    "active session closed",
-                ),
+                BridgeError::not_dispatched("HOST_BRIDGE_TRANSPORT_ERROR", "active session closed"),
             );
             return Ok(());
         }
@@ -537,7 +534,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         let bearer = match self.vault.load_bearer(target_host) {
             Ok(Some(bearer)) => bearer,
             Ok(None) => {
-                guard.binding = None;
+                guard.bindings.forget(target_host);
                 guard.phase = RuntimePhase::Unpaired {
                     notice: Some("该目标电脑尚未完成配对，请重新配对。".into()),
                     last_error: None,
@@ -562,9 +559,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             }
         };
 
-        if self.config.single_host {
-            binding::Binding::bind(&mut guard.binding, &bearer)?;
-        }
+        guard.bindings.prepare(target_host, &bearer);
         let mut session = MobileSession::new(
             self.transport.clone(),
             intro,
@@ -623,6 +618,9 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             active_descriptor.generation()
         );
         let (public_desc, skew_notice) = build_public_descriptor(active_descriptor, &generation);
+        guard
+            .bindings
+            .confirm(target_host, &public_desc.owner_scope)?;
 
         if let Some(host) = guard.hosts.get_mut(target_host) {
             host.paired = true;
@@ -646,21 +644,24 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         target_host: &str,
         error: BridgeError,
     ) -> Result<(), BridgeError> {
-        if self.config.single_host {
-            self.session_bearer(guard, target_host)?;
-        }
-        guard.binding = None;
+        let delete_bearer = match self.session_bearer(guard, target_host) {
+            Ok(_) => true,
+            Err(err) if !self.config.single_host && err.code == "VAULT_ERROR" => false,
+            Err(err) => return Err(err),
+        };
+        guard.bindings.forget(target_host);
         teardown_active_session(guard);
-        let _ = self.vault.delete_bearer(target_host);
+        if delete_bearer {
+            let _ = self.vault.delete_bearer(target_host);
+        }
         if let Some(host) = guard.hosts.get_mut(target_host) {
             host.paired = false;
         }
-        save_known_hosts(&guard.hosts_store, &guard.hosts)?;
         guard.phase = RuntimePhase::Unpaired {
             notice: Some("目标电脑已撤销当前设备的访问授权，请重新配对。".into()),
             last_error: Some(error),
         };
-        Ok(())
+        save_known_hosts(&guard.hosts_store, &guard.hosts)
     }
 
     fn sync_post_call_session_locked(
@@ -851,7 +852,9 @@ fn snapshot_state<T: TunnelTransport, B: StoreBackend>(
             ..
         } => ShellState::Connected {
             target_host: session.target_host().to_string(),
-            binding_scope: guard.binding.as_ref().map(|binding| binding.scope.clone()),
+            binding_scope: guard
+                .bindings
+                .scope(session.target_host(), &descriptor.owner_scope),
             hosts,
             descriptor: descriptor.clone(),
             skew_notice: skew_notice.clone(),

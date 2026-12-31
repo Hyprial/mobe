@@ -162,6 +162,7 @@ MIGRATED_METHODS = frozenset(
         'message.status',
         'mobile.pair.confirm',
         'mobile.pair.create',
+        'mobile.pair.reject',
         'mobile.pair.revoke',
         'mobile.pair.status',
         'network.expose',

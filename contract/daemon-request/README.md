@@ -149,6 +149,20 @@ local controls from the eight signed member actions on the fixed communication
 program. The host keeps execution and wake authority. No production host has passed
 admission yet. Old external registration remains retired.
 
+`agent.start` may carry the optional `expectedAgent`, `expectedCwd` and
+`expectedStopped` fences when a directory editor is starting a row it just read.
+The daemon validates these values against the current Agent incarnation, working
+directory and stopped state before it mutates durable launch intent. A stale
+incarnation or directory returns `AGENT_VERSION_CONFLICT`; a running member
+returns `AGENT_ALREADY_RUNNING`. Omitting the fields preserves the existing
+start semantics. The fences are preconditions for the exact row read by the
+caller and do not grant launch authority.
+
+If a stopped retained member has a saved session and the caller omits
+`sessionRef`, the daemon checks that the saved session is still usable and
+requires the lifecycle receipt to return the same session reference. It refuses
+an unusable or replaced session rather than silently opening a new one.
+
 ### Agent visibility in an organization
 
 `agent.org.list {name}` returns the Agent ID and the owner's active organizations
@@ -1284,6 +1298,28 @@ each daemon serving start, including the start this login leads to (that pass no
 also runs on a start that promoted a bootstrap), with no loop and no other retry;
 the initialize receipt stays `promoting` until the device is registered. The
 explicit `onboarding.initialize` keeps refusing with `DEVICE_ENSURE_FAILED`.
+
+## Phone pairing decisions
+
+`mobile.pair.create` returns a fresh `pairingId` for each QR code. The same value appears on
+`mobile.pair.status.pending`. Older daemons may omit this 32-character lowercase hexadecimal
+identifier. It conveys no authority and is independent of the device's short `requestId` and
+connection generation.
+
+After a phone has claimed the code, a desktop window sends both `clientPublic` and `pairingId`
+to `mobile.pair.confirm` or `mobile.pair.reject`. The daemon checks the owner, phone and
+unexpired request under the same lock as its decision. A successful rejection returns
+`{ "rejected": true, "pairingId": "…" }` and invalidates the QR and short codes immediately.
+A confirmed request rejects further decisions carrying its pairing ID. Existing bindings survive.
+A missing or expired request returns `PREVIEW_EXPIRED`. A mismatch returns `TARGET_NOT_FOUND`.
+After an unknown outcome,
+read status again and leave any further decision to the user.
+
+Legacy confirmations by `clientPublic` or `requestId` alone still select the current phone.
+They cannot distinguish successive requests by that phone. A client using a pairing ID must
+never retry without it. Explicit rejection requires a daemon advertising the new method.
+The [phone's rejection receipt](../mobile-bridge/README.md#pairing-rejection) uses the existing
+pair-status exchange.
 
 ## Mobile G1 conversation access
 

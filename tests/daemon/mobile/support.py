@@ -138,24 +138,27 @@ class FakeDaemonApp(FakeMobilePort):
         if getattr(sup, 'mobile_expose_capable', False) is not True:
             raise ForwardingSidecarError('forwarding sidecar does not advertise mobile-expose-v1', code='SIDECAR_EXPOSE_UNSUPPORTED')
         prev = getattr(sup, 'mobile_exposed_port', None)
-        sup.mobile_expose(port, target)
         if unexpose_previous and type(prev) is int and prev != port:
-            self.mobile_unexpose(prev)
+            if not self.mobile_unexpose(prev):
+                raise ForwardingSidecarError('could not retire previous mobile ingress', code='FORWARDING_UNAVAILABLE')
+        sup.mobile_expose(port, target)
 
-    def mobile_unexpose(self, port: int | None = None) -> None:
+    def mobile_unexpose(self, port: int | None = None) -> bool:
         sup = self.forwarding_supervisor
         if sup is None:
-            return
+            return True
         resolved = port if type(port) is int else getattr(sup, 'mobile_exposed_port', None)
         if type(resolved) is not int:
-            return
+            return True
         fn = getattr(sup, 'mobile_unexpose', None)
         if not callable(fn):
-            return
+            return False
         try:
             fn(resolved)
         except Exception as error:
             self._log('warn', 'mobile', 'mobile.expose.unexpose_failed', port=resolved, reason=type(error).__name__)
+            return False
+        return True
 
     def mobile_access_store(self) -> MobileAccessStore:
         assert self._store is not None
