@@ -1218,6 +1218,44 @@ it('carries the explicitly selected retained session into a changed directory st
   });
 });
 
+it('does not reuse the parent Agent session for another selected entry member', async () => {
+  let row: AgentDirectoryRow = {
+    actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+    host: 'this-device', provider: 'claude', model: 'model', harness: 'claude', preferredHarness: 'claude',
+    capabilities: [], runState: { runtime: 'offline' as const }, cwd: '/work/old',
+    homeMtimeMs: null, createdAtMs: null, hasLastSessionId: true, sessionRef: 'session-1', lastActiveAtMs: null,
+  };
+  const cell = {
+    ...cellAt(1, { 'cell.entry': 'other', 'cell.members': { lead: { kind: 'claude' }, other: { kind: 'claude' } } }),
+    members: [{ ref: 'lead', role: 'harness' }, { ref: 'other', role: 'harness' }],
+  };
+  const readMember = vi.fn(async ({ member }: { readonly member: string }) => ({
+    agentId: 'a.lead', member,
+    binding: {
+      bindingRef: 'binding-1', bindingRevision: 1,
+      configuration: { harness: 'claude' as const, model: 'test/model', intentDigest: 'digest', schemaVersion: 2 as const },
+    }, operation: null,
+    cell: { revision: 1, intentMatches: true }, cleanupPending: false,
+  }));
+  const start = vi.fn(async (_name: string, options?: { readonly cwd?: string | null }) => {
+    row = { ...row, cwd: options?.cwd ?? row.cwd };
+    return { accepted: true, running: false, warnings: [] };
+  });
+  const { result, shell } = harness({
+    sessionIdentity: 'alice', modelPorts: { readMember },
+    ports: { cellGet: async () => got(cell), cellUpdate: vi.fn(), list: async () => [row], start },
+  });
+  await waitFor(() => expect(result.current.model.status).toBe('ready'));
+  act(() => result.current.actions.onCwd?.('/work/new'));
+  act(() => result.current.actions.onReview?.());
+  expect(result.current.actions.onPublishAndStart).toBeDefined();
+  await act(async () => { result.current.actions.onPublishAndStart?.(); });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  if (start.mock.calls.length === 0) throw new Error(JSON.stringify(shell.notify.mock.calls));
+  expect(start).toHaveBeenCalledWith('a.lead', expect.not.objectContaining({ sessionRef: expect.anything() }));
+  expect(start).toHaveBeenCalledWith('a.lead', expect.objectContaining({ member: 'other', cwd: '/work/new' }));
+});
+
 it('invalidates the start when the confirmed host changes', async () => {
   const row: AgentDirectoryRow = {
     actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
