@@ -1,5 +1,6 @@
 /** F18.02. Check real panel state with a synthetic model name and an isolated channel. */
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { delay } from '../support/home.mjs';
 import { button, product } from './journey.mjs';
 import { agents, edit, panel, tab } from './agent-setup.mjs';
@@ -52,31 +53,55 @@ function accessRows(region, title) {
   }).locator('.ui-list-row__text:visible');
 }
 
-async function openEditor(control) {
-  const marker = await control.evaluateHandle(button => {
-    let clicked = null;
-    const record = event => {
-      if (event.isTrusted) clicked ??= performance.timeOrigin + performance.now();
-    };
-    button.addEventListener('click', record, true);
-    return {
-      stop() {
-        button.removeEventListener('click', record, true);
-        return clicked;
-      },
-    };
-  });
-  let clicked;
+async function observeEditor(page, endpoint, original) {
+  const session = await page.context().newCDPSession(page);
+  const title = 'edit-' + randomUUID();
+  let count = 0, clicked, latest;
   try {
-    await control.click();
-  } finally {
-    try {
-      clicked = await marker.evaluate(handle => handle.stop());
-    } finally {
-      await marker.dispose();
-    }
+    const { frameTree } = await session.send('Page.getFrameTree');
+    await session.send('Network.enable');
+    await session.send('Performance.enable');
+    session.on('Network.requestWillBeSent', ({ frameId, request, timestamp }) => {
+      if (frameId !== frameTree.frame.id || request.method !== 'POST' || request.url !== endpoint) return;
+      let params;
+      try {
+        params = JSON.parse(request.postData);
+      } catch {
+        return;
+      }
+      if (!original(params)) return;
+      count++;
+      if (Number.isFinite(timestamp)) latest = Math.max(latest ?? 0, timestamp);
+    });
+    session.on('Performance.metrics', event => {
+      if (event.title === title) clicked ??= event.metrics.find(metric => metric.name === 'Timestamp')?.value;
+    });
+  } catch (error) {
+    await session.detach();
+    throw error;
   }
-  return clicked;
+  return {
+    async open(control) {
+      const marker = await control.evaluateHandle((button, title) => {
+        const record = event => {
+          if (event.isTrusted) console.timeStamp(title);
+        };
+        button.addEventListener('click', record, true);
+        return { stop: () => button.removeEventListener('click', record, true) };
+      }, title);
+      try {
+        await control.click();
+      } finally {
+        try {
+          await marker.evaluate(handle => handle.stop());
+        } finally {
+          await marker.dispose();
+        }
+      }
+    },
+    matches: size => size === count && Number.isFinite(clicked) && clicked > 0 && latest > clicked,
+    close: () => session.detach(),
+  };
 }
 
 async function inspect({ page, fixture, count, initialSession, ipc }, { check, block }) {
@@ -85,24 +110,20 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
   const reads = [];
   const expected = { model, platform: channel };
   const origin = new URL(page.url()).origin;
-  const bindings = [];
-  const confirmed = async after => {
-    const matches = ({ request, valid }) => {
-      if (!valid) return false;
-      if (after === undefined) return true;
-      const started = request.timing().startTime;
-      return Number.isFinite(after) && after > 0 && Number.isFinite(started) && started > after;
-    };
+  const endpoint = origin + '/daemon/request/agent.cell.get';
+  const original = params => [fixture.agent.agentId, fixture.agent.uri].includes(params?.name);
+  const receipts = [];
+  const confirmed = async (view = () => true) => {
     for (let attempt = 0; attempt <= 20; attempt++) {
-      if (bindings.some(item => item.valid === false)) return false;
-      if (bindings.some(matches) && bindings.every(item => item.valid)) return true;
+      if (receipts.includes(false)) return false;
+      if (receipts.includes(true) && !receipts.includes(null) && view(receipts.length)) return true;
       if (attempt < 20) await delay(50);
     }
     return false;
   };
   const listen = request => {
     if (request.method() !== 'POST' || request.frame() !== page.mainFrame()) return;
-    const cell = request.url() === origin + '/daemon/request/agent.cell.get';
+    const cell = request.url() === endpoint;
     if (!cell && request.url() !== origin + '/daemon/request/' + method) return;
     let params;
     try {
@@ -111,12 +132,11 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       params = null;
     }
     if (cell) {
-      if (![fixture.agent.agentId, fixture.agent.uri].includes(params?.name)) return;
-      const item = { request, valid: null };
-      bindings.push(item);
+      if (!original(params)) return;
+      const slot = receipts.push(null) - 1;
       capture(request, catalog).then(
-        read => { item.valid = accessReceipt(fixture, expected, read); },
-        () => { item.valid = false; },
+        read => { receipts[slot] = accessReceipt(fixture, expected, read); },
+        () => { receipts[slot] = false; },
       );
       return;
     }
@@ -136,8 +156,10 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
     for (const key of ['adapter.start', 'agent.start', 'agent.cell.update']) assert.equal(count(key), 0);
   };
   let view, atView;
-  page.on('request', listen);
+  let editor;
   try {
+    editor = await observeEditor(page, endpoint, original);
+    page.on('request', listen);
     const info = await panel(page);
     let together = false, panelConfirmed = false;
     await check('action', async () => {
@@ -176,7 +198,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
     });
     await check('outcome', async () => {
       await tab(info, '设置').click();
-      const clicked = await openEditor(button(info, '编辑资料'));
+      await editor.open(button(info, '编辑资料'));
       const region = edit(page);
       await tab(region, '运行').click();
       await region.getByText('网关账号（所有 Agent 共用）', { exact: true }).waitFor();
@@ -189,13 +211,12 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       const route = await adapters.locator('.ui-list-row__subtitle:visible').allInnerTexts();
       assert.ok(accessNames(expected, { title, route, summary }));
       await safe();
-      const editorConfirmed = await confirmed(clicked);
+      const editorConfirmed = await confirmed(editor.matches);
       const final = await ipc('agent.cell.get', { name: fixture.agent.uri });
       assert.ok(final?.ok === true && originalAccess(fixture, expected, final.cell));
       await safe();
-      const receipts = bindings.map(item => item.valid);
       assert.ok(!receipts.includes(false));
-      if (!panelConfirmed || !editorConfirmed || receipts.includes(null)) {
+      if (!panelConfirmed || !editorConfirmed || !editor.matches(receipts.length) || receipts.includes(null)) {
         block('outcome', 'Missing original binding evidence from the panel or editor');
         return;
       }
@@ -213,8 +234,15 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
         else assert.equal(verdict, 'PASS');
       });
     } finally {
-      await guard.evaluate(watch => watch.stop());
-      await guard.dispose();
+      try {
+        await guard.evaluate(watch => watch.stop());
+      } finally {
+        try {
+          await editor?.close();
+        } finally {
+          await guard.dispose();
+        }
+      }
     }
   }
 }

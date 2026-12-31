@@ -24,6 +24,11 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
     ? { name, state: 'available', callable: true }
     : { name, state: 'unsupported', reason: 'DECLARED_ONLY', callable: false }] };
   const page = new EventEmitter();
+  const session = Object.assign(new EventEmitter(), {
+    send: async method => method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top' } } } : {},
+    detach: async () => { session.removeAllListeners(); },
+  });
+  let mark;
   const root = 'http://localhost/';
   const frame = {};
   let count = 0, clicked = false, left = false, stopped = false;
@@ -78,10 +83,18 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
     const target = link?.other === scope ? 'other' : scope === 'panel' ? agent.agentId : agent.uri;
     const digest = { 'x-mobe-catalog-digest': 'original' };
     const get = 'agent.cell.get';
+    const started = scope === 'edit' ? link?.started ?? 301 : 200;
+    const event = {
+      request: { url: root + 'daemon/request/' + get, method: 'POST', postData: JSON.stringify({ name: target }) },
+      frameId: 'top', timestamp: started,
+    };
+    if (link?.noEvent !== scope) session.emit('Network.requestWillBeSent', event);
+    if (link?.extra === scope) session.emit('Network.requestWillBeSent', event);
+    if (link?.subframe === scope) session.emit('Network.requestWillBeSent', { ...event, frameId: 'other', timestamp: 304 });
     page.emit('request', {
       headers: () => digest, method: () => 'POST', frame: () => frame, url: () => root + 'daemon/request/' + get,
       postDataJSON: () => ({ name: target }),
-      timing: () => ({ startTime: scope === 'edit' ? link?.started ?? 301 : 200 }),
+      timing: () => ({ startTime: scope === 'edit' ? link?.wallTime ?? started : link?.hoverWallTime ?? started }),
       response: async () => ({
         status: () => 200, headers: () => digest,
         json: async () => {
@@ -104,16 +117,22 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
         throw Object.assign(new Error('empty view still loading'), { name: 'TimeoutError' });
       }
     },
-    evaluateHandle: async () => ({
-      evaluate: fn => fn({ stop: () => link?.noClick ? null : 300 }),
-      dispose: async () => {},
-    }),
+    evaluateHandle: async (_fn, title) => {
+      mark = title;
+      return {
+        evaluate: fn => fn({ stop: () => link?.noClick ? null : 300 }),
+        dispose: async () => {},
+      };
+    },
     isEnabled: async () => available,
     isVisible: async () => available && label === (loading ? '正在读取资料' : '运行设置'),
     getAttribute: async () => String((label === '资料库') === (available && !left)),
     click: async () => {
       if (label === '编辑资料') {
         if (link?.before) describe(link.before);
+        if (!link?.noClick) session.emit('Performance.metrics', {
+          title: link?.otherMark ? 'unrelated' : mark, metrics: [{ name: 'Timestamp', value: 300 }],
+        });
         describe('edit');
         if (link?.lag) describe('hover');
       }
@@ -139,6 +158,7 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
     },
   });
   Object.assign(page, {
+    context: () => ({ newCDPSession: async () => session }),
     page: () => page, url: () => root, mainFrame: () => frame,
     panel: () => { describe('panel'); first.forEach(emit); return page; },
     evaluate: async fn => {
@@ -207,6 +227,8 @@ async function inspect(available, first, later, { missing, unknownDaemon, loadin
   delete run.tick;
   assert.equal(page.listenerCount('request'), 0);
   assert.ok(left && stopped);
+  assert.equal(session.listenerCount('Network.requestWillBeSent'), 0);
+  assert.equal(session.listenerCount('Performance.metrics'), 0);
   assert.equal(results.action, 'PASS');
   if (link) {
     assert.equal(results.recovery, 'PASS');
@@ -325,6 +347,12 @@ for (const [label, link, verdict] of [
   ['unconfirmed click', { noClick: true }, 'BLOCKED'],
   ['unknown editor start time', { started: -1 }, 'BLOCKED'],
   ['ambiguous boundary', { started: 300 }, 'BLOCKED'],
+  ['synchronous editor read despite negative clock skew', { started: 300.0001, wallTime: 299.974 }, 'PASS'],
+  ['late hover despite wall clock skew', { lag: true, missing: 'edit', hoverWallTime: 301 }, 'BLOCKED'],
+  ['another timestamp cannot mark the editor', { otherMark: true }, 'BLOCKED'],
+  ['missing browser request', { noEvent: 'edit' }, 'BLOCKED'],
+  ['extra browser request', { extra: 'edit' }, 'BLOCKED'],
+  ['another frame cannot prove the editor', { lag: true, subframe: 'hover', missing: 'edit' }, 'BLOCKED'],
   ['wrong method', { wrongMethod: 'panel' }, 'FAIL'],
   ['wrong method with a pending read', { wrongMethod: 'edit', pending: 'panel' }, 'FAIL'],
 ]) test('F18.02 separate views: ' + label, async () => {
