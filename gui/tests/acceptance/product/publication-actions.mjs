@@ -191,9 +191,29 @@ export async function readPublishedCard(request, dropped, target) {
   const rows = values.filter(matches);
   const [row] = rows;
   if (rows.length !== 1 || row.message !== target.message || !isDeepStrictEqual(row.tags, target.tags)) return false;
-  return history ? row.messageId === target.blockId && row.kind === 'recap' && row.published === true &&
-    row.author === target.user && row.publishedBy === target.user && row.from === target.user :
-    member(row.author) && member(row.publishedBy);
+  return history ? publishedRecap(row, target.blockId, target.user) : member(row.author) && member(row.publishedBy);
+}
+
+function publishedRecap(row, blockId, user) {
+  return row.messageId === blockId && row.kind === 'recap' && row.published === true &&
+    row.author === user && row.publishedBy === user && row.from === user;
+}
+
+function observedPublication(ref, read) {
+  if (read?.main !== true || read.status !== 200 || read.params?.conversationId !== ref.conversationId ||
+    read.params.mode !== 'tail' || read.params.cursor != null) return false;
+  const { body } = read;
+  if (body?.schemaVersion !== 1 || !body.requestId || body.method !== 'conversations.history' ||
+    body.dispatch !== 'dispatched' || body.ok !== true) return false;
+  const page = body.result;
+  if (page?.ok !== true || page.conversationId !== ref.conversationId ||
+    !(page.nextCursor === null || typeof page.nextCursor === 'string' && page.nextCursor.trim()) ||
+    ![true, undefined].includes(page.recordAvailable) || !Array.isArray(page.entries)) return false;
+  const rows = page.entries.filter(row => row?.messageId === ref.blockId || row?.blockId === ref.blockId);
+  const [row] = rows;
+  return rows.length === 1 && row.blockId === ref.blockId && row.conversationId === ref.conversationId &&
+    publishedRecap(row, ref.blockId, ref.from) && !row.replyTo && row.editedAtMs == null &&
+    row.message === ref.message && isDeepStrictEqual(row.tags, ref.tags);
 }
 
 export async function confirmAfterRefusal(page, confirm, attempt) {
@@ -227,6 +247,7 @@ export function confirmedVersion(ref, job, publication) {
 export function protectedDraft(ref, delta, observation) {
   const { history, items, draft, posts, publishes, response, failed } = observation;
   const early = observation.beforeRead === true;
+  if (early && !observedPublication(ref, observation.read)) return false;
   if (posts !== 1 || publishes !== (early ? 0 : 1) || draft?.notice !== true || draft.settled !== true ||
     draft.message !== ref.message || draft.tags !== ref.tags.join(', ')) return false;
   if (!Array.isArray(history) || history.length !== 1 || !Array.isArray(items)) return false;

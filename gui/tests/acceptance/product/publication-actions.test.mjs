@@ -332,8 +332,27 @@ for (const [reason, delta] of Object.entries({
 }
 
 test('a publication observed before the first history read is not a receipt', () => {
-  const early = { ...other, beforeRead: true, publishes: 0, failed: false };
+  const result = { ok: true, entries: other.history, nextCursor: null, conversationId: draftRef.conversationId };
+  const read = {
+    main: true, status: 200, params: { conversationId: draftRef.conversationId, mode: 'tail' },
+    body: { requestId: 'r1', method: 'conversations.history', schemaVersion: 1, dispatch: 'dispatched', ok: true, result },
+  };
+  const early = { ...other, beforeRead: true, publishes: 0, failed: false, read };
   assert.ok(actions.protectedDraft(draftRef, null, early));
+  const verify = candidate => actions.protectedDraft(draftRef, null, { ...early, read: candidate });
+  for (const bad of [
+    undefined, null, { ...read, main: false }, { ...read, status: 403 }, { ...read, body: null },
+    ...[{ mode: 'older' }, { conversationId: 'other' }, { cursor: 'old' }].map(patch =>
+      ({ ...read, params: { ...read.params, ...patch } })),
+    ...[{ requestId: '' }, { schemaVersion: 2 }, { ok: false }, { method: 'conversations.post' },
+      { dispatch: 'not-dispatched' }, { result: null }].map(patch => ({ ...read, body: { ...read.body, ...patch } })),
+  ]) assert.equal(verify(bad), false);
+  for (const patch of [
+    { ok: false }, { nextCursor: 123 }, { conversationId: 'other' }, { recordAvailable: false },
+    { entries: [] }, { entries: [null] }, { entries: [...other.history, ...other.history] },
+    ...['from', 'author', 'publishedBy', 'message', 'tags', 'blockId', 'messageId', 'conversationId', 'kind', 'published',
+      'replyTo', 'editedAtMs'].map(field => ({ entries: [{ ...other.history[0], [field]: 'other' }] })),
+  ]) assert.equal(verify({ ...read, body: { ...read.body, result: { ...result, ...patch } } }), false);
   for (const bad of [{ failed: true }, { response: {} }, { publishes: 1 }, { beforeRead: false }, { draft: null }]) {
     assert.equal(actions.protectedDraft(draftRef, null, { ...early, ...bad }), false);
   }

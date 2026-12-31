@@ -45,6 +45,12 @@ async function intervene(session, delta) {
   return { ...target, message: text, tags: row.tags };
 }
 
+async function browserReceipt(page, request) {
+  const response = await request.response();
+  return { main: request.frame() === page.mainFrame(), params: request.postDataJSON(),
+    status: response?.status(), body: await response?.json().catch(() => null) };
+}
+
 export async function publishConfirmed(session, dialog) {
   const { page, group } = session;
   const writes = [];
@@ -56,12 +62,9 @@ export async function publishConfirmed(session, dialog) {
   try {
     await button(dialog, '确认发布').click();
     await dialog.waitFor({ state: 'hidden' });
-    const results = await Promise.all(writes.map(async request => {
-      const response = await request.response();
-      return { main: request.frame() === page.mainFrame(), params: request.postDataJSON(),
-        status: response?.status(), body: await response?.json() };
-    }));
+    const results = await Promise.all(writes.map(request => browserReceipt(page, request)));
     const rows = await recaps(session);
+    assert.equal(writes.length, results.length);
     assert.ok(rows.length === 1 && rows[0].messageId);
     const ref = { from, conversationId: group, blockId: rows[0].messageId, message: text, tags: ['进度', '发布'] };
     assert.ok(publishedOnce(ref, results));
@@ -80,11 +83,13 @@ async function challenge(session, dialog, delta, beforeRead) {
   };
   page.on('request', collect);
   let pending;
+  let firstRead;
   const hold = route => {
     const request = route.request();
     if (request.method() !== 'POST' || request.postDataJSON().conversationId !== group ||
       beforeRead && !posts.length) return route.continue();
     if (beforeRead) {
+      if (request.postDataJSON().mode === 'tail') firstRead ??= request;
       pending ??= intervene(session, delta);
       return pending.then(() => route.continue(), () => route.abort());
     }
@@ -103,7 +108,11 @@ async function challenge(session, dialog, delta, beforeRead) {
     const first = await request.response();
     const receipt = await first?.json();
     assert.ok(first?.status() === 200 && confirmedPost(ref, request.postDataJSON(), receipt));
-    if (beforeRead) return { ref, response: null, failed: false };
+    if (beforeRead) {
+      await waitFor(() => firstRead, 'first tail after sending the group post', 8500);
+      const read = await browserReceipt(page, firstRead);
+      return { ref, response: null, failed: false, read };
+    }
     const write = pending.request();
     assert.ok(write.frame() === page.mainFrame());
     const bound = confirmedVersion(ref, request.postDataJSON(), write.postDataJSON());
@@ -143,7 +152,7 @@ export async function concurrentPublication(check, fillPublication) {
   ]) {
     await writer(session => check(delta ? 'outcome' : 'recovery', async () => {
       const draft = await fillPublication(session);
-      const { ref, response, failed } = await challenge(session, draft.dialog, delta, beforeRead);
+      const { ref, response, failed, read } = await challenge(session, draft.dialog, delta, beforeRead);
       await waitFor(async () => {
         const state = await preserved(draft);
         return !state || state.settled && state.notice;
@@ -155,11 +164,11 @@ export async function concurrentPublication(check, fillPublication) {
       const posts = session.count(post);
       const publishes = session.count(method);
       console.log('original publication outcome', {
-        beforeRead, posts, publishes, retained: !!retained, notice: retained?.notice,
+        beforeRead, readStatus: read?.status, posts, publishes, retained: !!retained, notice: retained?.notice,
         recaps: history.length, published: history[0]?.published, listed: items?.length,
       });
       assert.ok(protectedDraft(ref, delta, {
-        beforeRead, posts, publishes, history, items, draft: retained, response, failed,
+        beforeRead, posts, publishes, history, items, draft: retained, response, failed, read,
       }));
     }));
   }
