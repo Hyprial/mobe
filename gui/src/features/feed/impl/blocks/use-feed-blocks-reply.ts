@@ -82,6 +82,11 @@ export interface FeedReplyController {
 
 const EMPTY_COMPOSER: ComposerState = { replyTo: null, draft: '', busy: false, notice: null, operationKey: null };
 const REPLIES_LIMIT = 50;
+const REPLY_OPERATION_KEYS = new Map<string, string>();
+
+function sameReplyTarget(left: ReplyTarget | null, right: ReplyTarget | null): boolean {
+  return left?.messageId === right?.messageId && left?.author === right?.author;
+}
 
 export function sentToast(item: FeedItem): string {
   return `已续写到与 ${item.conversationTitle ?? item.author.displayName} 的对话`;
@@ -96,24 +101,30 @@ function composerFor(item: FeedItem, state: ComposerState, port: FeedReplyPort |
 function replyDrafts(scope?: string) {
   const memory = new Map<string, ComposerState>();
   const key = (id: string) => JSON.stringify(['feed-reply', scope, id]);
+  const operationKey = (id: string) => JSON.stringify([scope, id]);
   return {
     save(id: string, value: ComposerState) {
       const keep = value.draft.length > 0 && !value.busy;
       if (keep) memory.set(id, value);
       else memory.delete(id);
+      if (scope) {
+        if (value.operationKey === null) REPLY_OPERATION_KEYS.delete(operationKey(id));
+        else REPLY_OPERATION_KEYS.set(operationKey(id), value.operationKey);
+      }
       if (!scope) return;
       writeNavigationValue(key(id), keep ? [value.draft, value.replyTo, value.notice !== null] : undefined);
     },
     load(id: string): ComposerState {
       const saved = memory.get(id);
       if (saved) return saved;
+      const pendingOperationKey = scope ? REPLY_OPERATION_KEYS.get(operationKey(id)) ?? null : null;
       if (!scope) return EMPTY_COMPOSER;
       const stored = readNavigationValue(key(id));
-      if (!Array.isArray(stored)) return EMPTY_COMPOSER;
+      if (!Array.isArray(stored)) return { ...EMPTY_COMPOSER, operationKey: pendingOperationKey };
       const [draft, replyTo, uncertain] = stored;
       if (typeof draft !== 'string' || (replyTo !== null && (typeof replyTo?.messageId !== 'string'
-        || typeof replyTo?.author !== 'string'))) return EMPTY_COMPOSER;
-      return { draft, replyTo, busy: false, notice: uncertain ? FEED_COPY.replyUnknown : null, operationKey: null };
+        || typeof replyTo?.author !== 'string'))) return { ...EMPTY_COMPOSER, operationKey: pendingOperationKey };
+      return { draft, replyTo, busy: false, notice: uncertain ? FEED_COPY.replyUnknown : null, operationKey: pendingOperationKey };
     },
   };
 }
@@ -164,8 +175,28 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
       const next = new Map(current);
       const thread = current.get(blockKey);
       next.set(blockKey, thread
-        ? { ...thread, composer: { ...thread.composer, replyTo } }
-        : { block, status: 'loading', refused: false, replies: [], composer: { ...saved, replyTo: replyTo ?? saved.replyTo } });
+        ? {
+          ...thread,
+          composer: {
+            ...thread.composer,
+            replyTo,
+            operationKey: sameReplyTarget(thread.composer.replyTo, replyTo) ? thread.composer.operationKey : null,
+          },
+        }
+        : (() => {
+          const nextReplyTo = replyTo ?? saved.replyTo;
+          return {
+            block,
+            status: 'loading' as const,
+            refused: false,
+            replies: [],
+            composer: {
+              ...saved,
+              replyTo: nextReplyTo,
+              operationKey: sameReplyTarget(saved.replyTo, nextReplyTo) ? saved.operationKey : null,
+            },
+          };
+        })());
       return next;
     });
     if (!existing) void load(block);
@@ -191,7 +222,7 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
   const replyTo = useCallback((blockKey: string, target: ReplyTarget | null) => {
     const composer = threadsRef.current.get(blockKey)?.composer;
     if (!composer || composer.busy) return;
-    const unchanged = composer.replyTo?.messageId === target?.messageId && composer.replyTo?.author === target?.author;
+    const unchanged = sameReplyTarget(composer.replyTo, target);
     const next = { ...composer, replyTo: target, operationKey: unchanged ? composer.operationKey : null };
     drafts.save(blockKey, next);
     update(blockKey, (thread) => ({ ...thread, composer: next }));

@@ -90,4 +90,44 @@ describe('feed reply retry identity', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     expect(post.mock.calls[1]?.[0]).not.toHaveProperty('operationKey', operationKey);
   });
+
+  it('keeps the key across hook unmount and remount without browser persistence', async () => {
+    const operationKey = 'u'.repeat(43);
+    const firstPost = vi.fn<FeedReplyPort['post']>().mockResolvedValue({
+      status: 'unknown', operationKey, reason: 'dispatch-unknown', notice: 'unknown',
+    });
+    const first = renderReply({ post: firstPost });
+    act(() => first.result.current.open(BLOCK, null));
+    await waitFor(() => expect(first.result.current.threads.get('g.reply-test/recap-1')?.status).toBe('ready'));
+    act(() => first.result.current.setDraft('g.reply-test/recap-1', '跨页面重试'));
+    act(() => first.result.current.submit(ITEM));
+    await waitFor(() => expect(firstPost).toHaveBeenCalledOnce());
+    first.unmount();
+
+    const remountPost = vi.fn<FeedReplyPort['post']>().mockResolvedValue({ status: 'accepted', operationKey, notice: 'ok' });
+    const remount = renderReply({ post: remountPost });
+    act(() => remount.result.current.open(BLOCK, null));
+    await waitFor(() => expect(remount.result.current.threads.get('g.reply-test/recap-1')?.status).toBe('ready'));
+    act(() => remount.result.current.submit(ITEM));
+    await waitFor(() => expect(remountPost).toHaveBeenCalledOnce());
+    expect(remountPost.mock.calls[0]?.[0]).toMatchObject({ operationKey });
+  });
+
+  it('clears the old key when opening a different parent reply', async () => {
+    const operationKey = 'p'.repeat(43);
+    const post = vi.fn<FeedReplyPort['post']>()
+      .mockResolvedValueOnce({ status: 'unknown', operationKey, reason: 'dispatch-unknown', notice: 'unknown' })
+      .mockResolvedValue({ status: 'unknown', operationKey: 'q'.repeat(43), reason: 'dispatch-unknown', notice: 'unknown' });
+    const view = renderReply({ post });
+
+    act(() => view.result.current.open(BLOCK, { messageId: 'parent-a', author: 'A' }));
+    await waitFor(() => expect(view.result.current.threads.get('g.reply-test/recap-1')?.status).toBe('ready'));
+    act(() => view.result.current.setDraft('g.reply-test/recap-1', '回复 A'));
+    act(() => view.result.current.submit(ITEM));
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    act(() => view.result.current.open(BLOCK, { messageId: 'parent-b', author: 'B' }));
+    act(() => view.result.current.submit(ITEM));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.calls[1]?.[0]).not.toHaveProperty('operationKey', operationKey);
+  });
 });
