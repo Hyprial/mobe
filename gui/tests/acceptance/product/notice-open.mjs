@@ -1,5 +1,6 @@
 /** F27.08. Keep the same joined account and document across preview, failed open and both successful opens. */
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { waitFor } from '../support/home.mjs';
 import { observedProduct } from './daily-result.mjs';
 import { offlineReceipt, onlineReceipt, openReceipt, previewReceipt, visitorIdentity, visitorRefusal } from './notice-receipt.mjs';
@@ -28,6 +29,91 @@ function observe(page, space) {
       page.off('request', request);
     },
   };
+}
+
+async function presentation(page, item, target) {
+  const session = await page.context().newCDPSession(page);
+  const endpoint = new URL(page.url()).origin + '/daemon/request/notifications.seen';
+  const prefix = 'notice-' + randomUUID() + '-';
+  const opening = { changes: [] };
+  let sentId;
+  let tracker;
+  const stop = async () => {
+    try {
+      if (tracker) await tracker.evaluate(handle => handle.stop()).catch(() => {});
+    } finally {
+      try {
+        await tracker?.dispose();
+      } finally {
+        await session.detach();
+      }
+    }
+  };
+  try {
+    const { frameTree } = await session.send('Page.getFrameTree');
+    await session.send('Network.enable');
+    await session.send('Performance.enable');
+    session.on('Network.requestWillBeSent', ({ requestId, frameId, request, timestamp }) => {
+      if (frameId !== frameTree.frame.id || request.method !== 'POST' || request.url !== endpoint) return;
+      sentId = requestId;
+      opening.sent = timestamp;
+    });
+    session.on('Network.responseReceived', ({ requestId, response }) => {
+      if (requestId === sentId) opening.status = response.status;
+    });
+    session.on('Performance.metrics', ({ title, metrics }) => {
+      if (!title.startsWith(prefix)) return;
+      const time = metrics.find(entry => entry.name === 'Timestamp')?.value;
+      if (!Number.isFinite(time)) return;
+      const name = title.slice(prefix.length);
+      if (name === 'click') opening.clicked ??= time;
+      if (name === 'online') opening.online = time;
+      if (name === 'shown' || name === 'hidden') opening.changes.push([time, name === 'shown']);
+    });
+    tracker = await row(page, item).getByRole('button').evaluateHandle((button, { prefix, target }) => {
+      const presented = () => {
+        if (!navigator.onLine || document.visibilityState !== 'visible') return false;
+        for (const container of document.querySelectorAll('[data-org-section="members"]')) {
+          const nodes = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+          for (let node; (node = nodes.nextNode());) {
+            if (node.textContent.trim() !== target) continue;
+            const label = node.parentElement;
+            if (!label?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+            const box = label.getBoundingClientRect();
+            if (box.width && box.height && label.contains(document.elementFromPoint(
+              box.left + box.width / 2, box.top + box.height / 2))) return true;
+          }
+        }
+        return false;
+      };
+      let shown = false;
+      const record = () => {
+        const next = presented();
+        if (next !== shown) console.timeStamp(prefix + (next ? 'shown' : 'hidden'));
+        shown = next;
+      };
+      const click = event => { if (event.isTrusted) console.timeStamp(prefix + 'click'); };
+      const online = () => { console.timeStamp(prefix + 'online'); record(); };
+      const observer = new MutationObserver(record);
+      observer.observe(document.documentElement, { attributes: true, characterData: true, childList: true, subtree: true });
+      button.addEventListener('click', click, true);
+      window.addEventListener('online', online);
+      window.addEventListener('offline', record);
+      document.addEventListener('visibilitychange', record);
+      record();
+      return { stop() {
+        observer.disconnect();
+        button.removeEventListener('click', click, true);
+        window.removeEventListener('online', online);
+        window.removeEventListener('offline', record);
+        document.removeEventListener('visibilitychange', record);
+      } };
+    }, { prefix, target });
+    return { opening, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
 }
 
 async function membership(ipc, org, peers) {
@@ -91,6 +177,8 @@ async function sameWindow(session, expectedMember, steps, reconnect) {
   const same = async () => documentRef.evaluate(doc => doc === document).catch(() => false);
   const trace = observe(page, original.spaceId);
   const receipt = { events };
+  let timing;
+  let resumed = false;
   try {
     await show(page, b);
     await check('action', async () => {
@@ -100,6 +188,8 @@ async function sameWindow(session, expectedMember, steps, reconnect) {
       assert.equal(session.count('notifications.seen'), 0);
       await badge(page, 2);
     });
+    timing = await presentation(page, b, expectedMember);
+    receipt.opening = timing.opening;
     if (reconnect) {
       await check('recovery', async () => {
         await page.context().setOffline(true);
@@ -127,16 +217,26 @@ async function sameWindow(session, expectedMember, steps, reconnect) {
           'notification bell after network recovery in the original window', 30000);
         assert.equal(await same(), true);
         assert.deepEqual(await membership(ipc, org, peers), original);
-        assert.deepEqual(await settle(session), [[b.id, true], [a.id, true]]);
-        assert.equal(session.count('notifications.seen'), 0);
+        const items = await settle(session);
+        if (trace.writes().length) {
+          assert.deepEqual(items, [[b.id, false], [a.id, true]]);
+          assert.deepEqual(trace.writes(), [{ eventId: b.id }]);
+          assert.ok(await member(page, expectedMember).first().isVisible());
+          resumed = true;
+        } else {
+          assert.deepEqual(items, [[b.id, true], [a.id, true]]);
+          assert.equal(session.count('notifications.seen'), 0);
+        }
       });
       if (!connected) return;
     }
     await check(reconnect ? 'recovery' : 'outcome', async () => {
-      if (!await popup(page).isVisible()) await show(page, b);
-      assert.deepEqual(await settle(session), [[b.id, true], [a.id, true]]);
-      assert.equal(session.count('notifications.seen'), 0);
-      await visitMember(page, b);
+      if (!resumed) {
+        if (!await popup(page).isVisible()) await show(page, b);
+        assert.deepEqual(await settle(session), [[b.id, true], [a.id, true]]);
+        assert.equal(session.count('notifications.seen'), 0);
+        await visitMember(page, b);
+      }
       for (const peer of peers) await member(page, peer).first().waitFor();
       receipt.first = await settle(session);
       receipt.firstWrites = trace.writes();
@@ -153,14 +253,18 @@ async function sameWindow(session, expectedMember, steps, reconnect) {
       receipt.original = await same();
       assert.deepEqual(await membership(ipc, org, peers), original);
       assert.equal(session.count('notifications.seen'), 1);
-      console.log('same window notifications', { reconnect, original: receipt.original, writes: receipt.finalWrites.length });
+      console.log('same window notifications', { reconnect, resumed, original: receipt.original, writes: receipt.finalWrites.length });
       if (reconnect) openReceipt(receipt);
       else onlineReceipt(receipt);
       await badge(page, 1);
     });
   } finally {
     trace.stop();
-    await documentRef.dispose();
+    try {
+      await timing?.stop();
+    } finally {
+      await documentRef.dispose();
+    }
   }
 }
 

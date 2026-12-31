@@ -15,11 +15,19 @@ export function offlineReceipt({ events: [a, b], failed, visible, offline, offli
 
 export function openReceipt(receipt) {
   offlineReceipt(receipt);
+  const { clicked, online } = receipt.opening;
+  assert.ok(Number.isFinite(online) && online > clicked);
   onlineReceipt(receipt);
 }
 
 export function onlineReceipt(receipt) {
   previewReceipt(receipt);
+  const { clicked, online, changes, sent, status } = receipt.opening;
+  assert.ok(Number.isFinite(clicked) && Number.isFinite(sent) && clicked > 0 && sent > clicked);
+  const last = changes.filter(([at]) => at <= sent).at(-1);
+  assert.ok(last && last[1] === true && last[0] > Math.max(clicked, online ?? clicked) && last[0] < sent,
+    'Expected the target member to be presented before confirming the notification');
+  assert.equal(status, 200);
   const { events: [a, b], first, reopened, repeated, dots, aUnread, bUnread, original, firstWrites, finalWrites } = receipt;
   assert.equal(original, true);
   assert.deepEqual(firstWrites, [{ eventId: b.id }]);
