@@ -336,8 +336,11 @@ describe('returning to conversations after creating a group elsewhere', () => {
     act(() => chat.select(WORKER));
     await waitFor(() => expect(chat.getSnapshot().entries[WORKER]?.historyStatus).toBe('ready'));
     expect(chat.getSnapshot().entries[WORKER]?.documentId).toBe(DOCUMENT);
+    const expected = { groups: available ? [other] : [head, other], groupsUnknown: !available };
+    expect(chat.getSnapshot()).toMatchObject(expected);
     await act(async () => { release(page([])); await previous; });
-    expect(chat.getSnapshot()).toMatchObject({ groups: [available ? other : head], groupsUnknown: !available });
+    expect(chat.getSnapshot()).toMatchObject(expected);
+    expect(chat.getSnapshot().entries[WORKER]?.documentId).toBe(DOCUMENT);
     list.mockResolvedValueOnce(page([other]));
     await act(() => chat.refreshDirectory(GROUP));
     expect(list).toHaveBeenCalledTimes(4);
