@@ -310,6 +310,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
 
   const markSeenWhenReady = (eventId: string, isLive: () => boolean = () => true): void => {
     if (state.status === 'ready') {
+      if (!isLive()) return;
       void markSeen(eventId);
       return;
     }
