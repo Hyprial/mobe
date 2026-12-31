@@ -312,6 +312,16 @@ describe('sharing and source links', () => {
       page: 'chat',
       conversationId: RELEASE_BLOCK.conversationId,
       focusMessageId: RELEASE_BLOCK.blockId,
+      orgId: 'group-mobe-dev',
+    });
+  });
+
+  it('keeps a direct source without an organisation unscoped', async () => {
+    const view = await renderFeed();
+    await view.settled();
+    act(() => view.current().actions.onOpenSource?.(DIRECT_KEY));
+    expect(view.effects.navigate).toHaveBeenCalledWith({
+      page: 'chat', conversationId: DIRECT_BLOCK.conversationId, focusMessageId: DIRECT_BLOCK.blockId,
     });
   });
 

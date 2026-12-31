@@ -96,13 +96,15 @@ function GroupNewHarness({
   navigate,
   toast,
   people,
+  currentOrgId,
 }: {
+  readonly currentOrgId?: string;
   readonly capabilities: GuiCapabilities;
   readonly navigate: (route: GuiRoute) => void;
   readonly toast: Parameters<typeof useGroupNewController>[0]['notify'];
   readonly people?: Parameters<typeof useGroupNewController>[0]['people'];
 }) {
-  const view = useGroupNewController({ capabilities, navigate, notify: toast, people });
+  const view = useGroupNewController({ capabilities, navigate, notify: toast, people, currentOrgId });
   return <GroupNewView {...view} />;
 }
 
@@ -339,11 +341,11 @@ describe('group-new controller and view', () => {
     expect(screen.queryByText('搜索成员')).toBeNull();
   });
 
-  it('creates a group and navigates to the new conversation on success', async () => {
+  it.each([undefined, 'group-origin'])('creates a group and opens it with its original organisation %s', async currentOrgId => {
     const createGroup = vi.fn(async (params) => makeGroupDetail(params.title, params.members));
     const toast = vi.fn();
     const navigate = vi.fn();
-    render(<GroupNewHarness capabilities={groupCapabilities(createGroup)} navigate={navigate} toast={toast} />);
+    render(<GroupNewHarness currentOrgId={currentOrgId} capabilities={groupCapabilities(createGroup)} navigate={navigate} toast={toast} />);
 
     const workerSwitch = await screen.findByRole('switch', { name: 'Worker · Agent' });
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: ' 网络架构讨论 ' } });
@@ -351,7 +353,9 @@ describe('group-new controller and view', () => {
     expect(workerSwitch).toHaveAttribute('aria-checked', 'true');
 
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: CREATED_GROUP_ID }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({
+      page: 'chat', conversationId: CREATED_GROUP_ID, ...(currentOrgId ? { orgId: currentOrgId } : {}),
+    }));
     expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({
       title: '网络架构讨论',
       members: [WORKER_ID],
