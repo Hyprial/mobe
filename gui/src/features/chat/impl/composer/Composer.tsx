@@ -25,6 +25,7 @@ import { filterMentionCandidates, insertMention, mentionQuery, type MentionCandi
 export interface ComposerProps {
   readonly model: ChatComposerModel;
   readonly onDraftChange: ChatActions['onDraftChange'];
+  readonly onOpenPublication?: ChatActions['onOpenPublication'];
   readonly onRecapDraftChange?: ChatActions['onRecapDraftChange'];
   readonly continueLabel?: string;
   readonly onSend?: (draft: string, options?: ComposerSendOptions) => void;
@@ -35,7 +36,7 @@ export interface ComposerProps {
   readonly formRef?: RefObject<HTMLFormElement | null>;
 }
 
-export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, continueLabel, onMentionsNeeded, onMention, onCancelQuote, inputRef, formRef }: ComposerProps) {
+export function Composer({ model, onDraftChange, onOpenPublication, onRecapDraftChange, onSend, continueLabel, onMentionsNeeded, onMention, onCancelQuote, inputRef, formRef }: ComposerProps) {
   const unavailable = useNotifyUnavailable();
   const composing = useRef(false);
   const localInput = useRef<HTMLTextAreaElement>(null);
@@ -159,6 +160,9 @@ export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, con
         </div>
       )}
       <div className="chat-composer-float__row">
+        {onOpenPublication && (
+          <Button variant="ghost" size="compact" onClick={() => onOpenPublication()}>发动态</Button>
+        )}
         {onSend && <IconButton icon="plus" label="添加附件" onClick={() => unavailable('添加附件')} />}
         {onSend && (
           <Button

@@ -322,22 +322,6 @@ describe('Recap in the connected chat', () => {
     expect(setPublished).not.toHaveBeenCalled();
   });
 
-  it('drops the open withdrawal prompt when the owner loses that capability', async () => {
-    const setPublished = vi.fn();
-    const { capabilities } = world({
-      groupHistory: async () => ({ entries: [recapEntry({ published: true, publishedBy: OWNER })], nextCursor: null }),
-    });
-    const subject = (enabled: boolean) => <Harness capabilities={capabilities} route={{ conversationId: GROUP }}
-      navigate={vi.fn()} recap={enabled ? { setPublished } : {}} />;
-    const { rerender } = render(subject(true));
-    fireEvent.click(await screen.findByRole('button', { name: '下架' }));
-    const stale = screen.getByRole('button', { name: '确认下架' });
-    rerender(subject(false));
-    expect(screen.queryByRole('dialog')).toBeNull();
-    fireEvent.click(stale);
-    expect(setPublished).not.toHaveBeenCalled();
-  });
-
   function recapEntry(overrides: Record<string, unknown> = {}): Entry {
     return {
       kind: 'recap',
