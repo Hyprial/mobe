@@ -370,6 +370,7 @@ export interface OrgDetail {
   /** Members data from the current detail read. Cached rows are not proof of a successful current read. */
   readonly membersStatus?: 'loading' | 'ready' | 'error';
   readonly rosterScope?: PendingRoster & { readonly deviceId: string };
+  readonly presentationRoster?: readonly OrgPerson[];
   readonly previousRoster?: readonly OrgPerson[];
   readonly people: readonly OrgPerson[] | null;
   readonly agents: readonly OrgAgentRecord[] | null;

@@ -74,9 +74,8 @@ export interface ViewedOrgDetail {
 export function useViewedOrgDetail(
   shell: Pick<OrgEntryShell, 'currentOrgId'>,
   routeOrgId: string | undefined,
-  tab?: OrgTab | OrgManageTab,
+  tab?: OrgTab | OrgManageTab | 'contacts',
   navigationInstance?: number,
-  
 ): ViewedOrgDetail {
   const { snapshot, gateway } = useOrgDomain();
   const viewedId = routeOrgId ?? resolveViewedOrgId(shell.currentOrgId, snapshot);
@@ -101,8 +100,9 @@ export function useViewedOrgDetail(
     visit.current = { scope, tab };
     setMembersRead({ scope, status: 'loading' });
     if (!listed || !loaded || viewedId === null || snapshot.status !== 'ready') return;
-    if (tab !== 'overview' && tab !== 'members' && tab !== 'machines' && tab !== 'roster' && tab !== 'contacts') return;
-    if (tab === 'contacts' && firstListing) return;
+    const tabName = tab as string | undefined;
+    if (tabName !== 'overview' && tabName !== 'members' && tabName !== 'machines' && tabName !== 'roster' && tabName !== 'contacts') return;
+    if (tabName === 'contacts' && firstListing) return;
     void gateway.refresh(viewedId, { requireApplied: true }).then(result => {
       if (visit.current?.scope === scope) setMembersRead({ scope, status: result.kind === 'ok' ? 'ready' : 'error' });
     });

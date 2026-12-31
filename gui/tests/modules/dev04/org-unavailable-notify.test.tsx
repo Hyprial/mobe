@@ -281,6 +281,7 @@ describe('a refusal is decided before anything opens', () => {
               ? { ...person, id: selfOwner, chatTargetId: 'user:u.ou_aaaaaaaaaaaaaaaa' } : person),
             machines: detail.machines!.map(row => row.mine ? { ...row, ownerLabel: selfOwner } : row),
             network: {
+              orgIds: [id], unavailableOrgs: [],
               selfDeviceId: machine.id, panes: { directory: true, mappedPeers: false, sidecar: false },
               devices: [{ id: machine.id, name: machine.hostname, owner: selfOwner, current: true, presence: 'online', updatedAt: '1' }],
               mappedPeers: null, sidecar: null, warnings: [],
