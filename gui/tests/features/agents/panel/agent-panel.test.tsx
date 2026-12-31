@@ -149,6 +149,7 @@ describe('Agent panel against the Contract Mock', () => {
     expect(screen.queryByRole('button', { name: '运行设置' })).toBeNull();
     await act(async () => finish());
     expect(screen.getByText('暂无资料')).toBeTruthy();
+    expect(screen.getByText('请在运行设置中选择资料库。')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '运行设置' }));
     expect(onOpenMembers).toHaveBeenCalledTimes(1);
     expect(library).toHaveBeenCalledWith('worker');

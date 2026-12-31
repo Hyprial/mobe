@@ -136,7 +136,7 @@ function LibraryBody({ library, onOpenMembers }: {
   if (library.status === 'error') return <ErrorState title="资料读取失败" message={library.message ?? ''} />;
   if (library.status === 'empty') {
     const action = onOpenMembers ? { label: '运行设置', onClick: onOpenMembers } : undefined;
-    return <EmptyState title="暂无资料" action={action} />;
+    return <EmptyState title="暂无资料" description="请在运行设置中选择资料库。" action={action} />;
   }
   return (
     <div className="agent-panel__library" role="list" aria-label="资料库">
