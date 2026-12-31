@@ -1,0 +1,171 @@
+"""Snapshot the selected member without changing its Cell, launch, or host."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import sqlite3
+
+from mobe.core.app.bootstrap.names import require_agent_name_available
+from mobe.core.app.terminals import terminal_errors
+from mobe.core.app.terminals.members import interrupted_connector, launch_resource_token, member_supervisor
+from mobe.core.app.terminals.supervisor.environment import validate_hc_socket_paths
+from mobe.core.domain.cells.interface import attached_earlier
+from mobe.core.runtime.harness import external_protocol as protocol
+from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
+from mobe.kernel import DaemonRequestError, ipc_errors
+
+from ..access import denied, local_subject
+from ..consent import Subject
+from ..selection import DispatchBusy, Selections
+
+
+def unavailable():
+    return DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "Cannot verify the current member. Check its status.")
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    agent: object | None
+    subject: Subject
+    login: int
+    version: str | None
+    legacy: bool
+    row: object | None
+    token: str | None
+    live: tuple
+    orgs: list
+
+    def _fingerprint(self, terminals):
+        return protocol.fingerprint(
+            self.subject.slot, self.version or "", self.token or "", str(self.legacy),
+            protocol.wire_bytes(self.row.to_json() if self.row else {}).decode(),
+            protocol.wire_bytes(terminals).decode(),
+            protocol.wire_bytes(self.orgs).decode(),
+        )
+
+    def _handles(self):
+        return sorted((r.key.role, r.ref, r.launch_id, r.core_id, r.spec_digest) for r in self.live)
+
+    @property
+    def key(self):
+        if not self.live or self.row.harness == "external":
+            return self._fingerprint(self._handles())
+        base = self._fingerprint([])
+        return ".".join([base, *(protocol.fingerprint(base, *handle) for handle in self._handles())])
+
+    def retiring(self, approved):
+        """Only after confirmation may a previously observed hc role already have stopped."""
+        if "." not in approved:
+            return approved == self._fingerprint(self._handles())
+        expected, *handles = approved.split(".")
+        actual, *remaining = self.key.split(".")
+        return actual == expected and set(remaining) <= set(handles)
+
+
+def _organizations(app, agent):
+    if agent:
+        return app.agent_org_listing({"name": agent.actor}, listed=None)["orgs"]
+    from mobe.core.edge.api import invoke_registered_request
+
+    rows = invoke_registered_request(app, "org.list", {})["orgs"]
+    return [{"org": row["name"], "spaceId": row["spaceId"], "listed": True}
+            for row in rows if row.get("role") is not None]
+
+
+def current_terminals(app, agent):
+    supervisor = member_supervisor(app)
+    if supervisor.core_absent():
+        return ()
+    keys = tuple(MemberTerminalKey(agent.agent_id, agent.actor, role) for role in ("tui", "app-server"))
+    records = supervisor.member_roles_snapshot(keys)
+    if records is None or any(r.evidence == TerminalEvidence.UNKNOWN for r in records):
+        raise unavailable()
+    live = tuple(r for r in records if r.evidence == TerminalEvidence.LIVE)
+    if (not all(r.launch_id and r.core_id and r.spec_digest and r.ref for r in live)
+            or len({r.key.role for r in live}) != len(live)
+            or len({(r.launch_id, r.core_id) for r in live}) > 1):
+        raise unavailable()
+    return live
+
+
+def current_launch(app, name, *, for_change=False):
+    """A stop is actionable only after the active launch payload no longer carries a provisional end."""
+    state = app.desired_state.load()
+    candidates = [r for r in state.harnesses if (r.member or r.name) == name]
+    if len(candidates) > 1 or any(row.name != name for row in candidates):
+        raise denied()
+    resources = {r.resource_key for r in state.lifecycle_resources if r.domain == "harness"
+                 and (r.payload.get("member") or r.payload.get("name")) == name}
+    if any(r.domain == "harness" and not r.completed and r.resource_key in resources
+           for r in state.lifecycle_receipts):
+        raise unavailable()
+    if not candidates:
+        if for_change and any(r.domain == "harness" and r.resource_key == f"harness:external:{name}"
+                              and r.active and interrupted_connector(app, r.resource_token)
+                              for r in state.lifecycle_resources):
+            raise unavailable()
+        return None, None
+    row, = candidates
+    token = launch_resource_token(state, row)
+    if for_change and row.harness == "external" and interrupted_connector(app, token):
+        raise unavailable()
+    if row.status == "running" and not token:
+        raise unavailable()
+    if for_change and row.harness == "external" and row.status == "stopped":
+        if not token or not any(
+            r.domain == "harness" and r.resource_key == f"harness:external:{name}" and r.active
+            and r.resource_token == token and r.payload == row.to_json() for r in state.lifecycle_resources
+        ):
+            raise unavailable()
+    return row, token
+
+
+def source_for(app, name, *, stopping=None):
+    with terminal_errors():
+        validate_hc_socket_paths(app.mobe_home)
+    require_agent_name_available(app, name)
+    agent = app.agents.get(name)
+    row, token = current_launch(app, name, for_change=True)
+    if agent is None:
+        principal = app._bound_grantor(app.owner)
+        if not principal or row or app.agents.native_actor(name) != name:
+            raise denied()
+        issuer, uid, login = principal
+        subject = Subject(issuer, uid, app.owner, app.node_id, "new", "unassigned", name)
+        return Source(None, subject, login, None, False, None, None, (), _organizations(app, None))
+    subject, login = local_subject(app, agent)
+    if name != subject.member:
+        raise denied()
+    choice = Selections(app.state_dir).get(subject)
+    if stopping and stopping != choice:
+        raise denied()
+    if choice and choice.phase == "stopping" and not stopping:
+        raise unavailable()
+    version = stopping.intent.previous if stopping else (choice.version if choice else None)
+    if row and row.pinned_owner not in (None, app.owner):
+        raise denied()
+    if row and row.harness == "external":
+        if not choice or row.connector_version != version:
+            raise denied()
+        recovering_stop = choice.phase == "needs-recovery" and row.status == "stopped"
+        if not stopping and choice.phase != "external" and not recovering_stop:
+            raise denied()
+    live = current_terminals(app, agent)
+    if live and (not row or row.headless or row.status != "running" or not token
+                 or row.harness != "codex" and any(r.key.role != "tui" for r in live)):
+        raise unavailable()
+    return Source(agent, subject, login, version, attached_earlier(agent),
+                  row, token, live, _organizations(app, agent))
+
+
+def guarded(call):
+    try:
+        return call()
+    except DaemonRequestError:
+        raise
+    except DispatchBusy:
+        raise unavailable() from None
+    except (PermissionError, TypeError, ValueError, KeyError):
+        raise denied() from None
+    except (OSError, sqlite3.Error, RuntimeError):
+        raise unavailable() from None

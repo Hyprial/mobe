@@ -1,0 +1,91 @@
+{
+ "schema": "mobe-golden/v1",
+ "group": "request_methods",
+ "scenario": "agent-connector",
+ "steps": [
+  {
+   "step": 1,
+   "method": "agent.connector.prepare",
+   "label": "no-local-operator",
+   "origin": null,
+   "params": {
+    "name": "alpha",
+    "operation": "setup",
+    "host": {
+     "host": "example",
+     "subject": "alpha",
+     "context": "primary",
+     "execution": "run",
+     "protocol": "mobe.external.v1",
+     "authorization": "1",
+     "capabilities": [
+      "accept",
+      "call",
+      "invalidate",
+      "lookup",
+      "route",
+      "untrusted-content"
+     ]
+    }
+   },
+   "error": {
+    "code": "LOCAL_OPERATOR_REQUIRED",
+    "message": "Communication setup requires local IPC."
+   }
+  },
+  {
+   "step": 2,
+   "method": "agent.connector.status",
+   "label": "no-local-operator",
+   "origin": null,
+   "params": {
+    "name": "alpha"
+   },
+   "error": {
+    "code": "LOCAL_OPERATOR_REQUIRED",
+    "message": "Communication setup requires local IPC."
+   }
+  },
+  {
+   "step": 3,
+   "method": "agent.connector.release",
+   "label": "no-local-operator",
+   "origin": null,
+   "params": {
+    "name": "alpha",
+    "operation": "release",
+    "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "error": {
+    "code": "LOCAL_OPERATOR_REQUIRED",
+    "message": "Communication setup requires local IPC."
+   }
+  },
+  {
+   "step": 4,
+   "method": "agent.connector.status",
+   "origin": "ipc",
+   "params": {
+    "name": "alpha"
+   },
+   "result": {
+    "ok": true,
+    "state": "unbound"
+   }
+  },
+  {
+   "step": 5,
+   "method": "agent.connector.status",
+   "label": "not-submitted",
+   "origin": "ipc",
+   "params": {
+    "name": "alpha",
+    "operation": "setup"
+   },
+   "result": {
+    "ok": true,
+    "state": "unknown"
+   }
+  }
+ ]
+}
