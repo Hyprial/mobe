@@ -485,7 +485,7 @@ function useChatProjection({
     toast,
     report: reportUnavailable,
     viewBlock: (blockId) => {
-      if (conversationId) navigate({ page: 'feed', block: { conversationId, blockId } });
+      if (conversationId) navigate({ page: 'feed', ...(route.orgId ? { orgId: route.orgId } : {}), block: { conversationId, blockId } });
     },
     onMutated: refreshActiveHistory,
   });

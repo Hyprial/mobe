@@ -72,7 +72,7 @@ export type GuiRoute =
     }
   | { readonly page: 'agent-edit'; readonly agentId: string; readonly tab?: AgentEditTab; readonly focusTitle?: true; readonly chooseModel?: true }
   | { readonly page: 'avatar'; readonly subject: AvatarPageSubject }
-  | { readonly page: 'feed'; readonly filter?: FeedFilter; readonly block?: FeedBlockRef; readonly shareLink?: string }
+  | { readonly page: 'feed'; readonly filter?: FeedFilter; readonly block?: FeedBlockRef; readonly shareLink?: string; readonly orgId?: string }
   | { readonly page: 'notifications' }
   | { readonly page: 'device'; readonly deviceId?: string; readonly section?: DeviceSection; readonly returnToProviders?: true; readonly providerSetup?: 'api-key' | 'subscription' }
   | { readonly page: 'settings'; readonly section?: SettingsSection }

@@ -43,11 +43,11 @@ type FeedContext = RouteContext<FeedPorts>;
 type FeedPageRoute = Extract<GuiRoute, { page: 'feed' }>;
 
 /** The organisation the feed asks the daemon about. */
-export function viewedOrg(ctx: FeedContext, snapshot?: OrgDomainSnapshot): string | null | undefined {
+export function viewedOrg(ctx: FeedContext, snapshot?: OrgDomainSnapshot, requestedOrgId?: string): string | null | undefined {
   const resolved = snapshot ?? useOrgDomain().snapshot;
-  if (resolved.status === 'unwired') return ctx.shell.currentOrgId;
+  if (resolved.status === 'unwired') return requestedOrgId ?? ctx.shell.currentOrgId;
   if (resolved.orgs === null) return undefined;
-  return resolveViewedOrgId(ctx.shell.currentOrgId, resolved);
+  return resolveViewedOrgId(requestedOrgId ?? ctx.shell.currentOrgId, resolved);
 }
 
 function servedFeed(ctx: Pick<FeedContext, 'ports' | 'canCall'>): FeedApi | undefined {
@@ -60,7 +60,7 @@ function servedNotifications(ctx: Pick<FeedContext, 'ports' | 'canCall'>): Notif
 
 function FeedGate({ ctx, route }: { readonly ctx: FeedContext; readonly route: FeedPageRoute }) {
   const { snapshot, gateway } = useOrgDomain();
-  const org = viewedOrg(ctx, snapshot);
+  const org = viewedOrg(ctx, snapshot, route.orgId);
   if (org === undefined) {
     return (
       <ShellPage title="动态">
