@@ -62,7 +62,7 @@ NEW_SUBMODULES = {
     "runtime": ("agent", "harness", "ports"),
     "edge": ("api", "adapters", "services"),
     "edge.adapters": ("harness", "provider", "storage", "transport", "platform"),
-    "edge.adapters.harness": ("agent_sdk", "agy", "claude", "codex", "pi", "python_worker"),
+    "edge.adapters.harness": ("agent_sdk", "agy", "claude", "codex", "external", "pi", "python_worker"),
     "edge.adapters.platform": (
         "channel", "common", "contracts", "dingtalk", "discord", "imessage", "lark", "mail",
         "matrix", "qq", "registry", "slack", "telegram", "wecom", "weixin", "whatsapp", "worker",

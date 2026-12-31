@@ -44,7 +44,7 @@ export interface GroupPanelModel {
   readonly removal: {
     readonly id: string;
     readonly name: string;
-    readonly status: 'pending' | 'rejected' | 'unknown' | 'absent';
+    readonly status: 'pending' | 'rejected' | 'unknown';
     readonly notice: string;
   } | null;
   readonly title: string;
@@ -92,7 +92,7 @@ export interface GroupPanelActions {
   readonly onRemove?: (memberId: string) => void;
   readonly onConfirm: () => void;
   readonly onCancelConfirm: () => void;
-  readonly onRetryRemove?: () => void;
+  readonly onVerify?: () => void;
   readonly onDismissRemove?: () => void;
   readonly onApplyAgent?: () => void;
   readonly onSearchCandidates?: (query: string) => void;
@@ -101,7 +101,6 @@ export interface GroupPanelActions {
   readonly onCancelAdd?: () => void;
   readonly onRetryCandidates?: () => void;
   readonly onRefreshRoster?: () => void;
-  readonly onRetryMember?: () => void;
   readonly onDismissMember?: () => void;
   readonly onTogglePublish?: (memberId: string, canPublish: boolean) => void;
 }

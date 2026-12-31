@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { historyId } from '../../../../scripts/user-dm-acceptance.mjs';
+
+export function checkPosted(info, expected, { params, result }, row) {
+  assert.equal(params.conversationId, info.group);
+  assert.equal(params.replyTo, expected.quote?.messageId);
+  assert.deepEqual(params.mentions ?? [], expected.mentions);
+  assert.equal(result.actingPrincipal, 'user:' + info.uidB);
+  assert.equal(params.message, expected.text);
+  assert.equal(result.conversationId, info.group);
+  assert.equal(row.messageId, result.messageId);
+  assert.equal(row.conversationId, info.group);
+  assert.equal(row.from, 'user:' + info.uidB);
+  if (row.author !== undefined) assert.equal(row.author, row.from);
+  assert.equal(row.message, expected.text);
+  assert.deepEqual(row.mentions ?? [], expected.mentions);
+  assert.deepEqual(row.replyTo, expected.quote);
+}
+
+export function quoteRow(item) {
+  const shown = node => Boolean(node?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+    node.getBoundingClientRect().width && node.getBoundingClientRect().height);
+  const body = item.querySelector('.chat-message__bubble');
+  const buttons = [...item.querySelectorAll('.chat-message__quote')];
+  const author = node => node.querySelector('.chat-message__quote-author');
+  const excerpt = node => node.querySelector('.chat-message__quote-text');
+  return {
+    rendered: {
+      body: shown(body) ? body.innerText : null,
+      button: buttons.every(shown),
+      author: buttons.every(node => shown(author(node))),
+      excerpt: buttons.every(node => shown(excerpt(node))),
+    },
+    previews: buttons.map(node => ({
+      id: node.dataset.quoteId, name: author(node)?.textContent, excerpt: excerpt(node)?.textContent,
+    })),
+  };
+}
+
+export function checkQuotePreview(previews, quote, name, rendered, text) {
+  assert.equal(rendered.body, text);
+  if (quote) assert.ok(rendered.button && rendered.author && rendered.excerpt);
+  assert.deepEqual(previews, quote
+    ? [{ id: quote.messageId, name, excerpt: quote.excerpt }]
+    : []);
+}
+
+export function receivedPage(info, side, calls, receipt) {
+  const writer = side === 'A' ? 'B' : 'A';
+  const success = method => calls.filter(c => c.method === method && c.answer?.ok);
+  const heads = success('conversations.list').flatMap(c => c.answer.result.conversations);
+  for (const call of success('conversations.history')) {
+    const page = call.answer.result;
+    if (historyId(info, side, writer, heads, [page], receipt.messageId) !== receipt.messageId) continue;
+    assert.ok(call.params.conversationId);
+    assert.equal(call.params.conversationId, page.conversationId);
+    assert.equal(page.legacyConversationId, receipt.conversationId);
+    return page;
+  }
+}
+
+const marks = (calls, group, id) => calls.filter(c => c.method === 'conversations.read.mark' &&
+  c.params.conversationId === group && c.params.throughMessageId === id);
+
+export function beforeOpen(calls, group, id) {
+  assert.equal(marks(calls, group, id).length, 0);
+  return calls.length;
+}
+
+export function watchRead(button, { group, id }) {
+  const events = [];
+  const click = event => {
+    if (event.isTrusted && event.composedPath().includes(button)) events.push('click');
+  };
+  const original = window.fetch;
+  function observe(input, init) {
+    const url = new URL(input instanceof Request ? input.url : input, location.href);
+    if (url.origin === location.origin && url.pathname === '/daemon/request/conversations.read.mark' &&
+      init?.method === 'POST' && typeof init.body === 'string') {
+      const params = JSON.parse(init.body);
+      if (params.conversationId === group && params.throughMessageId === id) {
+        const bubble = document.querySelector('section[data-page="chat"] li[data-message-id="' +
+          CSS.escape(id) + '"] .chat-message__bubble');
+        const rect = bubble?.getBoundingClientRect();
+        if (bubble?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+          rect.width && rect.height && rect.bottom > 0 && rect.top < innerHeight &&
+          rect.right > 0 && rect.left < innerWidth) events.push('visible');
+        events.push('request');
+      }
+    }
+    return Reflect.apply(original, this, arguments);
+  }
+  window.addEventListener('click', click, true);
+  window.fetch = observe;
+  return {
+    events,
+    close() {
+      window.removeEventListener('click', click, true);
+      if (window.fetch === observe) window.fetch = original;
+    },
+  };
+}
+
+export function readConfirmed(calls, group, id, since, events) {
+  const matching = marks(calls.slice(since), group, id);
+  if (!matching.length) return false;
+  assert.equal(matching.length, 1);
+  const [call] = matching;
+  if (!call?.answer) return false;
+  assert.deepEqual(events, ['click', 'visible', 'request']);
+  assert.equal(call.answer.ok, true);
+  assert.equal(call.answer.result.conversationId, group);
+  assert.equal(call.answer.result.lastReadMessageId, id);
+  assert.equal(call.answer.result.unreadCount, 0);
+  return true;
+}

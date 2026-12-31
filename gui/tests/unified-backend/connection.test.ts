@@ -85,6 +85,64 @@ describe('shared backend connection', () => {
     ]);
   });
 
+  it.each([
+    ['incompatible', 'METHOD_INCOMPATIBLE'],
+    ['available', 'WRITE_METHOD_UNVERIFIED'],
+  ] as const)('preserves a projected write refusal for %s without blocking siblings', async (state, code) => {
+    const invoke = vi.fn().mockResolvedValue({});
+    const connection = createBackendConnection({ invoke }, {
+      ...descriptor,
+      methods: [
+        { name: 'message.send', callable: false, state, mutates: true },
+        { name: 'conversations.post', callable: true, state: 'available', mutates: true },
+        { name: 'daemon.status', callable: true, state: 'available', mutates: false },
+      ],
+      verifiedWrites: ['conversations.post'],
+    });
+    const send = { to: ['agent://a1'], conversationId: 'c.1', message: 'hello', summary: 'hello', idempotencyKey: 'send-1' };
+    await expect(connection.client.message.send(send)).rejects.toMatchObject({
+      code, dispatch: 'not-dispatched', diagnostics: { method: 'message.send', attempts: 0 },
+    });
+    expect(connection.methodStatus('message.send')).toMatchObject({ available: false, code });
+    expect(connection.methodAccess('message.send')).toMatchObject({ available: false, code });
+    expect(invoke).not.toHaveBeenCalled();
+    await connection.client.daemon.status({});
+    await connection.client.conversations.post({ conversationId: 'c.2', message: 'hello', summary: 'hello', idempotencyKey: 'post-1' });
+    expect(invoke.mock.calls.map(([method]) => method)).toEqual(['daemon.status', 'conversations.post']);
+  });
+
+  it('reports an incompatible subscription without opening a stream', async () => {
+    const stream = vi.fn();
+    const connection = createBackendConnection({ invoke: vi.fn(), stream }, {
+      ...descriptor,
+      methods: [{ name: 'daemon.subscribe', mode: 'server-stream', callable: false, state: 'incompatible', mutates: false }],
+      verifiedWrites: [],
+    });
+    expect(connection.watchHistory).toBeUndefined();
+    await expect(connection.client.daemon.subscribe({}, new AbortController().signal, vi.fn())).resolves.toBe('refused');
+    expect(stream).not.toHaveBeenCalled();
+    expect(connection.methodAccess('daemon.subscribe')).toMatchObject({ available: false, code: 'METHOD_INCOMPATIBLE' });
+  });
+
+  it.each([
+    ['not-ready', []],
+    ['retired', []],
+    ['available', undefined],
+    ['available', ['org.delete']],
+  ] as const)('keeps non-callable writes closed for state %s and verification %j', async (state, verifiedWrites) => {
+    const invoke = vi.fn();
+    const connection = createBackendConnection({ invoke }, {
+      ...descriptor,
+      methods: [{ name: 'org.delete', callable: false, state, mutates: true }],
+      ...(verifiedWrites === undefined ? {} : { verifiedWrites }),
+    });
+    expect(connection.methodAccess('org.delete')).toMatchObject({ available: false, code: 'METHOD_NOT_CALLABLE' });
+    await expect(connection.client.org.delete({ org: 'group-test' })).rejects.toMatchObject({
+      code: 'METHOD_NOT_CALLABLE', dispatch: 'not-dispatched',
+    });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it('passes an uncertain write error unchanged without retry or rollback', async () => {
     const failure = new TransportError('network', 'NETWORK_ERROR', 'response lost', diagnostics);
     const invoke = vi.fn().mockRejectedValue(failure);

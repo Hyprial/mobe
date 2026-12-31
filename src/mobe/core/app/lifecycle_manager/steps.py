@@ -210,6 +210,7 @@ def _command(
     if step.domain == "harness":
         if operation == "ensure":
             return EnsureHarnessCommand(correlation, spec.harness, spec.retained_stopped, spec.defer_handover)
+        rollback = direction == "compensation" and step.name == "harness.ensure" and spec.harness.harness == "external"
         return RemoveHarnessCommand(
             correlation,
             spec.harness.harness,
@@ -217,7 +218,7 @@ def _command(
             interruption_reason=spec.interruption_reason,
             member=spec.harness.member,
             keep_intent=spec.keep_intent,
-            restore_stopped=spec.retained_stopped,
+            restore_stopped=spec.connector_stop() if rollback else spec.retained_stopped,
             expected_launch_attempt=spec.expected_launch_attempt,
             retire_observed_harness=spec.retire_observed_harness,
         )
@@ -371,6 +372,7 @@ def _spec_from_payload(raw: dict[str, object]) -> LifecycleSpec:
             model=_optional_str(harness.get("model")),
             member=_optional_str(harness.get("member")),
             model_binding=harness.get("modelBinding"),
+            connector_version=_optional_str(harness.get("connectorVersion")),
         ),
         route=RouteSpec(
             str(route["route_id"]),

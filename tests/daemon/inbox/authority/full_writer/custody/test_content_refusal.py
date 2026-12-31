@@ -82,6 +82,7 @@ def _cases():
         (p.EmitAlarmCommand(c, Alarm("a", "m", "c", m.sender, r, _WRONG_TYPE, "agent")), p.AlarmCompleted),
         (p.ReserveMemberDelivery(c, r, "m", "l", "d", (m.message_id,), (r,), None, _BIG), p.MemberDeliveryResult),
         (p.RetryMemberDelivery(c, r, "m", "d", _BIG), p.MemberDeliveryResult),
+        (p.ExpireMemberRetries(c, r, _WRONG_TYPE), p.BoolMutationCompleted),
         (p.ConfirmMemberDelivery(c, r, "m", "l", "d", _BIG, "t"), p.BoolMutationCompleted),
         (p.CompleteMemberTurnsCommand(c, r, "m", "l", (("r", _BIG),), "completed", 15, "d"), p.MemberTurnsCompleted),
         (p.AckMemberTurnCommand(c, _WRONG_TYPE), p.BoolMutationCompleted),
