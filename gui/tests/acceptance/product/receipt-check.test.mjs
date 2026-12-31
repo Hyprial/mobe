@@ -39,6 +39,21 @@ it('F28.03 只核对原对话中的提及与关联回复，分页不重发', asy
   }
 });
 
+it.each([
+  [{ nextCursor: 'legacy' }, 'legacy'],
+  [{ nextCursor: 'legacy', nextOlderCursor: null }, null],
+  [{ nextCursor: 'legacy', nextOlderCursor: 'older' }, 'older'],
+])('F28.03 旧页游标仅在未提供时回退 %j', async (cursors, next) => {
+  const reads = [];
+  const history = async (_, cursor) => {
+    reads.push(cursor);
+    return cursor ? page(original) : { ...page(), ...cursors };
+  };
+  const result = await messageRecheck({ history }, 'doc')('selected', '原文');
+  expect(reads).toEqual(next ? [undefined, next] : [undefined]);
+  expect(result).toBe(next ? '已写入原对话' : null);
+});
+
 it('F28.03 拒绝错会话、缺失和重复的回执证据', () => {
   const proof = { params: { conversationId: 'doc' }, answer: { ok: true, result: {
     ...page(original), ok: true, conversationId: 'doc',
@@ -118,7 +133,7 @@ it('F28.03 临时故障不撤权，详情关闭后明确拒绝仍交给控制器
   const denied = [];
   const controller = new AbortController();
   const check = code => messageRecheck({ history: async () => { throw { code }; } }, 'doc',
-    () => ({ granted() {}, denied(error) { denied.push(error.code); return true; } }))('selected', '原文', true, controller.signal);
+    () => ({ current: () => true, granted() {}, denied(error) { denied.push(error.code); return true; } }))('selected', '原文', true, controller.signal);
   await expect(check('REQUEST_TIMEOUT')).rejects.toMatchObject({ code: 'REQUEST_TIMEOUT' });
   expect(denied).toEqual([]);
   expect(await check('CONVERSATION_NOT_FOUND')).toBeNull();

@@ -814,7 +814,7 @@ export class ConnectedChatController {
     const fresh = () => this.isReading(targetId, epoch) && this.snapshot.entries[targetId]?.conversationId === conversationId;
     const reset = kind === 'reset' || (kind === 'retry' && !historyNeedsRetry(entry));
     const retry = reset ? 'reset' : 'history';
-    const access = this.reads.beginAccess();
+    const access = this.reads.observePages(fresh);
     try {
       if (!conversationId) {
         await this.findDirectDocument(targetId, entry, fresh);
@@ -832,7 +832,7 @@ export class ConnectedChatController {
         return;
       }
       const incomplete = await refreshHistory({
-        read: (...query) => history(documentId, ...query),
+        read: (...query) => access.read(() => history(documentId, ...query)),
         current: () => this.snapshot.entries[targetId],
         fresh,
         apply: (query, page) => this.applyPage(targetId, query, page, query[1] === 'older'),
@@ -846,10 +846,8 @@ export class ConnectedChatController {
         }),
       }, reset, entry.messages);
       if (!fresh()) return;
-      if (!incomplete) {
-        if (this.snapshot.entries[targetId].recordAvailable !== false) access.granted();
-        this.reads.settled();
-      } else if (!this.reads.retry(retry)) this.entry(targetId, { historyError: HISTORY_RETRY_NOTICE });
+      if (!incomplete) this.reads.settled();
+      else if (!this.reads.retry(retry)) this.entry(targetId, { historyError: HISTORY_RETRY_NOTICE });
     } catch (error) {
       if (!fresh() || access.superseded(error)) return;
       const refusal = methodRefusal(error);
