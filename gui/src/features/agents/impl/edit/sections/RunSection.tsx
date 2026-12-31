@@ -42,6 +42,11 @@ export function RunSection({ run, actions }: RunSectionProps) {
               <dd className="agent-edit__mono">{run.cwd || '—'}</dd>
             </div>
           ) : null}
+          {run.cwdVisible && !run.cwdEditable && run.runState?.startsWith('运行中') ? (
+            <div role="status">
+              Agent 运行中，工作目录只读。请先停止 Agent 后再修改。
+            </div>
+          ) : null}
           <div>
             <dt>凭据</dt>
             <dd>

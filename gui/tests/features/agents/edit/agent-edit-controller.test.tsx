@@ -1866,7 +1866,7 @@ it('does not expose the cwd input while the owned Agent is running', async () =>
     ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row] },
   });
   await waitFor(() => expect(result.current.model.status).toBe('ready'));
-  expect(result.current.model.run.cwdVisible).toBe(false);
+  expect(result.current.model.run.cwdVisible).toBe(true);
   expect(result.current.model.run.cwdEditable).toBe(false);
   expect(result.current.actions.onCwd).toBeUndefined();
 });

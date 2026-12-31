@@ -737,6 +737,16 @@ describe('AgentEditView', () => {
     expect(screen.queryByText('~/private')).toBeNull();
   });
 
+  it('explains that a running Agent directory is read-only until it is stopped', () => {
+    inShell(<AgentEditView model={model({
+      tab: 'run', cwd: '~/running', cwdVisible: true, cwdEditable: false, runState: '运行中 · 本机',
+    })} actions={actions()} />);
+    expect(screen.getByText('~/running')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('工作目录只读');
+    expect(screen.getByRole('status')).toHaveTextContent('请先停止 Agent 后再修改');
+    expect(screen.queryByLabelText('工作目录')).toBeNull();
+  });
+
   it('shows deliberate recovery actions after an unknown create', () => {
     const onRetryCreate = vi.fn();
     const onDiscard = vi.fn();

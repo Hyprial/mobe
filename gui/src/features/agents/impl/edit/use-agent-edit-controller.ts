@@ -326,7 +326,6 @@ function cwdEditableOf(row: AgentDirectoryRow | null, sessionIdentity: string | 
 function cwdVisibleOf(row: AgentDirectoryRow | null, sessionIdentity: string | null | undefined): boolean {
   if (!row || !row.agentId || !row.owner || !principalOf(sessionIdentity)) return false;
   if (row.deleting || !row.host || row.host === UNKNOWN_AGENT_HOST) return false;
-  if (row.runState.runtime !== 'offline') return false;
   return principalOf(row.owner) === principalOf(sessionIdentity);
 }
 
