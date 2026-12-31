@@ -340,6 +340,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
       confirmedSeenIds.add(eventId);
       if (mutation !== seenMutationGeneration || listGeneration !== generation) {
         const items = visibleItems(state.items);
+        presentationTokens.delete(eventId);
         if (mutation !== seenMutationGeneration) {
           if (state.status === 'ready') {
             set({ items, status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status });

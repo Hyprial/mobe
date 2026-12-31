@@ -715,6 +715,28 @@ describe('notifications adapter and store', () => {
     expect(store.get().items[0].unseen).toBe(false);
   });
 
+  it('does not resend a single seen after a concurrent list refresh', async () => {
+    let releaseSeen: () => void = () => {};
+    const seenGate = new Promise<void>((resolve) => { releaseSeen = resolve; });
+    const seen = vi.fn(async () => {
+      await seenGate;
+      return { status: 'ok' as const, value: { unseenCount: THREE.length - 1 } };
+    });
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok' as const, value: { items: THREE, nextCursor: null } }),
+      seen,
+      status: async () => ({ status: 'ok' as const, value: { unseenCount: THREE.length - 1 } }),
+    };
+    const store = notificationsStoreFor(port);
+    await store.load();
+    const marking = store.markSeen(THREE[0].id);
+    const refreshing = store.load();
+    releaseSeen();
+    await Promise.all([marking, refreshing]);
+    await store.markSeen(THREE[0].id);
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a later unseen item counted when an older batch acknowledgement returns zero', async () => {
     let releaseSeen: () => void = () => {};
     const seenGate = new Promise<void>((resolve) => { releaseSeen = resolve; });
