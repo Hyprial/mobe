@@ -1,17 +1,15 @@
 """E2E-032: switching the viewed organization on the org page of ``mobe gui``.
 
-Decision record (2026-11-21):
-- Acceptance row 4 (old id F3) of
-  docs/design/gui-single-launch-plans-2026-11-15/1e-4-stage-f-acceptance.md,
-  restated for dev as of this date in 32-org-switch-browser.md: the top-level
-  机器 tab is gone (the machine list is 成员 → 设备, the refresh action sits on
-  the 成员 header) and the two organizations come from two local
+Decision record (2026-12-29):
+- Acceptance row 4 of the GUI launch plan follows the sidebar switcher,
+  the selected roster and the automatic refresh on entering the 机器 tab.
+  The two organizations come from two local
   ``mobe org create`` calls on the isolated home, not from joining.
 - Request-level claims (which daemon methods the page calls, with which
   ``org``) and boundary booleans (no cross-origin HTTP requests, no
   ``Authorization`` header, no ``grant=`` in request URLs) are the core of
   the row; visible claims are limited to facts the isolated daemon produces
-  every time (the viewed org id, the page title, the refresh button). No
+  every time (the viewed org id, the page title, the owner and the machine panel). No
   machine name is asserted.
 - ``fixture`` parses the two ``org create --json`` responses' ``org`` ids and
   asserts they are two distinct non-empty strings whose set equals ``org.list``.
@@ -132,9 +130,14 @@ def fixture(session: GuiSession, nonce: str) -> dict[str, Any]:
         or set(ids) != set(created_ids)
     ):
         raise AssertionError(f"org.list ids {ids!r} did not match created org ids {created_ids!r}")
+    by_id = {row["org"]: row for row in rows}
+    for org_id, name in zip(created_ids, names, strict=True):
+        row = by_id[org_id]
+        if row.get("name") != name or not row.get("spaceId") or org_id != f"group-{row['spaceId']}":
+            raise AssertionError(f"org.list returned an unexpected name or directory for {org_id}")
     return {"homeOwner": home["owner"], "orgIds": ids,
             "orgNames": names, "created": [sorted(item) for item in created],
-            "listRows": [{key: row.get(key) for key in ("org", "kind", "role", "state", "current")}
+            "listRows": [{key: row.get(key) for key in ("org", "name", "spaceId", "kind", "role", "state", "current")}
                          for row in rows]}
 
 
@@ -149,63 +152,83 @@ def assertions(report: Report, world: dict[str, Any], browser: dict[str, Any]) -
     requests: list[dict[str, Any]] = browser.get("requests") or []
     facts: dict[str, Any] = browser.get("facts") or {}
     org_ids: list[str] = world["orgIds"]
+    rows = {row["org"]: row for row in world["listRows"]}
+    before = facts.get("viewedBefore")
     target = facts.get("target")
+
+    def answered(entry: dict[str, Any]) -> bool:
+        return entry.get("status") == 200 and entry.get("ok") is True
 
     def reached() -> str:
         options = facts.get("selectorOptions") or []
         assert facts.get("handoffConsumed") is True, "the handoff was not consumed"
-        assert len(options) == 2, f"查看组织 should offer both orgs: {options}"
-        assert facts.get("viewedBefore") in org_ids and target in org_ids, facts
-        return f"viewedBefore={facts['viewedBefore']} target={target} options={options}"
+        assert len(options) == 2 and set(options) == set(org_ids), f"unexpected switcher rows: {options}"
+        assert before != target and before in org_ids and target in org_ids, facts
+        assert facts.get("titleBefore") == rows[before]["name"], facts
+        return f"viewedBefore={before} target={target} options={options}"
+
+    def single(phase: str, method: str) -> dict[str, Any]:
+        entries = of(requests, phase, method)
+        assert len(entries) == 1 and answered(entries[0]), f"expected one successful {phase} {method}: {entries}"
+        return entries[0]
+
+    def target_detail(phase: str) -> None:
+        network = single(phase, "org.network")
+        assert network.get("org") == target, f"wrong {phase} scope: {network}"
+        roster = single(phase, "orgfs.members")
+        expected = rows[target]["spaceId"]
+        assert roster.get("summary", {}).get("spaceIds") == [expected], f"wrong {phase} roster: {roster}"
 
     def switch_loads_detail() -> str:
-        networks = of(requests, "switch", "org.network")
-        assert networks, "no org.network after the switch"
-        wrong = [entry for entry in networks if entry.get("org") != target]
-        assert not wrong, f"org.network after the switch named another org: {wrong}"
-        assert any(entry.get("status") == 200 and entry.get("ok") is True for entry in networks), \
-            f"no answered org.network for the switched org: {networks}"
-        foreign = [entry for entry in of(requests, method="org.network")
-                   if entry.get("org") not in org_ids]
+        assert single("open", "org.network").get("org") == before, "wrong initial organisation"
+        target_detail("switch")
+        foreign = [entry for entry in of(requests, method="org.network") if entry.get("org") not in org_ids]
         assert not foreign, f"org.network carried an id the daemon did not list: {foreign}"
-        return f"org.network(switch)={[entry.get('org') for entry in networks]}"
+        return f"switch org.network=1 orgfs.members=1 target={target}"
 
-    def no_overview_detour() -> str:
-        detour = of(requests, "switch", "org.list") + of(requests, "members", "org.list")
-        assert not detour, f"the switch went through the overview refresh: {detour}"
-        return "org.list(switch,members)=0"
+    def selection_check() -> str:
+        listing = single("switch", "org.list")
+        methods = [entry["method"] for entry in of(requests, "switch")
+                   if entry.get("method") in {"org.list", "org.network", "orgfs.members"}]
+        assert methods == ["org.list", "org.network", "orgfs.members"], (
+            f"selection order: {methods}, list summary: {listing.get('summary')}"
+        )
+        assert facts.get("pageBefore") and facts.get("pageAfterSelection") == facts["pageBefore"], facts
+        return "switch org.list=1 before target network and roster"
 
     def shows_second_org() -> str:
-        assert facts.get("titleAfter") == facts.get("targetLabel"), facts
-        for key in ("viewedInMembers", "viewedAfterRefresh"):
-            assert facts.get(key) == target, f"{key}={facts.get(key)!r} target={target!r}"
-        return f"title={facts.get('titleAfter')!r}"
+        assert not of(requests, "roster", "org.list"), "unexpected list refresh when opening the roster"
+        target_detail("roster")
+        assert facts.get("targetLabel") == facts.get("titleAfter") == rows[target]["name"], facts
+        assert facts.get("viewedInMembers") == target, facts
+        assert facts.get("ownerVisible") is True, facts
+        return f"roster org.list=0 org.network=1 orgfs.members=1 target={target} owner visible"
 
-    def members_refresh() -> str:
-        assert facts.get("membersRefreshVisible") is True and facts.get("membersRefreshEnabled") is True, facts
-        assert facts.get("topLevelMachinesTab") == 0, "a top-level 机器 tab is back"
-        lists = of(requests, "refresh", "org.list")
-        networks = of(requests, "refresh", "org.network")
-        assert lists, "刷新 on 成员 sent no org.list"
-        assert any(entry.get("org") == target for entry in networks), \
-            f"刷新 on 成员 did not reread the viewed org: {networks}"
-        return f"refresh org.list={len(lists)} org.network={[entry.get('org') for entry in networks]}"
+    def machines_refresh() -> str:
+        assert facts.get("topLevelMachinesTab") == 1, facts
+        assert facts.get("machinesEnabled") is True and facts.get("machinesSelected") is True, facts
+        assert facts.get("machinesPanelVisible") is True, facts
+        assert facts.get("viewedAfterRefresh") == target, facts
+        assert facts.get("titleAfterRefresh") == rows[target]["name"], facts
+        single("refresh", "org.list")
+        target_detail("refresh")
+        return f"refresh org.list=1 org.network=1 orgfs.members=1 target={target}"
 
-    def no_fetch() -> str:
-        fetches = of(requests, method="org.fetch")
-        assert not fetches, f"org.fetch was sent: {fetches}"
+    def read_only() -> str:
+        unexpected = [entry for entry in requests if entry.get("method") in {"org.fetch", "org.use"}]
+        assert not unexpected, f"unexpected organisation requests: {unexpected}"
         boundary = browser.get("boundary")
         assert isinstance(boundary, dict), f"browser boundary missing: {boundary!r}"
         for key in ("crossOrigin", "hasAuthorization", "hasGrantInUrl"):
             assert boundary.get(key) is False, f"boundary.{key}={boundary.get(key)!r}: {boundary}"
-        return f"org.fetch=0 of {len(requests)} daemon requests; boundary={boundary}"
+        return f"org.fetch=0 org.use=0 of {len(requests)} daemon requests; boundary={boundary}"
 
     report.check("OS-01", ("OS-00",), reached)
     report.check("OS-02", ("OS-01",), switch_loads_detail)
-    report.check("OS-03", ("OS-01",), no_overview_detour)
+    report.check("OS-03", ("OS-01",), selection_check)
     report.check("OS-04", ("OS-02",), shows_second_org)
-    report.check("OS-05", ("OS-04",), members_refresh)
-    report.check("OS-06", ("OS-01",), no_fetch)
+    report.check("OS-05", ("OS-04",), machines_refresh)
+    report.check("OS-06", ("OS-00",), read_only)
 
 
 def run() -> int:
@@ -245,6 +268,7 @@ def run() -> int:
                             "handoffPath": session.startup["handoffPath"],
                             "origin": session.startup["origin"],
                             "orgIds": world["orgIds"],
+                            "owner": world["homeOwner"],
                             "screenshotPath": str(out / "org-switch.png"),
                         }, BROWSER_SECONDS)
                     except AssertionError as error:

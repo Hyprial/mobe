@@ -62,7 +62,7 @@ describe('external membership changes', () => {
     m.respond(listed);
     fireEvent.click(entry());
     expect(await current()).toHaveTextContent('two');
-    expect(await screen.findByRole('button', { name: '组织名册 · two' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '查看 two' })).toBeInTheDocument();
     expect(dialog()).toBeNull();
     expect(m.reads()).toBe(2);
   });
@@ -82,7 +82,7 @@ describe('external membership changes', () => {
     await act(async () => finish(listed()));
     expect(m.reads()).toBe(2);
     expect(await current()).toHaveTextContent('two');
-    fireEvent.click(await screen.findByRole('button', { name: '组织名册 · two' }));
+    fireEvent.click(await screen.findByRole('button', { name: '查看 two' }));
     await waitFor(() => expect(harnessRoute()).toMatchObject({ page: 'org', orgId: 'group-two', tab: 'members' }));
     expect(m.port.calls.filter(c => ['org.create', 'org.join', 'org.use'].includes(c.method))).toEqual([]);
   });

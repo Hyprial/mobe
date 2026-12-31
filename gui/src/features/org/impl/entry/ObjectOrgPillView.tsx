@@ -24,11 +24,14 @@ export function ObjectOrgPillView({ controller }: { readonly controller: ObjectO
   }
   const label = model.more > 0 ? `组织 ${model.name}，另有 ${model.more} 个` : `组织 ${model.name}`;
   return (
-    <Button variant="ghost" size="sm" className="org-object-pill" aria-label={label} onClick={() => onOpen(model.orgId)}>
-      <Avatar subject={{ kind: 'org', name: model.name }} size={18} decorative />
-      <TruncatedText className="org-object-pill__name">{model.name}</TruncatedText>
-      {model.more > 0 ? <span className="org-object-pill__more" aria-hidden="true">+{model.more}</span> : null}
-    </Button>
+    <>
+      {model.account && <TruncatedText>{`@${model.account}`}</TruncatedText>}
+      <Button variant="ghost" size="sm" className="org-object-pill" aria-label={label} onClick={() => onOpen(model.orgId)}>
+        <Avatar subject={{ kind: 'org', name: model.name }} size={18} decorative />
+        <TruncatedText className="org-object-pill__name">{model.name}</TruncatedText>
+        {model.more > 0 ? <span className="org-object-pill__more" aria-hidden="true">+{model.more}</span> : null}
+      </Button>
+    </>
   );
 }
 

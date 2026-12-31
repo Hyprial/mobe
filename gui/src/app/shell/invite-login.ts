@@ -64,7 +64,8 @@ export function useInviteLogin(store: InviteLogin, account: ReturnType<typeof us
   const state = useSyncExternalStore(store.subscribe, store.get);
   const view = useRef(null);
   const { account: current, device, endedLogins } = account.snapshot;
-  const owner = current.status === 'authenticated' ? current.owner : undefined;
+  const expired = current.status === 'authenticated' && current.loginExpired === true;
+  const owner = current.status === 'authenticated' && !expired ? current.owner?.trim() || undefined : undefined;
   const pending = state?.kind === 'login' ? state : null;
   const endedLogin = endedLogins?.find(row => row.operationId === pending?.operationId);
   const onPage = pending?.intent.page === page;
@@ -84,8 +85,9 @@ export function useInviteLogin(store: InviteLogin, account: ReturnType<typeof us
       let reason: string | undefined;
       if (!onPage) reason = '已离开登录页面，';
       else if (account.statusLoaded) {
-        if (pending.owner !== undefined && owner !== undefined && owner !== pending.owner) reason = '账号已变化，';
-        else if (pending.shown && current.status === 'unauthenticated') reason = '已退出登录，';
+        if (expired) reason = LOGIN_ENDING.expired;
+        else if (pending.owner !== undefined && owner !== undefined && owner !== pending.owner) reason = '账号已变化，';
+        else if (pending.owner !== undefined && current.status === 'unauthenticated') reason = '已退出登录，';
         else if (!pending.shown && endedLogin) reason = LOGIN_ENDING[endedLogin.ending];
         else if (!pending.shown && !pending.operationId && !account.busy && current.status === 'failed'
           && current.loginEnding === 'start-failed') reason = LOGIN_ENDING[current.loginEnding];
@@ -93,7 +95,7 @@ export function useInviteLogin(store: InviteLogin, account: ReturnType<typeof us
       }
       if (reason) store.set({ kind: 'notice', text: reason + NOT_SUBMITTED });
     }
-  }, [store, state, pending, onPage, owner, current, endedLogin, account.statusLoaded, account.busy, notify]);
+  }, [store, state, pending, onPage, owner, current, expired, endedLogin, account.statusLoaded, account.busy, notify]);
 
   const activeIntent = (intent: Intent) => {
     const active = store.get();
