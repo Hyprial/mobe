@@ -33,7 +33,8 @@ export function messageRecheck(api: Pick<MessageReadApi, 'history'>, documentId:
           else status.push('送达未确认');
         }
         if (row.mentions?.length) {
-          status.push(row.mentions.some(member => replies.has(member)) ? '已收到被提及成员的回复' : '暂未核实到回复');
+          status.push(row.mentions.some(member => replies.has(member))
+            ? '已收到被提及成员的回复' : '已查记录中没有被提及成员的回复');
         }
         return status.join('，');
       }

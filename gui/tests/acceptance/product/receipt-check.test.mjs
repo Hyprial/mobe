@@ -29,8 +29,10 @@ it('F28.03 只核对原对话中的提及与关联回复，分页不重发', asy
   } };
   expect(await messageRecheck(api, 'doc')('selected', '原文')).toBe('已写入原对话，已收到被提及成员的回复');
   expect(reads).toEqual([['doc', undefined, 'tail'], ['doc', 'older', 'older']]);
+  expect(await messageRecheck({ history: async () => page(question) }, 'doc')('selected', '原文'))
+    .toBe('已写入原对话，已查记录中没有被提及成员的回复');
   for (const change of [{ from: 'other' }, { replyTo: { messageId: 'other' } }, { bodyOmitted: 'private' }]) {
-    expect(await check(page(question, { ...reply, ...change }))).toContain('暂未核实到回复');
+    expect(await check(page(question, { ...reply, ...change }))).toContain('已查记录中没有被提及成员的回复');
   }
 });
 
