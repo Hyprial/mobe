@@ -39,16 +39,20 @@ export function savedWorkspace(agent, cwd, rows, running) {
     : row.status === 'offline' && row.harness === null;
 }
 
+const stopInstruction = /先\s*停止|停止\s*(?:运行\s*)?(?:Agent\s*)?后/u;
+
 export function stoppedGuide(text) {
   const value = text?.replace(/\s+/gu, '');
   if (!value || !/(?:目录|路径)/u.test(value)) return false;
-  if (/(?:无需|不必|不用|无须|无法|未能|不可|不需|不能)(?:先)?停止|停止失败|(?<!不)可直接(?:修改|更改|切换|编辑)/u.test(value)) return false;
-  const stop = /(?:先停止|停止(?:运行|Agent)?后)/u.exec(value);
+  if (/(?:无需|不必|不用|无须|无法|未能|不可|不需|不能)(?:先)?停止|停止失败/u.test(value)) return false;
+  const stop = stopInstruction.exec(value);
   if (!stop) return false;
+  const before = value.slice(0, stop.index);
+  if (/(?<!不|无法|禁止)(?:可(?:以)?|能(?:够)?|允许|支持)(?:直接)?(?:修改|更改|编辑|调整|切换|选择)/u.test(before)) return false;
   const next = value.slice(stop.index + stop[0].length);
   if (/(?:无法|不可|不能|失败|未能|禁止|不支持)/u.test(next)) return false;
   if (/(?:修改|更改|编辑|调整|切换|选择)(?:(?:当前|新的?|此|原有)?(?:工作)?(?:目录|路径)(?=[，,。！!?？]|$)|[。！]|$)/u.test(next)) return true;
-  return /(?:若要|如需|要|想要)(?:修改|更改|编辑|调整|切换|选择)(?:当前)?(?:工作)?(?:目录|路径)[，,]?(?:请|需|必须)?$/u.test(value.slice(0, stop.index));
+  return /(?:若要|如需|要|想要)(?:修改|更改|编辑|调整|切换|选择)(?:当前)?(?:工作)?(?:目录|路径)[，,]?(?:请|需|必须)?$/u.test(before);
 }
 
 async function request(ipc, method, params) {
@@ -176,7 +180,7 @@ async function exercise({ page, ipc, count }, { check, block }, agent, paths) {
     await check('outcome', async () => {
       await reopen();
       await run.getByText('工作目录', { exact: true }).waitFor();
-      const hint = run.getByText(/先停止|停止(?:运行|\s*Agent)?后/u).filter({ visible: true });
+      const hint = run.getByText(stopInstruction).filter({ visible: true });
       const guidance = async () => await hint.count() === 1 && await hint.isVisible() &&
         await hint.evaluate(el => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) &&
         stoppedGuide(await hint.innerText());
