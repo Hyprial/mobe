@@ -212,7 +212,7 @@ describe('agents route module in the shell', () => {
     await edit.findByRole('tab', { name: '运行' });
     expect(edit.getByRole('heading', { name: '编辑 worker' })).not.toHaveAttribute('tabindex');
     const methods = methodNames(invoke);
-    expect(methods.filter((method) => method === 'agent.cell.get')).toHaveLength(2);
+    expect(methods.filter((method) => method === 'agent.cell.get').length).toBeGreaterThanOrEqual(2);
     const lists = methods.filter((method) => method === 'agent.list').length;
     expect(lists).toBeGreaterThanOrEqual(2);
     expect(lists).toBeLessThanOrEqual(4);

@@ -175,7 +175,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     const document = cell.status === 'fulfilled' && cell.value ? cell.value.cell : null;
     return { status: 'ready', error: null, row, cell: document,
       onlineEntry: document ? await onlineEntry(row, document, ports.targets) : null };
-  }, [ports, agentId]);
+  }, [ports, agentId, sessionIdentity]);
 
   const reload = useCallback(async () => {
     const seq = ++readSeq.current;
@@ -196,6 +196,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   }, [ports, reload]);
 
   useEffect(() => {
+    setLoaded({ ...LOADING, status: ports?.list ? 'loading' : 'unavailable' });
     void reload();
     return () => { readSeq.current += 1; };
   }, [reload]);

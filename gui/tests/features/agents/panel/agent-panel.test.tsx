@@ -212,6 +212,33 @@ describe('Agent panel against the Contract Mock', () => {
     expect(screen.queryByRole('button', { name: '运行设置' })).toBeNull();
   });
 
+  it('does not expose the previous session cell or run-settings action while the replacement cell is pending', async () => {
+    let finish!: (value: AgentCellGetResult) => void;
+    const pending = new Promise<AgentCellGetResult>((resolve) => { finish = resolve; });
+    const cellGet = vi.fn<NonNullable<AgentPanelPorts['cellGet']>>();
+    cellGet.mockResolvedValueOnce(cellResult()).mockReturnValueOnce(pending);
+    const ports: AgentPanelPorts = {
+      list: async () => [row('online')],
+      cellGet,
+      library: async () => ({ items: [], nextCursor: null }),
+    };
+    const onOpenMembers = vi.fn();
+    const props = { agentId: 'worker', ports, shell: fakeShell(), avatar: { look: null, image: null }, onOpenMembers };
+    const { rerender } = render(<Panel {...props} sessionIdentity="first" />);
+    fireEvent.click(await screen.findByRole('tab', { name: '资料库' }));
+    await screen.findByText('暂无资料');
+    fireEvent.click(screen.getByRole('button', { name: '运行设置' }));
+    expect(onOpenMembers).toHaveBeenCalledTimes(1);
+
+    rerender(<Panel {...props} sessionIdentity="second" />);
+    expect(screen.queryByRole('button', { name: '运行设置' })).toBeNull();
+    expect(onOpenMembers).toHaveBeenCalledTimes(1);
+    await act(async () => finish(cellResult()));
+    await screen.findByText('暂无资料');
+    fireEvent.click(screen.getByRole('button', { name: '运行设置' }));
+    expect(onOpenMembers).toHaveBeenCalledTimes(2);
+  });
+
   it('shows the settings rows and the library from the examples', async () => {
     const ports = await mockPanelPorts({ scenario: 'success' });
     mount(ports);
