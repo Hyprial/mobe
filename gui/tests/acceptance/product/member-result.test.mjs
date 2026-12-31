@@ -6,6 +6,7 @@ import { test, vi } from 'vitest';
 import { MOBE } from '../support/home.mjs';
 import { observedProduct, runObservedSteps } from './daily-result.mjs';
 import { answer, authorText, followUp, preserved } from './post-room.mjs';
+import { from } from './journey.mjs';
 import * as notices from './notices.mjs';
 
 const steps = ['action', 'outcome', 'recovery'];
@@ -124,14 +125,15 @@ for (const index of [0, 1, 2]) test('missing or ambiguous withdrawal history fai
   }
 });
 
-for (const depth of [0, 1]) {
+for (const depth of [0, 1, 2]) {
   test('the installed quote journey records an invalid initial link at depth ' + depth, async () => {
     const dir = await mkdtemp(join(tmpdir(), 'quote-link-'));
     const code = 'F26.02';
     const rows = [
       { message: followUp, messageId: 'p', replyTo: { messageId: 'source' } },
       { message: answer, messageId: 'c', replyTo: { messageId: 'p' } },
-    ];
+      { message: authorText, messageId: 'source', author: from, publishedBy: from, kind: 'recap', published: true },
+    ].map(row => ({ ...row, from, conversationId: 'g.thread' }));
     const original = rows[depth];
     const peer = vi.fn();
     const card = {
@@ -140,7 +142,7 @@ for (const depth of [0, 1]) {
       getByRole: (_, options) => options.name === '续写' ? { click: async () => { card.value = ''; } } : card,
     };
     let entries;
-    const chat = vi.fn();
+    const chat = vi.fn(() => assert.fail('invalid history reached the chat'));
     const session = {
       posts: [{ conversationId: 'g.thread', blockId: 'source' }], cards: [card], chat, call: async () => ({ entries }),
     };
@@ -150,10 +152,14 @@ for (const depth of [0, 1]) {
     vi.doMock('./shared-post.mjs', () => ({ sharedPost: peer }));
     try {
       const others = rows.filter(row => row !== original);
-      for (const [n, sample] of [
-        others, rows.concat({ ...original, message: 'unrelated' }), rows.concat(original),
-        others.concat({ ...original, replyTo: undefined }), others.concat({ ...original, replyTo: { messageId: 'other' } }),
-      ].entries()) {
+      const changes = [
+        { message: 'wrong' }, { from: 'user:other' }, { conversationId: 'g.other' },
+        ...(depth === 2 ? [{ author: 'user:other' }, { publishedBy: 'user:other' }, { kind: 'chat' }, { published: false }]
+          : [{ replyTo: undefined }, { replyTo: { messageId: 'other' } }]),
+      ];
+      const samples = [others, rows.concat({ ...original, message: 'unrelated' }), rows.concat(original),
+        ...changes.map(change => others.concat({ ...original, ...change }))];
+      for (const [n, sample] of samples.entries()) {
         entries = sample;
         const path = join(dir, n + '.json');
         vi.stubEnv('MOBE_PRODUCT_RESULTS', path);

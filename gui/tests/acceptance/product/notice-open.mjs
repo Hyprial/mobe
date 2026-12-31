@@ -224,6 +224,10 @@ async function sameWindow(session, expectedMember, steps, reconnect) {
       assert.deepEqual(await membership(ipc, org, peers), original);
       receipt.finalWrites = await finalAttempts([{ eventId: b.id }], {
         writes: trace.writes, count: () => session.count('notifications.seen'), badge: () => badge(page, 1),
+        stable: async () => {
+          assert.deepEqual(await settle(session), receipt.repeated);
+          await badge(page, 1);
+        },
       });
       console.log('same window notifications', { reconnect, resumed, original: receipt.original, writes: receipt.finalWrites.length });
       if (reconnect) openReceipt(receipt);

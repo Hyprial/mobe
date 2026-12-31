@@ -45,8 +45,9 @@ export async function recoverVisit({ events: [a, b], opening }, { sample, writes
   return opening.retried === undefined || opening.sent < opening.retried;
 }
 
-export async function finalAttempts(expected, { writes, count, badge }) {
+export async function finalAttempts(expected, { writes, count, badge, stable }) {
   await badge();
+  await stable();
   const attempts = writes();
   assert.equal(count(), expected.length);
   assert.deepEqual(attempts, expected);
@@ -64,11 +65,11 @@ export function onlineReceipt(receipt) {
   previewReceipt(receipt);
   const { clicked, online, changes, dispatch, sent, status } = receipt.opening;
   assert.ok(Number.isFinite(clicked) && Number.isFinite(sent) && clicked > 0 && sent > clicked);
-  const last = changes.filter(([at]) => at <= sent).at(-1);
-  assert.ok(last && last[1] === true && last[0] > Math.max(clicked, online ?? clicked) && last[0] < sent,
-    'Expected the target member to be presented before confirming the notification');
   assert.ok(dispatch?.length === 1 && dispatch[0][1] === true &&
-    dispatch[0][0] >= last[0] && dispatch[0][0] < sent, 'Member not visible at confirmation dispatch');
+    Number.isFinite(dispatch[0][0]) && dispatch[0][0] < sent, 'Member not visible at confirmation dispatch');
+  const last = changes.filter(([at]) => at <= dispatch[0][0]).at(-1);
+  assert.ok(last && last[1] === true && last[0] > Math.max(clicked, online ?? clicked),
+    'Expected the target member to be presented before confirming the notification');
   assert.equal(status, 200);
   const { reply } = receipt;
   assert.ok(reply?.method === 'notifications.seen' && reply.schemaVersion === 1 &&

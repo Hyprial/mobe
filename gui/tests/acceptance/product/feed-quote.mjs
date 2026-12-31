@@ -1,6 +1,8 @@
 /** F26.02. Verify the two quote relationships before and after removing just the feed listing. */
 import assert from 'node:assert/strict';
 import { observedProduct } from './daily-result.mjs';
+import { history, uniqueMessage } from './feed-comments.mjs';
+import { from } from './journey.mjs';
 import { sharedPost } from './shared-post.mjs';
 import { answer, authorText, followUp, openList, preserved, quoted, room, thread, withdraw } from './post-room.mjs';
 
@@ -11,6 +13,23 @@ await observedProduct('F26.02', async ({ check, block }) => {
     let ids;
     linked = await check('action', async () => {
       ids = await thread(session);
+      const rows = await history(session);
+      const source = uniqueMessage(rows, ref.blockId);
+      const comment = uniqueMessage(rows, ids.parent);
+      const reply = uniqueMessage(rows, ids.child);
+      for (const message of [source, comment, reply]) {
+        assert.equal(message.conversationId, ref.conversationId);
+        assert.equal(message.from, from);
+      }
+      assert.equal(source.kind, 'recap');
+      assert.equal(source.published, true);
+      assert.equal(source.author, from);
+      assert.equal(source.publishedBy, from);
+      assert.equal(source.message, authorText);
+      assert.equal(comment.message, followUp);
+      assert.equal(comment.replyTo?.messageId, ref.blockId);
+      assert.equal(reply.message, answer);
+      assert.equal(reply.replyTo?.messageId, ids.parent);
       await session.chat();
       await quoted(page, ids.parent, ref.blockId, followUp, authorText);
       await quoted(page, ids.child, ids.parent, answer, followUp);

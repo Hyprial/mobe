@@ -29,7 +29,7 @@ for (const [name, patch] of Object.entries({
   'before recovery': { changes: [[1.5, true]] },
   'before the member is shown': { sent: 2.1 },
   'same instant with no established order': { sent: 3 },
-  'target disappeared': { changes: [[3, true], [3.8, false], [5, true]] },
+  'target disappeared': { changes: [[3, true], [3.3, false], [5, true]] },
   'non-main frame or missing timing': { sent: undefined },
   'refused write': { status: 403 },
   'missing reply': { status: undefined },
@@ -196,7 +196,7 @@ for (const change of ['scroll', 'resize', 'transition']) {
       refresh();
       assert.deepEqual(changes, ['test-shown', 'test-hidden', 'test-shown']);
       const timing = { ...opening, dispatch: [[5.2, true]], changes: changes.map((name, i) => [3 + i, name === 'test-shown']) };
-      assert.throws(() => openReceipt({ ...good, opening: { ...timing, sent: 4.5 } }), assert.AssertionError);
+      assert.throws(() => openReceipt({ ...good, opening: { ...timing, dispatch: [[4.3, true]], sent: 4.5 } }), assert.AssertionError);
       openReceipt({ ...good, opening: { ...timing, sent: 5.5 } });
       tracker.stop();
       tracker = undefined;
@@ -273,7 +273,7 @@ test('count every seen attempt until the last badge observation has completed', 
       let writes = expected.slice();
       let total = writes.length;
       const finish = () => finalAttempts(expected, {
-        writes: () => writes.slice(), count: () => total, badge: async () => {
+        writes: () => writes.slice(), count: () => total, stable: async () => {}, badge: async () => {
           await Promise.resolve();
           if (late !== 'none') total += 1;
           if (late === 'same') writes.push(one[0]);
@@ -283,5 +283,36 @@ test('count every seen attempt until the last badge observation has completed', 
       if (late === 'none') assert.deepEqual(await finish(), expected);
       else await assert.rejects(finish, assert.AssertionError);
     }
+  }
+});
+
+test('dispatch uses the synchronous view even if it changes before the network event', () => {
+  for (const transition of [[[3.6, false]], [[3.6, false], [3.7, true]]]) {
+    openReceipt({ ...good, opening: { ...opening, changes: [...opening.changes, ...transition] } });
+  }
+  for (const time of [NaN, Infinity, -Infinity, null, '3.5']) {
+    assert.throws(() => openReceipt({ ...good, opening: { ...opening, dispatch: [[time, true]] } }), assert.AssertionError);
+  }
+});
+
+test('a matching badge cannot mask a second attempt while confirming the final snapshot', async () => {
+  for (const late of ['same', 'frame', 'total', 'trace', 'none']) {
+    const writes = one.slice();
+    let total = 1;
+    const order = [];
+    const finish = () => finalAttempts(one, {
+      badge: async () => { order.push('badge'); },
+      stable: async () => {
+        await Promise.resolve();
+        order.push('snapshot');
+        if (late !== 'none' && late !== 'trace') total += 1;
+        if (late === 'same' || late === 'trace') writes.push(one[0]);
+        if (late === 'frame') writes.push(null);
+      },
+      writes: () => writes.slice(), count: () => total,
+    });
+    if (late === 'none') assert.deepEqual(await finish(), one);
+    else await assert.rejects(finish, assert.AssertionError);
+    assert.deepEqual(order, ['badge', 'snapshot']);
   }
 });
