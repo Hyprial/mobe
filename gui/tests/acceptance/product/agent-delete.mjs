@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
-import { completeDirectory, edit, fixture, verifyDeletedChats, waitEvidence, writes } from './support/agent-coverage.mjs';
+import { completeDirectory, edit, fixture, verifyCancelledHistory, verifyDeletedChats, waitEvidence, writes } from './support/agent-coverage.mjs';
 import { panel, question, state } from './support/agents.mjs';
 import { button, input, submit, token } from './support/chat.mjs';
 import { receipt, run, Unavailable } from './support/runtime.mjs';
@@ -52,14 +52,7 @@ await run({
       for (const chat of chats) {
         assert.ok(list().some(head => head.conversationId === chat.documentId && head.legacyConversationId === chat.chat));
         const history = await control('history:' + chat.documentId);
-        assert.equal(history.conversationId, chat.documentId);
-        assert.equal(history.legacyConversationId, chat.chat);
-        if (history.recordAvailable !== true || history.pageCompleteness !== 'complete' ||
-            history.nextCursor !== null || history.nextOlderCursor != null) throw new Unavailable();
-        for (const id of [chat.sent, chat.id]) {
-          const row = history.entries.find(entry => entry.messageId === id);
-          assert.equal(row?.message.trim(), chat.expected);
-        }
+        verifyCancelledHistory(history, chat);
       }
       assert.equal(writes(view, 'agent.destroy').length, 0);
     });

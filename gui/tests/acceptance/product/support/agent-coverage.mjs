@@ -5,11 +5,16 @@ import { panel } from './agents.mjs';
 import { button } from './chat.mjs';
 import { fixtureFor, Unavailable } from './runtime.mjs';
 
+const mutations = [
+  'agent.create', 'agent.start', 'agent.stop', 'agent.cell.update', 'agent.destroy', 'agent.rename',
+  'agent.model.configure', 'message.send', 'conversations.create', 'conversations.post',
+  'user.provider.setEnabled', 'user.provider.update', 'user.provider.login', 'user.provider.logout',
+  'user.provider.tools.install', 'user.provider.tools.cancel',
+];
+
 export const { fixture, connect } = fixtureFor('3330', [
-  'agent.create', 'agent.start', 'agent.cell.update', 'agent.destroy.preview', 'agent.destroy',
-  'message.send', 'conversations.history', 'conversations.create', 'conversations.list',
-  'user.provider.setEnabled', 'user.provider.models',
-  'agent.rename', 'agent.model.configure', 'conversations.post', 'agent.list',
+  ...mutations, 'agent.destroy.preview', 'conversations.history', 'conversations.list',
+  'user.provider.models', 'agent.list',
 ]);
 export const field = (region, name) => region.getByRole('textbox', { name, exact: true });
 export const tab = (region, name) => region.getByRole('tab', { name, exact: true }).click();
@@ -108,12 +113,11 @@ export function verifyRetry(records, id) {
 }
 
 export function completeDirectory(calls, participant) {
-  const reads = calls.filter(c => c.method === 'conversations.list');
+  const reads = calls.filter(({ method, params: { kinds } = {} }) => method === 'conversations.list' &&
+    Array.isArray(kinds) && kinds.length === 2 && kinds.includes('direct') && kinds.includes('group'));
   const start = reads.findLastIndex(c => c.params.cursor === undefined);
   if (start < 0 || !participant) return;
   const { kinds, limit } = reads[start].params;
-  if (kinds !== undefined && (!Array.isArray(kinds) || kinds.length !== 2 ||
-      !kinds.includes('direct') || !kinds.includes('group'))) return;
   const rows = [];
   const seen = new Set();
   let cursor;
@@ -173,17 +177,97 @@ export function keyForLabel(keys, label) {
   return matches[0].keyId;
 }
 
+export function verifyAgentSend(call, agent, current, actor, chat) {
+  assert.ok(agent.agentId && agent.uri && actor && chat.sent && chat.chat);
+  assert.equal(current.agentId, agent.agentId);
+  assert.equal(current.uri, agent.uri);
+  const { params, answer } = call;
+  assert.deepEqual(params.to, [agent.uri]);
+  assert.ok(params.idempotencyKey && answer?.ok && answer.result.ok);
+  const result = answer.result;
+  assert.equal(result.actingPrincipal, actor);
+  assert.equal(result.operationId, params.idempotencyKey);
+  assert.equal(result.conversationId, chat.chat);
+  assert.equal(result.messageId, chat.sent);
+  assert.equal(result.deliveries.length, 1);
+  const [delivery] = result.deliveries;
+  assert.equal(delivery.accepted, true);
+  assert.equal(delivery.target, agent.uri);
+  assert.equal(delivery.messageId, chat.sent);
+}
+
+export function hasExchange(calls, chat, uri, actor) {
+  let found = false;
+  for (const { method, params, answer } of calls) {
+    if (method !== 'conversations.history' || params.conversationId !== chat.documentId || !answer?.ok) continue;
+    const page = answer.result;
+    if (!page?.ok || page.recordAvailable !== true || page.pageCompleteness !== 'complete') continue;
+    assert.equal(page.conversationId, chat.documentId);
+    assert.equal(page.legacyConversationId, chat.chat);
+    const question = page.entries.find(row => row.messageId === chat.sent);
+    const reply = page.entries.find(row => row.messageId === chat.id);
+    if (question) {
+      assert.equal(question.conversationId, chat.chat);
+      assert.equal(question.from, actor);
+      assert.equal(question.to, uri);
+    }
+    if (reply) {
+      assert.equal(reply.conversationId, chat.chat);
+      assert.equal(reply.from, uri);
+      assert.equal(reply.to, actor);
+      assert.equal(reply.message.trim(), chat.expected);
+      if (reply.replyTo) assert.equal(reply.replyTo.messageId, chat.sent);
+    }
+    if (question && reply) found = true;
+  }
+  return found;
+}
+
+export async function waitSharedAgent(control, org, agent, timeout) {
+  let directories;
+  let complete = false;
+  try {
+    await waitEvidence(async () => {
+      complete = false;
+      directories = await control('directory');
+      complete = directories.length === 2 && directories.every(directory =>
+        directory.orgDirectoryStatus?.[org] === 'ok' && Array.isArray(directory.targets));
+      return complete && directories.every(directory => orgRoster(directory, org).some(row =>
+        row.targetUri === agent.uri && row.agentId === agent.agentId));
+    }, 'same Agent in both shared directories', timeout);
+  } catch (error) {
+    if (complete && error instanceof Unavailable) assert.fail('Agent missing from a complete shared roster');
+    throw error;
+  }
+  return directories;
+}
+
+export function verifyCancelledHistory(history, chat) {
+  if (!history?.ok || history.recordAvailable !== true || history.pageCompleteness !== 'complete' ||
+      history.nextCursor !== null || history.nextOlderCursor != null || !Array.isArray(history.entries)) {
+    throw new Unavailable();
+  }
+  assert.equal(history.conversationId, chat.documentId);
+  assert.equal(history.legacyConversationId, chat.chat);
+  for (const id of [chat.sent, chat.id]) {
+    const row = history.entries.find(entry => entry.messageId === id);
+    assert.equal(row?.message.trim(), chat.expected);
+  }
+}
+
 export function disabledOutcome(calls, target) {
-  const { documentId, chat, sent, agentId } = target;
-  if (!documentId || !chat || !sent || !agentId) return;
+  const { documentId, chat, sent, agentId, uri, actor } = target;
+  if (!documentId || !chat || !sent || !agentId || !uri || !actor) return;
   let failure;
   for (const { method, params, answer } of calls) {
     if (method !== 'conversations.history' || params.conversationId !== documentId || !answer?.ok) continue;
     const result = answer.result;
     if (!result?.ok || result.conversationId !== documentId || result.legacyConversationId !== chat) continue;
     for (const row of result.entries) {
-      if (row.replyTo?.messageId === sent) return;
-      if (row.messageId !== sent || row.to !== agentId || row.conversationId !== chat) continue;
+      assert.notEqual(row.replyTo?.messageId, sent, 'The original question has a reply');
+      if (row.messageId !== sent || row.conversationId !== chat) continue;
+      assert.ok(!row.states?.some(item => item.state === 'replied'), 'The original question was answered');
+      if (row.to !== uri || row.from !== actor) continue;
       failure = result.recordAvailable && result.pageCompleteness === 'complete' && result.nextCursor === null &&
         row.executionFailure?.reason === 'provider-disabled' ? row.executionFailure : undefined;
     }
@@ -204,11 +288,14 @@ export function checkOrgChange(cancelled, active, from, to) {
 }
 
 export function checkKeyRead(reads, provider, keyId) {
-  if (!reads.length || reads.some(c => !c.params.keyId)) throw new Unavailable();
+  for (const { params } of reads) {
+    if (params.provider) assert.equal(params.provider, provider);
+    if (params.keyId) assert.equal(params.keyId, keyId);
+  }
+  if (!reads.length || reads.some(c => !c.params.provider || !c.params.keyId)) throw new Unavailable();
   assert.equal(reads.length, 1);
-  assert.equal(reads[0].params.provider, provider);
-  assert.equal(reads[0].params.keyId, keyId);
-  assert.equal(reads[0].answer?.ok, true);
+  if (!reads[0].answer) throw new Unavailable();
+  assert.equal(reads[0].answer.ok, true);
 }
 
 export async function waitEvidence(predicate, label, timeout) {
@@ -220,13 +307,21 @@ export async function waitEvidence(predicate, label, timeout) {
   }
 }
 
+export function verifyReadOnly(calls) {
+  assert.deepEqual(calls.filter(c => mutations.includes(c.method)).map(c => c.method), []);
+}
+
 export async function recheckDisabled(calls, target, failure, click, timeout) {
   const start = calls.length;
-  await click();
-  await waitEvidence(() => {
-    const observed = disabledOutcome(calls.slice(start), target);
-    if (!observed) return false;
-    assert.deepEqual(observed, failure);
-    return true;
-  }, 'original execution read', timeout);
+  try {
+    await click();
+    await waitEvidence(() => {
+      const observed = disabledOutcome(calls.slice(start), target);
+      if (!observed) return false;
+      assert.deepEqual(observed, failure);
+      return true;
+    }, 'original execution read', timeout);
+  } finally {
+    verifyReadOnly(calls.slice(start));
+  }
 }

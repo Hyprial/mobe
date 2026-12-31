@@ -2,7 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { checkJourneys } from './support/registration.mjs';
 
-import { checkKeyRead, checkOrgChange, orgRoster, recheckDisabled, completeDirectory, verifyDeletedChats, verifyLastMember, verifyCorrection, keyForLabel, disabledOutcome, verifyChoice, verifyRemoval, verifyRetry, verifyRename, verifyNoResend } from './support/agent-coverage.mjs';
+import assert from 'node:assert/strict';
+import { Unavailable } from './support/runtime.mjs';
+import { verifyAgentSend, verifyCancelledHistory, hasExchange, waitSharedAgent,
+  checkKeyRead, checkOrgChange, orgRoster, recheckDisabled, completeDirectory, verifyDeletedChats, verifyLastMember, verifyCorrection, keyForLabel, disabledOutcome, verifyChoice, verifyRemoval, verifyRetry, verifyRename, verifyNoResend } from './support/agent-coverage.mjs';
 
 describe('agent release coverage', () => checkJourneys({
   'F15.03': ['manual-group', 'cancel'],
@@ -78,7 +81,7 @@ it('requires a single creation and a successful retry on that same Agent', () =>
 it('requires contiguous list pages and excludes both conversation identifiers after deletion', () => {
   const chat = { documentId: 'doc', chat: 'legacy' };
   const page = (cursor, nextCursor, ...conversations) => ({
-    method: 'conversations.list', params: { cursor },
+    method: 'conversations.list', params: { cursor, kinds: ['direct', 'group'] },
     answer: { ok: true, result: { ok: true, participant: 'user:a', recordAvailable: true, conversations, nextCursor } },
   });
   const group = { conversationId: 'group' };
@@ -91,7 +94,7 @@ it('requires contiguous list pages and excludes both conversation identifiers af
     expect(completeDirectory([first, second], 'user:a')).toBeUndefined();
   }
   expect(completeDirectory([first, last], 'user:b')).toBeUndefined();
-  for (const kinds of [['group'], ['direct'], ['direct', 'group']]) {
+  for (const kinds of [['group'], ['direct'], undefined, ['group', 'direct']]) {
     const second = structuredClone(last);
     second.params.kinds = kinds;
     expect(completeDirectory([first, second], 'user:a')).toBeUndefined();
@@ -138,26 +141,29 @@ it('binds credential checks to unique stable ids even if rows reorder', () => {
 });
 
 it('never attributes a disabled provider from other requests, a send receipt or a successful fallback', () => {
-  const target = { documentId: 'doc', chat: 'legacy', sent: 'q', agentId: 'a' };
-  const fail = { messageId: 'q', to: 'a', conversationId: 'legacy', executionFailure: { reason: 'provider-disabled' } };
+  const target = { documentId: 'doc', chat: 'legacy', sent: 'q', agentId: 'a', uri: 'agent:code', actor: 'user:one' };
+  const fail = { messageId: 'q', to: 'agent:code', from: 'user:one', conversationId: 'legacy', executionFailure: { reason: 'provider-disabled' } };
   const history = (...entries) => ({ method: 'conversations.history', params: { conversationId: 'doc' },
     answer: { ok: true, result: { conversationId: 'doc', legacyConversationId: 'legacy', entries,
       pageCompleteness: 'complete', recordAvailable: true, nextCursor: null, ok: true } } });
   expect(disabledOutcome([history(fail)], target)).toEqual(fail.executionFailure);
   expect(disabledOutcome([history({ ...fail, conversationId: 'doc' })], target)).toBeUndefined();
-  expect(disabledOutcome([history({ replyTo: { messageId: 'q' } }), history(fail)], target)).toBeUndefined();
+  expect(() => disabledOutcome([history({ replyTo: { messageId: 'q' } }), history(fail)], target)).toThrow();
+  expect(() => disabledOutcome([history({ ...fail, states: [{ state: 'replied' }] })], target)).toThrow();
+  expect(() => disabledOutcome([history(fail), history({ ...fail, states: [{ state: 'replied' }] })], target)).toThrow();
+  expect(disabledOutcome([history({ ...fail, from: 'user:other' })], target)).toBeUndefined();
   expect(disabledOutcome([history(), history(fail)], target)).toEqual(fail.executionFailure);
-  expect(disabledOutcome([history(fail)], { ...target, agentId: 'b' })).toBeUndefined();
+  expect(disabledOutcome([history(fail)], { ...target, uri: 'agent:other' })).toBeUndefined();
   expect(disabledOutcome([history({ ...fail, messageId: 'other' })], target)).toBeUndefined();
   expect(disabledOutcome([history(fail)], { ...target, chat: 'elsewhere' })).toBeUndefined();
   expect(disabledOutcome([{ method: 'message.send', answer: { ok: true, result: fail } }], target)).toBeUndefined();
-  expect(disabledOutcome([history(fail), history({ from: 'a', replyTo: { messageId: 'q' } })], target)).toBeUndefined();
+  expect(() => disabledOutcome([history(fail), history({ from: 'agent:code', replyTo: { messageId: 'q' } })], target)).toThrow();
 });
 
 it('requires a separate original-question read on each recheck and ignores unrelated first pages', async () => {
-  const target = { documentId: 'doc', chat: 'legacy', sent: 'q', agentId: 'a' };
+  const target = { documentId: 'doc', chat: 'legacy', sent: 'q', agentId: 'a', uri: 'agent:code', actor: 'user:one' };
   const failure = { reason: 'provider-disabled' };
-  const entry = { messageId: 'q', conversationId: 'legacy', to: 'a', executionFailure: failure };
+  const entry = { messageId: 'q', conversationId: 'legacy', to: 'agent:code', from: 'user:one', executionFailure: failure };
   const history = (...entries) => ({ method: 'conversations.history', params: { conversationId: 'doc' },
     answer: { ok: true, result: { ok: true, recordAvailable: true, pageCompleteness: 'complete',
       nextCursor: null, conversationId: 'doc', legacyConversationId: 'legacy', entries } } });
@@ -195,4 +201,84 @@ it('distinguishes cancelling an organization switch from committing it', () => {
   checkOrgChange(false, 'two', 'one', 'two');
   expect(() => checkOrgChange(true, 'two', 'one', 'two')).toThrow();
   expect(() => checkOrgChange(false, 'one', 'one', 'two')).toThrow();
+});
+
+const agent = { uri: 'agent:code', agentId: 'stable' };
+const actor = 'user:one';
+const sent = { messageId: 'q', conversationId: 'legacy', from: actor, to: agent.uri, message: 'ask' };
+const reply = { messageId: 'a', conversationId: 'legacy', from: agent.uri, to: actor, message: 'answer' };
+const question = { sent: 'q', id: 'a', documentId: 'doc', chat: 'legacy', expected: 'answer' };
+const history = { ok: true, conversationId: 'doc', legacyConversationId: 'legacy', recordAvailable: true,
+  pageCompleteness: 'complete', nextCursor: null, entries: [sent, reply] };
+const call = { method: 'message.send', params: { to: [agent.uri], idempotencyKey: 'op', message: 'ask' },
+  answer: { ok: true, result: { actingPrincipal: actor, ok: true, operationId: 'op', messageId: 'q', conversationId: 'legacy',
+    deliveries: [{ target: agent.uri, messageId: 'q', accepted: true }] } } };
+
+it('F16.05 checks the stable Agent, canonical address and actual sender on the accepted send', () => {
+  verifyAgentSend(call, agent, agent, actor, question);
+  expect(() => verifyAgentSend(call, agent, { ...agent, agentId: 'new' }, actor, question)).toThrow();
+  expect(() => verifyAgentSend(call, agent, agent, 'user:two', question)).toThrow();
+  for (const bad of ['address', 'target', 'message', 'refused']) {
+    const changed = structuredClone(call);
+    const delivery = changed.answer.result.deliveries[0];
+    if (bad === 'address') changed.params.to = [agent.agentId];
+    if (bad === 'target') delivery.target = agent.agentId;
+    if (bad === 'message') delivery.messageId = 'other';
+    if (bad === 'refused') delivery.accepted = false;
+    expect(() => verifyAgentSend(changed, agent, agent, actor, question)).toThrow();
+  }
+});
+
+it('F16.05 separates a wrong Key from a missing receipt and a generic directory read', () => {
+  const wrong = { params: { provider: 'local', keyId: 'other' } };
+  const generic = { params: { provider: 'local' } };
+  expect(() => checkKeyRead([generic, wrong], 'local', 'selected')).toThrow(assert.AssertionError);
+  expect(() => checkKeyRead([generic], 'local', 'selected')).toThrow(Unavailable);
+  expect(() => checkKeyRead([{ params: { provider: 'local', keyId: 'selected' } }], 'local', 'selected')).toThrow(Unavailable);
+});
+
+it.each(['agent.start', 'user.provider.setEnabled', 'message.send', 'conversations.post'])(
+  'F16.05 rejects %s on a read-only recheck', async method => {
+    const failure = { reason: 'provider-disabled' };
+    const calls = [];
+    const target = { ...question, agentId: agent.agentId, uri: agent.uri, actor };
+    await expect(recheckDisabled(calls, target, failure, async () => {
+      calls.push({ method }, { method: 'conversations.history', params: { conversationId: 'doc' },
+        answer: { ok: true, result: { ...history, entries: [{ ...sent, executionFailure: failure }] } } });
+    }, 80)).rejects.toThrow(assert.AssertionError);
+  },
+);
+
+it('F17.08 requires explicit group and direct scope and checks availability before IDs on cancellation', () => {
+  const page = { method: 'conversations.list', params: {}, answer: { ok: true, result: { ok: true,
+    participant: actor, nextCursor: null, recordAvailable: true, conversations: [] } } };
+  expect(completeDirectory([page], actor)).toBeUndefined();
+  expect(completeDirectory([{ ...page, params: { kinds: ['direct', 'group'] } }, page], actor)).toEqual([]);
+  const chat = { ...question, expected: 'ask' };
+  expect(() => verifyCancelledHistory({ recordAvailable: false }, chat)).toThrow(Unavailable);
+  expect(() => verifyCancelledHistory({ ...history, conversationId: 'other' }, chat)).toThrow(assert.AssertionError);
+  verifyCancelledHistory({ ...history, entries: [sent, { ...reply, message: 'ask' }] }, chat);
+});
+
+it('F17.03 requires a fresh history with each user and Agent on the correct side', () => {
+  const read = entries => ({ method: 'conversations.history', params: { conversationId: 'doc' },
+    answer: { ok: true, result: { ...history, entries } } });
+  const verify = calls => hasExchange(calls, question, agent.uri, actor);
+  const beforeSwitch = [read([sent, reply])];
+  const since = beforeSwitch.length;
+  expect(verify(beforeSwitch.slice(since))).toBe(false);
+  beforeSwitch.push(read([sent, reply]));
+  expect(verify(beforeSwitch.slice(since))).toBe(true);
+  expect(verify([])).toBe(false);
+  expect(verify([read([sent, reply])])).toBe(true);
+  expect(() => verify([read([{ ...sent, from: 'user:two' }, reply])])).toThrow();
+  expect(() => verify([read([sent, { ...reply, to: 'user:two' }])])).toThrow();
+  expect(() => verify([read([sent, { ...reply, from: actor }])])).toThrow();
+});
+
+it('F17.03 distinguishes a still syncing directory from a complete roster missing the Agent', async () => {
+  const page = status => ({ orgDirectoryStatus: { shared: status }, targets: [] });
+  const wait = status => waitSharedAgent(async () => [page(status), page('ok')], 'shared', agent, 50);
+  await expect(wait('syncing')).rejects.toThrow(Unavailable);
+  await expect(wait('ok')).rejects.toThrow(assert.AssertionError);
 });

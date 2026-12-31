@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
-import { available, checkKeyRead, disabledOutcome, fixture, keyForLabel, recheckDisabled, verifyNoResend, writes } from './support/agent-coverage.mjs';
+import { available, checkKeyRead, disabledOutcome, fixture, keyForLabel, recheckDisabled, verifyAgentSend, verifyNoResend, verifyReadOnly, writes } from './support/agent-coverage.mjs';
 import { question, state, verifyBinding } from './support/agents.mjs';
 import { button, submit, token } from './support/chat.mjs';
 import { receipt, run, Unavailable } from './support/runtime.mjs';
@@ -46,6 +46,9 @@ await run({
     const binding = await control('binding');
     assert.equal(binding.binding.configuration.model, provider + '/e2e-model');
     const initial = await question(view, agent);
+    const [first] = writes(view, 'message.send');
+    const actor = first.answer.result.actingPrincipal;
+    verifyAgentSend(first, agent, await state(control, 'Code'), actor, initial);
     await directory(page);
     const original = await read(control);
     assert.equal(original.keys.length, 2);
@@ -88,9 +91,10 @@ await run({
     await probe('outcome', async () => {
       const { params, result } = await submit(view, text);
       assert.equal(result.conversationId, initial.chat);
-      assert.ok([agent.agentId, agent.uri, agent.actor].includes(params.to?.[0]));
-      assert.equal(writes(view, 'message.send', since).length, 1);
-      target = { ...initial, sent: result.messageId, agentId: agent.agentId, key: params.idempotencyKey };
+      const sends = writes(view, 'message.send', since);
+      assert.equal(sends.length, 1);
+      target = { ...initial, sent: result.messageId, agentId: agent.agentId, uri: agent.uri, actor, key: params.idempotencyKey };
+      verifyAgentSend(sends[0], agent, await state(control, 'Code'), actor, target);
       const original = page.locator('li[data-message-id=' + JSON.stringify(target.sent) + ']');
       const disabled = original.getByText('模型账号已停用，本次提问未完成', { exact: false });
       const inspect = () => disabledOutcome(view.calls.slice(since), target);
@@ -134,9 +138,9 @@ await run({
         const status = row.getByRole('status').filter({ hasNotText: '正在核对账号' });
         await waitFor(async () => await status.isVisible() ||
           await row.getByText(/尚未核实此账号/).isVisible(), 'credential check result');
-        if (!await status.isVisible()) throw new Unavailable();
         const reads = writes(view, 'user.provider.models', start);
         checkKeyRead(reads, provider, keyId);
+        if (!await status.isVisible()) throw new Unavailable();
         const result = await status.innerText();
         if (result.includes('尚未核实此账号')) {
           assert.doesNotMatch(result, /连接成功/);
@@ -156,12 +160,14 @@ await run({
       if (!target || !failure) throw new Unavailable();
       await openTargetChat(page, agent.actor);
       const row = page.locator('li[data-message-id=' + JSON.stringify(target.sent) + ']');
+      const beforeChecks = view.calls.length;
       for (let i = 0; i < 2; i++) {
         await recheckDisabled(view.calls, target, failure, () => button(row, '重新核对').click());
         assert.deepEqual(disabledOutcome(view.calls.slice(since), target), failure);
         await row.getByText('模型账号已停用，本次提问未完成', { exact: false }).waitFor();
         verifyNoResend(view.calls.slice(recovery));
         assert.equal(await control('requests'), requests);
+        verifyReadOnly(view.calls.slice(beforeChecks));
       }
       const retry = await question(view, agent, token(), undefined, false);
       assert.equal(retry.documentId, target.documentId);
@@ -169,7 +175,7 @@ await run({
       const sends = writes(view, 'message.send', recovery);
       assert.equal(sends.length, 1);
       assert.ok(target.key && sends[0].params.idempotencyKey && target.key !== sends[0].params.idempotencyKey);
-      assert.equal(sends[0].answer.result.messageId, retry.sent);
+      verifyAgentSend(sends[0], agent, await state(control, 'Code'), actor, retry);
     });
   }),
 });

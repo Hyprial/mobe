@@ -3,7 +3,7 @@ import { openContacts, openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import {
   available, checkOrgChange, connect, edit, field, fixture, orgRoster, publish, tab,
-  verifyCorrection, verifyRename, waitEvidence, writes,
+  hasExchange, verifyAgentSend, verifyCorrection, verifyRename, waitEvidence, waitSharedAgent, writes,
 } from './support/agent-coverage.mjs';
 import { question, state } from './support/agents.mjs';
 import { bubble, button, token } from './support/chat.mjs';
@@ -48,14 +48,7 @@ async function isolatedChats({ views, control, info }) {
       assert.equal(await field(reopened, '职责').inputValue(), duty);
       assert.equal((await state(control, 'Code')).agentId, agent.agentId);
     }
-    await waitEvidence(async () => {
-      const directories = await control('directory');
-      return directories.length === 2 && directories.every(directory =>
-        directory.orgDirectoryStatus?.[info.org] === 'ok' && orgRoster(directory, info.org).some(row =>
-          row.targetUri === agent.uri && row.agentId === agent.agentId));
-    }, 'same Agent in both shared directories');
-    const directories = await control('directory');
-    assert.equal(directories.length, 2);
+    const directories = await waitSharedAgent(control, info.org, agent);
     for (const [i, view] of views.entries()) {
       const { page, calls } = view;
       assert.ok(orgRoster(directories[i], info.org).some(row =>
@@ -65,7 +58,13 @@ async function isolatedChats({ views, control, info }) {
       const since = calls.length;
       await page.reload();
       await switchTo(page, '首轮验收组织');
+      const actor = 'user:' + [info.uidA, info.uidB][i];
+      const start = calls.length;
       const chat = await question(view, agent);
+      const sends = writes(view, 'message.send', start);
+      assert.equal(sends.length, 1);
+      verifyAgentSend(sends[0], agent, await state(control, 'Code'), actor, chat);
+      await waitEvidence(() => hasExchange(calls.slice(start), chat, agent.uri, actor), 'private exchange');
       if (phase === 'after') {
         const old = chats[i][0];
         assert.equal(chat.chat, old.chat);
@@ -75,6 +74,21 @@ async function isolatedChats({ views, control, info }) {
         await bubble(page, old.sent).waitFor();
         assert.equal((await bubble(page, old.id).innerText()).trim(), old.expected);
       } else chats.push([]);
+      await switchTo(page, '本机对照组织');
+      await button(page, '当前组织，点击切换').click();
+      const chosen = page.locator('[data-org]:has([aria-current="true"])');
+      assert.equal(await chosen.getAttribute('data-org'), info.localOrgs[i]);
+      await page.keyboard.press('Escape');
+      const back = calls.length;
+      await switchTo(page, '首轮验收组织');
+      await button(page, '当前组织，点击切换').click();
+      assert.equal(await chosen.getAttribute('data-org'), info.org);
+      await page.keyboard.press('Escape');
+      await openTargetChat(page, agent.actor);
+      await waitEvidence(() => hasExchange(calls.slice(back), chat, agent.uri, actor), 'history after returning');
+      await bubble(page, chat.sent).waitFor();
+      assert.equal((await bubble(page, chat.id).innerText()).trim(), chat.expected);
+      assert.equal(writes(view, 'message.send', back).length, 0);
       chats[i].push({ ...chat, since });
     }
     for (const [i, { page, calls }] of views.entries()) {
