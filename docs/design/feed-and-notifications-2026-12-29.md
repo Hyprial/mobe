@@ -92,21 +92,26 @@
     "messageId": "string",
     "replyTo": "string|null",
     "message": "string",
+    "bodyDigest": "string",
+    "sourceOrgId": "string",
+    "sourceSpaceId": "string",
     "createdAtMs": "integer",
     "from": "FeedParty"
   }
 }
 ```
 
-`FeedParty` 直接复用现有契约定义，包括 `id` 的既有 pattern、`kind` 枚举和 `displayName` 的既有长度约束。`confirmedReply.replyTo` 是父消息 ID 或根评论的 `null`，不复用 `FeedReply.replyTo` 展示对象。`confirmedReply` 只有 `confirmationStatus=confirmed` 时可以是对象，其他状态必须为 `null`。它不包含操作键。核对不改变 `replies`、排序、`nextCursor` 或列表读取位置，也不执行写入。
+`FeedParty` 直接复用现有契约定义，包括 `id` 的既有 pattern、`kind` 枚举和 `displayName` 的既有长度约束。`bodyDigest` 是服务端按 UTF-8 正文计算的小写 SHA-256，恰好 64 个十六进制字符。`sourceOrgId` 与 `sourceSpaceId` 是操作记录固定的非空标识，各自最长 256 bytes。`confirmedReply.replyTo` 是父消息 ID 或根评论的 `null`，不复用 `FeedReply.replyTo` 展示对象。`confirmedReply` 只有 `confirmationStatus=confirmed` 时可以是对象，其他状态必须为 `null`。它不包含操作键。核对不改变 `replies`、排序、`nextCursor` 或列表读取位置，也不执行写入。
 
 #### 权威查找和组织空间绑定
 
-daemon 在原 `conversations.post` 成功结算时写入操作记录。记录的组织空间不是请求方自报值，而是由当时的 conversation placement、根群空间和认证 principal 推导并固定保存。核对请求中的 `sourceOrgId` 与 `sourceSpaceId` 只用于和该记录逐项比较，不能改变记录归属。记录同时绑定当前账号 principal、认证 session、根群 conversation ID、动态 block ID、操作键、父回复编号和正文摘要。
+daemon 为每次进入 `conversations.post` 的合法操作键写入一条终态操作记录，而不只记录成功。记录包含 `outcome`（`confirmed`、`denied` 或 `cancelled`）、principal、认证 session、组织空间、根群 conversation ID、动态 block ID、归一化父回复编号、正文摘要、消息编号（成功时）和 `createdAtMs`。成功结算时 outcome 为 `confirmed`，权限拒绝、明确拒绝或目标冲突记录为 `denied`，显式取消记录为 `cancelled`。未派发或传输层未到达 daemon 的尝试没有服务端记录，由 GUI 保留本地 `unknown`。
 
-成功记录至少保留 24 小时。过期记录返回 `expired`，没有记录返回 `absent`。同键不同群、同键不同账号、同键不同动态块、组织或空间不同、父回复不同、正文摘要冲突、未发布原帖或已失权均不得命中。取消、拒绝、未派发和冲突键返回对应状态，不回显正文。服务端由认证会话确定当前 principal 和 session，客户端不能在请求中伪造身份。
+操作记录统一保存 `normalizedReplyTo`。发送请求的 `replyTo` 等于当前动态块 ID 时，它表示根评论并归一化为 `null`；否则保存父消息 ID。GUI 发送核对请求时使用 `composer.replyTo?.messageId ?? null`，daemon 用同一规则比较记录，响应中的 `confirmedReply.replyTo` 也按该归一化值返回。
 
-GUI 还要核对 `draftScope`、当前导航代次和当前页面目标。切账号、切组织或空间、切根群、切动态块、离开回复页面、父回复变化、权限失效和迟到回包都会使旧核对失效。回包携带的 `conversationId`、`blockId`、`messageId`、`replyTo`、正文摘要和组织空间必须逐项匹配当前草稿，代次不匹配时丢弃整条回包。
+所有终态记录至少保留 24 小时，过期记录保留最小索引到清理完成并返回 `expired`，随后删除。查询按当前账号 principal、认证 session、组织空间、根群 conversation ID、动态 block ID、操作键、归一化父回复编号和正文摘要逐项绑定。没有记录返回 `absent`；记录存在但目标、权限或组织空间不匹配返回 `denied` 或 `target-mismatch`；已记录取消返回 `cancelled`；成功记录返回 `confirmed`。服务端由认证会话确定当前 principal 和 session，客户端不能在请求中伪造身份。
+
+GUI 还要核对 `draftScope`、当前导航代次和当前页面目标。切账号、切组织或空间、切根群、切动态块、离开回复页面、父回复变化、权限失效和迟到回包都会使旧核对失效。回包携带的 `conversationId`、`blockId`、`messageId`、`replyTo`、`bodyDigest`、`sourceOrgId` 和 `sourceSpaceId` 必须逐项匹配当前草稿，代次不匹配时丢弃整条回包。
 
 #### 结果矩阵
 
@@ -120,7 +125,7 @@ GUI 还要核对 `draftScope`、当前导航代次和当前页面目标。切账
 | `unknown` | `confirmationStatus=unknown`，或传输层失败映射为本地 unknown | 提供刷新或稍后核对，不自动重发 | 当前已有正文可继续显示，结果不新增正文 | 禁止 | 不发送、不清稿 |
 | `target-mismatch` | `confirmationStatus=target-mismatch`，不返回对象 | 丢弃迟到回包，保留当前草稿和父回复 | 只显示当前仍有权的目标 | 禁止 | 不发送、不清稿 |
 
-请求格式错误只返回 `INVALID_ARGUMENT`。权限、组织空间或目标不匹配优先返回封闭的 `confirmationStatus`，不会把 `denied`、`expired` 或 `target-mismatch` 压成同一个 `null`。原帖下架、编辑、失权或成员移除按 `denied` 或 `target-mismatch` 处理，不能用旧成功记录恢复可见性。确认成功后重复核对只返回同一记录，不产生新消息。任何结果都不触发自动重放。
+请求格式错误只返回 `INVALID_ARGUMENT`。权限、组织空间或目标不匹配优先返回封闭的 `confirmationStatus`，不会把 `denied`、`expired` 或 `target-mismatch` 压成同一个 `null`。原帖下架、编辑、失权或成员移除按 `denied` 或 `target-mismatch` 处理，不能用旧成功记录恢复可见性。未派发、传输层失败和旧 daemon 不支持核对属于 GUI 本地 `unknown`，不是 daemon 伪造的成功或取消。确认成功后重复核对只返回同一记录，不产生新消息。任何结果都不触发自动重放。
 
 #### 能力探测和兼容顺序
 

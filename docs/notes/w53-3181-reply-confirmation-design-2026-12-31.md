@@ -25,3 +25,14 @@
 核对请求的 `pendingOperationKey` 复用 `conversations.post.idempotencyKey` 的 22–128 字符范围，GUI 生成的内部键仍为 43 字符。`expectedReplyTo` 与 `confirmedReply.replyTo` 为 `string|null`，根评论为 `null`。请求在带键时还必须携带 `sourceOrgId`、`sourceSpaceId`、`expectedReplyTo` 和 `expectedBodyDigest`。响应新增封闭的 `confirmationStatus` 枚举与可空 `confirmedReply`，只有 `confirmed` 可以返回完整对象。
 
 操作记录由 daemon 根据成功发送时的 conversation placement、根群空间、认证 principal 和 session 固定组织与空间归属，客户端字段只用于逐项比对。方法目录通过 `reply-confirm-v1` 能力对象声明完整请求字段与响应字段集合。缺少能力、旧 daemon 拒绝字段、目标/权限不匹配、过期、取消和未知分别映射到结果矩阵中的封闭状态，均不得回显正文、清理草稿或自动重放。实现顺序保持为操作记录与契约先行，再接 GUI 核对和兼容回归。
+
+
+## 修订 2026-12-31-r3
+
+复审要求把响应字段、终态记录和根评论归一化写成可执行规则。本修订继续追加，不改写先前证据。`confirmedReply` 现在必须带 `bodyDigest`、`sourceOrgId` 和 `sourceSpaceId`，GUI 对这些字段与当前草稿逐项核对。daemon 为每个已到达的合法操作键记录 `confirmed`、`denied`、`cancelled` 或 `rejected` 终态，未派发和传输失败只在 GUI 侧保持 `unknown`。所有终态记录保留至少 24 小时，过期返回 `expired`。
+
+根评论发送时现有请求仍使用动态块 ID 作为 `replyTo`。操作记录把 `replyTo == blockId` 归一化为 `normalizedReplyTo=null`，子回复归一化为父消息 ID。核对请求和 `confirmedReply.replyTo` 都使用 `composer.replyTo?.messageId ?? null`，因此根评论与现有发送契约一致。
+
+## 修订 2026-12-31-r4
+
+终态枚举收敛为 `confirmed`、`denied` 和 `cancelled`，参数格式错误仍直接返回 `INVALID_ARGUMENT` 且不写操作记录。明确拒绝、权限拒绝和目标冲突写为 `denied`，显式取消写为 `cancelled`。`confirmedReply.bodyDigest` 固定为 64 位小写 SHA-256，组织与空间字段各自最长 256 bytes。
