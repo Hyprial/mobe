@@ -3,8 +3,8 @@
  * - The only place that names `notifications.*`. Notifications belong to the person, so no call carries `org`.
  * - Every call asks `accessRefusal` first; a refused method answers `method-refused` without dispatch, which is
  *   also what a real daemon gives before W4 implements the methods (`METHOD_NOT_FOUND`).
- * - `notifications.seen` is a target-value write without a key: after an unknown result the store reads
- *   `notifications.status` again instead of resending.
+ * - `notifications.seen` accepts exactly one target, either `eventId` or `throughSeq`; after an unknown
+ *   result the store reads `notifications.status` again instead of resending.
  * - There is no settings method: desktop notifications and the daily mail digest were removed (#36).
  */
 import { ClientError, accessRefusal, methodRefusal, type MethodAccess } from '../../../client';
