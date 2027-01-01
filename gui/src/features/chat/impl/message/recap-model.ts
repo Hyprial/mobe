@@ -35,6 +35,7 @@ export interface RecapPublishResult {
   readonly published: boolean;
   readonly publishedBy: RecapPublishParty | null;
   readonly publishedAtMs: number | null;
+  readonly publishedVersionMs?: number | null;
 }
 
 export interface RecapPublishParams {
@@ -45,6 +46,7 @@ export interface RecapPublishParams {
   readonly expectedTags?: readonly string[];
   readonly expectedEditedAtMs?: number | null;
   readonly expectedPublishedAtMs?: number | null;
+  readonly expectedPublishedVersionMs?: number | null;
   readonly expectedOperationKey?: string;
 }
 
@@ -58,6 +60,7 @@ export interface RecapBlockOverlay {
   readonly publishedBy?: string | null;
   readonly publishedByLabel?: string | null;
   readonly publishedAtMs?: number | null;
+  readonly publishedVersionMs?: number | null;
   readonly operation?: 'editing' | 'publishing' | 'unpublishing';
   readonly notice?: string;
 }
@@ -72,6 +75,7 @@ export interface RecapBlockModel {
   readonly publishedBy: string | null;
   readonly publishedByLabel: string | null;
   readonly publishedAtMs: number | null;
+  readonly publishedVersionMs: number | null;
   readonly canEdit: boolean;
   readonly canPublish: boolean;
   readonly canUnpublish: boolean;
@@ -86,6 +90,7 @@ export interface RecapActions {
     readonly tags: readonly string[];
     readonly editedAtMs: number | null;
     readonly publishedAtMs?: number | null;
+    readonly publishedVersionMs?: number | null;
   }) => void;
   readonly onUnpublishRecap?: (blockId: string) => void;
   readonly onOpenPublication?: (sourceId?: string) => void;

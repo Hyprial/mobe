@@ -204,6 +204,7 @@ describe('from a conversation entry to the live feed', () => {
       expectedTags: [],
       expectedEditedAtMs: null,
       expectedPublishedAtMs: null,
+      expectedPublishedVersionMs: null,
     });
     context.shell.currentOrgId = OTHER;
     toast.mock.lastCall![1]!.onSelect();

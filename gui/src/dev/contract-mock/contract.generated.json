@@ -12950,6 +12950,17 @@
               }
             ]
           },
+          "expectedPublishedVersionMs": {
+            "oneOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expectedTags": {
             "items": {
               "maxLength": 32,
@@ -12999,7 +13010,8 @@
               "displayName": "alice",
               "id": "user:alice",
               "kind": "user"
-            }
+            },
+            "publishedVersionMs": 1790000485000
           }
         },
         {
@@ -13016,7 +13028,8 @@
             "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
             "published": false,
             "publishedAtMs": null,
-            "publishedBy": null
+            "publishedBy": null,
+            "publishedVersionMs": 1790000366000
           }
         },
         {

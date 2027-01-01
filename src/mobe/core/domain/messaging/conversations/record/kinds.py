@@ -370,6 +370,7 @@ def apply_block_overlay(
             entry["tags"] = list(edit.tags)
     if kind == "recap" and (pub := overlays.publishes.get(block_id)):
         entry["published"] = pub.published
+        entry["publishedVersionMs"] = pub.updated_at_ms
         if pub.published and pub.published_by is not None and pub.published_at_ms is not None:
             entry["publishedBy"] = pub.published_by
             entry["publishedAtMs"] = pub.published_at_ms

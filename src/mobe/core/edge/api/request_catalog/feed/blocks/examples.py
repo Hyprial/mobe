@@ -143,6 +143,7 @@ EXAMPLES = (
                     "published": True,
                     "publishedBy": ALICE,
                     "publishedAtMs": RECAP_DRAFT_AT_MS + 5000,
+                    "publishedVersionMs": RECAP_DRAFT_AT_MS + 5000,
                 },
             ),
             success(
@@ -155,6 +156,7 @@ EXAMPLES = (
                     "published": False,
                     "publishedBy": None,
                     "publishedAtMs": None,
+                    "publishedVersionMs": RECAP_PUBLISHED_AT_MS + 6000,
                 },
             ),
             invalid_case(

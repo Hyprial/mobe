@@ -95,6 +95,7 @@ export function RecapCard({ item, text, actions, children }: {
                 tags: item.tags,
                 editedAtMs: item.editedAtMs,
                 publishedAtMs: item.publishedAtMs,
+                publishedVersionMs: item.publishedVersionMs,
               })}>发布到动态</Button>
           )}
           {item.published && actions.onViewFeedBlock && (

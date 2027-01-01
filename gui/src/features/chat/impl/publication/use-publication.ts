@@ -28,6 +28,7 @@ type Draft = {
   retryKey?: string;
   block?: string;
   expectedEditedAtMs?: number | null;
+  expectedPublishedVersionMs?: number | null;
   awaitingConfirmation?: boolean;
   notice?: string;
   revision?: number;
@@ -82,6 +83,7 @@ async function inspect(input: PublicationInput, choice: Choice): Promise<'unavai
     return 'unavailable';
   }
   if (choice.draft.expectedEditedAtMs === undefined) choice.draft.expectedEditedAtMs = found.editedAtMs ?? null;
+  if (choice.draft.expectedPublishedVersionMs === undefined) choice.draft.expectedPublishedVersionMs = found.publishedVersionMs ?? null;
   if (found.published) return 'ambiguous';
   return 'retry';
 }
@@ -173,6 +175,7 @@ export function usePublication(input: PublicationInput) {
         draft.retryKey = result.operationKey;
         draft.block = result.messageId;
         draft.expectedEditedAtMs = null;
+        draft.expectedPublishedVersionMs = null;
         draft.awaitingConfirmation = false;
         input.refresh();
         if (!active()) return;
@@ -195,6 +198,7 @@ export function usePublication(input: PublicationInput) {
         expectedMessage: draft.text.trim(),
         expectedTags: parseRecapTags(draft.tags),
         expectedEditedAtMs: draft.expectedEditedAtMs ?? null,
+        expectedPublishedVersionMs: draft.expectedPublishedVersionMs ?? null,
         ...(draft.retryKey ? { expectedOperationKey: draft.retryKey } : {}),
       });
       if (result.status === 'accepted' && result.value.conversationId === group
@@ -231,12 +235,14 @@ export function usePublication(input: PublicationInput) {
           draft.block = undefined;
           draft.retryKey = undefined;
           draft.expectedEditedAtMs = undefined;
+          draft.expectedPublishedVersionMs = undefined;
           draft.awaitingConfirmation = false;
         }
       } else if (draft.awaitingConfirmation && !sameConfirmedContent) {
         draft.block = undefined;
         draft.retryKey = undefined;
         draft.expectedEditedAtMs = undefined;
+        draft.expectedPublishedVersionMs = undefined;
         draft.awaitingConfirmation = false;
       }
       draft.text = text;

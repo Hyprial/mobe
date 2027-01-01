@@ -178,6 +178,7 @@ _PUBLISH_PARAMS["properties"].update({
     "expectedTags": {"type": "array", "maxItems": 8, "items": {**STRING, "maxLength": 32}},
     "expectedEditedAtMs": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
     "expectedPublishedAtMs": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+    "expectedPublishedVersionMs": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
     "expectedOperationKey": {**STRING, "minLength": 22, "maxLength": 128},
 })
 
@@ -191,6 +192,7 @@ PUBLISH_SPEC = MethodSpec(
         published={"type": "boolean"},
         publishedBy=nullable(PARTY),
         publishedAtMs=nullable(AT_MS),
+        publishedVersionMs=nullable(AT_MS),
     ),
     errors=(
         *_FEED_CALLER_ERRORS,

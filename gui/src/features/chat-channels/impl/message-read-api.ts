@@ -95,6 +95,7 @@ export interface HistoryBlockMetadata {
   readonly published?: boolean;
   readonly publishedBy?: string;
   readonly publishedAtMs?: number;
+  readonly publishedVersionMs?: number;
 }
 
 export interface HistoryBlockInput {
@@ -104,6 +105,7 @@ export interface HistoryBlockInput {
   readonly published?: boolean;
   readonly publishedBy?: string;
   readonly publishedAtMs?: number;
+  readonly publishedVersionMs?: number;
 }
 
 export function historyBlockMetadata(entry: HistoryBlockInput): HistoryBlockMetadata {
@@ -114,6 +116,7 @@ export function historyBlockMetadata(entry: HistoryBlockInput): HistoryBlockMeta
     ...(typeof entry.published === 'boolean' ? { published: entry.published } : {}),
     ...(typeof entry.publishedBy === 'string' ? { publishedBy: entry.publishedBy } : {}),
     ...(typeof entry.publishedAtMs === 'number' ? { publishedAtMs: entry.publishedAtMs } : {}),
+    ...(typeof entry.publishedVersionMs === 'number' ? { publishedVersionMs: entry.publishedVersionMs } : {}),
   };
 }
 
@@ -130,6 +133,7 @@ function validBlockFields(entry: Record<string, unknown>): boolean {
   if (entry.published !== undefined && typeof entry.published !== 'boolean') return false;
   if (entry.publishedBy !== undefined && !nonempty(entry.publishedBy)) return false;
   if (entry.publishedAtMs !== undefined && !nonNegativeInteger(entry.publishedAtMs)) return false;
+  if (entry.publishedVersionMs !== undefined && !nonNegativeInteger(entry.publishedVersionMs)) return false;
   return true;
 }
 

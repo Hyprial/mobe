@@ -42093,6 +42093,11 @@
                             "minLength": 1,
                             "type": "string"
                           },
+                          "publishedVersionMs": {
+                            "description": "Monotonic publication-state version, including unpublish transitions.",
+                            "minimum": 0,
+                            "type": "integer"
+                          },
                           "reactions": {
                             "description": "Reactions to a message in a conversation file, omitted when there are none.",
                             "items": {
@@ -56195,6 +56200,17 @@
                       }
                     ]
                   },
+                  "expectedPublishedVersionMs": {
+                    "oneOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "expectedTags": {
                     "items": {
                       "maxLength": 32,
@@ -56235,14 +56251,16 @@
                         "displayName": "alice",
                         "id": "user:alice",
                         "kind": "user"
-                      }
+                      },
+                      "publishedVersionMs": 1790000485000
                     },
                     {
                       "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
                       "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
                       "published": false,
                       "publishedAtMs": null,
-                      "publishedBy": null
+                      "publishedBy": null,
+                      "publishedVersionMs": 1790000366000
                     }
                   ],
                   "properties": {
@@ -56301,6 +56319,17 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "publishedVersionMs": {
+                      "oneOf": [
+                        {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -56308,7 +56337,8 @@
                     "conversationId",
                     "published",
                     "publishedAtMs",
-                    "publishedBy"
+                    "publishedBy",
+                    "publishedVersionMs"
                   ],
                   "type": "object"
                 }
@@ -56768,7 +56798,8 @@
                 "displayName": "alice",
                 "id": "user:alice",
                 "kind": "user"
-              }
+              },
+              "publishedVersionMs": 1790000485000
             }
           },
           {
@@ -56785,7 +56816,8 @@
               "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
               "published": false,
               "publishedAtMs": null,
-              "publishedBy": null
+              "publishedBy": null,
+              "publishedVersionMs": 1790000366000
             }
           },
           {
@@ -161714,6 +161746,11 @@
                   "minLength": 1,
                   "type": "string"
                 },
+                "publishedVersionMs": {
+                  "description": "Monotonic publication-state version, including unpublish transitions.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "reactions": {
                   "description": "Reactions to a message in a conversation file, omitted when there are none.",
                   "items": {
@@ -171951,6 +171988,17 @@
               }
             ]
           },
+          "expectedPublishedVersionMs": {
+            "oneOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expectedTags": {
             "items": {
               "maxLength": 32,
@@ -172039,6 +172087,17 @@
                 "type": "null"
               }
             ]
+          },
+          "publishedVersionMs": {
+            "oneOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -172046,7 +172105,8 @@
           "conversationId",
           "published",
           "publishedAtMs",
-          "publishedBy"
+          "publishedBy",
+          "publishedVersionMs"
         ],
         "type": "object"
       },
@@ -172073,7 +172133,8 @@
               "displayName": "alice",
               "id": "user:alice",
               "kind": "user"
-            }
+            },
+            "publishedVersionMs": 1790000485000
           }
         },
         {
@@ -172090,7 +172151,8 @@
             "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
             "published": false,
             "publishedAtMs": null,
-            "publishedBy": null
+            "publishedBy": null,
+            "publishedVersionMs": 1790000366000
           }
         },
         {

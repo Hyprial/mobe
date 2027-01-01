@@ -218,6 +218,7 @@ function recapModelOf(
   const published = currentOverlay?.published ?? message.published ?? false;
   const publishedBy = currentOverlay?.publishedBy !== undefined ? currentOverlay.publishedBy : (message.publishedBy ?? null);
   const publishedAtMs = currentOverlay?.publishedAtMs !== undefined ? currentOverlay.publishedAtMs : (message.publishedAtMs ?? null);
+  const publishedVersionMs = message.publishedVersionMs ?? null;
   const publishedByLabel = currentOverlay?.publishedByLabel !== undefined
     ? publisherName(publishedBy, currentOverlay.publishedByLabel)
     : publishedBy === null
@@ -237,6 +238,7 @@ function recapModelOf(
     publishedBy,
     publishedByLabel,
     publishedAtMs,
+    publishedVersionMs,
     canEdit: isAuthor && !published,
     canPublish: context.canPublishRecap === true,
     canUnpublish: published && (isAuthor || isPublisher || context.isOwner === true),

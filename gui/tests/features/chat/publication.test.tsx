@@ -66,7 +66,7 @@ it('confirms once, clears only that entry, and binds the source in the posted re
   expect(post.mock.calls[0][0]).toEqual({ kind: 'recap', conversationId: group, message: '草稿', tags: ['进度'], replyTo: quote.id });
   expect(publish).toHaveBeenCalledExactlyOnceWith({
     conversationId: group, blockId: 'block', published: true,
-    expectedMessage: '草稿', expectedTags: ['进度'], expectedEditedAtMs: null, expectedOperationKey: key,
+    expectedMessage: '草稿', expectedTags: ['进度'], expectedEditedAtMs: null, expectedPublishedVersionMs: null, expectedOperationKey: key,
   });
   expect(dialog()).toBeUndefined();
   expect(store.read(['publication', group])?.text).toBe('独立');
@@ -183,7 +183,7 @@ it('keeps the original key when a manual retry is not dispatched', async () => {
   expect(post.mock.calls[2][1]?.retryKey).toBe(key);
   expect(publish).toHaveBeenCalledExactlyOnceWith({
     conversationId: group, blockId: 'block', published: true,
-    expectedMessage: '草稿', expectedTags: ['进度'], expectedEditedAtMs: null, expectedOperationKey: key,
+    expectedMessage: '草稿', expectedTags: ['进度'], expectedEditedAtMs: null, expectedPublishedVersionMs: null, expectedOperationKey: key,
   });
   expect(dialog()).toBeUndefined();
 });

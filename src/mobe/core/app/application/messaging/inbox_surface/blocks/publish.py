@@ -115,10 +115,12 @@ def set_member_publish(
 def _publish_result(
     conversation_id: str, block_id: str, published: bool,
     published_by: dict[str, str] | None = None, published_at_ms: int | None = None,
+    published_version_ms: int | None = None,
 ) -> dict[str, Any]:
     return {
         "conversationId": conversation_id, "blockId": block_id, "published": published,
         "publishedBy": published_by, "publishedAtMs": published_at_ms,
+        "publishedVersionMs": published_version_ms,
     }
 
 
@@ -137,6 +139,8 @@ def publish_block(
     has_expected_edited_at = "expectedEditedAtMs" in params
     expected_published_at = params.get("expectedPublishedAtMs")
     has_expected_published_at = "expectedPublishedAtMs" in params
+    expected_published_version = params.get("expectedPublishedVersionMs")
+    has_expected_published_version = "expectedPublishedVersionMs" in params
     expected_operation_key = params.get("expectedOperationKey")
 
     ctx = load_member_block(app, conversation_id, block_id, caller_subject=caller_subject, caller_id=caller_id)
@@ -199,6 +203,14 @@ def publish_block(
                     ipc_errors.INVALID_ARGUMENT,
                     "publish confirmation does not match the current published state",
                     {"reason": "publish-confirmation-conflict", "field": "publishedAtMs"},
+                )
+            if has_expected_published_version and (
+                current_publish.updated_at_ms if current_publish is not None else None
+            ) != expected_published_version:
+                raise DaemonRequestError(
+                    ipc_errors.INVALID_ARGUMENT,
+                    "publish confirmation does not match the current publication version",
+                    {"reason": "publish-confirmation-conflict", "field": "publishedVersionMs"},
                 )
             if published and (
                 expected_message is not None
@@ -287,8 +299,8 @@ def publish_block(
     pub_record, live_state, live_entries = result
     if pub_record is not None and pub_record.published and pub_record.published_by and pub_record.published_at_ms is not None:
         party = party_json(app, pub_record.published_by, group_state=live_state, group_entries=live_entries)
-        return _publish_result(conversation_id, block_id, True, party, pub_record.published_at_ms)
-    return _publish_result(conversation_id, block_id, False)
+        return _publish_result(conversation_id, block_id, True, party, pub_record.published_at_ms, pub_record.updated_at_ms)
+    return _publish_result(conversation_id, block_id, False, published_version_ms=pub_record.updated_at_ms if pub_record else None)
 
 
 __all__ = ["publish_block", "set_member_publish"]

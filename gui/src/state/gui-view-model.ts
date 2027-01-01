@@ -84,6 +84,7 @@ export interface ConversationMessage {
   readonly published?: boolean;
   readonly publishedBy?: string;
   readonly publishedAtMs?: number;
+  readonly publishedVersionMs?: number;
 }
 
 export interface ConnectionSummary {

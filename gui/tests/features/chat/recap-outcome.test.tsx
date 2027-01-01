@@ -140,6 +140,7 @@ it.each(['accepted', 'unknown'] as const)('rereads the original block once after
     expectedTags: [],
     expectedEditedAtMs: null,
     expectedPublishedAtMs: null,
+    expectedPublishedVersionMs: null,
 
   });
   expect(toast).not.toHaveBeenCalled();

@@ -121,7 +121,7 @@ class RecapSession {
     blockId: string,
     published: boolean,
     input: RecapInput,
-    confirmation?: { readonly message: string; readonly tags: readonly string[]; readonly editedAtMs: number | null; readonly publishedAtMs?: number | null },
+    confirmation?: { readonly message: string; readonly tags: readonly string[]; readonly editedAtMs: number | null; readonly publishedAtMs?: number | null; readonly publishedVersionMs?: number | null },
   ): Promise<void> {
     if (!this.ports.setPublished || this.overlays.get(blockId)?.operation) return;
     const visit = this.visit;
@@ -136,6 +136,7 @@ class RecapSession {
         expectedTags: confirmation.tags,
         expectedEditedAtMs: confirmation.editedAtMs,
         expectedPublishedAtMs: confirmation.publishedAtMs,
+        expectedPublishedVersionMs: confirmation.publishedVersionMs,
       } : {}),
     });
     if (visit !== this.visit) {
@@ -166,6 +167,7 @@ class RecapSession {
         publishedBy,
         publishedByLabel,
         publishedAtMs: value.publishedAtMs,
+        publishedVersionMs: value.publishedVersionMs,
       });
       input.onMutated?.();
       if (value.published) {
