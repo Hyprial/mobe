@@ -4,7 +4,7 @@ import { checkJourneys } from './support/registration.mjs';
 
 import assert from 'node:assert/strict';
 import { evaluate, Unavailable } from './support/runtime.mjs';
-import { cancelledChats, monitorOriginal, verifiedSwitch, waitKeyResult, verifyAgentSend, verifyCancelledHistory, hasExchange, waitSharedAgent,
+import { reviewDisable, cancelledChats, monitorOriginal, verifiedSwitch, waitKeyResult, verifyAgentSend, verifyCancelledHistory, hasExchange, waitSharedAgent,
   checkKeyRead, checkOrgChange, orgRoster, recheckDisabled, completeDirectory, verifyDeletedChats, verifyLastMember, verifyCorrection, keyForLabel, disabledOutcome, verifyChoice, verifyRemoval, verifyRetry, verifyRename, verifyNoResend } from './support/agent-coverage.mjs';
 
 describe('agent release coverage', () => checkJourneys({
@@ -213,6 +213,47 @@ const history = { ok: true, conversationId: 'doc', legacyConversationId: 'legacy
 const call = { method: 'message.send', params: { to: [agent.uri], idempotencyKey: 'op', message: 'ask' },
   answer: { ok: true, result: { actingPrincipal: actor, ok: true, operationId: 'op', messageId: 'q', conversationId: 'legacy',
     deliveries: [{ target: agent.uri, messageId: 'q', accepted: true }] } } };
+
+function disableReview(mode) {
+  const calls = [];
+  const target = { provider: 'example', scope: 'key', keyId: 'first' };
+  const preview = { ...target, action: 'disable' };
+  const impactVersion = 'a'.repeat(64);
+  const write = { ...target, enabled: false, impactVersion };
+  const send = (method, params, result) => calls.push({ method, params, answer: { ok: true, result } });
+  const item = { click() {
+    send('user.provider.impact', preview, {
+      ...preview, change: 'write', impactVersion, keyId: mode === 'wrong' ? 'second' : 'first',
+    });
+    if (mode === 'early') send('user.provider.setEnabled', write);
+  } };
+  const clicks = [];
+  const dialog = {
+    waitFor: async () => {},
+    getByRole: (_, { name }) => ({ click() {
+      clicks.push(name);
+      if (name === '取消' && mode !== 'leak') return;
+      send('user.provider.setEnabled', mode === 'stale' ? { ...write, impactVersion: 'b'.repeat(64) } : write);
+      if (mode === 'twice') send('user.provider.setEnabled', write);
+    } }),
+  };
+  const view = { calls, page: { getByRole: () => dialog } };
+  return { clicks, write, run: inspect => reviewDisable(view, item, target, inspect) };
+}
+
+it('F16.05 cancels the preview without writing and confirms the exact reviewed Key once', async () => {
+  const review = disableReview('ok');
+  await review.run((_, result) => expect(result.keyId).toBe('first'));
+  expect(review.clicks).toEqual(['取消']);
+  expect(await review.run()).toEqual(review.write);
+  expect(review.clicks).toEqual(['取消', '确认停用']);
+});
+
+it.each(['wrong', 'early', 'stale', 'twice', 'leak'])('F16.05 rejects invalid disable flows (%s)', async mode => {
+  const review = disableReview(mode);
+  await expect(review.run(mode === 'leak' ? () => {} : undefined)).rejects.toMatchObject({ code: 'ERR_ASSERTION' });
+  if (mode === 'wrong' || mode === 'early') expect(review.clicks).not.toContain('确认停用');
+});
 
 it('F16.05 checks the stable Agent, canonical address and actual sender on the accepted send', () => {
   verifyAgentSend(call, agent, agent, actor, question);
