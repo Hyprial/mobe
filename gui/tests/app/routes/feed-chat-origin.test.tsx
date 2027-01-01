@@ -203,6 +203,7 @@ describe('from a conversation entry to the live feed', () => {
       expectedMessage: '原帖',
       expectedTags: [],
       expectedEditedAtMs: null,
+      expectedPublishedAtMs: null,
     });
     context.shell.currentOrgId = OTHER;
     toast.mock.lastCall![1]!.onSelect();

@@ -139,6 +139,7 @@ it.each(['accepted', 'unknown'] as const)('rereads the original block once after
     expectedMessage: '甲群小结',
     expectedTags: [],
     expectedEditedAtMs: null,
+    expectedPublishedAtMs: null,
   });
   expect(toast).not.toHaveBeenCalled();
 });
