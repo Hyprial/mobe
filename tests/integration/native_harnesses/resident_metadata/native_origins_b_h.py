@@ -858,4 +858,6 @@ NATIVE_ORIGINS_PART = {
     "core/app/composition/cells/member_rows/start_text.py": ("resident", ("new-module: what a cell member is told at its start about its colleagues (#2467)",)),
     "core/edge/adapters/provider/magpie/impact/preview.py": ("resident", ("new-module: preview local model account impact (#1885)",)),
     "core/edge/adapters/provider/magpie/impact/change.py": ("resident", ("new-module: recheck model account impact before mutation (#1885)",)),
+    "core/app/application/wiring/startup_transport/__init__.py": ("resident", ("split: expose transport open result handling from application/wiring/transport.py",)),
+    "core/app/application/wiring/startup_transport/result.py": ("resident", ("split: reconcile opened listeners and peers from application/wiring/transport.py",)),
 }
