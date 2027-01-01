@@ -71,6 +71,7 @@ export function MessageList({
   const close = useCallback(() => inspect(null), []);
   const target = topic && inspected && inspected.scope === scope
     ? items.find(item => item.id === inspected.id) : undefined;
+  const canOpenPublication = Boolean(onQuote && target && readable(target) && !target.recap && recapActions.onOpenPublication);
   useLayoutEffect(() => {
     if (inspected && (!target || !readable(target))) close();
   }, [target, inspected, close]);
@@ -172,7 +173,7 @@ export function MessageList({
       {topic && <MessageSearch key={scope} items={items} locate={locate} older={loadOlder} busy={loadingOlder} />}
       {topic && target && readable(target) && (
         <MessageDetails key={target.id} recheck={onRecheck} item={target} topic={topic} close={close}
-          onOpenPublication={recapActions.onOpenPublication} />
+          onOpenPublication={recapActions.onOpenPublication} canOpenPublication={canOpenPublication} />
       )}
       <div
         ref={scroller}

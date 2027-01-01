@@ -81,7 +81,7 @@ async function inspect(input: PublicationInput, choice: Choice): Promise<'unavai
     || found.replyTo?.messageId !== source || JSON.stringify(found.tags ?? []) !== JSON.stringify(parseRecapTags(tags))) {
     return 'unavailable';
   }
-  choice.draft.expectedEditedAtMs = found.editedAtMs ?? null;
+  if (choice.draft.expectedEditedAtMs === undefined) choice.draft.expectedEditedAtMs = found.editedAtMs ?? null;
   if (found.published) return 'ambiguous';
   return 'retry';
 }
@@ -214,9 +214,16 @@ export function usePublication(input: PublicationInput) {
   const publication = current && draft ? {
     title: input.title, author: input.name, source: current.source,
     allowed: input.allowed, text: draft.text, tags: draft.tags, notice: draft.notice,
-    busy: !!draft.busy, locked: !!(draft.busy || draft.block || draft.retryKey),
+    busy: !!draft.busy, locked: !!(draft.busy || ((draft.block || draft.retryKey) && !draft.awaitingConfirmation)),
     change: (text: string, tags: string) => {
-      if (draft.busy || draft.block || draft.retryKey || live.current.choice !== current || !valid(current, input)) return;
+      if (draft.busy || live.current.choice !== current || !valid(current, input)) return;
+      if (draft.block || draft.retryKey) {
+        if (!draft.awaitingConfirmation) return;
+        draft.block = undefined;
+        draft.retryKey = undefined;
+        draft.expectedEditedAtMs = undefined;
+        draft.awaitingConfirmation = false;
+      }
       draft.text = text;
       draft.tags = tags;
       draft.revision = (draft.revision ?? 0) + 1;

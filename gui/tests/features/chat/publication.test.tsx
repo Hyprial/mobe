@@ -110,6 +110,19 @@ it('keeps the draft when an unknown publish is followed by another operation pub
   expect(publish).toHaveBeenCalledTimes(1);
 });
 
+it('keeps the confirmation edit version fixed across a later history reread', async () => {
+  const { open, publish, history, write, confirm } = setup();
+  history
+    .mockResolvedValueOnce({ entries: [{ ...entry, editedAtMs: 10 }], nextCursor: null })
+    .mockResolvedValueOnce({ entries: [{ ...entry, editedAtMs: 20 }], nextCursor: null });
+  publish
+    .mockResolvedValueOnce({ status: 'unknown' })
+    .mockResolvedValueOnce(published);
+  open(); write(); await confirm();
+  await confirm();
+  expect(publish).toHaveBeenNthCalledWith(2, expect.objectContaining({ expectedEditedAtMs: 10 }));
+});
+
 it('retries a lost post only by hand, with the same key after checking the original history', async () => {
   const { dialog, open, post, publish, history, write, confirm } = setup();
   post.mockResolvedValueOnce({ status: 'unknown', operationKey: key, reason: 'dispatch-unknown', notice: '' });
