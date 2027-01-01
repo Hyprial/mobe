@@ -56,53 +56,22 @@ def closed(properties: dict) -> dict:
 
 def mirror(root: Path) -> None:
     files = {
-        REGISTRATION: '''import argparse
-from mobe.cli.commands.agent.admin import agent_app
-from mobe.cli.commands.agent.tui import tui_app
-alias = agent_app
-def build_app(runtime):
-    runtime.add_family(tui_app, name='tui', parent=alias)
-    runtime.add_family(agent_app, name='agent')
-parser = argparse.ArgumentParser()
-agent_parser = parser.add_subparsers().add_parser('agent').add_subparsers()
-tui_parser = agent_parser.add_parser('tui').add_subparsers()
-tui_parser.add_parser('attach')
-@tui_app.command('attach')
-def attach():
-    pass
-''',
-        ROUTER: '''class _IpcDispatchMixin:
-    def handle(self, method, params):
-        if method in METHOD_REGISTRY:
-            return METHOD_REGISTRY.invoke(self, method, params)
-        if method == "agent.attach":
-            logger.info("agent.attach")
-            raise ValueError("agent.attach")
-        raise ValueError(f"unknown method: {method}")
-''',
-        REGISTRY: '''def _build_registry():
-    base_bindings = (MethodSpec(name="agent.start"),)
-    registry = MethodRegistry.from_bindings((*base_bindings, relay_binding))
-    return registry
-METHOD_REGISTRY = _build_registry()
-''',
-        PI + 'pi_mobe.ts': '''import { current } from "./ordinary.ts";
-const qualifier = "read";
-pi.registerTool({label: "Current", name: `harness_${qualifier}`});
-pi.registerTool({name: "harness_other"});
+        REGISTRATION: '''import argparse\nfrom mobe.cli.commands.agent.admin import agent_app\nfrom mobe.cli.commands.agent.tui import tui_app
+alias = agent_app\ndef build_app(runtime):\n    runtime.add_family(tui_app, name='tui', parent=alias)\n    runtime.add_family(agent_app, name='agent')
+parser = argparse.ArgumentParser()\nagent_parser = parser.add_subparsers().add_parser('agent').add_subparsers()
+tui_parser = agent_parser.add_parser('tui').add_subparsers()\ntui_parser.add_parser('attach')\n@tui_app.command('attach')\ndef attach():\n    pass\n''',
+        ROUTER: '''class _IpcDispatchMixin:\n    def handle(self, method, params):\n        if method in METHOD_REGISTRY:
+            return METHOD_REGISTRY.invoke(self, method, params)\n        if method == "agent.attach":\n            logger.info("agent.attach")
+            raise ValueError("agent.attach")\n        raise ValueError(f"unknown method: {method}")\n''',
+        REGISTRY: '''def _build_registry():\n    base_bindings = (MethodSpec(name="agent.start"),)
+    registry = MethodRegistry.from_bindings((*base_bindings, relay_binding))\n    return registry\nMETHOD_REGISTRY = _build_registry()\n''',
+        PI + 'pi_mobe.ts': '''import { current } from "./ordinary.ts";\nconst qualifier = "read";
+pi.registerTool({label: "Current", name: `harness_${qualifier}`});\npi.registerTool({name: "harness_other"});
 // invoke("agent.member.turn.started") appeared in the old protocol.
-invoke("message.pending.batch", {});
-invoke("identity.whoami", {});
-const options = {name: "harness_read"};
-pi.registerTool(options);
-const independent = "harness_route";
-{
-  let independent = "harness_read";
-  independent = "harness_send";
-  pi.registerTool({name: independent});
-}
-export const historical = ["agent.attach", "harness_route"];
-''',
+invoke("message.pending.batch", {});\ninvoke("identity.whoami", {});
+const options = {name: "harness_read"};\npi.registerTool(options);\nconst independent = "harness_route";
+{\n  let independent = "harness_read";\n  independent = "harness_send";\n  pi.registerTool({name: independent});\n}
+export const historical = ["agent.attach", "harness_route"];\n''',
         CORE + 'edge/adapters/harness/pi/__init__.py': 'PI_TERMINAL_EXTENSION = Path("pi_mobe.ts")\n',
         PI + 'ordinary.ts': '''import {callDaemon as ipc} from "./pi_daemon_ipc.js";
 import * as daemon from "./pi_daemon_ipc.ts";
@@ -119,20 +88,8 @@ daemon.callDaemon("identity.whoami", {});
 from mobe.core.edge.services.orgfs_web.webserver.ipc import daemon_request as orgfs_request
 from mobe.core.edge.services.orgfs_web.webserver import daemon_request as orgfs_package
 from mobe.kernel.impl.ipc import daemon_request as kernel_package, daemon_request_once as kernel_once
-historical = {"agent.attach", "session.heartbeat"}
-history = ["agent", "attach"]
-class Audit:
-    def invoke(self, events):
-        return list(events)
-Audit().invoke(history)
-client.invoke("message.echo", "agent.attach")
-daemon_request("agent.start", {"name": "worker"}, socket_path=endpoint)
-once("message.echo", "agent.attach", socket_path=endpoint)
-orgfs_request("agent.attach", "agent.start", {"name": "worker"})
-orgfs_package("agent.attach", "agent.start", dict(name="worker"))
-kernel_package("agent.start", dict(name="worker"), socket_path=endpoint)
-kernel_once("message.echo", "agent.attach", socket_path=endpoint)
-''',
+historical = {"agent.attach", "session.heartbeat"}\nhistory = ["agent", "attach"]\nclass Audit:\n    def invoke(self, events):\n        return list(events)\nAudit().invoke(history)\nclient.invoke("message.echo", "agent.attach")
+daemon_request("agent.start", {"name": "worker"}, socket_path=endpoint)\nonce("message.echo", "agent.attach", socket_path=endpoint)\norgfs_request("agent.attach", "agent.start", {"name": "worker"})\norgfs_package("agent.attach", "agent.start", dict(name="worker"))\nkernel_package("agent.start", dict(name="worker"), socket_path=endpoint)\nkernel_once("message.echo", "agent.attach", socket_path=endpoint)\n''',
         PI + 'pi_local_ipc.ts': 'export function connectLocalIpc() {}\n',
         'contract/e2e/current.py': '''from _daemon_runner import IsolatedDaemon
 
@@ -833,6 +790,49 @@ if (true) (() => { rebound.headless = true; })(); transport.invoke("agent.start"
             with self.subTest(call=call):
                 self.assert_source_findings(GUI, f'const p = {{}};\n{call};\ntransport.invoke("agent.start", {{...p}});\n',
                                             [(3, 'legacy agent.start parameter headless')] if found else [])
+
+    def test_conditional_rebinding_retains_outer_object_fields(self) -> None:
+        for branch in ('if (maybe) { WRITE; }', 'maybe && (() => { WRITE; })()', 'if (maybe) (() => { WRITE; })()'):
+            for path, initial, write, read, diagnostic in (
+                (PI + 'pi_mobe.ts', '{name: "harness_route"}', 'p.name = "harness_read"', 'pi.registerTool({...p});',
+                 'unresolved Pi tool registration'),
+                (GUI, '{headless: true}', 'delete p.headless', 'transport.invoke("agent.start", {...p});',
+                 'legacy agent.start parameter headless'),
+            ):
+                with self.subTest(branch=branch, path=path):
+                    call = branch.replace('WRITE', 'p = {...p}; ' + write)
+                    self.assert_source_findings(path, f'let p = {initial};\n{call};\n{read}\n{write};\n{read}\n', [(3, diagnostic)])
+
+    def test_typescript_conditional_rebinding_scales_linearly(self) -> None:
+        guard = sys.modules['hc_old_paths.typescript']
+        self.assertTrue(hasattr(guard, 'ObjectValue'), 'conditional object merging must be available to measure')
+
+        class Fields(dict):
+            visits = 0
+
+            def get(self, key, default=None):
+                Fields.visits += 1
+                return super().get(key, default)
+
+            def keys(self):
+                Fields.visits += len(self)
+                return super().keys()
+
+        class Object(guard.ObjectValue):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                if not isinstance(self.fields, Fields):
+                    self.fields = Fields(self.fields)
+
+        visits = []
+        with patch.object(guard, 'ObjectValue', Object):
+            for count in (1600, 3200):
+                Fields.visits = 0
+                source = 'let p = {};\n' + ''.join(f'if (flags.k{i}) {{ p = {{k{i}: true}}; }}\n' for i in range(count))
+                guard.typescript_file(GUI, source + 'transport.invoke("agent.start", {...p});', [], pi_dependency=False)
+                visits.append(Fields.visits)
+        self.assertGreaterEqual(visits[0], 1600, visits)
+        self.assertLessEqual(visits[1], min(2.1 * visits[0], 6 * 3200), visits)
 
     def test_contract_diagnostics_locate_each_openapi_schema(self) -> None:
         with self.mirrored_root() as root:

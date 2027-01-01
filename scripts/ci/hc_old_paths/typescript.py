@@ -1,4 +1,10 @@
-"""Token-based checks for Pi and GUI request entry points."""
+"""Token-based checks for Pi and GUI request entry points.
+
+An unshared merge result can reuse its field dictionary. Its known fields and
+incoming keys are the only entries that can change in the next merge. Preserve
+all other keys for spread and presence checks. Discard the reuse index when the
+object can be aliased, mutated through a property, or restored on block exit.
+"""
 
 from __future__ import annotations
 
@@ -113,6 +119,7 @@ class ObjectValue:
     fields: dict[str, str | ObjectValue | None] = field(default_factory=dict)
     unknown_keys: bool = False
     scope: int = 0
+    known_fields: set[str] | None = None
 
     def obscure_fields(self) -> None:
         self.fields = dict.fromkeys(self.fields)
@@ -127,11 +134,18 @@ def merge_objects(before: str | ObjectValue | None, after: str | ObjectValue | N
         return None
     left, right = (value if isinstance(value, ObjectValue) else ObjectValue(unknown_keys=True)
                    for value in (before, after))
-    fields = {}
-    for key in left.fields.keys() | right.fields.keys():
+    if depth == 0 and left.known_fields is not None:
+        fields, keys = left.fields, left.known_fields
+    else:
+        fields, keys = {}, left.fields.keys()
+    known_fields = set()
+    for key in keys | right.fields.keys():
         old, new = left.fields.get(key), right.fields.get(key)
-        fields[key] = old if old == new else merge_objects(old, new, scope, depth + 1)
-    return ObjectValue(fields, left.unknown_keys or right.unknown_keys, scope)
+        value = old if old == new else merge_objects(old, new, scope, depth + 1)
+        fields[key] = value
+        if value is not None:
+            known_fields.add(key)
+    return ObjectValue(fields, left.unknown_keys or right.unknown_keys, scope, known_fields)
 
 
 def group_ends(tokens: list[str]) -> dict[int, int]:
@@ -284,7 +298,7 @@ class Bindings:
         self.initializers: dict[int, tuple[Binding, int | None]] = {}
         self.writes: dict[int, tuple[Binding, int | None]] = {}
         self.outer_writes: set[int] = set()
-        self.conditional_writes: set[int] = set()
+        self.conditional_writes: dict[int, int] = {}
         self.property_writes: dict[int, list[PropertyWrite]] = defaultdict(list)
         openings = {end: start for start, end in ends.items()}
         scope = 0
@@ -421,7 +435,7 @@ class Bindings:
                     binding.reassigned = True
                 self.writes[index] = binding, end + 1 if operator == '=' else None
                 if conditional:
-                    self.conditional_writes.add(index)
+                    self.conditional_writes[index] = owner
 
     def literal_branches(self, ends: dict[int, int]) -> dict[int, int | None]:
         tokens = self.tokens
@@ -750,7 +764,10 @@ class Bindings:
             if not isinstance(value, ObjectValue) or (prop := ts_constant(key, visible)) is None:
                 return None
             value = value.fields.get(prop)
-        return value if isinstance(value, ObjectValue) else None
+        if isinstance(value, ObjectValue):
+            value.known_fields = None
+            return value
+        return None
 
     def within_conditional(self, index: int, owner: int) -> bool:
         scope = self.block[index]
@@ -845,6 +862,8 @@ class Bindings:
             return
         binding, start = event
         if index in self.outer_writes:
+            if binding.object_value is not None:
+                binding.object_value.known_fields = None
             self.binding_changes[-1].setdefault(binding, (binding.value, binding.object_value, binding.reassigned))
             binding.reassigned = False
         expression = self.tokens[start:self.statement_end(start)] if start is not None else []
@@ -854,9 +873,9 @@ class Bindings:
         constant = ts_constant(expression, visible)
         value = [repr(constant)] if constant is not None else []
         obj = self.object_value(expression, index, visible)
-        if index in self.conditional_writes:
+        if (owner := self.conditional_writes.get(index)) is not None:
             value = value if value == binding.value else []
-            obj = merge_objects(binding.object_value, obj, self.block[index])
+            obj = merge_objects(binding.object_value, obj, owner)
         binding.value, binding.object_value = value, obj
 
 
