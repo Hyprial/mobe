@@ -473,6 +473,9 @@ describe('Recap in the connected chat', () => {
       conversationId: GROUP,
       blockId: 'b.recap1',
       published: true,
+      expectedMessage: '会议要点',
+      expectedTags: ['会议'],
+      expectedEditedAtMs: NOW - 60_000,
     }));
     const viewBtn = await within(card).findByRole('button', { name: '查看动态' });
     fireEvent.click(viewBtn);

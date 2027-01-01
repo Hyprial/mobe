@@ -90,7 +90,11 @@ export function RecapCard({ item, text, actions, children }: {
           {canEdit && <Button variant="text" size="sm" disabled={busy} onClick={startEdit}>编辑</Button>}
           {canPublish && (
             <Button size="sm" disabled={busy} loading={item.operation === 'publishing'}
-              onClick={() => actions.onPublishRecap?.(item.blockId)}>发布到动态</Button>
+              onClick={() => actions.onPublishRecap?.(item.blockId, {
+                message: text,
+                tags: item.tags,
+                editedAtMs: item.editedAtMs,
+              })}>发布到动态</Button>
           )}
           {item.published && actions.onViewFeedBlock && (
             <Button size="sm" onClick={() => actions.onViewFeedBlock?.(item.blockId)}>查看动态</Button>

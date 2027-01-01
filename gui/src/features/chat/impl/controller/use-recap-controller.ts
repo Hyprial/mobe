@@ -121,6 +121,7 @@ class RecapSession {
     blockId: string,
     published: boolean,
     input: RecapInput,
+    confirmation?: { readonly message: string; readonly tags: readonly string[]; readonly editedAtMs: number | null },
   ): Promise<void> {
     if (!this.ports.setPublished || this.overlays.get(blockId)?.operation) return;
     const visit = this.visit;
@@ -130,6 +131,11 @@ class RecapSession {
       conversationId: this.conversationId,
       blockId,
       published,
+      ...(published && confirmation ? {
+        expectedMessage: confirmation.message,
+        expectedTags: confirmation.tags,
+        expectedEditedAtMs: confirmation.editedAtMs,
+      } : {}),
     });
     if (visit !== this.visit) {
       try {
@@ -216,7 +222,9 @@ export function useRecapController(input: RecapInput): {
     overlays,
     actions: session ? {
       onEditRecap: ports?.editBlock ? (blockId, update) => session.editBlock(blockId, update, report, onMutated) : undefined,
-      onPublishRecap: ports?.setPublished ? (blockId) => { void session.setPublished(blockId, true, input); } : undefined,
+      onPublishRecap: ports?.setPublished ? (blockId, confirmation) => {
+        void session.setPublished(blockId, true, input, confirmation);
+      } : undefined,
       onUnpublishRecap: ports?.setPublished ? (blockId) => { void session.setPublished(blockId, false, input); } : undefined,
       onViewFeedBlock: viewBlock,
     } : {},

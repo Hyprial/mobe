@@ -132,7 +132,14 @@ it.each(['accepted', 'unknown'] as const)('rereads the original block once after
   fireEvent.click(await screen.findByRole('button', { name: '查看动态' }));
   expect(history.mock.calls.filter(([, , mode]) => mode === 'tail').map(([group]) => group)).toEqual([FIRST]);
   expect(navigate).toHaveBeenLastCalledWith({ page: 'feed', block: { conversationId: FIRST, blockId: 'b.recap' } });
-  expect(setPublished).toHaveBeenCalledExactlyOnceWith({ conversationId: FIRST, blockId: 'b.recap', published: true });
+  expect(setPublished).toHaveBeenCalledExactlyOnceWith({
+    conversationId: FIRST,
+    blockId: 'b.recap',
+    published: true,
+    expectedMessage: '甲群小结',
+    expectedTags: [],
+    expectedEditedAtMs: null,
+  });
   expect(toast).not.toHaveBeenCalled();
 });
 
