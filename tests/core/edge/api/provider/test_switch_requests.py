@@ -82,10 +82,17 @@ def test_set_enabled_spec_migration_examples_and_preserved_schemas():
     assert spec.audience == ("local-operator",) and spec.http_exposed is True
     assert spec.http_binding == HttpBinding(IdentityBinding("none"))
     assert spec.params_schema["additionalProperties"] is False
-    assert set(spec.params_schema["properties"]) == {"provider", "scope", "enabled", "keyId"}
+    assert set(spec.params_schema["properties"]) == {"provider", "scope", "enabled", "keyId", "impactVersion"}
     assert list(spec.params_schema["properties"]["scope"]["enum"]) == ["provider", "key"]
     assert set(spec.params_schema["required"]) == {"provider", "scope", "enabled"}
-    assert spec.result_schema == spec.params_schema
+    assert set(spec.result_schema["properties"]) == {
+        "provider", "scope", "enabled", "keyId", "unavailable", "impactAfter",
+    }
+    for name in (METHOD, "user.provider.logout"):
+        binding = METHOD_REGISTRY.get(name).spec
+        assert ipc_errors.PREVIEW_STALE in {err.code for err in binding.errors}
+        assert "impactVersion" in binding.params_schema["properties"]
+        assert "impactVersion" not in binding.result_schema["properties"]
     assert ipc_errors.UNSUPPORTED_CAPABILITY in {err.code for err in spec.errors}
     for name in EXISTING:
         existing_spec = METHOD_REGISTRY.get(name).spec

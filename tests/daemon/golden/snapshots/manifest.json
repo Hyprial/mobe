@@ -1337,6 +1337,10 @@
    "covered": false,
    "reason": "The golden harness has no Magpie installation. The account request and adapter suites cover the directory projection and refusal paths."
   },
+  "user.provider.impact": {
+   "covered": false,
+   "reason": "The golden harness has no authorized Magpie session. test_preview.py and test_account_requests.py exercise the projection and local admission."
+  },
   "user.provider.list": {
    "covered": false,
    "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
