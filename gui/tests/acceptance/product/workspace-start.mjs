@@ -83,20 +83,59 @@ export function workspaceGuidance(region) {
   };
   const shapes = new Map();
   const distance = (value, size) => value.endsWith('%') ? parseFloat(value) * size / 100 : parseFloat(value);
-  const polygon = (node, path) => {
-    const match = /^polygon\((?:(evenodd|nonzero),\s*)?([^()]+)\)$/u.exec(path);
-    if (!match) return null;
-    const box = node.getBoundingClientRect();
-    const outline = new Path2D();
-    for (const point of match[2].split(',')) {
-      const [x, y] = point.trim().split(/\s+/u);
-      outline.lineTo(box.left + distance(x, box.width), box.top + distance(y, box.height));
-    }
-    outline.closePath();
-    return { outline, rule: match[1] ?? 'nonzero' };
+  const simpleInset = /^inset\((?!.*round)([^()]+)\)$/u;
+  const outline = (node, path) => {
+    const bounds = node.getBoundingClientRect();
+    const width = node.offsetWidth || bounds.width;
+    const height = node.offsetHeight || bounds.height;
+    const shape = new Path2D();
+    const polygon = /^polygon\((?:(evenodd|nonzero),\s*)?([^()]+)\)$/u.exec(path);
+    const curved = /^(circle|ellipse)\(([^()]*)\)$/u.exec(path);
+    const rounded = /^inset\(([^()]+) round ([^()]+)\)$/u.exec(path);
+    if (polygon) {
+      for (const point of polygon[2].split(',')) {
+        const [x, y] = point.trim().split(/\s+/u);
+        shape.lineTo(distance(x, width), distance(y, height));
+      }
+      shape.closePath();
+    } else if (curved) {
+      const [radii, position = '50% 50%'] = curved[2].split(/\bat\b/u);
+      const [cx, cy = '50%'] = position.trim().split(/\s+/u);
+      const x = distance(cx, width);
+      const y = distance(cy, height);
+      const radius = (value, size, edges) => {
+        if (!value || value === 'closest-side') return Math.min(...edges.map(Math.abs));
+        if (value === 'farthest-side') return Math.max(...edges.map(Math.abs));
+        return distance(value, size);
+      };
+      const [rx, ry] = radii.trim().split(/\s+/u);
+      if (curved[1] === 'circle') {
+        const r = radius(rx, Math.hypot(width, height) / Math.SQRT2, [x, width - x, y, height - y]);
+        shape.arc(x, y, r, 0, Math.PI * 2);
+      } else {
+        shape.ellipse(x, y, radius(rx, width, [x, width - x]), radius(ry, height, [y, height - y]), 0, 0, Math.PI * 2);
+      }
+    } else if (rounded) {
+      const [t, r = t, b = t, l = r] = rounded[1].split(/\s+/u);
+      const left = distance(l, width);
+      const top = distance(t, height);
+      const w = width - left - distance(r, width);
+      const h = height - top - distance(b, height);
+      const [horizontal, vertical = horizontal] = rounded[2].split(/\s*\/\s*/u);
+      const expand = (spec, size) => {
+        const [a, b = a, c = a, d = b] = spec.split(/\s+/u);
+        return [a, b, c, d].map(value => distance(value, size));
+      };
+      const ys = expand(vertical, h);
+      if (w > 0 && h > 0) shape.roundRect(left, top, w, h, expand(horizontal, w).map((x, i) => ({ x, y: ys[i] })));
+    } else return null;
+    const drawn = new Path2D();
+    const matrix = new DOMMatrix().translate(bounds.left, bounds.top).scale(bounds.width / width, bounds.height / height);
+    drawn.addPath(shape, matrix);
+    return { outline: drawn, rule: polygon?.[1] ?? 'nonzero' };
   };
   const crop = (area, node, path) => {
-    const match = /^inset\(([^()]+)\)$/u.exec(path);
+    const match = simpleInset.exec(path);
     if (!match) {
       const visible = shapes.get(node);
       if (!visible) return;
@@ -108,11 +147,15 @@ export function workspaceGuidance(region) {
       return;
     }
     const bounds = node.getBoundingClientRect();
-    const [top, right = top, bottom = top, left = right] = match[1].split(' round ')[0].trim().split(/\s+/u);
-    area.left = Math.max(area.left, bounds.left + distance(left, bounds.width));
-    area.right = Math.min(area.right, bounds.right - distance(right, bounds.width));
-    area.top = Math.max(area.top, bounds.top + distance(top, bounds.height));
-    area.bottom = Math.min(area.bottom, bounds.bottom - distance(bottom, bounds.height));
+    const width = node.offsetWidth || bounds.width;
+    const height = node.offsetHeight || bounds.height;
+    const [top, right = top, bottom = top, left = right] = match[1].trim().split(/\s+/u);
+    const x = width ? bounds.width / width : 1;
+    const y = height ? bounds.height / height : 1;
+    area.left = Math.max(area.left, bounds.left + distance(left, width) * x);
+    area.right = Math.min(area.right, bounds.right - distance(right, width) * x);
+    area.top = Math.max(area.top, bounds.top + distance(top, height) * y);
+    area.bottom = Math.min(area.bottom, bounds.bottom - distance(bottom, height) * y);
   };
   const clipEdge = (style, side) => {
     const frame = style.overflowClipMargin || '0px';
@@ -238,13 +281,13 @@ export function workspaceGuidance(region) {
   for (let box = region; box; box = box.parentElement) paths.push(box);
   const shaped = paths.filter(node => {
     const path = getComputedStyle(node).clipPath;
-    return path && path !== 'none' && !/^inset\([^()]+\)$/u.test(path);
+    return path && path !== 'none' && !simpleInset.test(path);
   });
   if (!shaped.length) return collect();
   return new Promise((resolve, reject) => {
     const observer = new IntersectionObserver(entries => {
       for (const { target, intersectionRect } of entries) {
-        shapes.set(target, { rect: intersectionRect, ...polygon(target, getComputedStyle(target).clipPath) });
+        shapes.set(target, { rect: intersectionRect, ...outline(target, getComputedStyle(target).clipPath) });
       }
       if (shapes.size !== shaped.length) return;
       observer.disconnect();

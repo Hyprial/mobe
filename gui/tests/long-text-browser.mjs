@@ -360,6 +360,30 @@ test('workspace guidance follows painted content across clipping and pointer set
       await check(`<div style="${style}"><span>${conflict}</span></div>`, !visible);
       await check(`<div style="${style}">${control}</div>${conflict}`, visible);
     }
+    const box = 'position:relative;width:160px;height:160px;transform-origin:0 0;pointer-events:none';
+    const at = (left, top) => `<input type="checkbox" style="position:absolute;left:${left}px;top:${top}px;width:12px;height:12px">`;
+    for (const clip of ['circle()', 'circle(50%)', 'circle(80px at 80px 80px)', 'ellipse(80px 80px)', 'inset(0 round 80px)']) {
+      for (const zoom of [1, 2]) {
+        const style = `${box};transform:scaleX(${zoom});clip-path:${clip}`;
+        for (const [x, y, visible] of [[0, 0, false], [145, 146, false], [74, 74, true], [137, 74, true], [16, 16, true]]) {
+          await check(`<div style="${style}">${at(x, y)}</div>${conflict}`, visible);
+          await check(`<div style="${style}"><div class="ui-field">${at(x, y)}</div></div>${conflict}`, visible);
+        }
+      }
+    }
+    for (const zoom of [0.5, 2]) {
+      for (const extent of ['160px', '100%']) {
+        const shape = `polygon(0 0, ${extent} 0, ${extent} ${extent}, 0 ${extent})`;
+        const style = `${box};transform:scaleX(${zoom});clip-path:${shape}`;
+        await check(`<div style="${style}">${at(131, 30)}</div>${conflict}`, true);
+        await check(`<div style="transform:scaleX(${zoom});transform-origin:left"><div style="${box};clip-path:${shape}">${at(131, 30)}</div></div>${conflict}`, true);
+      }
+      for (const clip of ['polygon(0 0,80px 0,80px 160px,0 160px)', 'inset(0 80px 0 0)', 'circle(40px at 40px 40px)']) {
+        const style = `${box};transform:scaleX(${zoom});clip-path:${clip}`;
+        await check(`<div style="${style}">${at(125, 30)}</div>${conflict}`, false);
+        await check(`<div style="${style}">${at(50, 30)}</div>${conflict}`, true);
+      }
+    }
     await page.close();
   }
 });
