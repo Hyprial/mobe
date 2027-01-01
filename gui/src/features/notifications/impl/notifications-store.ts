@@ -202,6 +202,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
   const confirmedSeenIds = new Set<string>();
   let nextPresentationToken = 1;
   const presentationTokens = new Map<string, number>();
+  let loadingMoreGeneration: number | null = null;
   let seenMutationGeneration = 0;
   let lastListedMutationGeneration = 0;
   let postMutationListObserved = false;
@@ -255,6 +256,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
       pendingSeen.clear();
       presentationTokens.clear();
     }
+    loadingMoreGeneration = null;
     set({ status: 'loading', refusal: null, unseenOnly, loadingMore: false });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, ...(unseenOnly ? { unseenOnly: true } : {}) });
     if (generation !== listGeneration) return false;
@@ -304,12 +306,18 @@ function createStore(port: NotificationsPort): NotificationsStore {
     const mutationAtStart = seenMutationGeneration;
     const cursor = state.nextCursor;
     statusGeneration += 1;
+    loadingMoreGeneration = generation;
     set({ loadingMore: true });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, cursor, ...(state.unseenOnly ? { unseenOnly: true } : {}) });
     if (generation !== listGeneration) {
+      if (loadingMoreGeneration === generation) {
+        loadingMoreGeneration = null;
+        set({ loadingMore: false });
+      }
       return null;
     }
     if (outcome.status !== 'ok') {
+      loadingMoreGeneration = null;
       set({ loadingMore: false });
       return outcome;
     }
@@ -325,6 +333,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     }
     const items = [...state.items, ...added];
     const localCount = items.filter((item) => item.unseen).length;
+    loadingMoreGeneration = null;
     set({
       loadingMore: false,
       status: items.length === 0 && state.unseenOnly && outcome.value.nextCursor === null ? 'empty' : state.status,
@@ -370,7 +379,8 @@ function createStore(port: NotificationsPort): NotificationsStore {
         } else if (state.status === 'ready') {
           const localCount = items.filter((candidate) => candidate.unseen).length;
           const unseenCount = Math.max(outcome.value.unseenCount, localCount);
-          set({ items, unseenCount });
+          const status = items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' as const : state.status;
+          set({ items, unseenCount, status });
         }
         return;
       }

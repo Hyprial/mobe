@@ -109,7 +109,10 @@ export function useViewedOrgDetail(
     const tabName = tab as string | undefined;
     if (tabName !== 'overview' && tabName !== 'members' && tabName !== 'machines' && tabName !== 'roster' && tabName !== 'contacts') return;
     if (tabName === 'contacts' && firstListing) return;
-    void gateway.refresh(viewedId, { requireApplied: true }).then(result => {
+    const refresh = gateway.refreshShared
+      ? gateway.refreshShared(viewedId)
+      : gateway.refresh(viewedId, { requireApplied: true });
+    void refresh.then(result => {
       if (visit.current?.scope === scope) setMembersRead({ scope, status: result.kind === 'ok' ? 'ready' : 'error' });
     });
   }, [gateway, listed, loaded, scope, snapshot.status, tab, viewedId]);

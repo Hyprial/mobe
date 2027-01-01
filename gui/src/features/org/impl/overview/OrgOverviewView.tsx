@@ -222,7 +222,10 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
         spaceId: currentOrg.spaceId,
         readable,
       };
-      onMembersPresented?.(proof, () => presentationLive.current);
+      onMembersPresented?.(proof, () => presentationLive.current
+        && memberPresentationIsVerified
+        && model.membersReadStatus === 'ready'
+        && controller.detailMembersStatus === 'ready');
     }
   }, [expectedOrgId, memberPresentationIsVerified, model.org, onMembersPresented]);
   const headerInvite = model.tab === 'members' ? undefined : controller.onInvite;
