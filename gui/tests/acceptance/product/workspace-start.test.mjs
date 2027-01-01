@@ -362,3 +362,23 @@ for (const [extra, valid] of [
     assert.equal(stoppedGuide(guide), valid);
   });
 }
+
+for (const who of ['其他服务', '其它进程', '其他 Agent', '当前 Agent']) {
+  for (const verb of ['继续', '保持', '照常']) {
+    const advice = who + verb + '运行即可。';
+    const instruction = '若要更改工作目录，请先停止 Agent。';
+    for (const text of [advice + instruction, instruction + advice]) {
+      test('the running exception depends on its subject: ' + text,
+        () => assert.equal(stoppedGuide(text), who !== '当前 Agent'));
+    }
+  }
+}
+
+for (const [sibling, expected] of [
+  ['其他说明', true], ['当前 Agent 运行中，工作目录只读', true], ['工作目录可在运行中修改', false], ['当前 Agent 不用停', false],
+]) test('unlabelled guidance keeps related siblings and excludes unrelated copy: ' + sibling, () => {
+  const guide = readInstructions('<div role="status"><span>请先停止 Agent 后再修改工作目录</span>' +
+    '<span>其他服务可以继续运行</span></div><p>' + sibling + '</p><p>凭据概览</p>', true);
+  assert.ok(!guide.includes('凭据概览'));
+  assert.equal(stoppedGuide(guide), expected);
+});

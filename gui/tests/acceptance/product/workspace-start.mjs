@@ -48,7 +48,7 @@ const unrelatedStop = new RegExp(
   '^(?:' + optionalStop + stopVerb + anotherService + '|' + anotherService + optionalStop + stopVerb + ')$', 'iu',
 );
 
-const otherRunning = new RegExp('^' + anotherService + '(?:也|仍)?(?:可(?:以)?|允许|能|照常)?(?:继续|保持|照常)运行$', 'iu');
+const otherRunning = new RegExp('^' + anotherService + '(?:也|仍)?(?:可(?:以)?|允许|能|照常)?(?:继续|保持|照常)运行(?:即可)?$', 'iu');
 
 function conflictingAdvice(part) {
   if (unrelatedStop.test(part) || otherRunning.test(part)) return false;
@@ -86,7 +86,10 @@ export function workspaceGuidance(region) {
     return value && node.matches('p,li,div') ? '。' + value + '。' : value;
   };
   const labels = Array.from(region.querySelectorAll('dt')).filter(label => shown(label) && label.textContent.trim() === '工作目录');
-  if (!labels.length) return Array.from(region.children, text).filter(Boolean).join('。');
+  if (!labels.length) {
+    const related = /目录|路径|运行|停|修改|更改|编辑|调整|切换|选择/u;
+    return Array.from(region.children, text).filter(part => related.test(part)).join('\n。\n');
+  }
   if (labels.length !== 1) return '';
   const label = labels[0];
   const field = label.parentElement.matches('dl') ? label : label.parentElement;
@@ -103,7 +106,7 @@ export function workspaceGuidance(region) {
     if (node.matches('dt') || node.querySelector('dt')) break;
     collect(node);
   }
-  return description.map(text).filter(Boolean).join('。');
+  return description.map(text).filter(Boolean).join('\n。\n');
 }
 
 export function stoppedGuide(text) {
