@@ -292,6 +292,8 @@ class PythonSurface(ast.NodeVisitor):
         if isinstance(node, ast.IfExp) and isinstance(condition := self.value(node.test), bool):
             return self.reference(node.body if condition else node.orelse)
         origin = self.dereference(node)
+        if isinstance(node, ast.Subscript):
+            return origin
         if isinstance(origin, (Container, ast.Constant)) or isinstance(origin, ast.Name) and self.name(origin) in MOBE_CLI_APPS:
             return origin
         if isinstance(node, (ast.List, ast.Tuple)):
@@ -609,7 +611,7 @@ class PythonSurface(ast.NodeVisitor):
                 if option == 'typer.Option' and not self.annotated_option(node):
                     args = () if args[:1] == (UNKNOWN_SPREAD,) else args[1:]
                 flags = {flag for flag in args if isinstance(flag, str)}
-                if option:
+                if option in {'typer.Option', 'click.option'}:
                     declarations = (flag.partition(';' if flag.startswith('/') else '/') for flag in flags)
                     flags = {part for left, sep, right in declarations
                              for part in ((left.rstrip(), right.lstrip()) if sep else (left,))}

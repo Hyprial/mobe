@@ -660,72 +660,42 @@ subprocess.run(argv)
         self.assertIn('2 findings', result.stdout)
 
     def test_python_expands_runner_argv_and_distinguishes_shell_execution(self) -> None:
-        source = '''import subprocess
-from typer.testing import CliRunner
-from mobe.cli.runtime.entry import app
-from other.runtime.entry import app as other
-from _daemon_runner import IsolatedDaemon
-argv = ["agent", "attach"]
-CliRunner().invoke(app, *(argv,))
-CliRunner().invoke(other, *(argv,))
-subprocess.run(["mobe", *argv])
-subprocess.run(["mobe", *argv], shell=True)
-class Unrelated:
-    daemon: OtherDaemon
-    def run(self):
-        self.daemon.command(*argv)
-class Real:
-    def __init__(self):
-        self.daemon: IsolatedDaemon = get_daemon()
-    def run(self):
-        self.daemon.command(*argv)
-        self.daemon.command("agent", "list")
-CliRunner().invoke(*(app, argv))
-CliRunner().invoke(*(other, argv))
-subprocess.run(["mobe", *argv], shell=0)
-subprocess.run(["mobe", *argv], **{"shell": True})
-subprocess.run(**{"args": ["mobe", *argv], "shell": None})
-subprocess.run(["mobe", *argv], shell=dynamic)
-packed = (argv,); captured = (*argv,); argv[1] = "list"
-CliRunner().invoke(app, *packed)
-CliRunner().invoke(app, captured)
-argv[1] = "attach"
-CliRunner().invoke(app, *packed)
-def forward(daemon: "IsolatedDaemon", other: "OtherDaemon"):
-    daemon.command(*argv)
-    other.command(*argv)
-enabled = True; disabled = False
-CliRunner().invoke(app, *((argv,) if enabled else ()))
-CliRunner().invoke(app, *((argv,) if disabled else ()))
-CliRunner().invoke(other, *((argv,) if enabled else ()))
-CliRunner().invoke(app, {"args": argv}["args"])
-subprocess.run(["mobe", "agent", "start", *(["--headless"] if enabled else [])])
-subprocess.run(["mobe", "agent", "start", *(["--headless"] if disabled else [])])
-if choice: opts = {"capture_output": True}
-else: opts = {}
-subprocess.run(["mobe", *argv], **opts)
-if choice: opts = {"shell": True}
-subprocess.run(["mobe", *argv], **opts)
-opts = [("shell", True), ("shell", False)]
-subprocess.run(["mobe", *argv], **dict(opts))
-opts.reverse()
-subprocess.run(["mobe", *argv], **dict(opts))
+        source = '''import subprocess\nfrom typer.testing import CliRunner
+from mobe.cli.runtime.entry import app\nfrom other.runtime.entry import app as other
+from _daemon_runner import IsolatedDaemon\nargv = ["agent", "attach"]
+CliRunner().invoke(app, *(argv,))\nCliRunner().invoke(other, *(argv,))
+subprocess.run(["mobe", *argv])\nsubprocess.run(["mobe", *argv], shell=True)
+class Unrelated:\n    daemon: OtherDaemon
+    def run(self):\n        self.daemon.command(*argv)
+class Real:\n    def __init__(self):
+        self.daemon: IsolatedDaemon = get_daemon()\n    def run(self):
+        self.daemon.command(*argv)\n        self.daemon.command("agent", "list")
+CliRunner().invoke(*(app, argv))\nCliRunner().invoke(*(other, argv))
+subprocess.run(["mobe", *argv], shell=0)\nsubprocess.run(["mobe", *argv], **{"shell": True})
+subprocess.run(**{"args": ["mobe", *argv], "shell": None})\nsubprocess.run(["mobe", *argv], shell=dynamic)
+packed = (argv,); captured = (*argv,); argv[1] = "list"\nCliRunner().invoke(app, *packed)
+CliRunner().invoke(app, captured)\nargv[1] = "attach"
+CliRunner().invoke(app, *packed)\ndef forward(daemon: "IsolatedDaemon", other: "OtherDaemon"):
+    daemon.command(*argv)\n    other.command(*argv)
+enabled = True; disabled = False\nCliRunner().invoke(app, *((argv,) if enabled else ()))
+CliRunner().invoke(app, *((argv,) if disabled else ()))\nCliRunner().invoke(other, *((argv,) if enabled else ()))
+CliRunner().invoke(app, {"args": argv}["args"])\nsubprocess.run(["mobe", "agent", "start", *(["--headless"] if enabled else [])])
+subprocess.run(["mobe", "agent", "start", *(["--headless"] if disabled else [])])\nif choice: opts = {"capture_output": True}
+else: opts = {}\nsubprocess.run(["mobe", *argv], **opts)
+if choice: opts = {"shell": True}\nsubprocess.run(["mobe", *argv], **opts)
+opts = [("shell", True), ("shell", False)]\nsubprocess.run(["mobe", *argv], **dict(opts))
+opts.reverse()\nsubprocess.run(["mobe", *argv], **dict(opts))
 '''
         sites = (7, 9, 19, 21, 23, 25, 29, 31, 33, 36, 39, 40, 44, 48)
         expected = [(line, 'legacy agent start flag --headless' if line == 40 else 'legacy agent attach argv') for line in sites]
         self.assert_source_findings('contract/e2e/argv_fixture.py', source, expected)
 
     def test_only_agent_subparsers_and_typer_options_are_guarded(self) -> None:
-        source = '''other = parser.add_subparsers().add_parser("other")
-other.add_argument("--headless")
-other.add_subparsers().add_parser("attach")
-agent_parser.add_parser("model").add_argument("--mode")
-agent_parser.add_parser("start").add_argument("--replace-interactive")
-start = agent_parser.add_parser("start")
-start.add_argument_group("startup").add_argument("--headless")
-start.add_mutually_exclusive_group().add_argument("--headless")
-other.add_argument_group("startup").add_mutually_exclusive_group().add_argument("--headless")
-start.add_argument("-v/--headless")
+        source = '''other = parser.add_subparsers().add_parser("other")\nother.add_argument("--headless")
+other.add_subparsers().add_parser("attach")\nagent_parser.add_parser("model").add_argument("--mode")
+agent_parser.add_parser("start").add_argument("--replace-interactive")\nstart = agent_parser.add_parser("start")
+start.add_argument_group("startup").add_argument("--headless")\nstart.add_mutually_exclusive_group().add_argument("--headless")
+other.add_argument_group("startup").add_mutually_exclusive_group().add_argument("--headless")\nstart.add_argument("-v/--headless")
 '''
         self.assert_source_findings(REGISTRATION, source, [(4, 'legacy agent CLI option --mode'),
                                                             (5, 'legacy agent CLI option --replace-interactive'),
@@ -740,37 +710,53 @@ start.add_argument("-v/--headless")
                                     [(line, 'legacy agent CLI option --mode') for line in (3, 4, 6)]
                                     + [(line, 'legacy agent CLI option --headless') for line in range(7, 19)])
         self.assert_source_findings(ORG_COMMANDS, '\nimport typer\nmode = typer.Option(None, "--mode", "--headless")\n', [])
+        argparse = ('import argparse\nparser = argparse.ArgumentParser()\n'
+                    'start = parser.add_subparsers().add_parser("agent").add_subparsers().add_parser("start")\n')
+        for path in (CLI + 'commands/probe.py', CLI + 'commands/agent/model/probe.py'):
+            self.assert_source_findings(path, argparse + 'start.add_argument("-v/--headless")\n', [])
+
+    def test_unknown_python_subscript_chain_is_linear(self) -> None:
+        guard = sys.modules['hc_old_paths.python']
+        dereference = guard.PythonSurface.dereference
+        with patch.object(guard.PythonSurface, 'dereference', autospec=True, side_effect=dereference) as access:
+            guard.python_file(PYTHON_FIXTURE, "def get(data):\n    value = data" + "['key']" * 16, [])
+        self.assertLessEqual(sum(call.args[1].__class__.__name__ == 'Subscript' for call in access.call_args_list), 32)
+
+    def test_typescript_conditional_array_scales_linearly(self) -> None:
+        guard = sys.modules['hc_old_paths.typescript']
+
+        class Tokens(list):
+            reads = 0
+
+            def __getitem__(self, index):
+                self.reads += 1
+                return super().__getitem__(index)
+
+        reads = []
+        for count in (200, 400):
+            text = 'const view = [\n' + '...(n > 0 ? [{agent:n}] : []),\n' * count + '];'
+            tokens = Tokens(token for token, _ in guard.source_tokens(text))
+            guard.Bindings(tokens, [1] * len(tokens))
+            reads.append(tokens.reads)
+        self.assertLessEqual(reads[1], 2.1 * reads[0], reads)
 
     def test_typescript_tool_aliases_and_object_spread(self) -> None:
-        source = '''const fixture = {name: "harness_read"};
-const currentAlias = fixture;
-pi.registerTool(currentAlias);
-const retired = {name: "harness_route"};
-const retiredAlias = retired;
-pi.registerTool({name: "harness_route"});
-pi.registerTool(retiredAlias);
-pi.registerTool({...retiredAlias});
-pi.registerTool({...retiredAlias, ...currentAlias});
-pi.registerTool({...currentAlias, ...retiredAlias});
-const changed = {name: "harness_read"};
-const changedAlias = changed;
-pi.registerTool(changed);
-const snapshot = {...changedAlias};
-changedAlias.label = "Display name";
-pi.registerTool(changed);
-changedAlias["name"] = "harness_";
-changedAlias.name += "route";
-pi.registerTool(snapshot);
-pi.registerTool({...changed});
-changedAlias.name = "harness_read";
-pi.registerTool(changed);
+        source = '''const fixture = {name: "harness_read"};\nconst currentAlias = fixture;
+pi.registerTool(currentAlias);\nconst retired = {name: "harness_route"};
+const retiredAlias = retired;\npi.registerTool({name: "harness_route"});
+pi.registerTool(retiredAlias);\npi.registerTool({...retiredAlias});
+pi.registerTool({...retiredAlias, ...currentAlias});\npi.registerTool({...currentAlias, ...retiredAlias});
+const changed = {name: "harness_read"};\nconst changedAlias = changed;
+pi.registerTool(changed);\nconst snapshot = {...changedAlias};
+changedAlias.label = "Display name";\npi.registerTool(changed);
+changedAlias["name"] = "harness_";\nchangedAlias.name += "route";
+pi.registerTool(snapshot);\npi.registerTool({...changed});
+changedAlias.name = "harness_read";\npi.registerTool(changed);
 class Retired { value = [1, invoke("agent.attach", {}, false)] }
-function unused() { changed.name = "harness_route"; pi.registerTool(changed); }
-pi.registerTool(changed);
+function unused() { changed.name = "harness_route"; pi.registerTool(changed); }\npi.registerTool(changed);
 class Template { value = `${invoke("agent.attach", {}, false)}`; nested = `outer ${`inner ${invoke("agent.attach", {})}`}` }
-function typed(): {ok:boolean} { changed.name = "harness_route"; return {ok:true}; }
-pi.registerTool(changed);
-(() => { changed.name = "harness_route"; })(); pi.registerTool(changed);
+function typed(): {ok:boolean} & {id:string} { changed.name = "harness_route"; return {ok:true,id:"a"}; }
+pi.registerTool(changed);\n(() => { changed.name = "harness_route"; })(); pi.registerTool(changed);
 if (false) { const method = "identity.whoami"; invoke(method, {}, false); }
 if (false) { let tool = {name: "harness_send"}; tool = {name: "harness_read"}; pi.registerTool(tool); }
 class Regex { value = `${/[}]/.test("}") ? invoke("agent.attach",{},false) : ""}`; ratio = `${4 / 2}` }
@@ -783,26 +769,19 @@ class Field { field!: () => {id:string} & {invoke(x:string):void}; real = invoke
             (26, 'retired RPC agent.attach'), (26, 'retired RPC agent.attach'), (29, retired),
             *((line, 'retired RPC agent.attach') for line in (32, 33, 34)),
         ])
-        source = '''const old = {headless: true};
-const legacy = {mode: "old"};
-const settings = {configuration: {...legacy}};
-transport.invoke("agent.start", {headless: true});
-transport.invoke("agent.start", {...old});
-transport.invoke("agent.model.configure", {configuration: {mode: "old"}});
+        source = '''const old = {headless: true};\nconst legacy = {mode: "old"};
+const settings = {configuration: {...legacy}};\ntransport.invoke("agent.start", {headless: true});
+transport.invoke("agent.start", {...old});\ntransport.invoke("agent.model.configure", {configuration: {mode: "old"}});
 transport.invoke("agent.model.configure", {...settings});
 transport.invoke("agent.model.configure", {...settings, configuration: {model: "current"}});
 transport.invoke("agent.model.configure", {configuration: {...legacy, model: "current"}, ...{configuration: {}}});
-old.name = "worker";
-transport.invoke("agent.start", {...old});
-const copy = {...settings};
-settings["configuration"] = {model: "current"};
-transport.invoke("agent.model.configure", settings);
-transport.invoke("agent.model.configure", copy);
+old.name = "worker";\ntransport.invoke("agent.start", {...old});
+const copy = {...settings};\nsettings["configuration"] = {model: "current"};
+transport.invoke("agent.model.configure", settings);\ntransport.invoke("agent.model.configure", copy);
 transport.invoke("agent.model.configure", {...settings, ["configuration"]: {mode: "old"}});
 transport.invoke("agent.model.configure", {...copy, ["configuration"]: {model: "current"}});
 const nested = {...copy}; delete copy.configuration.mode; transport.invoke("agent.model.configure", nested);
-function unused() { delete old.headless; }
-if (false) { delete old.headless; old.name = "late"; }
+function unused() { delete old.headless; }\nif (false) { delete old.headless; old.name = "late"; }
 if (false) delete old[unknown];
 transport.invoke("agent.start", {...old});
 const shared = {configuration: {mode: "old"}}; const snap = {...shared};
@@ -817,15 +796,38 @@ transport.invoke("agent.start", {...rebound});
 if (true) { rebound = {headless:true}; } transport.invoke("agent.start", rebound);
 if (false) {} else { rebound = {}; } transport.invoke("agent.start", rebound);
 if (false) { rebound = {headless: true}; } transport.invoke("agent.start", rebound);
-(async () => { rebound.headless = true; })(); call.return(() => { rebound.headless = true; })();
-transport.invoke("agent.start", rebound);
 if (true) (() => { rebound.headless = true; })(); transport.invoke("agent.start", rebound);
 '''
         start = 'legacy agent.start parameter headless'
         configure = 'legacy agent.model.configure parameter mode'
         self.assert_source_findings(GUI, source, [(4, start), (5, start), (6, configure), (7, configure), (11, start),
                                                   (15, configure), (16, configure), (22, start), (26, configure),
-                                                  (26, start), (30, start), (32, start), (37, start)])
+                                                  (26, start), (30, start), (32, start), (35, start)])
+
+    def test_typescript_immediate_calls_and_reachability(self) -> None:
+        for call, runs in (
+            ('(() => p.name = "NEXT")()', True), ('(async () => { p.name = "NEXT"; await tick(); })()', True),
+            ('(async () => { await tick(); p.name = "NEXT"; })()', False),
+            ('call.return(() => { p.name = "NEXT"; })()', False),
+            ('false && (() => { p.name = "NEXT"; })()', False), ('true || (() => { p.name = "NEXT"; })()', False),
+            ('const done = true ? 0 : (() => { p.name = "NEXT"; })()', False),
+            ('const done = false ? (() => p.name = "NEXT")() : 0', False),
+            ('true && (() => p.name = "NEXT")()', True), ('const done = false ? 0 : (() => p.name = "NEXT")()', True),
+            ('maybe && (() => { p.name = "NEXT"; })()', None),
+        ):
+            for first, next_name in (('harness_route', 'harness_read'), ('harness_read', 'harness_route')):
+                with self.subTest(call=call, first=first):
+                    source = f'const p = {{name: "{first}"}};\n{call.replace("NEXT", next_name)};\npi.registerTool(p);\n'
+                    problem = 'unresolved Pi tool registration' if runs is None else 'retired Pi tool harness_route'
+                    self.assert_source_findings(PI + 'pi_mobe.ts', source,
+                                                [(3, problem)] if runs is None or (next_name if runs else first) == 'harness_route' else [])
+        for call, found in (('(async () => { p.headless = true; })()', True),
+                            ('call.return(() => { p.headless = true; })()', False),
+                            ('false && (() => { delete p.headless; })()', True), ('(() => { delete p.headless; })()', False)):
+            with self.subTest(call=call):
+                initial = 'headless: true' if 'delete' in call else ''
+                self.assert_source_findings(GUI, f'const p = {{{initial}}};\n{call};\ntransport.invoke("agent.start", {{...p}});\n',
+                                            [(3, 'legacy agent.start parameter headless')] if found else [])
 
     def test_contract_diagnostics_locate_each_openapi_schema(self) -> None:
         with self.mirrored_root() as root:
@@ -859,7 +861,7 @@ if (true) (() => { rebound.headless = true; })(); transport.invoke("agent.start"
             put(root, DECLARATIONS, json.dumps({'methods': [{'name': {sentinel: True}}]}))
             path = PI + 'ordinary.ts'
             text = (root / path).read_text(encoding='utf-8')
-            put(root, path, text + f'import {{old}} from "./{sentinel}/pi_inbox_watch.ts";\n')
+            put(root, path, text + f'import {{old}} from "./{sentinel}/pi_inbox_watch.ts";\nconst escaped = "one\\/two";\n')
             put(root, PYTHON_FIXTURE, '\x00')
             module_sentinel = sentinel.replace('-', '_')
             put(root, 'src/mobe/diagnostic_fixture.py',

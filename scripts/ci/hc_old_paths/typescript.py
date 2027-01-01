@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import posixpath
 import re
+import warnings
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -99,7 +100,9 @@ def ts_constant(tokens: list[str], bindings: dict[str, list[str]], depth: int = 
     token = tokens[0]
     if token.startswith(('"', "'")):
         try:
-            return ast.literal_eval(token)
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', SyntaxWarning)
+                return ast.literal_eval(token)
         except (ValueError, SyntaxError):
             return None
     return ts_constant(bindings.get(token, []), bindings, depth + 1)
@@ -268,19 +271,33 @@ class Bindings:
         member_scopes: set[int] = set()
         class_scopes: set[int] = set()
         class_openings: set[int] = set()
+        async_bodies: dict[int, int] = {}
         for index, token in enumerate(tokens):
             while regions and index >= regions[-1][0]:
                 scope = self.parent[regions.pop()[1]]
             if (branch_end := branches.get(index)) is not None:
                 scope = self.add_scope(scope, None, isolated=True)
                 regions.append((branch_end, scope))
+            if token == 'await' and scope in async_bodies and tokens[index - 1:index] != ['.']:
+                end = async_bodies.pop(scope)
+                scope = self.add_scope(scope, None, isolated=True)
+                self.ordered_scopes.add(scope)
+                regions.append((end, scope))
             self.block.append(scope)
             arrow = tokens[max(0, index - 1):index + 1] == ['=', '>']
             if arrow and scope not in self.type_scopes and tokens[index + 1:index + 2] != ['{']:
-                names, _, _ = self.parameters(index - 1, openings, type_openings, arrow=True)
-                scope = self.add_scope(scope, names or set(), isolated=True)
-                self.closures.add(scope)
-                regions.append((self.statement_end(index + 1), scope))
+                end = self.statement_end(index + 1)
+                names, _, start = self.parameters(index - 1, openings, type_openings, arrow=True)
+                call = self.immediately_called(end, start if start is not None else index - 2, openings, branches, True)
+                live = False if call is None else self.call_reachability(call, openings, branches)
+                scope = self.add_scope(scope, names or set(), isolated=live is False)
+                if call is None:
+                    self.closures.add(scope)
+                else:
+                    self.ordered_scopes.add(scope)
+                    if live is None:
+                        self.conditional_scopes.add(scope)
+                regions.append((end, scope))
             elif token == 'class' and tokens[index - 1:index] != ['.']:
                 opening = self.class_opening(index + 1, ends)
                 if opening is not None:
@@ -300,16 +317,25 @@ class Bindings:
                 class_body = index in class_openings
                 members = class_body or self.object_start(index, scope in member_scopes)
                 preceding = openings.get(index - 1, index) if tokens[index - 1:index] == [')'] else index
-                immediate = start is not None and self.immediately_called(index, start, ends, openings, branches, arrow_body)
-                isolated = names is not None and not immediate
-                scope = self.add_scope(scope, names, isolated=isolated)
-                if isolated:
+                end = ends.get(index, index)
+                if start is None and arrow_body and names:
+                    start = index - 3
+                call = None if start is None else self.immediately_called(end + 1, start, openings, branches, arrow_body)
+                live = False if call is None else self.call_reachability(call, openings, branches)
+                scope = self.add_scope(scope, names, isolated=names is not None and live is False)
+                if names is not None and call is None:
                     self.closures.add(scope)
-                if index in branches or immediate:
+                if index in branches or call is not None:
                     self.ordered_scopes.add(scope)
-                if index not in branches and (self.control_at(preceding - 1)
+                if live is None or index not in branches and (self.control_at(preceding - 1)
                         or tokens[index - 1:index] in (['else'], ['try'], ['finally'], ['do'])):
                     self.conditional_scopes.add(scope)
+                if call is not None and live is not False:
+                    head = call + 1
+                    while tokens[head] == '(' and head != start:
+                        head += 1
+                    if tokens[head] == 'async':
+                        async_bodies[scope] = end
                 if is_type:
                     self.type_scopes.add(scope)
                 if members:
@@ -499,6 +525,8 @@ class Bindings:
         tokens = self.tokens
         close = end - 1
         if tokens[close:close + 1] != [')']:
+            if close < 0 or not re.fullmatch(r"[\w$]+|[}\]>]|[\"'][\s\S]*", tokens[close]):
+                return None, '', None
             index, generic_depth = close, 0
             groups = []
             while index >= 0:
@@ -518,7 +546,7 @@ class Bindings:
                     groups.append((start, index))
                     index = start - 1
                     continue
-                if not generic_depth and token in {';', '{', '}', '=', '(', ':'}:
+                if token in {'[', ';'} or not generic_depth and token in {'{', '}', '=', '(', ':', ',', '?'}:
                     break
                 index -= 1
         start = openings.get(close) if tokens[close:close + 1] == [')'] else None
@@ -539,8 +567,8 @@ class Bindings:
         function = tokens[start - 1] if start >= 2 and tokens[start - 2] == 'function' else ''
         return names, function, start
 
-    def immediately_called(self, body: int, start: int, ends: dict[int, int], openings: dict[int, int],
-                           branches: dict[int, int | None], arrow: bool) -> bool:
+    def immediately_called(self, after: int, start: int, openings: dict[int, int],
+                           branches: dict[int, int | None], arrow: bool) -> int | None:
         tokens = self.tokens
         if not arrow:
             if tokens[start - 1:start] == ['function']:
@@ -548,21 +576,49 @@ class Bindings:
             elif tokens[start - 2:start - 1] == ['function']:
                 start -= 2
             else:
-                return False
-        after = ends.get(body, body) + 1
-        if openings.get(after) != start - 1 or tokens[after:after + 1] != [')']:
-            return False
-        while start > 0 and openings.get(after) == start - 1 and tokens[after:after + 1] == [')']:
+                return None
+        if tokens[start - 1:start] == ['async']:
             start -= 1
+        wrapper = start
+        while wrapper > 0 and openings.get(after) == wrapper - 1 and tokens[after:after + 1] == [')']:
+            wrapper -= 1
             after += 1
-        if tokens[after:after + 1] != ['(']:
-            return False
+        if wrapper == start or tokens[after:after + 1] != ['(']:
+            return None
+        previous = tokens[wrapper - 1] if wrapper else ';'
+        if (wrapper in branches or previous in {'}', 'else'} or tokens[wrapper - 2:wrapper] == ['=', '>']
+                or previous in REGEX_PREFIX and previous not in {'!', '>'} and tokens[wrapper - 2:wrapper - 1] != ['.']
+                or previous == ')' and self.control_at(openings.get(wrapper - 1, 0) - 1)):
+            return wrapper
+        return None
+
+    def call_reachability(self, start: int, openings: dict[int, int], branches: dict[int, int | None]) -> bool | None:
+        tokens = self.tokens
         if not start or start in branches:
             return True
-        previous = tokens[start - 1]
-        return previous == '}' or tokens[start - 2:start] == ['=', '>'] or (
-            previous in REGEX_PREFIX and previous not in {'!', '>'} and tokens[start - 2:start - 1] != ['.']
-        )
+        before = tokens[start - 1]
+        condition = start - 2
+        when = before in {'&', '?'}
+        if before in {'&', '|'} and tokens[start - 2:start - 1] == [before]:
+            condition -= 1
+        elif before == ':':
+            index = condition
+            nested = 0
+            while index >= 0 and tokens[index] not in {';', '=', '(', '[', '{', ',', 'else'}:
+                if index in openings:
+                    index = openings[index]
+                elif tokens[index] == '?' and not nested:
+                    break
+                else:
+                    nested += (tokens[index] == ':') - (tokens[index] == '?')
+                index -= 1
+            condition = index - 1 if index >= 0 and tokens[index] == '?' else -1
+        elif before != '?':
+            return None if before in {')', 'else'} else True
+        if (condition < 0 or tokens[condition] not in {'true', 'false'}
+                or condition and tokens[condition - 1] not in {';', '=', '(', '[', '{', '}', ',', ':', '?', 'return'}):
+            return None
+        return (tokens[condition] == 'true') == when
 
     def forwards_method(self, index: int, target: list[str]) -> bool:
         if target != ['method']:
