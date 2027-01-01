@@ -127,7 +127,7 @@ it('blocks an unknown post without a key until the user changes its content', as
   const { dialog, open, post, history, write, confirm } = setup();
   post.mockResolvedValueOnce({
     status: 'unknown',
-    operationKey: undefined,
+    operationKey: '',
     reason: 'dispatch-unknown',
     notice: 'unknown',
   });
