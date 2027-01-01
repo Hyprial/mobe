@@ -39,6 +39,7 @@ import { useNotify, useNotifyUnavailable } from '../../../components/notificatio
 import {
   ProviderRequestError,
   refusedReadParameter,
+  type AccountChange,
   type ProviderAccountsApi,
   type ProviderAction,
   type ProviderCredential,
@@ -57,6 +58,7 @@ import {
   type GatewayRecovery,
   type GatewayState,
   type ProviderDialogModel,
+  type RemoveDialogModel,
   type ProviderKeysViewModel,
 } from './provider-keys-view-model';
 import { loginRunning, useSubscriptionLogin } from './use-subscription-login';
@@ -79,7 +81,7 @@ export interface ProviderKeysActions {
   readonly credentialCheck?: ReturnType<typeof useCredentialCheck>;
   readonly onRefresh: () => void;
   readonly onToggle: (provider: string) => void;
-  readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
+  readonly onSetEnabled?: (target: UserProviderSetEnabledParams, displayLabel?: string) => void;
   readonly onUpdate?: (target: UserProviderUpdateParams) => void;
   readonly onOpenAdd?: (preset?: AddPreset) => void;
   readonly onChangeAdd: (patch: AddPatch) => void;
@@ -90,8 +92,8 @@ export interface ProviderKeysActions {
   readonly onRecheckLogin: () => void;
   readonly onRetryLogin: () => void;
   readonly onCopyCode: () => void;
-  readonly onAskRemove?: (provider: string, credential: ProviderCredential) => void;
-  readonly onConfirmRemove?: () => void;
+  readonly onAskRemove?: (provider: string, credential: ProviderCredential, displayLabel?: string) => void;
+  readonly onConfirmRemove?: (impactVersion?: string) => void;
   readonly pi?: Pick<ProviderAccountsApi, 'tools' | 'models'>;
   readonly onCloseDialog: () => void;
 }
@@ -109,7 +111,7 @@ type DialogState =
       readonly error: string | null;
     }
   | { readonly kind: 'login' }
-  | { readonly kind: 'remove'; readonly provider: string; readonly credential: ProviderCredential; readonly busy: boolean; readonly error: string | null };
+  | Omit<RemoveDialogModel, 'impact'>;
 
 function resolveKeyMode(intent: AddIntent, provider: string, entries: readonly ProviderEntry[]): AddKeyMode {
   if (intent === 'append') return 'append';
@@ -137,6 +139,16 @@ async function diagnoseGateway(api: ProviderAccountsApi, { reason }: ProviderReq
 function cleanSecret(value: string): string | null {
   const trimmed = value.trim();
   return trimmed.length > 0 && !/\s/.test(trimmed) ? trimmed : null;
+}
+
+function afterCopy(result: void | AccountChange, text: string) {
+  if (result?.impactAfter === 'unknown') return text + ' 写入成功，模型可用性尚未核实。';
+  if (result?.unavailable?.length) {
+    return text + ' 以下成员已失去所选模型，请重新选择。' + result.unavailable.map(
+      row => [row.agentId, row.member, row.model].join(' · '),
+    ).join('、');
+  }
+  return text;
 }
 
 function switchSubject(target: unknown): string {
@@ -475,7 +487,7 @@ export function useProviderKeysController(
     setDialog(null);
   }, [dialog, subscription]);
 
-  const askRemove = useCallback((provider: string, credential: ProviderCredential) => {
+  const askRemove = useCallback((provider: string, credential: ProviderCredential, displayLabel?: string) => {
     if (currentCatalog === null) {
       notifyUnavailable(refusalSubject('remove'), { source: 'user.provider.catalog' });
       return;
@@ -484,12 +496,13 @@ export function useProviderKeysController(
       notify({ tone: 'warning', text: PAGE_COPY.actionDisallowed });
       return;
     }
-    setDialog({ kind: 'remove', provider, credential, busy: false, error: null });
+    setDialog({ kind: 'remove', provider, credential, displayLabel, busy: false, error: null });
   }, [currentCatalog, notify, notifyUnavailable]);
 
-  const confirmRemove = useCallback(() => {
+  const confirmRemove = useCallback((impactVersion?: string) => {
     const remove = api.removeCredential;
-    if (!remove || dialog?.kind !== 'remove' || dialog.busy || gateway !== 'running' || outcomeUnknown) return;
+    if (!remove || dialog?.kind !== 'remove' || dialog.busy || dialog.returnOnly || refreshingRef.current
+      || gateway !== 'running' || outcomeUnknown) return;
     if (currentCatalog === null) {
       notifyUnavailable(refusalSubject('remove'), { source: 'user.provider.catalog' });
       return;
@@ -500,18 +513,26 @@ export function useProviderKeysController(
     }
     const mine = epoch.current;
     setDialog({ ...dialog, busy: true, error: null });
-    remove(dialog.provider, dialog.credential).then(
-      () => {
+    const request = impactVersion === undefined ? remove(dialog.provider, dialog.credential)
+      : remove(dialog.provider, dialog.credential, impactVersion);
+    request.then(
+      (result) => {
         if (mine !== epoch.current) return;
         setDialog(null);
-        notify({ tone: 'success', text: PAGE_COPY.removed, autoDismiss: true });
+        notify({ tone: 'success', text: afterCopy(result, PAGE_COPY.removed), autoDismiss: true });
         void refresh();
       },
       (error: unknown) => {
         if (mine !== epoch.current) return;
         const failure = asFailure(error, 'remove');
+        if (failure.code === 'PREVIEW_STALE') {
+          setDialog(null);
+          notify({ tone: 'warning', text: '影响范围已变化，请重新核对后再确认。' });
+          void refresh();
+          return;
+        }
         if (methodRefusal(failure)) {
-          setDialog((current) => (current?.kind === 'remove' ? { ...current, busy: false } : current));
+          setDialog((current) => (current?.kind === 'remove' ? { ...current, busy: false, returnOnly: true } : current));
           refused(failure);
           return;
         }
@@ -583,25 +604,29 @@ export function useProviderKeysController(
       : { provider: target.provider, scope: 'provider', enabled: target.enabled };
     const mine = epoch.current;
     setSwitchBusyFor(true);
+    if (!payload.enabled && target.impactVersion !== undefined) payload.impactVersion = target.impactVersion;
     write(payload).then(
-      () => {
+      (result) => {
         if (mine !== epoch.current) return;
         void refresh().then((refreshed) => {
           if (mine !== epoch.current) return;
           setSwitchBusyFor(false);
-          if (!refreshed) return;
-          const observed = observeSwitchResult(refreshed.entries, refreshed.catalog, payload);
+          if (!refreshed && !result) return;
+          const observed = refreshed && observeSwitchResult(refreshed.entries, refreshed.catalog, payload);
           if (observed === 'matched') {
             notify({
               tone: 'success',
-              text: payload.enabled ? PAGE_COPY.enabledSaved : PAGE_COPY.disabledSaved,
+              text: payload.enabled ? PAGE_COPY.enabledSaved : afterCopy(result, PAGE_COPY.disabledSaved),
               autoDismiss: true,
             });
             return;
           }
+          const status = !refreshed?.catalog
+            ? '当前开关状态未确认，请刷新列表核对。'
+            : observed === 'missing' ? PAGE_COPY.switchTargetChanged : PAGE_COPY.switchStateUnconfirmed;
           notify({
             tone: 'warning',
-            text: observed === 'missing' ? PAGE_COPY.switchTargetChanged : PAGE_COPY.switchStateUnconfirmed,
+            text: payload.enabled || !result ? status : afterCopy(result, '停用请求已成功。' + status),
             action: {
               label: '刷新列表',
               onSelect: () => {
@@ -618,6 +643,13 @@ export function useProviderKeysController(
       (error: unknown) => {
         if (mine !== epoch.current) return;
         const failure = asFailure(error, 'set-enabled');
+        if (failure.code === 'PREVIEW_STALE') {
+          notify({ tone: 'warning', text: '影响范围已变化，请重新核对后再确认。' });
+          void refresh().finally(() => {
+            if (mine === epoch.current) setSwitchBusyFor(false);
+          });
+          return;
+        }
         const refusal = methodRefusal(failure);
         if (refusal) {
           setSwitchBusyFor(false);

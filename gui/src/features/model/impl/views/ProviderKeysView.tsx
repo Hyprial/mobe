@@ -211,7 +211,7 @@ export function ProviderKeysView({ model, actions, setup, onOpenTools }: Provide
       catalog={catalog}
       switchBusy={switchBusy}
       onSetEnabled={onSetEnabled}
-      writeBlocked={writeBlocked}
+      writeBlocked={writeBlocked || model.refreshing}
       masked={masked}
       selected={selection?.has(row.provider)}
       onSelect={() => setSelection((current) => {

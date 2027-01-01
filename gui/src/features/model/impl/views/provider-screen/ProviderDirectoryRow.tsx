@@ -7,7 +7,7 @@
  *   mutations on `catalog: null` until refresh while preserving legacy `catalog: undefined` port-gated actions.
  */
 import { useState } from 'react';
-import type { UserProviderCatalogResult, UserProviderSetEnabledParams } from '../../../../../client/generated/types';
+import type { UserProviderCatalogResult } from '../../../../../client/generated/types';
 import { Button, Icon, Switch } from '../../../../../components/primitives';
 import type { ProviderKeysActions } from '../../use-provider-keys-controller';
 import type { ProviderKeysViewModel, ProviderRowModel } from '../../provider-keys-view-model';
@@ -40,7 +40,7 @@ export interface ProviderDirectoryRowProps {
   readonly actions: ProviderKeysActions;
   readonly catalog: UserProviderCatalogResult | null | undefined;
   readonly switchBusy: boolean;
-  readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
+  readonly onSetEnabled?: ProviderKeysActions['onSetEnabled'];
   readonly writeBlocked: boolean;
   readonly onUnavailable: (subject: string, source: string) => void;
 }

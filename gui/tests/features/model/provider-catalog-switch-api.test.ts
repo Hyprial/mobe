@@ -229,3 +229,19 @@ describe('switch failure copy', () => {
     expect(invalid.text).not.toContain('Key（不含空格');
   });
 });
+
+it('F16.05 #3456 sends the preview version to the exact key and reads newly unavailable models', async () => {
+  const { client, provider } = stubClient();
+  const impact = contractExamples('user.provider.impact').find(item => item.kind === 'success')!.result as unknown as
+    import('../../../src/client/generated/types').UserProviderImpactResult;
+  const target = { provider: 'example', scope: 'key' as const, keyId: 'first' };
+  const version = impact.impactVersion;
+  Object.assign(provider, { impact: vi.fn(async () => ({ ...impact, ...target, action: 'logout' })) });
+  const api = createProviderAccountsApi({ client })!;
+  expect(await api.impact!({ ...target, action: 'logout' })).toMatchObject({ ...target, impactVersion: version });
+  provider.logout.mockResolvedValueOnce({ provider: 'example', state: 'removed', keyId: 'first', unavailable: [] } as never);
+  await api.removeCredential!('example', { kind: 'key', id: 'first' }, version);
+  expect(provider.logout).toHaveBeenCalledWith({ provider: 'example', keyId: 'first', impactVersion: version });
+  provider.setEnabled.mockResolvedValueOnce({ ...target, enabled: false, impactAfter: 'unknown' });
+  expect(await api.setEnabled!({ ...target, enabled: false, impactVersion: version })).toMatchObject({ impactAfter: 'unknown' });
+});
