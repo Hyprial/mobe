@@ -62,6 +62,7 @@ export function writeFailure<T>(error: unknown, method: string): FeedWriteOutcom
   const refusal = methodRefusal(error);
   if (refusal !== null) return { status: 'method-refused', code: refusal.code, source: refusal.source ?? method };
   if (error instanceof ClientError && error.dispatch === 'not-dispatched') return { status: 'not-started', code: error.code };
+  if (error instanceof ClientError && error.dispatch === 'unknown') return { status: 'unknown' };
   if (error instanceof ClientError && error.code === 'SUBMIT_OUTCOME_UNKNOWN') return { status: 'unknown' };
   if (error instanceof ClientError && error.kind === 'domain') return { status: 'refused', code: error.code };
   return { status: 'unknown' };
