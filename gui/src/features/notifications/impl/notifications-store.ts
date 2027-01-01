@@ -175,6 +175,16 @@ function hidden(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'hidden';
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, ms); });
+}
+
+function retryableStatusFailure<T>(outcome: NotificationsOutcome<T>): boolean {
+  return outcome.status === 'error'
+    && outcome.code === 'HTTP_BUSY'
+    && outcome.dispatch === 'not-dispatched';
+}
+
 function createStore(port: NotificationsPort): NotificationsStore {
   let state = INITIAL;
   let listGeneration = 0;
@@ -222,7 +232,12 @@ function createStore(port: NotificationsPort): NotificationsStore {
   const refreshStatus = async () => {
     const generation = ++statusGeneration;
     const mutationAtStart = seenMutationGeneration;
-    const outcome = await port.status();
+    let outcome = await port.status();
+    for (let delay = 250; retryableStatusFailure(outcome) && delay <= NOTIFICATIONS_POLL_MS; delay *= 2) {
+      await sleep(delay);
+      if (generation !== statusGeneration) return;
+      outcome = await port.status();
+    }
     if (generation !== statusGeneration) return;
     if (outcome.status === 'ok') {
       lastAppliedStatusMutation = Math.max(lastAppliedStatusMutation, mutationAtStart);

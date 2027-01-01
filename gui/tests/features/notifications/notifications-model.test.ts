@@ -655,6 +655,33 @@ describe('notifications adapter and store', () => {
     expect(failingStore.get().status).toBe('error');
   });
 
+  it('retries a not-dispatched HTTP_BUSY status read without retrying an unknown dispatch', async () => {
+    vi.useFakeTimers();
+    const status = vi.fn()
+      .mockResolvedValueOnce({ status: 'error' as const, code: 'HTTP_BUSY', dispatch: 'not-dispatched' as const })
+      .mockResolvedValueOnce({ status: 'ok' as const, value: { unseenCount: 2 } });
+    const port: NotificationsPort = {
+      list: async () => ({ status: 'ok', value: { items: [], nextCursor: null } }),
+      seen: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+      status,
+    };
+    const store = notificationsStoreFor(port);
+    const retry = store.refreshStatus();
+    await vi.advanceTimersByTimeAsync(250);
+    await retry;
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(store.get().unseenCount).toBe(2);
+
+    const unknown = vi.fn(async () => ({ status: 'error' as const, code: 'HTTP_BUSY', dispatch: 'unknown' as const }));
+    const unknownPort: NotificationsPort = {
+      list: async () => ({ status: 'ok', value: { items: [], nextCursor: null } }),
+      seen: async () => ({ status: 'ok', value: { unseenCount: 0 } }),
+      status: unknown,
+    };
+    await notificationsStoreFor(unknownPort).refreshStatus();
+    expect(unknown).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the count a seen answer gave over a status read sent before it and answered after it', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });

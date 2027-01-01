@@ -8,6 +8,7 @@
  * - There is no settings method: desktop notifications and the daily mail digest were removed (#36).
  */
 import { ClientError, accessRefusal, methodRefusal, type MethodAccess } from '../../../client';
+import type { DispatchState } from '../../../client/types';
 import type {
   NotificationsListParams,
   NotificationsListResult,
@@ -21,7 +22,7 @@ export type NoticeItem = NotificationsListResult['items'][number];
 export type NotificationsOutcome<T> =
   | { readonly status: 'ok'; readonly value: T }
   | { readonly status: 'method-refused'; readonly code: string; readonly source: string }
-  | { readonly status: 'error'; readonly code: string | null };
+  | { readonly status: 'error'; readonly code: string | null; readonly dispatch?: DispatchState };
 
 export interface NotificationsPort {
   readonly list: (params: NotificationsListParams) => Promise<NotificationsOutcome<NotificationsListResult>>;
@@ -52,7 +53,11 @@ export function createNotificationsPortFromClient(
     } catch (error) {
       const refused = methodRefusal(error);
       if (refused !== null) return { status: 'method-refused', code: refused.code, source: refused.source ?? method };
-      return { status: 'error', code: error instanceof ClientError ? error.code : null };
+      return {
+        status: 'error',
+        code: error instanceof ClientError ? error.code : null,
+        ...(error instanceof ClientError ? { dispatch: error.dispatch } : {}),
+      };
     }
   }
 
