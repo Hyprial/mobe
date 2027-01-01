@@ -1355,6 +1355,87 @@ describe('Mac remote composition', () => {
     return { ...s, oldStore, verifyDraft };
   }
 
+  it.each(['manual', 'timer', 'wake'])('A2 rejects a retired catalog generation again on %s retry', async trigger => {
+    const s = await scopedCatalog();
+    s.spies.connectHost.mockResolvedValueOnce(s.snapshot('1')).mockResolvedValueOnce(s.snapshot('1'))
+      .mockResolvedValueOnce(s.snapshot('2'));
+    const offlineOnly = () => {
+      expect(screen.queryByTestId('remote-session')).toBeNull();
+      expect(screen.getByRole('button', { name: '重新连接' })).toBeEnabled();
+      expect(s.oldStore.read(address)).toBeUndefined();
+      expect(s.open.mock.calls.map(call => call[1])).toEqual(['1']);
+    };
+    const retry = (ms: number) => act(async () => {
+      if (trigger === 'timer') await vi.advanceTimersByTimeAsync(ms);
+      else if (trigger === 'wake') wake();
+      else fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await s.catalog();
+      offlineOnly();
+      await retry(3000);
+      expect(s.spies.connectHost).toHaveBeenCalledTimes(2);
+      offlineOnly();
+      await retry(6000);
+      expect(s.spies.connectHost.mock.calls).toEqual([[host.targetHost], [host.targetHost], [host.targetHost]]);
+      await s.verifyLive('2');
+      s.verifyDraft(true);
+      expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', '2']);
+    } finally { s.unmount(); vi.useRealTimers(); }
+  });
+
+  it.each(['removed', 'unpaired', 'second'])('A2 uses the catalog offline host list when the change is %s', async change => {
+    const s = await scopedCatalog();
+    const retire = vi.spyOn(s.oldStore, 'retire');
+    const a = { ...host, label: 'Latest A', active: false, paired: change === 'second' };
+    const b = { ...host, label: 'Second', targetHost: other, active: false };
+    const hosts = change === 'removed' ? [] : change === 'unpaired' ? [a] : [a, b];
+    s.spies.connectHost.mockResolvedValueOnce({ ...offline, hosts }).mockResolvedValueOnce(s.snapshot('2'));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await s.catalog();
+      expect(s.oldStore.read(address)).toBeUndefined();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      await act(async () => { wake(); });
+      expect(s.spies.connectHost).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('remote-session')).toBeNull();
+      expect(s.open.mock.calls.map(call => call[1])).toEqual(['1']);
+      const reconnect = screen.queryByRole('button', { name: '重新连接' });
+      if (change === 'second') {
+        expect(reconnect).toBeEnabled();
+        expect(retire).not.toHaveBeenCalled();
+      } else {
+        expect(reconnect).toBeNull();
+        expect(retire).toHaveBeenCalledWith(true);
+      }
+      if (change === 'removed') expect(screen.getByRole('alert')).not.toHaveTextContent(host.label);
+      else expect(screen.getByRole('alert')).toHaveTextContent('Latest A');
+      fireEvent.click(screen.getByRole('button', { name: '管理或配对电脑' }));
+      const buttons = screen.queryAllByRole('button', { name: '连接' });
+      if (change === 'second') {
+        expect(buttons).toHaveLength(2);
+        expect(buttons[0].closest('li')).toHaveTextContent('Latest A');
+        expect(buttons[1].closest('li')).toHaveTextContent('Second');
+        await act(async () => { fireEvent.click(buttons[0]); });
+      } else {
+        expect(buttons).toHaveLength(0);
+        vi.spyOn(Date, 'now').mockReturnValue(example.expiresAtMs - 60_000);
+        s.spies.importIntro.mockResolvedValueOnce(imported);
+        s.spies.startPairing.mockResolvedValueOnce(pending);
+        s.spies.pollPairing.mockResolvedValueOnce(s.snapshot('2'));
+        fireEvent.change(screen.getByLabelText('引介码 JSON'), { target: { value: example.introCode } });
+        await act(async () => { fireEvent.click(screen.getByText('导入引介码')); });
+        fireEvent.change(screen.getByLabelText('8 位配对短码或配对码 JSON'), { target: { value: '4821 3057' } });
+        await act(async () => { fireEvent.click(screen.getByText('发起配对')); });
+        await act(async () => { fireEvent.click(screen.getByText('立即检查状态')); });
+      }
+      await s.verifyLive('2');
+      s.verifyDraft(change === 'second');
+      expect(s.open.mock.calls.map(call => call[1])).toEqual(['1', '2']);
+    } finally { s.unmount(); vi.useRealTimers(); }
+  });
+
   it.each(['2', '1'])('A2 ignores a buffered catalog after accepting a projected phone snapshot in generation %s', async generation => {
     const s = await scopedCatalog();
     const read = heldState();

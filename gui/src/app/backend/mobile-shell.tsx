@@ -151,6 +151,10 @@ export type MobileShellState =
     readonly versionMismatch?: MobileVersionMismatchInfo;
   };
 
+function catalogIdentity({ descriptor, bindingScope }: Extract<MobileShellState, { status: 'connected' }>) {
+  return JSON.stringify([descriptor.ownerScope, bindingScope, descriptor.generation]);
+}
+
 export interface MobileShellBridge {
   shellState(): Promise<MobileShellState>;
   importIntro(rawIntroJson: string, label?: string | null): Promise<MobileShellState>;
@@ -514,6 +518,7 @@ export function MobileShellRoot({
   const activeConnectionRef = useRef<ManagedBackendConnection | null>(null);
   const recoveringRef = useRef<ManagedBackendConnection | null>(null);
   const needsHandshakeRef = useRef(false);
+  const retiredCatalogs = useRef(new Map<string, string>());
   const retiringPhoneRef = useRef<ManagedBackendConnection | null>(null);
   const phoneOperationRef = useRef<{
     round?: PhonePairingRound;
@@ -589,6 +594,7 @@ export function MobileShellRoot({
       }
       if (rawNext.status === 'connected') {
         if (!expected && (needsHandshakeRef.current || recoveringRef.current)) return false;
+        if (retiredCatalogs.current.get(rawNext.targetHost) === catalogIdentity(rawNext)) return false;
         if (expected && (rawNext.targetHost !== expected || !rawNext.descriptor.generation?.trim()
           || !Array.isArray(rawNext.descriptor.verifiedWrites)
           || !rawNext.hosts.some(host => host.targetHost === expected && host.active && host.paired))) {
@@ -630,7 +636,10 @@ export function MobileShellRoot({
       }
       phone?.accept(next);
       if (remote || recoveringRef.current || next.status !== 'connected') retireActiveConnection();
-      if (next.status === 'connected') needsHandshakeRef.current = false;
+      if (next.status === 'connected') {
+        retiredCatalogs.current.delete(next.targetHost);
+        needsHandshakeRef.current = false;
+      }
       setState(next);
       if (next.status === 'pairing_pending') {
         setPendingNotice(null);
@@ -718,6 +727,7 @@ export function MobileShellRoot({
 
   useLayoutEffect(() => {
     needsHandshakeRef.current = false;
+    retiredCatalogs.current.clear();
     setImportedLabels(new Map());
     setSelectedHost('');
     void refreshState();
@@ -873,6 +883,7 @@ export function MobileShellRoot({
       const current = () => recoveringRef.current === connection && ownsSnapshot() && (!ticket || ticket.current());
       retireActiveConnection();
       recoveringRef.current = connection;
+      retiredCatalogs.current.set(targetHost, catalogIdentity(state));
       phone?.drafts?.store.suspend();
       needsHandshakeRef.current = true;
       setPendingNotice('正在重新连接…');
@@ -882,22 +893,20 @@ export function MobileShellRoot({
         setPendingNotice(null);
         if (remote && !validRemoteSnapshot(next)) return failClosed();
         if (next.status === 'disconnected' && next.targetHost === targetHost) {
-          return catalogFailure(state, { ...next.error, versionMismatch: next.versionMismatch ?? next.error.versionMismatch });
-        }
-        if (next.status === 'unpaired') return catalogFailure(state, {
-          code: 'PAIRING_REQUIRED', dispatch: 'not-dispatched', message: '请重新配对目标电脑。', ...next.lastError, revoked: true,
-        });
-        if (next.status !== 'connected' || next.targetHost !== targetHost || next.bindingScope !== bindingScope
-          || next.descriptor.ownerScope !== descriptor.ownerScope || !next.descriptor.generation?.trim()
-          || next.descriptor.generation === descriptor.generation || !Array.isArray(next.descriptor.verifiedWrites)
-          || !next.hosts.some(host => host.targetHost === targetHost && host.active && host.paired)) {
-          if (remote) return failClosed();
-          if (bindingScope && !phone?.matches(next)) phone?.leave();
-          return catalogFailure(state, {
-            code: 'BACKEND_CONNECTION_RETIRED', dispatch: 'not-dispatched', message: '无法核实连接，请重新连接。',
+          return catalogFailure({ targetHost, hosts: next.hosts }, {
+            ...next.error, versionMismatch: next.versionMismatch ?? next.error.versionMismatch,
           });
         }
-        applyShellState(next, true, targetHost);
+        if (next.status === 'unpaired') return catalogFailure({ targetHost, hosts: next.hosts }, {
+          code: 'PAIRING_REQUIRED', dispatch: 'not-dispatched', message: '请重新配对目标电脑。', ...next.lastError, revoked: true,
+        });
+        if (next.status === 'connected' && next.bindingScope === bindingScope
+          && next.descriptor.ownerScope === descriptor.ownerScope && applyShellState(next, true, targetHost)) return;
+        if (remote) return failClosed();
+        if (bindingScope && !phone?.matches(next)) phone?.leave();
+        return catalogFailure(state, {
+          code: 'BACKEND_CONNECTION_RETIRED', dispatch: 'not-dispatched', message: '无法核实连接，请重新连接。',
+        });
       } catch (error) {
         if (current()) catalogFailure(state, normalizeBridgeError(error));
       } finally {
@@ -1054,6 +1063,7 @@ export function MobileShellRoot({
       if ((phone && next.status === 'disconnected' && next.targetHost && next.targetHost !== targetHost)
         || !applyShellState(next, false, targetHost)) {
         if (phone) {
+          if (automatic && next.status === 'connected') phone.backoff();
           const failure = { code: 'BACKEND_CONNECTION_RETIRED', dispatch: 'not-dispatched', message: '无法核实目标电脑，请重新连接。' } as const;
           showConnectionError(failure);
           catalogFailure({ targetHost, hosts }, failure);
