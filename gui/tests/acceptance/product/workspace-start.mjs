@@ -48,17 +48,40 @@ const unrelatedStop = new RegExp(
   '^(?:' + optionalStop + stopVerb + anotherService + '|' + anotherService + optionalStop + stopVerb + ')$', 'iu',
 );
 
+const otherRunning = new RegExp('^' + anotherService + '(?:也|仍)?(?:可(?:以)?|允许|能|照常)?(?:继续|保持|照常)运行$', 'iu');
+
 function conflictingAdvice(part) {
-  if (unrelatedStop.test(part)) return false;
+  if (unrelatedStop.test(part) || otherRunning.test(part)) return false;
   return /停|(?:可(?:以)?|允许|能|照常)(?:继续|保持|照常)运行/u.test(part);
 }
 
+const readOnlyState = /^(?:(?:当前|本)?Agent)?(?:运行[中时]|运行期间)?(?:当前)?(?:工作)?(?:目录|路径)(?:为?只读|不可编辑)$/iu;
+const deniedChange = /^(?:(?:当前|本)?Agent)?(?:运行[中时]|运行期间)(?:不能|无法|不可以?|不允许|未允许|无权|禁止|不支持)(?:直接|立即|马上)?(?:修改|更改|编辑|调整|切换|选择)(?:当前)?(?:工作)?(?:目录|路径)$/iu;
+const requestedChange = /^(?:若要|若需|如需|如果要|如果需要|要|想要)(?:修改|更改|编辑|调整|切换|选择)(?:当前)?(?:工作)?(?:目录|路径)$/u;
+
 function reversesChange(sentence) {
   const state = sentence.replace(/[，,]/gu, '');
-  const running = /^(?:Agent)?运行[中时](?:(?:工作)?(?:目录|路径)(?:为?只读|不可编辑)|(?:不能|无法|不可)(?:修改|更改|编辑)(?:工作)?(?:目录|路径))$/u;
-  if (running.test(state)) return false;
-  return /(?:目录|路径|修改|更改|编辑|调整|切换|选择)/u.test(sentence) ||
-    sentence.split(/[，,；;]/u).some(conflictingAdvice);
+  if (readOnlyState.test(state) || deniedChange.test(state)) return false;
+  return sentence.split(/[，,]/u).some(part => !readOnlyState.test(part) && !deniedChange.test(part) &&
+    (conflictingAdvice(part) || /目录|路径|修改|更改|编辑|调整|切换|选择/u.test(part)));
+}
+
+export function workspaceGuidance(region) {
+  const shown = node => {
+    if (!node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    const rect = node.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
+  const text = node => {
+    if (node.nodeType === 3) return node.textContent;
+    if (node.nodeType !== 1 || !shown(node)) return '';
+    const value = Array.from(node.childNodes, text).join('').trim();
+    return value && node.matches('p,li,div,br') && !/[，,。；;！!]$/u.test(value) ? value + '。' : value;
+  };
+  const selector = '[role="status"],[role="note"],[aria-live],.ui-state';
+  return Array.from(region.querySelectorAll(selector))
+    .filter(node => !region.contains(node.parentElement?.closest(selector)))
+    .map(text).filter(Boolean).join('。');
 }
 
 export function stoppedGuide(text) {
@@ -67,18 +90,21 @@ export function stoppedGuide(text) {
   const stop = stopInstruction.exec(value);
   if (!stop) return false;
   const before = value.slice(0, stop.index);
-  if (/(?<![不未]|无法|禁止)(?:可(?:以)?|能(?:够)?|允许|支持)(?:直接|立即|马上)?(?:修改|更改|编辑|调整|切换|选择)/u.test(before)) return false;
-  if (before.split(/[，,。；;！!]/u).some(conflictingAdvice)) return false;
-  const context = before.split(/[，,。；;！!]/u).at(-1);
-  const request = /^(?:若要|若需|如需|如果要|如果需要|要|想要)(?:修改|更改|编辑|调整|切换|选择)(?:当前)?(?:工作)?(?:目录|路径)$/u;
-  if (!/^(?:请您?|需(?:要)?|必须|只有|仅在|在|应当?|须|Agent|工作目录只读)?$/u.test(context) && !request.test(context)) return false;
+  const prefix = before.split(/[。；;！!]/u);
+  const lead = prefix.pop();
+  const parts = lead.split(/[，,]/u);
+  const context = parts.pop();
+  if (!/^(?:请您?|需(?:要)?|必须|只有|仅在|在|应当?|须|Agent|工作目录只读)?$/u.test(context) &&
+    !requestedChange.test(context)) return false;
+  if (requestedChange.test(parts.at(-1))) parts.pop();
+  if (prefix.some(reversesChange) || reversesChange(parts.join('，'))) return false;
   const next = value.slice(stop.index + stop[0].length);
   if (/^(?:运行)?(?:Agent)?[。！!]?$/u.test(next)) {
     const clause = before.replace(/(?:请您?|需要?|必须)?$/u, '').replace(/[，,；;]$/u, '').split(/[，,。；;！!]/u).at(-1);
-    return request.test(clause);
+    return requestedChange.test(clause);
   }
   const [actionClause, ...rest] = next.split(/[。！!]/u);
-  const step = actionClause.split(/[，,；;]/u).filter(part => !unrelatedStop.test(part)).join('，');
+  const step = actionClause.split(/[，,；;]/u).filter(part => !unrelatedStop.test(part) && !otherRunning.test(part)).join('，');
   if (rest.some(reversesChange)) return false;
   const instruction = step
     .replace(/^(?:运行)?(?:Agent)?(?:[之以]?后)?[，,；;]?(?:然后)?(?:请)?/u, '')
@@ -144,8 +170,8 @@ async function exercise({ page, ipc, count }, { check, block }, agent, paths) {
   const form = page.getByRole('region', { name: '编辑 ' + name, exact: true });
   const run = form.getByRole('region', { name: '本机运行', exact: true });
   const input = run.getByRole('textbox', { name: '工作目录', exact: true });
-  const reopen = async () => {
-    await page.reload({ waitUntil: 'domcontentloaded' });
+  const openWorkspace = async (reload = true) => {
+    if (reload) await page.reload({ waitUntil: 'domcontentloaded' });
     await page.locator(CONNECTED_READY).waitFor();
     await openContacts(page);
     await page.locator('[data-contacts-group="agents"]').getByText(name, { exact: true }).click();
@@ -154,8 +180,8 @@ async function exercise({ page, ipc, count }, { check, block }, agent, paths) {
     await tab(form, '运行').click();
     await run.waitFor();
   };
-  const editable = async cwd => {
-    await reopen();
+  const editable = async (cwd, reload) => {
+    await openWorkspace(reload);
     await input.waitFor();
     assert.ok(await input.isEditable() && await readWorkspace(form, cwd));
   };
@@ -174,7 +200,7 @@ async function exercise({ page, ipc, count }, { check, block }, agent, paths) {
   page.on('request', record);
   try {
     const approved = await check('action', async () => {
-      await editable(original);
+      await editable(original, false);
       await local(original, 0);
       await input.fill(selected);
       assert.ok(await readWorkspace(form, selected));
@@ -210,12 +236,9 @@ async function exercise({ page, ipc, count }, { check, block }, agent, paths) {
       return;
     }
     await check('outcome', async () => {
-      await reopen();
+      await openWorkspace();
       await run.getByText('工作目录', { exact: true }).waitFor();
-      const hint = run.getByText(stopInstruction).filter({ visible: true });
-      const guidance = async () => await hint.count() === 1 && await hint.isVisible() &&
-        await hint.evaluate(el => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) &&
-        stoppedGuide(await hint.innerText());
+      const guidance = async () => stoppedGuide(await run.evaluate(workspaceGuidance));
       await waitFor(guidance, 'instructions for changing a running Agent directory', 8500);
       const readOnly = await input.count() === 0 && await readWorkspace(form, selected);
       const guide = await guidance();

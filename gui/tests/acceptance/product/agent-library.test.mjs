@@ -19,7 +19,7 @@ vi.mock('../support/home.mjs', () => ({ delay: async () => run.tick?.() }));
 
 async function inspect(available, first, later, {
   missing, unknownDaemon, loading, transition, combined, hidden, disabled, link, navigation, message,
-  emptyTitle = '暂无资料，请在运行设置中选择资料库。', split, outside, displaced, duringView, recheck,
+  emptyTitle = '暂无资料，请在运行设置中选择资料库。', split, outside, displaced, duringView, recheck, duringMarker, atClick, transient,
 } = {}) {
   const name = 'agent.library.list';
   const agent = { agentId: 'original', uri: 'agent:owner:device:original' };
@@ -49,6 +49,15 @@ async function inspect(available, first, later, {
   const emptyPage = { schemaVersion: 1, method: name, requestId: 'first-read', dispatch: 'dispatched', ok: true, result: { items: [], nextCursor: null } };
   const emit = target => {
     count += 1;
+    const requestId = 'library-' + count;
+    const started = target.sent ?? (left ? 310 : 52 + count);
+    const request = { method: 'POST', url: root + 'daemon/request/' + name };
+    if (!target.noTiming) {
+      session.emit('Network.requestWillBeSent', { requestId, frameId: 'top', request, timestamp: started });
+      if (target.finish !== null) session.emit('Network.loadingFinished', {
+        requestId, timestamp: target.finish ?? (target.onLeave ? 350 : started + 1),
+      });
+    }
     const headers = () => ({ 'x-mobe-catalog-digest': 'original', ...target.headers });
     page.emit('request', {
       headers: () => ({ 'x-mobe-catalog-digest': 'original', ...target.requestHeaders }),
@@ -131,6 +140,7 @@ async function inspect(available, first, later, {
     },
     evaluateHandle: async (_fn, title) => {
       mark = title;
+      if (duringMarker && label === '运行设置') emit(duringMarker);
       return {
         evaluate: fn => fn({ stop: () => link?.noClick ? null : 300 }),
         dispose: async () => {},
@@ -148,6 +158,10 @@ async function inspect(available, first, later, {
       }
       if (label === '编辑资料' || label === '运行设置') {
         if (link?.before) describe(link.before);
+        if (atClick && label === '运行设置') {
+          emit(atClick);
+          await new Promise(done => setImmediate(done));
+        }
         if (!link?.noClick) session.emit('Performance.metrics', {
           title: link?.otherMark ? 'unrelated' : mark, metrics: [{ name: 'Timestamp', value: 300 }],
         });
@@ -196,6 +210,10 @@ async function inspect(available, first, later, {
       add('button', '资料库', { role: 'tab', 'aria-selected': String(available) });
       add('button', '设置', { role: 'tab', 'aria-selected': String(!available) });
       if (message) add('div', message);
+      if (transient) {
+        add('div', transient);
+        transient = null;
+      }
       if (input === 'settings' && recheck?.message) {
         const scope = recheck.toast ? add('div', '', { class: 'toast-host' }, doc.body) : info;
         add('div', recheck.message, recheck.toast ? { class: 'toast-text' } : {}, scope);
@@ -279,7 +297,7 @@ async function inspect(available, first, later, {
     },
   }).finally(() => { delete run.tick; });
   assert.equal(page.listenerCount('request'), 0);
-  assert.ok((left || displaced || recheck) && stopped);
+  assert.ok((left || displaced || recheck || duringMarker || atClick) && stopped);
   assert.equal(session.listenerCount('Network.requestWillBeSent'), 0);
   assert.equal(session.listenerCount('Performance.metrics'), 0);
   assert.equal(results.action, 'PASS');
@@ -666,6 +684,42 @@ for (const split of [undefined, {}]) {
       });
       assert.equal(result.recovery, message ? 'FAIL' : 'BLOCKED');
       assert.equal(result.outcome, 'BLOCKED');
+      assert.ok(!navigation.clicks.includes('运行设置'));
+    });
+  }
+}
+
+for (const split of [undefined, {}]) {
+  const layout = split ? 'split' : 'single';
+  for (const [phase, target, expected] of [
+    ['duringMarker', delayed, 'BLOCKED'],
+    ['duringMarker', { status: 503 }, 'FAIL'],
+    ['atClick', delayed, 'BLOCKED'],
+    ['atClick', { status: 200, onLeave: 'error' }, 'FAIL'],
+    ['atClick', pending, 'BLOCKED'],
+  ]) test('F18.02 ' + layout + ' refresh at ' + phase + ' / ' + expected + ' / ' + String(target.onLeave), async () => {
+    const navigation = { clicks: [] };
+    const results = await inspect(true, ['original'], [], { navigation, split, [phase]: target });
+    assert.equal(results.recovery, expected);
+    assert.equal(results.outcome, 'BLOCKED');
+    if (phase === 'duringMarker') assert.ok(!navigation.clicks.includes('运行设置'));
+  });
+
+  for (const [timing, verdict] of [
+    [{ sent: 20, finish: 299 }, 'PASS'], [{ sent: 20, finish: 300 }, 'BLOCKED'],
+    [{ sent: 20, finish: 301 }, 'BLOCKED'], [{ finish: null }, 'BLOCKED'],
+    [{ noTiming: true }, 'BLOCKED'], [{ sent: 400, finish: 450 }, 'BLOCKED'],
+  ]) test('F18.02 ' + layout + ' completed by the trusted click ' + JSON.stringify(timing), async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, [{ ...timing, status: 200, envelope: {} }], [], { navigation, split });
+    assert.equal(result.recovery, verdict);
+  });
+
+  for (const transient of ['资料库未配置。', '没有权限查看资料库。', '资料库暂不可用。', '资料库已同步。']) {
+    test('F18.02 ' + layout + ' retains a contradictory first frame during refresh ' + transient, async () => {
+      const navigation = { clicks: [] };
+      const result = await inspect(true, ['original', { status: 200, slow: true }], [], { navigation, split, transient });
+      assert.equal(result.recovery, 'FAIL');
       assert.ok(!navigation.clicks.includes('运行设置'));
     });
   }

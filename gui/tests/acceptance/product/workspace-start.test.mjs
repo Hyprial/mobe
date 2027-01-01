@@ -234,3 +234,47 @@ for (const clause of ['停止后工作目录只读', '运行中工作目录可�
     assert.equal(stoppedGuide(changeDirectory + clause + '。'), false);
   });
 }
+
+for (const [message, valid] of [
+  ['工作目录可在运行中修改', false], ['工作目录在运行中可修改', false],
+  ['可在运行时切换工作目录', false], ['Agent 运行时允许选择新目录', false],
+  ['工作目录运行中仍能编辑', false], ['当前 Agent 可以继续运行', false],
+  ['其他服务可以继续运行', true], ['其它进程可以保持运行', true],
+  ['当前 Agent 运行中，工作目录只读', true], ['当前 Agent 运行中，工作目录不可编辑', true],
+  ['运行时不允许修改工作目录', true], ['当前 Agent 运行时不能修改工作目录', true],
+  ['运行中可以修改工作目录，其他服务可以继续运行', false],
+]) {
+  for (const advice of [message + '。' + changeDirectory, changeDirectory + message + '。']) {
+    test('the complete running instruction checks the same object in either order: ' + advice,
+      () => assert.equal(stoppedGuide(advice), valid));
+  }
+}
+
+for (const [extra, valid] of [
+  ['工作目录可在运行中修改。', false], ['不用停止当前 Agent。', false],
+  ['其他服务可以继续运行。', true], ['当前 Agent 运行中，工作目录只读。', true],
+]) {
+  for (const reversed of [true, false]) test('one visible status with separate paragraphs, reverse=' + reversed + extra, async () => {
+    const { workspaceGuidance } = await import('./workspace-start.mjs');
+    const root = document.createElement('section');
+    const group = document.createElement('div');
+    group.setAttribute('role', 'status');
+    root.append(group);
+    const add = (value, hidden) => {
+      const row = document.createElement('p');
+      row.hidden = hidden;
+      row.textContent = value;
+      group.append(row);
+    };
+    for (const part of reversed ? [changeDirectory, extra] : [extra, changeDirectory]) add(part, false);
+    add('当前 Agent 可以不停。', true);
+    for (const node of root.querySelectorAll('*')) {
+      node.checkVisibility = () => !node.hidden;
+      node.getBoundingClientRect = () => ({ width: 100, height: 24 });
+    }
+    const guide = workspaceGuidance(root);
+    assert.ok(guide.includes(extra) && guide.includes(changeDirectory));
+    assert.ok(!guide.includes('可以不停'));
+    assert.equal(stoppedGuide(guide), valid);
+  });
+}

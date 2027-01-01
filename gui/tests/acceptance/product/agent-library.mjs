@@ -53,15 +53,36 @@ function accessRows(region, title) {
   }).locator('.ui-list-row__text:visible');
 }
 
+function contradictsEmpty(view) {
+  return view.error || view.refused || view.unconfigured || view.unavailable || view.inlineUnavailable ||
+    view.ready || view.empty && view.loading;
+}
+
 async function observeEditor(page, endpoint, original) {
   const session = await page.context().newCDPSession(page);
   const title = 'edit-' + randomUUID();
   let count = 0, clicked, latest;
+  const library = new URL('/daemon/request/' + method, endpoint).href;
+  const requests = [];
+  const finished = new Map();
+  const settledAtClick = size => {
+    if (!Number.isFinite(clicked) || clicked <= 0 || size < 1) return false;
+    const before = requests.filter(read => !Number.isFinite(read.sent) || read.sent <= clicked);
+    return before.length === size && new Set(before.map(read => read.id)).size === size &&
+      before.every(({ id, main, sent }) => main && id && sent > 0 && sent < finished.get(id) && finished.get(id) < clicked);
+  };
   try {
     const { frameTree } = await session.send('Page.getFrameTree');
     await session.send('Network.enable');
     await session.send('Performance.enable');
-    session.on('Network.requestWillBeSent', ({ frameId, request, timestamp }) => {
+    session.on('Network.loadingFinished', ({ requestId, timestamp }) => {
+      if (requests.some(read => read.id === requestId)) finished.set(requestId, timestamp);
+    });
+    session.on('Network.requestWillBeSent', ({ frameId, requestId, request, timestamp }) => {
+      if (request.method === 'POST' && request.url === library) {
+        requests.push({ id: requestId, sent: timestamp, main: frameId === frameTree.frame.id });
+        return;
+      }
       if (frameId !== frameTree.frame.id || request.method !== 'POST' || request.url !== endpoint) return;
       let params;
       try {
@@ -81,7 +102,8 @@ async function observeEditor(page, endpoint, original) {
     throw error;
   }
   return {
-    async open(control) {
+    settledAtClick,
+    async open(control, ready = () => true) {
       const marker = await control.evaluateHandle((button, title) => {
         const record = event => {
           if (event.isTrusted) console.timeStamp(title);
@@ -90,7 +112,9 @@ async function observeEditor(page, endpoint, original) {
         return { stop: () => button.removeEventListener('click', record, true) };
       }, title);
       try {
+        if (!ready()) return false;
         await control.click();
+        return true;
       } finally {
         try {
           await marker.evaluate(handle => handle.stop());
@@ -207,7 +231,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
         await safe();
         const settled = atView.length > 0 && reads.length === atView.length &&
           atView.every((read, i) => read === reads[i] && !read.pending);
-        if (mode !== 'available' || view.error || view.ready || view.empty && (view.loading || settled)) break;
+        if (mode !== 'available' || contradictsEmpty(view) || view.short || view.empty && settled) break;
         if (attempt >= 85 || performance.now() >= deadline) break;
         await delay(100);
       }
@@ -228,19 +252,19 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
         const sample = await info.evaluateHandle(libraryView, 'settings');
         try {
           const current = await sample.evaluate(value => value.view);
-          if (current.error || current.refused || current.unconfigured || current.unavailable ||
-            current.inlineUnavailable || current.ready) {
+          if (contradictsEmpty(current)) {
             view = current;
             assert.fail('Library recheck contradicted the empty state');
           }
           const link = await sample.getProperty('control');
           try {
             const control = link.asElement();
-            if (!control || reads.length !== atView.length || count(method) !== reads.length) {
+            const fresh = () => reads.length === atView.length && count(method) === reads.length &&
+              atView.every((read, index) => read === reads[index] && !read.pending);
+            if (!control || !fresh() || !await editor.open(control, fresh)) {
               block('recovery', 'Empty library settings action changed before the click');
               return;
             }
-            await editor.open(control);
           } finally {
             await link.dispose();
           }
@@ -253,6 +277,10 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
         const verified = await confirmed(editor.matches);
         await safe();
         assert.ok(!receipts.includes(false));
+        if (!editor.settledAtClick(atView.length)) {
+          block('recovery', 'Library refresh was not confirmed before opening the editor');
+          return;
+        }
         if (!verified || !panelConfirmed) {
           block('recovery', 'Missing original Agent binding across the library settings click');
           return;
@@ -316,8 +344,10 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       if (view) await check('recovery', async () => {
         assert.equal(count(method), reads.length);
         await safe();
+        for (let attempt = 0; following && attempt < 20 && reads.some(read => read.pending); attempt++) await delay(50);
         const evidence = libraryResult(mode, fixture.agent, reads, view, atView);
-        const verdict = mode === 'available' && !followed && evidence === 'PASS' ? 'BLOCKED' : evidence;
+        const opened = followed && editor.settledAtClick(atView.length);
+        const verdict = mode === 'available' && !opened && evidence === 'PASS' ? 'BLOCKED' : evidence;
         console.log('F18.02 proof library=' + (mode ?? 'unknown') + ' reads=' + reads.length + ' status=' + verdict.toLowerCase());
         assert.notEqual(verdict, 'FAIL');
         if (verdict === 'BLOCKED') {
