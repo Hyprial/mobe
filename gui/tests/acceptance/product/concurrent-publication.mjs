@@ -2,7 +2,12 @@
 import assert from 'node:assert/strict';
 import { delay, waitFor } from '../support/home.mjs';
 import { button, from } from './journey.mjs';
-import { confirmedPost, confirmedVersion, protectedDraft, publishedOnce, verificationNotice } from './publication-actions.mjs';
+import { matchesPublication } from './daily-checks.mjs';
+import {
+  acceptedButLost, confirmedPost, confirmedVersion, protectedDraft, publicationView, publishedOnce,
+  retainedOutcome, stablePublication, verificationNotice,
+} from './publication-actions.mjs';
+import { confirmationTrace } from './publication-reads.mjs';
 import { method, text, writer } from './publication.mjs';
 
 const post = 'conversations.post';
@@ -12,11 +17,13 @@ async function recaps(session) {
   return rows.filter(row => row.kind === 'recap');
 }
 
-async function intervene(session, delta) {
+async function intervene(session, delta, ref) {
   const { group: conversationId, ipc } = session;
   const rows = await recaps(session);
   assert.equal(rows.length, 1);
   const [row] = rows;
+  assert.equal(row.messageId, ref.blockId);
+  assert.equal(row.blockId, ref.blockId);
   assert.ok(row.messageId && row.author === from && row.from === from && row.conversationId === conversationId);
   assert.equal(row.message, text);
   assert.equal(row.published, false);
@@ -42,7 +49,6 @@ async function intervene(session, delta) {
     assert.equal(change.conversationId, conversationId);
     assert.equal(change.published, true);
   }
-  return { ...target, message: text, tags: row.tags };
 }
 
 async function browserReceipt(page, request) {
@@ -53,6 +59,7 @@ async function browserReceipt(page, request) {
 
 export async function publishConfirmed(session, dialog) {
   const { page, group } = session;
+  const trace = await confirmationTrace(page);
   const writes = [];
   const urls = [post, method].map(name => new URL('/daemon/request/' + name, page.url()).href);
   const collect = request => {
@@ -68,108 +75,157 @@ export async function publishConfirmed(session, dialog) {
     assert.ok(rows.length === 1 && rows[0].messageId);
     const ref = { from, conversationId: group, blockId: rows[0].messageId, message: text, tags: ['进度', '发布'] };
     assert.ok(publishedOnce(ref, results));
+    return trace.reference(...results);
   } finally {
     page.off('request', collect);
+    await trace.stop();
   }
 }
 
-async function challenge(session, dialog, delta, beforeRead) {
-  const { page, group } = session;
+async function challenge(session, dialog, delta) {
+  const { page } = session;
   const url = name => new URL('/daemon/request/' + name, page.url()).href;
-  const endpoint = url(beforeRead ? 'conversations.history' : method);
+  const endpoint = url(method);
   const posts = [];
   const collect = request => {
     if (request.method() === 'POST' && request.url() === url(post)) posts.push(request);
   };
   page.on('request', collect);
   let pending;
-  let firstRead;
+  let released = false;
   const hold = route => {
-    const request = route.request();
-    if (request.method() !== 'POST' || request.postDataJSON().conversationId !== group ||
-      beforeRead && !posts.length) return route.continue();
-    if (beforeRead) {
-      if (request.postDataJSON().mode === 'tail') firstRead ??= request;
-      pending ??= intervene(session, delta);
-      return pending.then(() => route.continue(), () => route.abort());
-    }
     if (pending) return route.abort();
     pending = route;
   };
   await page.route(endpoint, hold);
-  let released = false;
   try {
     await button(dialog, '确认发布').click();
     await waitFor(() => pending, 'competing update window', 8500);
-    const ref = beforeRead ? await pending : await intervene(session, delta);
     assert.equal(posts.length, 1);
-    const request = posts[0];
-    assert.ok(request.frame() === page.mainFrame());
-    const first = await request.response();
-    const receipt = await first?.json();
-    assert.ok(first?.status() === 200 && confirmedPost(ref, request.postDataJSON(), receipt));
-    if (beforeRead) {
-      await waitFor(() => firstRead, 'first tail after sending the group post', 8500);
-      const read = await browserReceipt(page, firstRead);
-      return { ref, response: null, failed: false, read };
-    }
+    const built = await browserReceipt(page, posts[0]);
+    const ref = { ...original(session), blockId: built.body?.result?.messageId };
+    assert.ok(built.main && built.status === 200 && ref.blockId && confirmedPost(ref, built.params, built.body));
     const write = pending.request();
     assert.ok(write.frame() === page.mainFrame());
-    const bound = confirmedVersion(ref, request.postDataJSON(), write.postDataJSON());
+    assert.ok(confirmedVersion(ref, built.params, write.postDataJSON()));
+    await intervene(session, delta, ref);
     if (delta) await pending.continue();
     else await pending.abort('connectionfailed');
     released = true;
     const response = await write.response();
     const failed = Boolean(write.failure());
-    const body = response && await response.json();
+    const body = response && await response.json().catch(() => null);
     console.log('confirmation after independent change', {
-      change: delta ? Object.keys(delta)[0] : 'published', bound, failed, status: response?.status(), code: body?.code,
+      change: delta ? Object.keys(delta)[0] : 'published', failed, status: response?.status(),
+      code: body?.code, reason: body?.data?.reason, field: body?.data?.field,
     });
-    assert.ok(bound);
-    if (delta) assert.ok(response?.status() >= 400 && response.status() < 500 &&
-      body?.method === method && body.dispatch === 'dispatched' && body.schemaVersion === 1);
+    if (delta) assert.equal(response?.status(), 400);
     return { ref, response: body, failed };
   } finally {
-    if (pending && !beforeRead && !released) await pending.abort();
+    if (pending && !released) await pending.abort();
     await page.unroute(endpoint, hold);
     page.off('request', collect);
   }
 }
 
-async function preserved(draft) {
-  if (!await draft.dialog.isVisible()) return null;
-  const status = draft.dialog.getByRole('status');
-  const notice = await status.count() === 1 && await status.isVisible() &&
-    verificationNotice(await status.innerText());
-  return { message: await draft.body.inputValue(), tags: await draft.tagInput.inputValue(),
-    notice, settled: await button(draft.dialog, '取消').isEnabled() };
+function original(session) {
+  return { from, conversationId: session.group, message: text, tags: ['进度', '发布'] };
 }
 
-export async function concurrentPublication(check, fillPublication) {
+async function afterAcceptance(session, draft) {
+  const { page, proxy } = session;
+  const endpoints = [post, method].map(name => new URL('/daemon/request/' + name, page.url()).href);
+  const requests = [];
+  const record = request => {
+    if (request.method() === 'POST' && endpoints.includes(request.url())) requests.push(request);
+  };
+  page.on('request', record);
+  try {
+    await button(draft.dialog, '确认发布').click();
+    await waitFor(() => proxy.dropped.length, 'a real publication response to withhold', 8500);
+    assert.deepEqual(requests.map(request => request.url()), endpoints);
+    const [built, write] = await Promise.all(requests.map(request => browserReceipt(page, request)));
+    const ref = { ...original(session), blockId: built.body?.result?.messageId };
+    const dropped = proxy.dropped;
+    assert.ok(ref.blockId && acceptedButLost(ref, built, write, dropped));
+    console.log('confirmed server publication, receipt withheld', {
+      upstream: dropped[0].response.result.published, status: write.status, dispatch: write.body.dispatch,
+    });
+    return { ref, lost: { built, write, dropped } };
+  } finally {
+    page.off('request', record);
+  }
+}
+
+function belongsTo(view, ref) {
+  return view?.conversationId === ref.conversationId && matchesPublication(view.by, view.audience, ref.publisher, ref.title) &&
+    view.message === ref.message && view.tags === ref.tags.join(', ') && view.settled && verificationNotice(view.status);
+}
+
+async function retained(session, draft, delta, baseline, block, beforeRead) {
+  const { page, count } = session;
+  const trace = beforeRead && await confirmationTrace(page, true);
+  const checkWrites = () => {
+    assert.equal(count(post), 1);
+    assert.equal(count(method), beforeRead ? 0 : 1);
+    if (session.proxy) {
+      assert.equal(session.proxy.posts.filter(entry => entry.method === method).length, 1);
+      assert.equal(session.proxy.dropped.length, 1);
+    }
+  };
+  try {
+    let attempt;
+    if (beforeRead) {
+      await button(draft.dialog, '确认发布').click();
+      const ref = await trace.intervene(original(session), row => intervene(session, null, row));
+      attempt = { ref, response: null, failed: false };
+    } else if (session.proxy) attempt = await afterAcceptance(session, draft);
+    else attempt = await challenge(session, draft.dialog, delta);
+    const ref = { ...attempt.ref, publisher: draft.publisher, title: draft.title };
+    const snapshot = () => page.evaluate(publicationView);
+    await stablePublication({
+      snapshot, verify: state => belongsTo(state, ref), checkWrites,
+      clock: () => performance.now(), observe: () => delay(100), windowMs: 8500,
+    });
+    const history = await recaps(session);
+    const { items } = await session.ipc('feed.blocks.list', { from, list: 'all', limit: 20 });
+    const read = beforeRead ? await trace.observed(baseline) : null;
+    const final = await snapshot();
+    checkWrites();
+    assert.ok(belongsTo(final, ref));
+    const posts = count(post);
+    const publishes = count(method);
+    console.log('original publication outcome', {
+      beforeRead, readStatus: read?.status, posts, publishes, retained: !!final, notice: verificationNotice(final.status),
+      recaps: history.length, published: history[0]?.published, listed: items?.length,
+    });
+    if (attempt.lost) console.log('explicitly pending publication result', verificationNotice(final.status, true));
+    const evidence = {
+      ...attempt, beforeRead, posts, publishes, history, items, read,
+      draft: { ...final, notice: verificationNotice(final.status) },
+    };
+    if (beforeRead && !read) {
+      assert.ok(retainedOutcome(ref, delta, evidence));
+      return block('recovery', 'Unable to distinguish this confirmation read from a background refresh');
+    }
+    assert.ok(protectedDraft(ref, delta, evidence));
+  } finally {
+    if (trace) await trace.stop();
+  }
+}
+
+export async function concurrentPublication(check, fillPublication, block, baseline) {
   for (const [delta, beforeRead] of [
     [{ message: '另一操作改写的正文' }, false], [{ tags: ['另一标签'] }, false],
     [{ restored: true }, false], [null, false], [null, true],
   ]) {
     await writer(session => check(delta ? 'outcome' : 'recovery', async () => {
       const draft = await fillPublication(session);
-      const { ref, response, failed, read } = await challenge(session, draft.dialog, delta, beforeRead);
-      await waitFor(async () => {
-        const state = await preserved(draft);
-        return !state || state.settled && state.notice;
-      }, 'the original publication to settle', 8500);
-      await delay(500);
-      const history = await recaps(session);
-      const { items } = await session.ipc('feed.blocks.list', { from, list: 'all', limit: 20 });
-      const retained = await preserved(draft);
-      const posts = session.count(post);
-      const publishes = session.count(method);
-      console.log('original publication outcome', {
-        beforeRead, readStatus: read?.status, posts, publishes, retained: !!retained, notice: retained?.notice,
-        recaps: history.length, published: history[0]?.published, listed: items?.length,
-      });
-      assert.ok(protectedDraft(ref, delta, {
-        beforeRead, posts, publishes, history, items, draft: retained, response, failed, read,
-      }));
+      await retained(session, draft, delta, baseline, block, beforeRead);
     }));
   }
+  await writer(session => check('recovery', async () => {
+    const draft = await fillPublication(session);
+    await retained(session, draft, null, baseline, block, false);
+  }), { throughProxy: true, dropMethod: method, env: { MOBE_USER_ID: undefined } });
 }

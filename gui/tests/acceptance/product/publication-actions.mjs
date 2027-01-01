@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import { waitFor } from '../support/home.mjs';
-import { samePublisher } from './daily-checks.mjs';
+import { matchesPublication, samePublisher } from './daily-checks.mjs';
 import { button } from './journey.mjs';
 import { method } from './publication.mjs';
 
@@ -244,11 +244,24 @@ export function confirmedVersion(ref, job, publication) {
     publication.expectedOperationKey === job.idempotencyKey;
 }
 
+export function versionConflict(response, field) {
+  return response?.ok === false && response.method === method && response.schemaVersion === 1 &&
+    typeof response.requestId === 'string' && response.requestId.trim().length > 0 &&
+    response.dispatch === 'dispatched' && response.code === 'INVALID_ARGUMENT' && !Object.hasOwn(response, 'result') &&
+    ['message', 'tags', 'editedAtMs', 'operationKey'].includes(field) &&
+    isDeepStrictEqual(response.data, { reason: 'publish-confirmation-conflict', field });
+}
+
 export function protectedDraft(ref, delta, observation) {
+  return (observation.beforeRead !== true || observedPublication(ref, observation.read)) &&
+    retainedOutcome(ref, delta, observation);
+}
+
+export function retainedOutcome(ref, delta, observation) {
   const { history, items, draft, posts, publishes, response, failed } = observation;
   const early = observation.beforeRead === true;
-  if (early && !observedPublication(ref, observation.read)) return false;
   if (posts !== 1 || publishes !== (early ? 0 : 1) || draft?.notice !== true || draft.settled !== true ||
+    draft.conversationId !== ref.conversationId || !matchesPublication(draft.by, draft.audience, ref.publisher, ref.title) ||
     draft.message !== ref.message || draft.tags !== ref.tags.join(', ')) return false;
   if (!Array.isArray(history) || history.length !== 1 || !Array.isArray(items)) return false;
   const [row] = history;
@@ -258,10 +271,15 @@ export function protectedDraft(ref, delta, observation) {
     row.from !== ref.from || row.published !== published ||
     row.message !== (delta?.message ?? ref.message) || !isDeepStrictEqual(row.tags, delta?.tags ?? ref.tags)) return false;
   if (delta?.restored && (!Number.isSafeInteger(row.editedAtMs) || row.editedAtMs <= 0)) return false;
-  if (!published) return !early && failed === false && response?.ok === false && !response.result &&
-    ['CONFLICT', 'INVALID_ARGUMENT'].includes(response.code) && items.length === 0;
+  if (!published) {
+    const field = delta.restored ? 'editedAtMs' : Object.keys(delta)[0];
+    return !early && failed === false && versionConflict(response, field) && items.length === 0;
+  }
   const [post] = items;
-  return failed === !early && response === null && items.length === 1 && post?.blockId === ref.blockId &&
+  const lost = observation.lost;
+  const confirmed = lost ? !early && acceptedButLost(ref, lost.built, lost.write, lost.dropped) &&
+    verificationNotice(draft.status, true) : failed === !early && response === null;
+  return confirmed && items.length === 1 && post?.blockId === ref.blockId &&
     post.conversationId === ref.conversationId && samePublisher(row, post, ref.from) &&
     post.message === ref.message && isDeepStrictEqual(post.tags, ref.tags) && post.sourceMessage == null;
 }
@@ -277,7 +295,129 @@ export function publishedOnce(ref, writes) {
     result.published === true && result.publishedBy?.kind === 'user' && result.publishedBy.id === ref.from;
 }
 
-export function verificationNotice(value) {
-  return typeof value === 'string' && !/发布成功|已成功发布/u.test(value) &&
-    /未能发布|发布失败|不确定|结果未知|无法确认|无法核实|未确认|未核实|冲突|暂时无法核对/u.test(value);
+export function acceptedButLost(ref, built, write, dropped) {
+  if (built?.main !== true || built.status !== 200 || !confirmedPost(ref, built.params, built.body) ||
+      write?.main !== true || write.status !== 503 || !confirmedVersion(ref, built.params, write.params) ||
+      dropped?.length !== 1) return false;
+  const { body } = write;
+  if (body?.ok !== false || body.schemaVersion !== 1 || !body.requestId || body.method !== method ||
+      body.code !== 'DAEMON_DISCONNECTED' || body.dispatch !== 'unknown' || Object.hasOwn(body, 'result')) return false;
+  const [lost] = dropped;
+  const { request, response } = lost;
+  const result = response?.result;
+  return lost.method === method && request?.method === method && !!request.id && request.id === response?.id &&
+    isDeepStrictEqual(request.params, { ...write.params, from: ref.from }) && !Object.hasOwn(response, 'error') &&
+    result?.conversationId === ref.conversationId && result.blockId === ref.blockId &&
+    result.published === true && Number.isSafeInteger(result.publishedAtMs) && result.publishedAtMs > 0 &&
+    result.publishedBy?.kind === 'user' && result.publishedBy.id === ref.from;
+}
+
+export function verificationNotice(value, pending = false) {
+  if (typeof value !== 'string') return false;
+  const clauses = value.replace(/\s+/gu, '').split(/[，,。；;!！]/u).filter(Boolean);
+  const uncertain = /^(?:暂时)?(?:无法|未能|尚未|未)(?:确认|核实)(?:是否)?(?:已经|已)?发布(?:成功)?$/u;
+  const failed = /^(?:该|本次)?(?:动态)?(?:未能发布(?:到动态)?|发布失败|(?:检测到)?(?:原稿|版本|发布版本)冲突)$/u;
+  const guidance = /^(?:小结已发到群里|请(?:先)?(?:核实|核对)(?:原消息|群聊记录|发布结果)?|再次确认(?:只会发布原小结|会先检查原记录))$/u;
+  const unknown = clause => uncertain.test(clause) || /^(?:本次)?发布结果(?:还|仍)?(?:不确定|未知|未确认|未核实)$/u.test(clause);
+  const negative = clause => unknown(clause) || !pending && failed.test(clause);
+  return clauses.some(negative) && clauses.every(clause => negative(clause) || guidance.test(clause));
+}
+
+export function publicationView() {
+  const shown = node => {
+    if (!node?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    const rect = node.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && rect.left < innerWidth && rect.top < innerHeight &&
+      rect.right > 0 && rect.bottom > 0;
+  };
+  const one = nodes => nodes.length === 1 && shown(nodes[0]) ? nodes[0] : null;
+  const current = one(document.querySelectorAll('nav[aria-label="最近对话"] [data-conversation-id] [aria-current="true"]'));
+  const dialog = one(document.querySelectorAll('[role="dialog"]'));
+  const form = dialog && one(dialog.querySelectorAll('.chat-publication'));
+  if (!current || !form || form.querySelector('blockquote,[data-quote-id]')) return null;
+  const context = form.querySelectorAll('.chat-publication__context span');
+  const body = one(form.querySelectorAll('textarea'));
+  const tags = one(form.querySelectorAll('input'));
+  const status = one(form.querySelectorAll('[role=status]'));
+  const action = label => one([...dialog.querySelectorAll('button')].filter(node => node.innerText.trim() === label));
+  const cancel = action('取消');
+  const confirm = action('确认发布');
+  if (context.length !== 2 || ![...context].every(shown) || !body || !tags || !status || !cancel || !confirm) return null;
+  const enabled = node => !node.matches(':disabled,[aria-disabled=true]') && !node.closest('[inert]');
+  return {
+    conversationId: current.closest('[data-conversation-id]').dataset.conversationId,
+    by: context[0].innerText.trim(), audience: context[1].innerText.trim(), message: body.value, tags: tags.value,
+    status: status.innerText.trim(), settled: enabled(cancel) && enabled(confirm),
+  };
+}
+
+function sites(stack, operation) {
+  const frames = [];
+  const callers = new Set();
+  for (let part = stack; part; part = part.parent) {
+    let direct = false;
+    for (const frame of part.callFrames) {
+      if (frame.functionName === operation) direct = true;
+      if (direct) callers.add(frame);
+      frames.push(frame);
+    }
+  }
+  const click = frames.findIndex(frame => frame.functionName === 'onClick');
+  if (click < 2 || frames[click - 1].functionName !== 'confirm') return null;
+  const chain = frames.slice(0, click + 1);
+  if (chain.some(frame => !frame.scriptId || !frame.url || !Number.isInteger(frame.lineNumber) ||
+    !Number.isInteger(frame.columnNumber))) return null;
+  const submit = frames[click - 2];
+  if (!submit.functionName || !callers.has(submit)) return null;
+  return {
+    trigger: [submit.scriptId, submit.functionName, ...frames.slice(click - 1, click + 1)],
+    route: chain.map(frame => [
+      new URL(frame.url).pathname, frame.functionName, frame.lineNumber, frame.columnNumber,
+    ]),
+  };
+}
+
+function completeRequest(item) {
+  return item?.id && item.main && !item.failed && item.status === 200 &&
+    [item.sent, item.received, item.finished].every(Number.isFinite) &&
+    Math.min(item.received, item.finished) >= item.sent;
+}
+
+export function confirmationRead(post, reads, publish, baseline) {
+  if (!completeRequest(post) || !post.params?.conversationId) return null;
+  const submitted = sites(post.stack, 'post');
+  if (!submitted) return null;
+  const matches = reads.filter(request => {
+    const params = request.params;
+    return request.main && params?.conversationId === post.params.conversationId && params.mode === 'tail' &&
+      params.cursor == null && isDeepStrictEqual(sites(request.stack, 'history')?.trigger, submitted.trigger);
+  });
+  const [request] = matches;
+  if (matches.length !== 1 || !completeRequest(request) || request.id === post.id ||
+    request.sent <= Math.max(post.finished, post.received)) return null;
+  const key = JSON.stringify([submitted.route, sites(request.stack, 'history').route]);
+  if (publish) {
+    if (!publish.main || !publish.id || [request.id, post.id].includes(publish.id) ||
+      !Number.isFinite(publish.sent) || publish.sent <= Math.max(request.received, request.finished) ||
+      !isDeepStrictEqual(sites(publish.stack, 'publish')?.trigger, submitted.trigger)) return null;
+  } else if (key !== baseline) return null;
+  return { request, key };
+}
+
+export async function stablePublication({ snapshot, verify, checkWrites, observe, clock, windowMs }) {
+  const deadline = clock() + windowMs * 2;
+  let since;
+  do {
+    checkWrites();
+    const state = await snapshot();
+    checkWrites();
+    const now = clock();
+    if (!verify(state)) since = undefined;
+    else {
+      since ??= now;
+      if (now - since >= windowMs) return state;
+    }
+    await observe();
+  } while (clock() <= deadline);
+  assert.fail('The original draft did not remain visible and unchanged through the retry window');
 }

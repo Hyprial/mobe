@@ -268,13 +268,18 @@ test('a clean 415 cannot silently rotate the original operation or change the co
   }
 });
 
-const draftRef = { blockId: 'b', conversationId: 'g.one', from: 'user:test', message: '原稿', tags: ['一', '二'] };
+const draftRef = { publisher: '小王', title: '项目协作群', blockId: 'b', conversationId: 'g.one', from: 'user:test', message: '原稿', tags: ['一', '二'] };
 const written = {
   messageId: 'b', kind: 'recap', ...draftRef, author: draftRef.from, published: false, message: '改稿',
 };
+const conflict = field => ({ schemaVersion: 1, dispatch: 'dispatched', method: 'feed.blocks.publish', requestId: 'r',
+  ok: false, code: 'INVALID_ARGUMENT', data: { reason: 'publish-confirmation-conflict', field } });
 const edited = {
-  history: [written], items: [], draft: { message: draftRef.message, tags: '一, 二', notice: true, settled: true },
-  posts: 1, publishes: 1, response: { ok: false, code: 'CONFLICT' }, failed: false,
+  history: [written], items: [], draft: {
+    conversationId: 'g.one', by: '发布人 小王', audience: '可见范围 项目协作群 的群成员',
+    message: draftRef.message, tags: '一, 二', notice: true, settled: true,
+  },
+  posts: 1, publishes: 1, response: conflict('message'), failed: false,
 };
 const other = {
   ...edited, response: null, failed: true,
@@ -285,7 +290,7 @@ const other = {
 test('accept rejection after only the body or only the tags changed before dispatch', () => {
   assert.ok(actions.protectedDraft(draftRef, { message: '改稿' }, edited));
   assert.ok(actions.protectedDraft(draftRef, { tags: ['新'] }, {
-    ...edited, history: [{ ...written, message: draftRef.message, tags: ['新'] }],
+    ...edited, response: conflict('tags'), history: [{ ...written, message: draftRef.message, tags: ['新'] }],
   }));
 });
 
@@ -389,7 +394,7 @@ test('reject an unrelated application error, a missing reply or a purported succ
 
 test('a restored draft needs evidence of an edit even when the text and tags match', () => {
   const restored = { ...written, message: draftRef.message, editedAtMs: 37 };
-  const readback = row => actions.protectedDraft(draftRef, { restored: true }, { ...edited, history: [row] });
+  const readback = row => actions.protectedDraft(draftRef, { restored: true }, { ...edited, response: conflict('editedAtMs'), history: [row] });
   assert.ok(readback(restored));
   for (const editedAtMs of [undefined, null, 0, -1, true, '37', 0.5]) {
     assert.equal(readback({ ...restored, editedAtMs }), false);
@@ -452,4 +457,197 @@ test('retained text needs a visible failure or uncertainty explanation, not succ
   for (const value of ['', '发布成功，请核对。', '正在核对群聊记录。', '已发布', '确认发布', '核对中', null]) {
     assert.equal(actions.verificationNotice(value), false);
   }
+});
+
+test('only the publication status may prove that a failed or ambiguous attempt was retained', () => {
+  for (const value of ['无法确认是否发布成功。', '尚未确认发布成功，请核对。', '无法核实是否已经发布。']) {
+    assert.ok(actions.verificationNotice(value), value);
+  }
+});
+
+for (const value of [
+  '动态已发布，标签冲突已解决。', '已成功发布，原稿状态不确定。', '已发布，重发失败。', '标签冲突已解决。', '无冲突。',
+  '动态已发布。无法核实其他内容。', '无法确认是否发布成功。动态已发布。', '发布失败已解决，成功发布。',
+  '上次发布失败，本次已发布。', '正在解决冲突。', '无法确认标签是否有效。', '未能发布，随后已确认发布。',
+]) test('refuse a resolved or unrelated notice: ' + value, () => assert.equal(actions.verificationNotice(value), false));
+
+test('argument errors and unrelated conflicts do not prove rejection of the requested draft version', () => {
+  for (const code of ['INVALID_ARGUMENT', 'CONFLICT']) {
+    assert.equal(actions.protectedDraft(draftRef, { message: '改稿' },
+      { ...edited, response: { ok: false, code, message: 'invalid member' } }), false);
+  }
+});
+
+test('a retained draft must still belong to the selected group and original publisher', () => {
+  for (const change of [{ conversationId: 'g.different' }, { by: '发布人 其他成员' }, { audience: '可见范围 其他群 的群成员' }]) {
+    assert.equal(actions.protectedDraft(draftRef, null, { ...other, draft: { ...other.draft, ...change } }), false);
+  }
+});
+
+function visiblePublication() {
+  document.body.innerHTML = '<nav aria-label="最近对话"><li data-conversation-id="g.one"><button aria-current="true">群</button></li></nav>' +
+    '<section data-page="chat"><h1>项目协作群</h1></section><div role="dialog"><h2>发动态</h2>' +
+    '<div class="chat-publication"><div class="chat-publication__context"><span>发布人 小王</span>' +
+    '<span>可见范围 项目协作群 的群成员</span></div><textarea>原稿</textarea><input value="一, 二">' +
+    '<span role="status">无法确认是否发布成功。</span></div><button>取消</button><button>确认发布</button></div>';
+  for (const node of document.querySelectorAll('*')) {
+    node.checkVisibility = () => !node.hidden && !node.closest('[hidden]');
+    node.getBoundingClientRect = () => ({ width: 120, height: 30, left: 0, top: 0, right: 120, bottom: 30 });
+    Object.defineProperty(node, 'innerText', { get: () => node.textContent });
+  }
+}
+
+test('read draft and ownership together, ignoring a briefly missing or hidden dialog', () => {
+  visiblePublication();
+  const snapshot = actions.publicationView();
+  assert.deepEqual(snapshot, {
+    conversationId: 'g.one', by: '发布人 小王', audience: '可见范围 项目协作群 的群成员',
+    message: '原稿', tags: '一, 二', status: '无法确认是否发布成功。', settled: true,
+  });
+  for (const selector of ['[role=dialog]', '[role=status]', 'input', 'textarea', 'button[aria-current]', '.chat-publication__context span']) {
+    const node = document.querySelector(selector);
+    node.hidden = true;
+    assert.equal(actions.publicationView(), null);
+    node.hidden = false;
+  }
+  document.querySelector('nav').remove();
+  assert.equal(actions.publicationView(), null);
+});
+
+
+function publishedFlow() {
+  const site = (functionName, columnNumber) => ({
+    url: 'http://127.0.0.1:1250/assets/index.js', scriptId: 'main', functionName, lineNumber: 9, columnNumber,
+  });
+  const button = [site('confirm', 12), site('onClick', 16), site('dispatch', 50)];
+  const stack = { callFrames: [site('post', 9), site('submit', 10), ...button] };
+  const next = name => ({ callFrames: [site(name, 14), site('submit', name === 'history' ? 20 : 24)],
+    parent: { callFrames: button } });
+  const params = { conversationId: 'g.one', mode: 'tail', limit: 50 };
+  const built = { id: 'created', main: true, params: job, status: 200, sent: 10, received: 15, finished: 16, stack };
+  const read = { id: 'first', main: true, params, stack: next('history'), sent: 18, status: 200, received: 19, finished: 20 };
+  const publish = { id: 'last', main: true, params: publication, sent: 23, stack: next('publish') };
+  return { built, read, publish };
+}
+
+test('the first read needs the same confirmation as an observed post, tail and publish sequence', () => {
+  const { built, read, publish } = publishedFlow();
+  const evidence = actions.confirmationRead(built, [read], publish);
+  assert.equal(evidence?.request, read);
+  const refresh = { ...read, id: 'bg', stack: { callFrames: [{ functionName: 'reload' }] } };
+  assert.equal(actions.confirmationRead(built, [{ ...refresh, sent: 11 }, refresh, read], null, evidence.key)?.request, read);
+  assert.equal(actions.confirmationRead(built, [refresh], null, evidence.key), null);
+  assert.equal(actions.confirmationRead(built, [read, { ...read, id: 'again' }], null, evidence.key), null);
+  assert.equal(actions.confirmationRead(built, [read], null, 'different-stack'), null);
+  assert.equal(actions.confirmationRead(built, [read], null, null), null);
+  for (const change of [
+    { stack: null }, { status: 400 }, { received: 19 }, { finished: 22 }, { main: false }, { id: null },
+  ]) assert.equal(actions.confirmationRead({ ...built, ...change }, [read], publish), null);
+  for (const change of [
+    { stack: null }, { main: false }, { sent: 13 }, { id: 'created' }, { finished: 27 }, { status: 404 },
+    { params: { ...read.params, mode: 'older' } }, { params: { ...read.params, cursor: 'c' } },
+    { params: { ...read.params, conversationId: 'other' } },
+  ]) assert.equal(actions.confirmationRead(built, [{ ...read, ...change }], publish), null);
+  for (const change of [{ stack: null }, { main: false }, { sent: 18 }, { id: 'first' }]) {
+    assert.equal(actions.confirmationRead(built, [read], { ...publish, ...change }), null);
+  }
+  for (const index of [0, 1]) {
+    const clone = structuredClone(read);
+    clone.stack.parent.callFrames[index].columnNumber++;
+    assert.equal(actions.confirmationRead(built, [clone], publish), null);
+  }
+});
+
+test('a hidden dialog must settle again before the retry window can prove absence of a duplicate write', async () => {
+  let tick = 0;
+  const snapshot = () => [0, 2, 3].includes(tick) ? null : edited.draft;
+  const attempt = extra => actions.stablePublication({
+    snapshot, verify: draft => !!draft?.settled, clock: () => tick, observe: () => { tick++; },
+    checkWrites: () => assert.ok(!extra || tick < 7), windowMs: 5,
+  });
+  await assert.rejects(attempt(true), assert.AssertionError);
+  tick = 0;
+  assert.equal(await attempt(false), edited.draft);
+  assert.ok(tick >= 9);
+});
+
+
+for (const [reason, change] of Object.entries({
+  wrongField: { data: conflict('tags').data }, wrongKey: { data: conflict('operationKey').data },
+  wrongVersion: { data: conflict('editedAtMs').data }, wrongReason: { data: { reason: 'bad-input', field: 'message' } },
+  extra: { data: { ...conflict('message').data, operationKey: 'secret' } }, wrongMethod: { method: 'conversations.post' },
+  noRequest: { requestId: '' }, unrelatedCode: { code: 'CONFLICT' }, noAttempt: { dispatch: 'rejected' },
+  noVersion: { schemaVersion: null }, success: { ok: true }, result: { result: null },
+})) test('version conflict needs the exact operation and field: ' + reason, () => {
+  const response = { ...edited.response, ...change };
+  assert.equal(actions.protectedDraft(draftRef, { message: '改稿' }, { ...edited, response }), false);
+});
+
+test('a refresh launched by the same click is not the synchronous history call of the confirmation', () => {
+  const { built, read, publish } = publishedFlow();
+  const expected = actions.confirmationRead(built, [read], publish);
+  const refresh = structuredClone(read);
+  refresh.id = 'background';
+  const [history, submit] = refresh.stack.callFrames;
+  refresh.stack = {
+    callFrames: [history, { ...history, functionName: 'list' }],
+    parent: { callFrames: [{ ...history, functionName: 'refresh' }, submit], parent: refresh.stack.parent },
+  };
+  assert.equal(actions.confirmationRead(built, [refresh], publish), null);
+  assert.equal(actions.confirmationRead(built, [refresh], null, expected.key), null);
+  for (const sequence of [[refresh, read], [read, refresh]]) {
+    assert.equal(actions.confirmationRead(built, sequence, publish)?.key, expected.key);
+    assert.equal(actions.confirmationRead(built, sequence, null, expected.key)?.request, read);
+  }
+});
+
+const receiptLost = {
+  main: true, params: publication, status: 503,
+  body: { ok: false, schemaVersion: 1, requestId: 'resp-1', method: 'feed.blocks.publish',
+    code: 'DAEMON_DISCONNECTED', dispatch: 'unknown' },
+};
+const dropped = {
+  method: 'feed.blocks.publish',
+  request: { id: 'op', method: 'feed.blocks.publish', params: { ...publication, from: draftRef.from } },
+  response: { id: 'op', result: { ...acceptedPublish.body.result, publishedAtMs: 109 } },
+};
+
+test('an accepted publication and a lost response are established independently on both sides', () => {
+  const confirm = (browser = receiptLost, lost = [dropped], built = acceptedPost) =>
+    actions.acceptedButLost(draftRef, built, browser, lost);
+  assert.ok(confirm());
+  for (const change of [{ status: 200 }, { main: false }, { params: { ...publication, expectedOperationKey: 'wrong' } }]) {
+    assert.equal(confirm({ ...receiptLost, ...change }), false);
+  }
+  for (const change of [
+    { ok: true }, { requestId: '' }, { method: 'conversations.post' }, { code: 'INVALID_ARGUMENT' },
+    { dispatch: 'dispatched' }, { result: {} }, { schemaVersion: 0 },
+  ]) assert.equal(confirm({ ...receiptLost, body: { ...receiptLost.body, ...change } }), false);
+  assert.equal(confirm(receiptLost, []), false);
+  assert.equal(confirm(receiptLost, [dropped, dropped]), false);
+  assert.equal(confirm(receiptLost, [dropped], { ...acceptedPost, status: 500 }), false);
+  for (const change of [
+    { method: 'conversations.post' }, { request: null }, { response: null },
+    { request: { ...dropped.request, id: 'other' } },
+    { request: { ...dropped.request, params: { ...dropped.request.params, from: 'other' } } },
+    { request: { ...dropped.request, params: { ...dropped.request.params, expectedMessage: 'new' } } },
+    { response: { ...dropped.response, error: {} } },
+  ]) assert.equal(confirm(receiptLost, [{ ...dropped, ...change }]), false);
+  for (const change of [
+    { publishedBy: { kind: 'user', id: 'other' } }, { published: false }, { publishedAtMs: null },
+    { conversationId: 'wrong' }, { blockId: 'other' },
+  ]) {
+    const response = { ...dropped.response, result: { ...dropped.response.result, ...change } };
+    assert.equal(confirm(receiptLost, [{ ...dropped, response }]), false);
+  }
+});
+
+test('a disconnected writer cannot assert success or failure on an unknown server result', () => {
+  for (const message of ['发布结果还不确定，请核对群聊记录。再次确认会先检查原记录。', '无法确认是否发布成功。']) {
+    assert.ok(actions.verificationNotice(message, true));
+  }
+  for (const message of [
+    '小结已发到群里，未能发布到动态。再次确认只会发布原小结。', '发布失败。', '已发布。', '版本冲突。',
+    '发布结果未知，发布失败。', '发布结果未知，动态已发布。', '正在发布，请稍后。',
+  ]) assert.equal(actions.verificationNotice(message, true), false);
 });

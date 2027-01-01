@@ -31,7 +31,7 @@ async function fillPublication({ page, ipc, group }) {
   const by = await visibleText(dialog.getByText(/^发布人/));
   const audience = await visibleText(dialog.getByText(/^可见范围/));
   assert.ok(matchesPublication(by, audience, publisher.displayName, view.title));
-  return draft;
+  return { ...draft, publisher: publisher.displayName, title: view.title };
 }
 
 async function verifyDirect(session) {
@@ -104,6 +104,7 @@ async function rejectedRetry({ page, proxy, count }, draft, confirm, first) {
 
 await observedProduct('F24.03', async ({ check, block }) => {
   let available = false;
+  let baseline;
   await writer(async session => {
     const { page, history } = session;
     const chat = chatPage(page);
@@ -153,7 +154,7 @@ await observedProduct('F24.03', async ({ check, block }) => {
       const { dialog } = await fillPublication(session);
       assert.equal(session.count('conversations.post'), before);
       assert.equal(session.count(method), 0);
-      await publishConfirmed(session, dialog);
+      baseline = await publishConfirmed(session, dialog);
     });
     await check('outcome', async () => {
       if (!direct) {
@@ -255,5 +256,5 @@ await observedProduct('F24.03', async ({ check, block }) => {
       console.log('direct publication after lost receipt', { manualRetry: true, sameKey: true, stored: 1 });
     });
   }, { throughProxy: true, dropMethod: 'conversations.post', env: { MOBE_USER_ID: undefined } });
-  await concurrentPublication(check, fillPublication);
+  await concurrentPublication(check, fillPublication, block, baseline);
 });
