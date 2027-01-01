@@ -64,7 +64,8 @@ export function ProviderDirectoryRow({
   const capability = catalog?.capabilities.find(item => item.provider === row.provider);
   const providerUnknown = !row.enabled && capability?.canSetEnabled === false && capability?.canImportKey === true;
   const stale = actions.credentialCheck?.providerStale(row.provider);
-  const switchDisabled = stale || writeBlocked || switchBusy || capability?.canSetEnabled === false;
+  const providerWriteBlocked = stale || writeBlocked || switchBusy;
+  const switchDisabled = providerWriteBlocked || capability?.canSetEnabled === false;
   const hasRemovePort = Boolean(actions.onAskRemove && model.canRemove);
   const canSwitchProvider = canSwitchTarget(catalog, Boolean(onSetEnabled), row.provider);
   const canAddAccount = catalogAllows(
@@ -105,7 +106,7 @@ export function ProviderDirectoryRow({
   };
 
   const openAddKey = () => {
-    if (writeBlocked) return;
+    if (providerWriteBlocked) return;
     if (canImportKey && actions.onOpenAdd) {
       actions.onOpenAdd({ provider: row.provider, method: 'api-key', keepExisting: true });
       return;
@@ -201,7 +202,7 @@ export function ProviderDirectoryRow({
           <p className="model-provider__group-empty">暂无 API Key</p>
         )}
         <div className="model-provider__group-footer">
-          <Button variant="ghost" size="sm" disabled={writeBlocked} onClick={openAddKey}>
+          <Button variant="ghost" size="sm" disabled={providerWriteBlocked} onClick={openAddKey}>
             再添加一把 Key
           </Button>
         </div>
@@ -277,7 +278,7 @@ export function ProviderDirectoryRow({
             </dl>
             {actions.pi && !detail.subscription && model.dialog === null && !model.refreshing && (
               <PiSetup key={row.provider} ports={actions.pi} provider={row.provider}
-                authorize={canImportKey && !writeBlocked && !switchBusy ? openAddKey : undefined} />
+                authorize={canImportKey && !providerWriteBlocked ? openAddKey : undefined} />
             )}
             {panel}
           </ProviderEditor>
