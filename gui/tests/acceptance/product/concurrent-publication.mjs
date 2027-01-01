@@ -2,10 +2,9 @@
 import assert from 'node:assert/strict';
 import { delay, waitFor } from '../support/home.mjs';
 import { button, from } from './journey.mjs';
-import { matchesPublication } from './daily-checks.mjs';
 import {
   acceptedButLost, confirmedPost, confirmedVersion, protectedDraft, publicationView, publishedOnce,
-  retainedOutcome, stablePublication, verificationNotice,
+  originalDraft, retainedOutcome, stablePublication, verificationNotice,
 } from './publication-actions.mjs';
 import { confirmationTrace } from './publication-reads.mjs';
 import { method, text, writer } from './publication.mjs';
@@ -157,11 +156,6 @@ async function afterAcceptance(session, draft) {
   }
 }
 
-function belongsTo(view, ref) {
-  return view?.conversationId === ref.conversationId && matchesPublication(view.by, view.audience, ref.publisher, ref.title) &&
-    view.message === ref.message && view.tags === ref.tags.join(', ') && view.settled && verificationNotice(view.status);
-}
-
 async function retained(session, draft, delta, baseline, block, beforeRead) {
   const { page, count } = session;
   const trace = beforeRead && await confirmationTrace(page, true);
@@ -182,9 +176,20 @@ async function retained(session, draft, delta, baseline, block, beforeRead) {
     } else if (session.proxy) attempt = await afterAcceptance(session, draft);
     else attempt = await challenge(session, draft.dialog, delta);
     const ref = { ...attempt.ref, publisher: draft.publisher, title: draft.title };
-    const snapshot = () => page.evaluate(publicationView);
+    const lost = Boolean(attempt.lost);
+    let prior;
+    const snapshot = async () => {
+      const view = await page.evaluate(publicationView);
+      if (lost) {
+        const state = !view ? 'absent' : originalDraft(view, ref, true) ? 'pending' :
+          originalDraft(view, ref, false) ? 'explicit-failure' : 'unverified';
+        if (prior !== state) console.log('draft after withheld receipt', state);
+        prior = state;
+      }
+      return view;
+    };
     await stablePublication({
-      snapshot, verify: state => belongsTo(state, ref), checkWrites,
+      snapshot, ref, lost, checkWrites,
       clock: () => performance.now(), observe: () => delay(100), windowMs: 8500,
     });
     const history = await recaps(session);
@@ -192,17 +197,16 @@ async function retained(session, draft, delta, baseline, block, beforeRead) {
     const read = beforeRead ? await trace.observed(baseline) : null;
     const final = await snapshot();
     checkWrites();
-    assert.ok(belongsTo(final, ref));
+    assert.ok(originalDraft(final, ref, lost));
     const posts = count(post);
     const publishes = count(method);
     console.log('original publication outcome', {
       beforeRead, readStatus: read?.status, posts, publishes, retained: !!final, notice: verificationNotice(final.status),
       recaps: history.length, published: history[0]?.published, listed: items?.length,
     });
-    if (attempt.lost) console.log('explicitly pending publication result', verificationNotice(final.status, true));
     const evidence = {
       ...attempt, beforeRead, posts, publishes, history, items, read,
-      draft: { ...final, notice: verificationNotice(final.status) },
+      draft: { ...final, notice: verificationNotice(final.status, lost) },
     };
     if (beforeRead && !read) {
       assert.ok(retainedOutcome(ref, delta, evidence));

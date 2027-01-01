@@ -560,14 +560,15 @@ test('the first read needs the same confirmation as an observed post, tail and p
 
 test('a hidden dialog must settle again before the retry window can prove absence of a duplicate write', async () => {
   let tick = 0;
-  const snapshot = () => [0, 2, 3].includes(tick) ? null : edited.draft;
+  const expected = { ...edited.draft, status: '发布失败' };
+  const snapshot = () => [0, 2, 3].includes(tick) ? null : expected;
   const attempt = extra => actions.stablePublication({
-    snapshot, verify: draft => !!draft?.settled, clock: () => tick, observe: () => { tick++; },
+    snapshot, ref: draftRef, clock: () => tick, observe: () => { tick++; },
     checkWrites: () => assert.ok(!extra || tick < 7), windowMs: 5,
   });
   await assert.rejects(attempt(true), assert.AssertionError);
   tick = 0;
-  assert.equal(await attempt(false), edited.draft);
+  assert.equal(await attempt(false), expected);
   assert.ok(tick >= 9);
 });
 
@@ -650,4 +651,40 @@ test('a disconnected writer cannot assert success or failure on an unknown serve
     '小结已发到群里，未能发布到动态。再次确认只会发布原小结。', '发布失败。', '已发布。', '版本冲突。',
     '发布结果未知，发布失败。', '发布结果未知，动态已发布。', '正在发布，请稍后。',
   ]) assert.equal(actions.verificationNotice(message, true), false);
+});
+
+for (const [reason, invalid] of [
+  ['early refusal', tick => tick < 4],
+  ['intermediate refusal', tick => tick === 3],
+  ['late refusal', tick => tick === 5],
+  ['unchanged refusal', () => true],
+]) test('a lost publication response requires a full verification window after ' + reason, async () => {
+  let tick = 0;
+  const pending = '发布结果还不确定，请核对群聊记录。再次确认会先检查原记录。';
+  const refusal = '小结已发到群里，未能发布到动态。再次确认只会发布原小结。';
+  const attempt = (lost, retry = false) => actions.stablePublication({
+    snapshot: () => ({ ...edited.draft, status: invalid(tick) ? refusal : pending }),
+    ref: draftRef, lost, clock: () => tick, observe: () => { tick++; },
+    checkWrites: () => assert.ok(!retry || tick < 7), windowMs: 5,
+  });
+  await attempt(false);
+  assert.equal(tick, 5);
+  tick = 0;
+  await assert.rejects(attempt(true, true), assert.AssertionError);
+  tick = 0;
+  if (reason === 'late refusal' || reason === 'unchanged refusal') {
+    await assert.rejects(attempt(true), assert.AssertionError);
+  } else {
+    assert.equal((await attempt(true)).status, pending);
+    assert.equal(tick, 9);
+  }
+});
+
+test('only the complete original draft in the selected conversation can start or finish the observation', () => {
+  const ready = { ...edited.draft, status: '无法确认是否发布成功' };
+  assert.ok(actions.originalDraft(ready, draftRef, true));
+  for (const change of [
+    { conversationId: 'g.other' }, { by: '发布人 小张' }, { audience: '可见范围 其它群 的群成员' },
+    { tags: '一' }, { message: '改稿' }, { settled: false }, { status: '动态已发布' }, { status: '发布失败' },
+  ]) assert.equal(actions.originalDraft({ ...ready, ...change }, draftRef, true), false);
 });

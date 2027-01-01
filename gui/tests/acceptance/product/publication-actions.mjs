@@ -404,7 +404,13 @@ export function confirmationRead(post, reads, publish, baseline) {
   return { request, key };
 }
 
-export async function stablePublication({ snapshot, verify, checkWrites, observe, clock, windowMs }) {
+export function originalDraft(view, ref, lost) {
+  return view?.conversationId === ref.conversationId && matchesPublication(view.by, view.audience, ref.publisher, ref.title) &&
+    view.message === ref.message && view.tags === ref.tags.join(', ') && view.settled === true &&
+    verificationNotice(view.status, lost);
+}
+
+export async function stablePublication({ snapshot, ref, lost, checkWrites, observe, clock, windowMs }) {
   const deadline = clock() + windowMs * 2;
   let since;
   do {
@@ -412,7 +418,7 @@ export async function stablePublication({ snapshot, verify, checkWrites, observe
     const state = await snapshot();
     checkWrites();
     const now = clock();
-    if (!verify(state)) since = undefined;
+    if (!originalDraft(state, ref, lost)) since = undefined;
     else {
       since ??= now;
       if (now - since >= windowMs) return state;
