@@ -2,7 +2,9 @@
 
 当前状态：部分实现（#2641 先登记，#2802 不等恢复就服务，2026-12-25 合入 dev。配置变更不等整批未实现，见 #2524）
 
-后续提案见 [D1](../reference/decisions.md#d-agent-cell-actor) 和 [D2](../reference/decisions.md#d-agent-cell-lifecycle)。两项分别拟取代下文「已定的取舍」第 1、3 条，保留先登记再服务和第 2 条的有限并发原则。本文记录原设计，当前终端边界以 [A11](../reference/decisions.md#d-harness-model-a11) 为准。
+**#3479 后续设计（2027-01-01 裁定，待独立复审，未切换）**。[D1](../reference/decisions.md#d-agent-cell-actor) 与 [D2](../reference/decisions.md#d-agent-cell-lifecycle) 实施切换后分别取代原取舍第 1、3 条。daemon 仍先登记再服务，不等全部 Actor。每个本机 Agent 先启动自己的协调 Actor，由当代 Actor 实际处理请求并确认可接收后，再独立调度或恢复各 harness。同一 Agent 内的成员和不同 Agent 都不互等结果。保留第 2 条的有限共享容量，满时排队。**已受理或排队绝不报已启动**，须有对应成员的真实运行证据。
+
+按成员保存状态。存量只做一次性前向迁移，中断可安全重做，归属不明保留证据、暂停相关自动启动。禁止丢弃数据、清库、搬移或删除消息正文、删除不明终端。双启动、配置丢失、停止饥饿或关停挂住立即止扩，按 D2 第 6 节封住新启动、留证核查。#3167 继续冻结，默认切换与发布另议。下文的共享 Actor、整批等待、PR 数量和版本安排均为原设计记录，不作为 #3479 的实施计划。当前终端边界以 [A11](../reference/decisions.md#d-harness-model-a11) 为准。
 
 议题：#2516（设计 #2517，实现 #2518）。
 
