@@ -280,7 +280,15 @@ function readInstructions(markup, field = false) {
       }
       return true;
     };
-    node.getBoundingClientRect = () => ({ width: node.matches('br') || node.style.width === '0px' ? 0 : 160, height: 24 });
+    const left = Number(node.dataset.left ?? 0);
+    const top = Number(node.dataset.top ?? 0);
+    const width = node.matches('br') ? 0 : node.style.width ? parseFloat(node.style.width) : 160;
+    const height = node.style.height ? parseFloat(node.style.height) : 24;
+    node.getBoundingClientRect = () => ({ left, top, width, height, right: left + width, bottom: top + height });
+    const inline = getComputedStyle(node).display === 'inline';
+    Object.defineProperties(node, {
+      clientWidth: { value: inline ? 0 : width }, clientHeight: { value: inline ? 0 : height },
+    });
   }
   return workspaceGuidance(region);
 }
@@ -640,4 +648,84 @@ for (const label of [
   assert.equal(stoppedGuide(instruction), true);
   const conflict = readInstructions(markup + '<input hidden>当前 Agent 必须继续运行。', true);
   assert.equal(stoppedGuide(conflict), false);
+});
+
+for (const [layout, field] of [
+  ['direct', '<input type="checkbox">'],
+  ['wrapped', '<div class="ui-field"><input type="checkbox"></div>'],
+  ['label', '<label>另一选项<input type="checkbox"></label>'],
+]) {
+  for (const [state, style, visible] of [
+    ['empty', 'height:0;overflow:hidden', false],
+    ['collapsed', 'height:0;overflow:hidden', false],
+    ['expanded', 'height:40px;overflow:hidden', true],
+    ['clipped', 'height:0;overflow:clip', false],
+    ['collapsed horizontally', 'width:0;overflow-x:hidden', false],
+    ['overflow visible', 'height:0;overflow:visible', true],
+    ['partly visible', 'height:10px;overflow:hidden', true],
+  ]) test('directory field boundary for ' + layout + ' / ' + state, () => {
+    const middle = '<div style="' + style + '">' + (state === 'empty' ? '' : field) + '</div>';
+    const conflict = '当前 Agent 必须继续运行。';
+    const html = directoryList + stopParagraph + middle + '<p>' + conflict + '</p>';
+    const value = readInstructions(html, true);
+    assert.ok(value.includes(changeIfStopped));
+    assert.equal(value.includes(conflict), !visible);
+    assert.equal(stoppedGuide(value), visible);
+  });
+}
+
+for (const [side, field] of [
+  ['top', '<input data-top="40" type="checkbox">'],
+  ['left', '<div class="ui-field"><input type="checkbox" data-left="40"></div>'],
+  ['nested', '<div data-top="30" style="height:20px;overflow:hidden"><input data-top="30" type="checkbox"></div>'],
+  ['text', '<h3 data-top="40">下一字段</h3>'],
+]) test('disjoint clipping rectangles cannot end the instruction: ' + side, () => {
+  const middle = '<div style="width:20px;height:20px;overflow:hidden">' + field + '</div>';
+  const value = readInstructions(directoryList + stopParagraph + middle + '当前 Agent 必须继续运行。', true);
+  assert.ok(value.includes('必须继续运行'));
+  assert.equal(stoppedGuide(value), false);
+});
+
+for (const tag of ['span', 'label']) {
+  test('overflow on a non-replaced inline ' + tag + ' cannot hide a visible boundary or instruction', () => {
+    const extra = '<' + tag + ' style="display:inline;overflow:hidden">当前 Agent 必须继续运行。</' + tag + '>';
+    const field = '<' + tag + ' style="display:inline;overflow:hidden"><input type="checkbox"></' + tag + '>';
+    if (tag === 'span') assert.equal(stoppedGuide(readInstructions(directoryList + stopParagraph + extra, true)), false);
+    const next = readInstructions(directoryList + stopParagraph + field + '当前 Agent 必须继续运行。', true);
+    assert.equal(stoppedGuide(next), true);
+  });
+}
+
+for (const [first, second, valid] of [
+  ['当前 Agent 运行中，工作目录只读。', '请先停止 Agent 后再修改。', false],
+  [changeDirectory, '当前 Agent 必须继续运行。', true],
+]) test('clipping a second line leaves only the visible characters of ' + first, () => {
+  const range = document.createRange();
+  const box = top => ({ left: 0, right: 120, top, bottom: top + 16, width: 120, height: 16 });
+  range.getClientRects = () => {
+    if (!range.startContainer.textContent.includes('\n')) return [box(0)];
+    if (range.startOffset > first.length) return [box(24)];
+    return range.endOffset <= first.length ? [box(0)] : [box(0), box(24)];
+  };
+  const mock = vi.spyOn(document, 'createRange').mockReturnValue(range);
+  try {
+    const markup = '<p style="white-space:pre-line;height:24px;overflow:hidden">' + first + '\n' + second + '</p>';
+    const guidance = readInstructions(directoryList + markup, true);
+    assert.ok(guidance.includes(first) && !guidance.includes(second));
+    assert.equal(stoppedGuide(guidance), valid);
+  } finally {
+    mock.mockRestore();
+  }
+});
+
+for (const [kind, field, boundary] of [
+  ['absolute', '<div style="clip-path:inset(50%)"><input type="checkbox" style="position:absolute"></div>', false],
+  ['wrapped', '<div style="clip-path:inset(50%)"><label><input style="position:absolute"></label></div>', false],
+  ['partial', '<input style="clip-path:inset(0 60% 0 0);pointer-events:none">', true],
+  ['disjoint', '<div style="clip-path:inset(0 60% 0 0)"><input style="clip-path:inset(0 0 0 60%)"></div>', false],
+  ['empty label', '<label style="clip-path:inset(0 100% 0 0)">凭据</label>', false],
+]) test('field boundary depends on the exposed area: ' + kind, () => {
+  const value = readInstructions(directoryList + stopParagraph + field + '<p>当前 Agent 必须继续运行。</p>', true);
+  assert.equal(value.includes('必须继续运行'), !boundary);
+  assert.equal(stoppedGuide(value), boundary);
 });

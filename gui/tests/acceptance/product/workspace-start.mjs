@@ -75,6 +75,76 @@ const deniedChange = new RegExp(
 
 export function workspaceGuidance(region) {
   const shown = node => node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  const clips = /^(?:hidden|clip|auto|scroll)$/u;
+  const parentBox = node => {
+    const position = getComputedStyle(node).position;
+    if (position === 'absolute' || position === 'fixed') return node.offsetParent;
+    return node.parentElement;
+  };
+  const inset = (area, node, path) => {
+    const match = /^inset\(([^()]+)\)$/u.exec(path);
+    if (!match) {
+      area.masked = true;
+      return;
+    }
+    const bounds = node.getBoundingClientRect();
+    const distance = (value, size) => value.endsWith('%') ? parseFloat(value) * size / 100 : parseFloat(value);
+    const [top, right = top, bottom = top, left = right] = match[1].split(' round ')[0].trim().split(/\s+/u);
+    area.left = Math.max(area.left, bounds.left + distance(left, bounds.width));
+    area.right = Math.min(area.right, bounds.right - distance(right, bounds.width));
+    area.top = Math.max(area.top, bounds.top + distance(top, bounds.height));
+    area.bottom = Math.min(area.bottom, bounds.bottom - distance(bottom, bounds.height));
+  };
+  const limits = (node, container) => {
+    const area = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity };
+    for (let box = node; box; box = box.parentElement) {
+      const style = getComputedStyle(box);
+      if (style.clipPath && style.clipPath !== 'none') inset(area, box, style.clipPath);
+      if (box !== container) continue;
+      container = parentBox(box);
+      if (style.display === 'contents' || style.display === 'inline') continue;
+      const both = clips.test(style.overflow) || /\b(?:paint|strict|content)\b/u.test(style.contain);
+      if (both || clips.test(style.overflowX)) {
+        const bounds = box.getBoundingClientRect();
+        const scale = box.offsetWidth ? bounds.width / box.offsetWidth : 1;
+        const start = bounds.left + box.clientLeft * scale;
+        area.left = Math.max(area.left, start);
+        area.right = Math.min(area.right, start + box.clientWidth * scale);
+      }
+      if (both || clips.test(style.overflowY)) {
+        const bounds = box.getBoundingClientRect();
+        const scale = box.offsetHeight ? bounds.height / box.offsetHeight : 1;
+        const start = bounds.top + box.clientTop * scale;
+        area.top = Math.max(area.top, start);
+        area.bottom = Math.min(area.bottom, start + box.clientHeight * scale);
+      }
+    }
+    return area;
+  };
+  const exposed = (rect, area, node) => {
+    const left = Math.max(area.left, rect.left);
+    const right = Math.min(area.right, rect.right);
+    const top = Math.max(area.top, rect.top);
+    const bottom = Math.min(area.bottom, rect.bottom);
+    if (!(right > left && bottom > top)) return false;
+    return !area.masked || region.ownerDocument.elementsFromPoint((left + right) / 2, (top + bottom) / 2).includes(node);
+  };
+  const range = region.ownerDocument.createRange();
+  const fragment = (node, box) => {
+    const area = limits(box, box);
+    if (!range.getClientRects) return exposed(box.getBoundingClientRect(), area, box) ? node.data : '';
+    let value = '';
+    for (const { index, 0: char } of node.data.matchAll(/./gsu)) {
+      if (/\s/u.test(char)) {
+        value += char;
+        continue;
+      }
+      range.setStart(node, index);
+      range.setEnd(node, index + char.length);
+      if (Array.from(range.getClientRects()).some(rect => exposed(rect, area, box))) value += char;
+    }
+    return value;
+  };
   let end;
   const text = node => {
     if (end && (node === end || end.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) return '';
@@ -82,15 +152,12 @@ export function workspaceGuidance(region) {
       let box = node.parentElement;
       if (getComputedStyle(box).visibility !== 'visible') return '';
       while (box && getComputedStyle(box).display === 'contents') box = box.parentElement;
-      return box?.checkVisibility({ checkOpacity: true }) ? node.textContent : '';
+      if (!box?.checkVisibility({ checkOpacity: true })) return '';
+      return fragment(node, box);
     }
     if (node.nodeType !== 1) return '';
     if (node.matches('br')) return shown(node) ? '\n' : '';
-    if (getComputedStyle(node).display !== 'contents') {
-      if (!node.checkVisibility({ checkOpacity: true })) return '';
-      const rect = node.getBoundingClientRect();
-      if (!rect.width || !rect.height) return '';
-    }
+    if (getComputedStyle(node).display !== 'contents' && !node.checkVisibility({ checkOpacity: true })) return '';
     const value = Array.from(node.childNodes, text).join('').trim();
     return value && node.matches('p,li,div') && !node.closest('dt') ? '。' + value + '。' : value;
   };
@@ -104,8 +171,7 @@ export function workspaceGuidance(region) {
   const controls = 'input,textarea,select';
   const visibleControl = node => {
     if (!shown(node)) return false;
-    const rect = node.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
+    return exposed(node.getBoundingClientRect(), limits(node, parentBox(node)), node);
   };
   const fields = controls + ',dt,dl,label,fieldset,legend,h1,h2,h3,h4,h5,h6,[role="heading"],.ui-field';
   end = Array.from(region.querySelectorAll(fields)).find(node => {
