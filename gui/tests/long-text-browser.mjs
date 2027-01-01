@@ -384,6 +384,27 @@ test('workspace guidance follows painted content across clipping and pointer set
         await check(`<div style="${style}">${at(50, 30)}</div>${conflict}`, true);
       }
     }
+    const extended = 'position:relative;overflow:visible;width:300px;height:32px;pointer-events:none';
+    for (const [path, visible] of [
+      ['inset(0 0 -40px 0)', true], ['inset(0 0 -40px 0 round 8px)', true], ['inset(0 round 8px)', false],
+      ['polygon(0 0,100% 0,100% 72px,0 72px)', true],
+    ]) {
+      const line = `<p style="position:absolute;left:12px;top:40px">${conflict}</p>`;
+      const content = `<div style="${extended};clip-path:${path}">${line}</div>`;
+      await check(content, !visible);
+      await check(`<div style="height:32px;overflow:hidden">${content}</div>`, true);
+    }
+    for (const scale of ['transform:scaleX(1.2)', 'zoom:2', 'zoom:0.8', 'transform:scaleX(2)',
+      'transform:scaleX(0.5)', 'transform:scaleX(-1);transform-origin:center top', 'transform:none']) {
+      for (const [x, visible] of [[80, false], [80.0625, false], [79, true]]) {
+        for (const path of ['inset(0 80.75px 0 0)', 'inset(0 80.75px 0 0 round 2px)', 'polygon(0 0,80px 0,80px 100%,0 100%)']) {
+          const style = `position:relative;width:160.75px;height:48px;clip-path:${path};transform-origin:left top;${scale}`;
+          await check(`<div style="${style}">${at(x, 12)}</div>${conflict}`, visible);
+        }
+        const clip = `position:relative;width:80px;height:48px;overflow:hidden;transform-origin:left top;${scale}`;
+        await check(`<div style="${clip}">${at(x, 12)}</div>${conflict}`, visible);
+      }
+    }
     await page.close();
   }
 });

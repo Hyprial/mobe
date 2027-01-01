@@ -81,13 +81,51 @@ export function workspaceGuidance(region) {
     if (position === 'absolute' || position === 'fixed') return node.offsetParent;
     return node.parentElement;
   };
-  const shapes = new Map();
-  const distance = (value, size) => value.endsWith('%') ? parseFloat(value) * size / 100 : parseFloat(value);
-  const simpleInset = /^inset\((?!.*round)([^()]+)\)$/u;
-  const outline = (node, path) => {
+  const geometry = new Map();
+  const number = value => parseFloat(value) || 0;
+  const referenceBox = (node, frame = 'border-box') => {
     const bounds = node.getBoundingClientRect();
-    const width = node.offsetWidth || bounds.width;
-    const height = node.offsetHeight || bounds.height;
+    const style = getComputedStyle(node);
+    let scaleX = node.currentCSSZoom ?? 1, scaleY = scaleX;
+    for (let ancestor = node; ancestor; ancestor = ancestor.parentElement) {
+      const css = getComputedStyle(ancestor);
+      if (css.transform && css.transform !== 'none') {
+        const transform = new DOMMatrixReadOnly(css.transform);
+        scaleX *= transform.a;
+        scaleY *= transform.d;
+      }
+      if (css.scale && css.scale !== 'none') {
+        const [x, y = x] = css.scale.split(/\s+/u).map(Number);
+        scaleX *= x;
+        scaleY *= y;
+      }
+    }
+    const edge = side => {
+      if (frame === 'border-box') return 0;
+      const border = number(style['border' + side + 'Width']);
+      return frame === 'content-box' ? border + number(style['padding' + side]) : border;
+    };
+    const left = edge('Left'), top = edge('Top');
+    const x = (scaleX < 0 ? bounds.right : bounds.left) + scaleX * left;
+    const y = (scaleY < 0 ? bounds.bottom : bounds.top) + scaleY * top;
+    const width = Math.max(0, bounds.width / Math.abs(scaleX || 1) - left - edge('Right'));
+    const height = Math.max(0, bounds.height / Math.abs(scaleY || 1) - top - edge('Bottom'));
+    return { x, y, width, height, scaleX, scaleY };
+  };
+  const restrict = (area, frame, left, top, right, bottom, horizontal = true, vertical = true) => {
+    const { x, y, scaleX, scaleY } = frame;
+    if (horizontal) {
+      area.left = Math.max(area.left, x + scaleX * (scaleX < 0 ? right : left));
+      area.right = Math.min(area.right, x + scaleX * (scaleX < 0 ? left : right));
+    }
+    if (vertical) {
+      area.top = Math.max(area.top, y + scaleY * (scaleY < 0 ? bottom : top));
+      area.bottom = Math.min(area.bottom, y + scaleY * (scaleY < 0 ? top : bottom));
+    }
+  };
+  const distance = (value, size) => value.endsWith('%') ? parseFloat(value) * size / 100 : parseFloat(value);
+  const outline = (frame, path) => {
+    const { width, height } = frame;
     const shape = new Path2D();
     const polygon = /^polygon\((?:(evenodd|nonzero),\s*)?([^()]+)\)$/u.exec(path);
     const curved = /^(circle|ellipse)\(([^()]*)\)$/u.exec(path);
@@ -130,39 +168,27 @@ export function workspaceGuidance(region) {
       if (w > 0 && h > 0) shape.roundRect(left, top, w, h, expand(horizontal, w).map((x, i) => ({ x, y: ys[i] })));
     } else return null;
     const drawn = new Path2D();
-    const matrix = new DOMMatrix().translate(bounds.left, bounds.top).scale(bounds.width / width, bounds.height / height);
+    const matrix = new DOMMatrix().translate(frame.x, frame.y).scale(frame.scaleX, frame.scaleY);
     drawn.addPath(shape, matrix);
     return { outline: drawn, rule: polygon?.[1] ?? 'nonzero' };
   };
   const crop = (area, node, path) => {
-    const match = simpleInset.exec(path);
-    if (!match) {
-      const visible = shapes.get(node);
-      if (!visible) return;
-      if (visible.outline) area.masks.push(visible);
-      area.left = Math.max(area.left, visible.rect.left);
-      area.right = Math.min(area.right, visible.rect.right);
-      area.top = Math.max(area.top, visible.rect.top);
-      area.bottom = Math.min(area.bottom, visible.rect.bottom);
-      return;
+    if (!geometry.has(node)) {
+      const ref = /\s+(border-box|padding-box|content-box)$/u.exec(path);
+      const frame = referenceBox(node, ref?.[1]);
+      const clip = ref ? path.slice(0, ref.index) : path;
+      const inset = /^inset\((?!.*round)([^()]+)\)$/u.exec(clip);
+      if (inset) {
+        const [top, right = top, bottom = top, left = right] = inset[1].trim().split(/\s+/u);
+        const { width, height } = frame;
+        const edges = [distance(left, width), distance(top, height), width - distance(right, width), height - distance(bottom, height)];
+        geometry.set(node, { frame, edges });
+      } else geometry.set(node, { mask: outline(frame, clip) });
     }
-    const bounds = node.getBoundingClientRect();
-    const width = node.offsetWidth || bounds.width;
-    const height = node.offsetHeight || bounds.height;
-    const [top, right = top, bottom = top, left = right] = match[1].trim().split(/\s+/u);
-    const x = width ? bounds.width / width : 1;
-    const y = height ? bounds.height / height : 1;
-    area.left = Math.max(area.left, bounds.left + distance(left, width) * x);
-    area.right = Math.min(area.right, bounds.right - distance(right, width) * x);
-    area.top = Math.max(area.top, bounds.top + distance(top, height) * y);
-    area.bottom = Math.min(area.bottom, bounds.bottom - distance(bottom, height) * y);
-  };
-  const clipEdge = (style, side) => {
-    const frame = style.overflowClipMargin || '0px';
-    const margin = parseFloat(frame.split(' ').at(-1)) || 0;
-    if (frame.includes('content-box')) return margin - (parseFloat(style['padding' + side]) || 0);
-    if (frame.includes('border-box')) return margin + (parseFloat(style['border' + side + 'Width']) || 0);
-    return margin;
+    const { mask, frame, edges } = geometry.get(node);
+    if (edges) restrict(area, frame, ...edges);
+    else if (mask) area.masks.push(mask);
+    else area.unknown = true;
   };
   const limits = (node, container) => {
     const area = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity, masks: [] };
@@ -173,25 +199,23 @@ export function workspaceGuidance(region) {
       container = parentBox(box);
       if (style.display === 'contents' || style.display === 'inline') continue;
       const both = clips.test(style.overflow) || /\b(?:paint|strict|content)\b/u.test(style.contain);
-      if (both || clips.test(style.overflowX)) {
-        const bounds = box.getBoundingClientRect();
-        const scale = box.offsetWidth ? bounds.width / box.offsetWidth : 1;
-        const start = bounds.left + box.clientLeft * scale;
-        const extend = style.overflowX === 'clip';
-        const low = extend ? clipEdge(style, 'Left') : 0;
-        const high = extend ? clipEdge(style, 'Right') : 0;
-        area.left = Math.max(area.left, start - low * scale);
-        area.right = Math.min(area.right, start + (box.clientWidth + high) * scale);
+      const clipX = both || clips.test(style.overflowX);
+      const clipY = both || clips.test(style.overflowY);
+      if (!clipX && !clipY) continue;
+      const margin = style.overflowClipMargin || '0px';
+      const boxType = margin.match(/(?:content|padding|border)-box/u)?.[0] || 'padding-box';
+      const amount = number(margin.split(' ').at(-1));
+      const extendX = style.overflowX === 'clip';
+      const extendY = style.overflowY === 'clip';
+      if (clipX) {
+        const frame = referenceBox(box, extendX ? boxType : 'padding-box');
+        const extra = extendX ? amount : 0;
+        restrict(area, frame, -extra, 0, frame.width + extra, 0, true, false);
       }
-      if (both || clips.test(style.overflowY)) {
-        const bounds = box.getBoundingClientRect();
-        const scale = box.offsetHeight ? bounds.height / box.offsetHeight : 1;
-        const start = bounds.top + box.clientTop * scale;
-        const extend = style.overflowY === 'clip';
-        const low = extend ? clipEdge(style, 'Top') : 0;
-        const high = extend ? clipEdge(style, 'Bottom') : 0;
-        area.top = Math.max(area.top, start - low * scale);
-        area.bottom = Math.min(area.bottom, start + (box.clientHeight + high) * scale);
+      if (clipY) {
+        const frame = referenceBox(box, extendY ? boxType : 'padding-box');
+        const extra = extendY ? amount : 0;
+        restrict(area, frame, 0, -extra, 0, frame.height + extra, false, true);
       }
     }
     return area;
@@ -202,7 +226,8 @@ export function workspaceGuidance(region) {
     const right = Math.min(area.right, rect.right);
     const top = Math.max(area.top, rect.top);
     const bottom = Math.min(area.bottom, rect.bottom);
-    if (!(right > left && bottom > top)) return false;
+    const rounding = Math.max(1, Math.abs(left), Math.abs(right), Math.abs(top), Math.abs(bottom)) * 2 ** -22;
+    if (!(right - left > rounding && bottom - top > rounding)) return false;
     if (!area.masks.length) return true;
     const size = 32;
     canvas ??= new OffscreenCanvas(size, size).getContext('2d', { willReadFrequently: true });
@@ -247,58 +272,35 @@ export function workspaceGuidance(region) {
     const value = Array.from(node.childNodes, text).join('').trim();
     return value && node.matches('p,li,div') && !node.closest('dt') ? '。' + value + '。' : value;
   };
-  const collect = () => {
-    const labels = Array.from(region.querySelectorAll('dt')).filter(node => text(node).replace(/\s+/gu, '') === '工作目录');
-    if (labels.length > 1) return '';
-    const [label] = labels;
-    if (!label) {
-      const related = /目录|路径|运行|停|修改|更改|编辑|调整|切换|选择/u;
-      return Array.from(region.childNodes, text).join('').split(/(?<=。)/u).filter(part => related.test(part)).join('');
-    }
-    const controls = 'input,textarea,select';
-    const visibleControl = node => {
-      if (!shown(node)) return false;
-      return exposed(node.getBoundingClientRect(), limits(node, parentBox(node)));
-    };
-    const fields = controls + ',dt,dl,label,fieldset,legend,h1,h2,h3,h4,h5,h6,[role="heading"],.ui-field';
-    end = Array.from(region.querySelectorAll(fields)).find(node => {
-      if (label.contains(node) || !(label.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
-      if (node.matches(controls)) return visibleControl(node);
-      return !!text(node).trim() || Array.from(node.querySelectorAll(controls)).some(visibleControl);
-    });
-    const description = [];
-    const value = label.nextElementSibling;
-    for (let start = label; start !== region; start = start.parentElement) {
-      for (let node = start.nextSibling; node; node = node.nextSibling) {
-        if (node === value && node.matches('dd')) {
-          description.push(...node.querySelectorAll(':scope > p,:scope > [role="status"],:scope > [role="note"]'));
-        } else description.push(node);
-      }
-    }
-    return description.map(text).join('');
+  const labels = Array.from(region.querySelectorAll('dt')).filter(node => text(node).replace(/\s+/gu, '') === '工作目录');
+  if (labels.length > 1) return '';
+  const [label] = labels;
+  if (!label) {
+    const related = /目录|路径|运行|停|修改|更改|编辑|调整|切换|选择/u;
+    return Array.from(region.childNodes, text).join('').split(/(?<=。)/u).filter(part => related.test(part)).join('');
+  }
+  const controls = 'input,textarea,select';
+  const visibleControl = node => {
+    if (!shown(node)) return false;
+    const area = limits(node, parentBox(node));
+    return !area.unknown && exposed(node.getBoundingClientRect(), area);
   };
-  const paths = Array.from(region.querySelectorAll('*'));
-  for (let box = region; box; box = box.parentElement) paths.push(box);
-  const shaped = paths.filter(node => {
-    const path = getComputedStyle(node).clipPath;
-    return path && path !== 'none' && !simpleInset.test(path);
+  const fields = controls + ',dt,dl,label,fieldset,legend,h1,h2,h3,h4,h5,h6,[role="heading"],.ui-field';
+  end = Array.from(region.querySelectorAll(fields)).find(node => {
+    if (label.contains(node) || !(label.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+    if (node.matches(controls)) return visibleControl(node);
+    return !!text(node).trim() || Array.from(node.querySelectorAll(controls)).some(visibleControl);
   });
-  if (!shaped.length) return collect();
-  return new Promise((resolve, reject) => {
-    const observer = new IntersectionObserver(entries => {
-      for (const { target, intersectionRect } of entries) {
-        shapes.set(target, { rect: intersectionRect, ...outline(target, getComputedStyle(target).clipPath) });
-      }
-      if (shapes.size !== shaped.length) return;
-      observer.disconnect();
-      try {
-        resolve(collect());
-      } catch (error) {
-        reject(error);
-      }
-    });
-    for (const node of shaped) observer.observe(node);
-  });
+  const description = [];
+  const value = label.nextElementSibling;
+  for (let start = label; start !== region; start = start.parentElement) {
+    for (let node = start.nextSibling; node; node = node.nextSibling) {
+      if (node === value && node.matches('dd')) {
+        description.push(...node.querySelectorAll(':scope > p,:scope > [role="status"],:scope > [role="note"]'));
+      } else description.push(node);
+    }
+  }
+  return description.map(text).join('');
 }
 
 export function stoppedGuide(text) {
