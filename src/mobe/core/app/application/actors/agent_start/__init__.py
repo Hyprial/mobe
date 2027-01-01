@@ -121,9 +121,9 @@ class _AgentStartMixin:
         ]
 
     def agent_connector(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
-        from ..communications.operator import connection_status, prepare_connection, release_connection
+        from ..communications.operator import connection_status, prepare_connection, record_installation, release_connection
 
-        return {"prepare": prepare_connection, "status": connection_status,
+        return {"installation": record_installation, "prepare": prepare_connection, "status": connection_status,
                 "release": release_connection}[action](self, params)
 
     def agent_tui_attach(self, params):

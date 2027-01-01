@@ -57,12 +57,12 @@ class ConnectedMember(MemberProcess):
         try:
             row = self.spec
             actor = app.agents.get(row.name)
-            binding, login = approved(app, actor, row)
+            binding, login, installation = approved(app, actor, row)
             state = self.connector.desired.load()
             if (binding.agent != self.worker_channel.actor or not app.epoch or row not in state.harnesses
                     or launch_resource_token(state, row) != self.token or self._terminal() is None):
                 return None
-            return binding, self.observed.launch_id, protocol.fingerprint(app.epoch, str(login))
+            return binding, self.observed.launch_id, protocol.fingerprint(app.epoch, str(login), str(installation))
         except Exception:
             return None
 
@@ -98,7 +98,7 @@ class ConnectedMember(MemberProcess):
         state, kind, since = self.supervisor.member_status(self.observed) or (None, None, None)
         return RunFacts(terminal_observed=True, terminal_status=state,
                         terminal_status_kind=kind, terminal_status_since_ms=since,
-                        contact_current=not self._closed and self.relay.online())
+                        contact_current=self.reachable())
 
     def _release(self, *, cleanup):
         super()._release(cleanup=False)
