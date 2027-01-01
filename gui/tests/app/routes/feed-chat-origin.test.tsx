@@ -196,7 +196,14 @@ describe('from a conversation entry to the live feed', () => {
     const card = await screen.findByRole('article', { name: 'Recap' });
     fireEvent.click(await within(card).findByRole('button', { name: '发布到动态' }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith('已发布到动态', expect.objectContaining({ label: '立即查看' })));
-    expect(setPublished).toHaveBeenCalledExactlyOnceWith({ conversationId, blockId: BLOCK, published: true });
+    expect(setPublished).toHaveBeenCalledExactlyOnceWith({
+      conversationId,
+      blockId: BLOCK,
+      published: true,
+      expectedMessage: '原帖',
+      expectedTags: [],
+      expectedEditedAtMs: null,
+    });
     context.shell.currentOrgId = OTHER;
     toast.mock.lastCall![1]!.onSelect();
     const destination = navigate.mock.lastCall![0];
