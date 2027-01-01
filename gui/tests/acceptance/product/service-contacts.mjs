@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
-import { adviceVisible, deliveries, onlyDelivery, sameConversation } from './service-proof.mjs';
+import { chatSnapshot } from './dialogue-evidence.mjs';
+import {
+  deliveries, onlyDelivery, originalBubble, sameConversation, serviceSample, targetRefresh,
+} from './service-proof.mjs';
 import { join } from 'node:path';
 import { chatPage, launchBrowser, openContacts, recentConversation } from '../support/browser.mjs';
 import { ipcCall } from '../support/daemon.mjs';
@@ -24,21 +27,65 @@ function delivery(root, id, text) {
   }
 }
 
+const selectedRows = page => page.getByRole('navigation', { name: '最近对话' })
+  .locator('[data-conversation-id] [aria-current="true"]');
+
 async function originalSelected(page, original) {
-  const active = page.getByRole('navigation', { name: '最近对话' }).locator('[data-conversation-id] [aria-current="true"]');
-  return sameConversation(await active.evaluateAll(nodes => nodes.map(row => ({
+  return sameConversation(await selectedRows(page).evaluateAll(nodes => nodes.map(row => ({
     id: row.closest('[data-conversation-id]').dataset.conversationId,
     visible: row.getClientRects().length > 0 && row.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
   }))), original);
 }
 
-async function hasGuidance(page) {
-  const notices = chatPage(page).locator('[role="alert"],[role="status"],[data-inline-feedback],.chat-view__notice');
-  return adviceVisible(await notices.evaluateAll(nodes => nodes.map(node => ({
-    text: node.innerText, notice: true,
-    visible: node.getClientRects().length > 0 && node.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
-    inContent: Boolean(node.closest('[data-message-id],textarea,[contenteditable="true"],.chat-quote-chip')),
-  }))));
+function observeTargets(page, state) {
+  const url = new URL('/daemon/request/targets', page.url()).href;
+  const observe = request => {
+    if (request.url() !== url || request.method() !== 'POST' || request.frame() !== page.mainFrame()) return;
+    if (request.postDataJSON()?.kind !== 'agent') return;
+    const accept = state.begin();
+    void request.response().then(response => response?.status() === 200 ? response.json() : null)
+      .then(accept).catch(() => accept(null));
+  };
+  page.on('request', observe);
+  return () => page.off('request', observe);
+}
+
+const messages = async page => (await page.evaluate(chatSnapshot)).messages;
+
+function serviceWindow(page, documentHandle) {
+  const box = chatPage(page).getByRole('textbox', { name: '发消息', exact: true });
+  return {
+    snapshot: () => page.evaluate(chatSnapshot, { owner: documentHandle }),
+    fill: (value, timeout) => box.fill(value, { timeout }),
+  };
+}
+
+async function verifyLostService(session, original, documentHandle, evidence, stable, lookup, targets) {
+  const { page, count } = session;
+  const { expected } = evidence;
+  const { snapshot, fill } = serviceWindow(page, documentHandle);
+  const inspect = async () => {
+    await delay(350);
+    const rows = (await evidence.read()).filter(row => row.messageId === expected.id || row.message === expected.text);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].messageId, expected.id);
+    assert.equal(rows[0].message, expected.text);
+    const conversations = await lookup();
+    await stable();
+    return { conversations, deliveries: evidence.onHosts() };
+  };
+  const deadline = performance.now() + 8500;
+  const sample = () => serviceSample({
+    targets, original, expected, inspect, snapshot, attempts: () => count('message.send'),
+    fill: text => fill(text, Math.max(1, Math.min(1500, deadline - performance.now()))),
+  });
+  try {
+    await waitFor(async () => await sample() && performance.now() <= deadline,
+      'same refresh with original message, service notice and disabled send', 8500);
+  } finally {
+    assert.equal(count('message.send'), 1);
+    for (const method of writes) assert.equal(count(method), 0);
+  }
 }
 
 export async function checkAccess(session, ports) {
@@ -102,6 +149,7 @@ async function exercise(session, fixture, code, { check, block }) {
   };
   const text = '请告知共享项目的时间表';
   const lookup = async () => (await ipc('conversations.list', { from: sender })).conversations;
+  let evidence;
   let records, original;
   await check('action', async () => {
     for (const item of [first, second]) {
@@ -157,6 +205,7 @@ async function exercise(session, fixture, code, { check, block }) {
     const onHosts = () => [fixture.others[0], fixture.root, fixture.others[1]].map(root => delivery(root, result.messageId, text));
     await waitFor(() => onHosts()[2].length > 0, 'selected provider received message', 16000);
     const expected = { id: result.messageId, text, sender, peer: second.uri, legacy: result.conversationId };
+    evidence = { onHosts, expected, read };
     const stores = onHosts();
     console.log('deliveries by ID or body at namesake, local and target', stores.map(rows => rows.length),
       'question matches', stores[2][0]?.message === text,
@@ -169,7 +218,11 @@ async function exercise(session, fixture, code, { check, block }) {
       r.legacyConversationId === result.conversationId).length, 0);
     await button(bar(page), /^动态/).click();
     await recentConversation(page, original).click();
-    await chat.getByText(text, { exact: true }).first().waitFor();
+    if (code === 'F21.01') {
+      await waitFor(async () => originalBubble(await messages(page), expected), 'original message in the reopened conversation');
+    } else {
+      await chat.getByText(text, { exact: true }).first().waitFor();
+    }
     assert.equal((await read()).filter(r => r.messageId === result.messageId).length, 1);
     assert.ok(await originalSelected(page, original));
     assert.ok(onlyDelivery(onHosts(), expected));
@@ -192,16 +245,35 @@ async function exercise(session, fixture, code, { check, block }) {
       return rows.some(t => t.targetUri === first.uri && t.deliverable) &&
         !rows.some(t => t.targetUri === second.uri && t.deliverable);
     }, 'original provider unavailable and namesake retained', 40000);
-    await recentConversation(page, original).click();
-    await delay(700);
-    assert.equal(count('message.send'), 1);
-    await stable();
-    assert.equal((await lookup()).find(item => item.conversationId === original)?.peer, second.uri);
-    assert.ok(await originalSelected(page, original));
-    if (code === 'F21.01') {
-      await waitFor(() => hasGuidance(page), 'visible service account notice outside message content', 7000);
-      assert.ok(await originalSelected(page, original));
-      assert.ok(await hasGuidance(page));
+    const refreshed = targetRefresh(first, second, org);
+    const handle = code === 'F21.01' ? await page.evaluateHandle(() => document) : null;
+    const stop = handle && observeTargets(page, refreshed);
+    try {
+      await recentConversation(page, original).click();
+      await delay(700);
+      assert.equal(count('message.send'), 1);
+      await stable();
+      assert.equal((await lookup()).find(item => item.conversationId === original)?.peer, second.uri);
+      if (!handle) {
+        assert.ok(await originalSelected(page, original));
+        return;
+      }
+      const verify = () => verifyLostService(session, original, handle, evidence, stable, lookup, refreshed);
+      const reopened = await check('recovery', verify);
+      await page.context().setOffline(true);
+      try {
+        await page.waitForFunction(() => !navigator.onLine);
+        assert.equal(count('message.send'), 1);
+      } finally {
+        refreshed.reset();
+        await page.context().setOffline(false);
+      }
+      await page.waitForFunction(() => navigator.onLine);
+      const reconnected = await check('recovery', verify);
+      console.log('original service after loss', { reopened, reconnected, sends: count('message.send') });
+    } finally {
+      stop?.();
+      await handle?.dispose();
     }
   });
 }
