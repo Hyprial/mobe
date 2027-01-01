@@ -125,7 +125,12 @@ it('keeps the confirmation edit version fixed across a later history reread', as
 
 it('blocks an unknown post without a key until the user changes its content', async () => {
   const { dialog, open, post, history, write, confirm } = setup();
-  post.mockResolvedValueOnce({ status: 'unknown' });
+  post.mockResolvedValueOnce({
+    status: 'unknown',
+    operationKey: undefined,
+    reason: 'dispatch-unknown',
+    notice: 'unknown',
+  });
   history.mockResolvedValue({ entries: [], nextCursor: null });
   open(); write(); await confirm();
   await confirm();
