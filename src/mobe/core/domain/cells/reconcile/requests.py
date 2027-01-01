@@ -47,6 +47,8 @@ _LOGGER = logging.getLogger("mobe.core.domain.cells.reconcile")
 
 def _tell_actor_command(actor: ActorCell, command: object) -> AdmissionResult:
     try:
+        if isinstance(command, ReconcileDocCommand):
+            return actor.tell(command, require_retained_mailbox=True)
         return actor.tell(command)
     except Exception:
         _LOGGER.warning("cell reconcile tell failed command=%s", type(command).__name__, exc_info=True)
@@ -173,6 +175,7 @@ class _ActorRestart:
     restoring_index: deque[ReconcileDocCommand] = field(default_factory=deque)
     admitted_index: deque[ReconcileDocCommand] = field(default_factory=deque)
     pending_index: deque[ReconcileDocCommand] = field(default_factory=deque)
+    replacement_authorized: bool = False
 
     @property
     def has_index(self) -> bool:
@@ -216,10 +219,10 @@ class _ActorIncarnation:
 
     actor: ActorCell | None = None
     built_epoch: str | None = None
+    expected_generation: int | None = None
     epoch: str | None = None
     rebuild_pending: bool = False
     owns_document: bool = False
-    authorization: object | None = None
     pending_completions: dict[tuple[str, str], CompleteEffectCommand] = field(default_factory=dict)
 
     def send_rebuild(self, actor: ActorCell, command: RebuildCommand | ReconcileRequest) -> AdmissionResult:

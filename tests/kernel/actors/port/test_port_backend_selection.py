@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 import time
 import types
 from collections.abc import Callable
@@ -40,6 +41,7 @@ from mobe.core.engine.backends.native import (
 )
 from mobe.core.engine.port import (
     ActorEngineConfig,
+    create_actor_host,
     create_engine,
 )
 from mobe.core.engine.port.config import (
@@ -148,6 +150,56 @@ def test_native_backend_serves_the_port(monkeypatch: pytest.MonkeyPatch) -> None
     assert closed.value.reason == "closed"
     assert engine.drain(None, 1.0).complete is True
     assert engine.shutdown(1.0) is True
+
+
+@pytest.mark.parametrize("stop_during_reset", [True, False], ids=["stop-during-reset", "new-generation"])
+def test_native_supervision_evidence_follows_successful_generation_change(stop_during_reset: bool) -> None:
+    config = ActorEngineConfig(policies={STATE_AUTHORITY: SupervisionPolicy(0, 10.0, 0.0, 0.0, 0.0)})
+    host = create_actor_host(config)
+    isolated, rebuilding, release = threading.Event(), threading.Event(), threading.Event()
+    built = False
+
+    def fail(_command: object) -> object:
+        raise RuntimeError("fail without restart budget")
+
+    def factory() -> Callable[[object], object]:
+        nonlocal built
+        if built:
+            rebuilding.set()
+            assert release.wait(5.0)
+        built = True
+        return fail
+
+    def observe(event: ActorEvent) -> None:
+        if event.kind is ActorEventKind.CHILD_QUARANTINED:
+            isolated.set()
+
+    try:
+        actor = host.spawn(ActorSpec(name="evidence", handler_factory=factory, event_sink=observe))
+        assert actor.snapshot().generation == 1
+        assert actor.supervision_status() == (ActorState.RUNNING, 1, None)
+        assert actor.tell("fail") is AdmissionResult.ACCEPTED
+        assert isolated.wait(5.0)
+        assert actor.supervision_status() == (ActorState.QUARANTINED, 1, 1)
+        assert actor.reset() and rebuilding.wait(5.0)
+        assert actor.supervision_status() == (ActorState.RESTART_PENDING, 1, 1)
+        if stop_during_reset:
+            assert actor.tell("guarded", require_retained_mailbox=True) is AdmissionResult.CLOSED
+            assert actor.tell("ordinary") is AdmissionResult.ACCEPTED
+            assert actor.snapshot().queued == 1
+            assert not actor.stop(0.0)
+            assert actor.supervision_status() == (ActorState.STOPPING, 1, 1)
+            release.set()
+            assert actor.stop(5.0)
+            assert actor.supervision_status() == (ActorState.STOPPED, 1, 1)
+        else:
+            release.set()
+            _wait_until(lambda: actor.supervision_status() == (ActorState.RUNNING, 2, None))
+            assert actor.stop(5.0)
+            assert actor.supervision_status() == (ActorState.STOPPED, 2, None)
+    finally:
+        release.set()
+        assert host.shutdown(5.0)
 
 
 def test_native_backend_preserves_expected_and_factory_errors(
@@ -321,6 +373,19 @@ def test_native_backend_uses_the_extension_when_present(
     assert engine.snapshot(handle).state is ActorState.STOPPED
     assert engine.shutdown(1.0) is True
     assert _FakeNativeEngine.instances[-1].shutdowns == 1
+
+
+def test_native_backend_reports_missing_supervision_capability(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_native(monkeypatch, _fake_native_module())
+    monkeypatch.setenv(ACTOR_BACKEND_ENV, "native")
+    host = create_actor_host(_config())
+    try:
+        actor = host.spawn(ActorSpec(name="older-abi", handler_factory=lambda: lambda command: command))
+        assert actor.snapshot().state is ActorState.RUNNING
+        with pytest.raises(ActorBackendUnavailableError, match="supervision_status"):
+            actor.supervision_status()
+    finally:
+        assert host.shutdown(1.0)
 
 
 def test_native_backend_missing_extension_fails_closed(

@@ -84,7 +84,7 @@ class _CellReconcileHandler:
         dequeue_documents: Callable[[ReconcileDocCommand | None], tuple[ReconcileDocCommand, ...]],
         begin_document: Callable[[ReconcileDocCommand], None],
         owns_document: Callable[[], bool],
-        quarantined: Callable[[], bool],
+        permits_handoff_work: Callable[[str], bool],
         publish: Callable[[str, CellReconcileSnapshot], None],
         remember_cell: Callable[[Cell], None],
         get_rejected: Callable[[str], _RejectedOverlay | None],
@@ -102,9 +102,9 @@ class _CellReconcileHandler:
         self._dequeue_documents = dequeue_documents
         self._begin_document = begin_document
         self._owns_document = owns_document
-        self._quarantined = quarantined
+        self._permits_handoff_work = permits_handoff_work
         self._document_restored = False
-        self._publish = publish
+        self._publish_cell_reconcile_snapshot = publish
         self._remember_cell = remember_cell
         self._get_rejected = get_rejected
         self._set_rejected = set_rejected
@@ -124,7 +124,7 @@ class _CellReconcileHandler:
         if isinstance(command, ActorReadinessCommand):
             self._confirm_readiness(command)
             return None
-        if self._quarantined():
+        if not self._permits_handoff_work(self.epoch):
             return None
         if isinstance(command, (RebuildCommand, ReconcileDocCommand)) or (
             isinstance(command, (CompleteEffectCommand, RecheckTurnsCommand, BeginWorkCommand, FinishWorkCommand))
@@ -138,18 +138,18 @@ class _CellReconcileHandler:
             return self._apply_document(command)
         if isinstance(command, CompleteEffectCommand):
             snap = self._core.complete_effect(command.completion)
-            self._publish(self._core.cell_id, snap or self._core.snapshot())
+            self._publish_cell_reconcile_snapshot(self._core.cell_id, snap or self._core.snapshot())
             return snap
         if isinstance(command, RecheckTurnsCommand) and command.epoch == self._core.epoch:
-            self._publish(self._core.cell_id, self._core.recheck_turns())
+            self._publish_cell_reconcile_snapshot(self._core.cell_id, self._core.recheck_turns())
             return None
         if isinstance(command, BeginWorkCommand):
             accepted = self._core.begin_work(command.member, command.work_id)
-            self._publish(self._core.cell_id, self._core.snapshot())
+            self._publish_cell_reconcile_snapshot(self._core.cell_id, self._core.snapshot())
             return accepted
         if isinstance(command, FinishWorkCommand):
             finished = self._core.finish_work(command.member, command.work_id)
-            self._publish(self._core.cell_id, self._core.snapshot())
+            self._publish_cell_reconcile_snapshot(self._core.cell_id, self._core.snapshot())
             return finished
         return self._core.snapshot()
 
@@ -160,7 +160,7 @@ class _CellReconcileHandler:
             if self._core.last_cell is command.cell:
                 self._remember_cell(command.cell)
             self._set_rejected(self._core.cell_id, self._core.last_rejected)
-            self._publish(self._core.cell_id, snap)
+            self._publish_cell_reconcile_snapshot(self._core.cell_id, snap)
         return snap
 
     def _restore_document(self) -> None:
@@ -177,7 +177,7 @@ class _CellReconcileHandler:
             self._core.apply_document(cell)
         self._core.apply_rejected_overlay(overlay)
         snap = self._core.snapshot()
-        self._publish(self._core.cell_id, snap)
+        self._publish_cell_reconcile_snapshot(self._core.cell_id, snap)
         return snap
 
     def _confirm_readiness(self, command: ActorReadinessCommand) -> None:
@@ -222,8 +222,7 @@ class CellReconcileCoordinator:
         self._readiness: dict[str, _ReadinessRegistration] = {}
         self._incarnations: dict[str, _ActorIncarnation] = {}
         self._actor_restarts: dict[str, _ActorRestart] = {}
-        self._quarantined: dict[str, ActorHandle] = {}
-        self._restart_authorizations: dict[str, object] = {}
+        self._held_handoffs: dict[str, ActorHandle] = {}
         self._host_closed = False
         self._stop_recoveries: dict[str, _ActorRestart] = {}
         self._stop_recovery_cancel = threading.Event()
@@ -267,25 +266,42 @@ class CellReconcileCoordinator:
         return self._finish_actor_stop(cell_id, restart, stopping, probe=probe)
 
     def _actor_state(self, cell_id: str) -> ActorState | None:
-        actor = self._actors.get(cell_id)
         restart = self._actor_restarts.get(cell_id)
-        candidate = actor or (restart.old_actor if restart is not None else None)
-        state = candidate.snapshot().state if candidate is not None else None
-        if state is ActorState.QUARANTINED and candidate is not None:
-            self._mark_quarantined(cell_id, candidate.handle)
-        if actor is not None and state in (ActorState.STOPPING, ActorState.STOPPED):
-            self._reserve_actor_stop(cell_id, actor)
-        return ActorState.QUARANTINED if cell_id in self._quarantined else state
+        actor = self._actors.get(cell_id) or (restart.old_actor if restart is not None else None)
+        if actor is not None:
+            return self._apply_supervision_status(cell_id, actor, actor.supervision_status())
+        return ActorState.QUARANTINED if cell_id in self._held_handoffs else None
 
-    def _mark_quarantined(self, cell_id: str, handle: ActorHandle) -> None:
-        self._quarantined.setdefault(cell_id, handle)
-        restart = self._actor_restarts.setdefault(cell_id, _ActorRestart(None))
-        actor = self._actors.get(cell_id) or restart.old_actor
-        if actor is not None and actor.handle == handle:
+    def _apply_supervision_status(
+        self, cell_id: str, actor: ActorCell, status: tuple[ActorState, int, int | None],
+    ) -> ActorState:
+        state, generation, isolated_generation = status
+        restart = self._actor_restarts.get(cell_id)
+        authorized = restart is not None and restart.old_actor is actor and restart.replacement_authorized
+        if isolated_generation == generation and not authorized:
+            self._held_handoffs[cell_id] = actor.handle
+            if restart is None:
+                restart = self._actor_restarts[cell_id] = _ActorRestart(None)
             restart.recover_index()
-        registration = self._readiness.get(cell_id)
-        if registration is not None:
-            registration.invalidate()
+            registration = self._readiness.get(cell_id)
+            if registration is not None:
+                registration.invalidate()
+        elif self._held_handoffs.get(cell_id) == actor.handle:
+            del self._held_handoffs[cell_id]
+        if self._actors.get(cell_id) is actor and state in (ActorState.STOPPING, ActorState.STOPPED):
+            restart = self._reserve_actor_stop(cell_id, actor)
+        if state is ActorState.STOPPED and restart is not None and restart.old_actor is actor:
+            restart.recover_index()
+        incarnation = self._incarnations.get(cell_id)
+        if incarnation is not None and incarnation.actor is actor:
+            if state is ActorState.QUARANTINED:
+                incarnation.expected_generation = None
+            if state is ActorState.RUNNING and incarnation.expected_generation == generation:
+                incarnation.expected_generation = None
+                incarnation.epoch = incarnation.built_epoch
+                incarnation.rebuild_pending = incarnation.owns_document or bool(restart and restart.restoring_index)
+                self._resume_actor_mailbox(cell_id)
+        return ActorState.QUARANTINED if cell_id in self._held_handoffs else state
 
     def _resume_actor(self, cell_id: str) -> AdmissionResult:
         try:
@@ -298,7 +314,7 @@ class CellReconcileCoordinator:
         registration = self._readiness.get(cell_id)
         incarnation = self._incarnations.get(cell_id)
         actor = self._actors.get(cell_id)
-        if cell_id in self._quarantined or incarnation is None or actor is None:
+        if cell_id in self._held_handoffs or incarnation is None or actor is None:
             return AdmissionResult.CLOSED
         if (epoch := incarnation.epoch) is None:
             restart = self._actor_restarts.get(cell_id)
@@ -418,8 +434,8 @@ class CellReconcileCoordinator:
                 if restart is None:
                     actor = self._ensure_actor(cell_id)
                     restart = self._actor_restarts.get(cell_id)
-                if actor is not None and restart is None and cell_id not in self._quarantined:
-                    admission = actor.tell(command)
+                if actor is not None and restart is None and cell_id not in self._held_handoffs:
+                    admission = actor.tell(command, require_retained_mailbox=True)
                     if admission is AdmissionResult.CLOSED:
                         self._actor_state(cell_id)
                         restart = self._actor_restarts.get(cell_id)
@@ -545,18 +561,19 @@ class CellReconcileCoordinator:
             restart = self._actor_restarts.get(cell_id)
             if self._closed or self._host_closed or (restart is not None and restart.active):
                 return None
+            self._host.require_retained_mailbox_support()
             if restart is None or cell_id in self._actors:
                 old_actor = self._actors.get(cell_id) or self._host.find(RECONCILE_ACTOR_GROUP, cell_id)
                 restart = self._reserve_actor_stop(cell_id, old_actor)
-            restart.active = True
             self._actor_state(cell_id)
+            restart.active = True
 
         def submit(request: ReconcileRequest) -> AdmissionResult:
             with self._lock:
                 if self._closed or self._host_closed or self._actor_restarts.get(cell_id) is not restart:
                     return AdmissionResult.CLOSED
-                self._restart_authorizations[cell_id] = object()
-                self._quarantined.pop(cell_id, None)
+                restart.replacement_authorized = True
+                self._held_handoffs.pop(cell_id, None)
                 actor = self._ensure_actor(cell_id, owner=restart)
                 if actor is None:
                     return AdmissionResult.CLOSED
@@ -591,11 +608,16 @@ class CellReconcileCoordinator:
             restart = _ActorRestart(actor)
             self._actor_restarts[cell_id] = restart
         else:
+            if restart.old_actor is not actor:
+                restart.replacement_authorized = False
             restart.old_actor = actor
         return restart
 
     def _retire_empty_restart(self, cell_id: str, restart: _ActorRestart) -> None:
-        if not (restart.active or restart.old_actor or restart.has_index):
+        incarnation = self._incarnations.get(cell_id)
+        if not (restart.active or restart.old_actor or restart.has_index) and (
+            incarnation is None or incarnation.expected_generation is None
+        ):
             del self._actor_restarts[cell_id]
 
     def _finish_actor_stop(
@@ -612,24 +634,24 @@ class CellReconcileCoordinator:
         with self._lock:
             restart.active = False
             registration = self._readiness.get(cell_id)
+            resume = restart.has_index if probe is None else registration is not None and registration.probe == probe
             try:
-                if (
-                    stopped and self._actor_restarts.get(cell_id) is restart and restart.old_actor is actor
-                    and (probe is None or (registration is not None and registration.probe == probe))
-                ):
+                if stopped and resume and self._actor_restarts.get(cell_id) is restart and restart.old_actor is actor:
                     return self._resume_actor(cell_id)
                 return AdmissionResult.CLOSED
             finally:
                 self._queue_stop_recovery(cell_id, restart)
 
     def _queue_stop_recovery(self, cell_id: str, restart: _ActorRestart) -> None:
+        if self._closed or self._host_closed or restart.active or self._actor_restarts.get(cell_id) is not restart:
+            return
         incarnation = self._incarnations.get(cell_id)
-        if (
-            self._closed or self._host_closed or restart.active or cell_id in self._quarantined
-            or self._actor_restarts.get(cell_id) is not restart
-            or not restart.has_index
+        awaiting_generation = incarnation is not None and incarnation.expected_generation is not None
+        if not awaiting_generation and (
+            cell_id in self._held_handoffs or not restart.has_index
             or (restart.old_actor is None and incarnation is not None and incarnation.epoch is not None)
         ):
+            self._retire_empty_restart(cell_id, restart)
             return
         self._stop_recoveries[cell_id] = restart
         self._start_stop_recovery()
@@ -674,6 +696,8 @@ class CellReconcileCoordinator:
             if restart.active or self._actor_restarts.get(cell_id) is not restart:
                 return
             state = self._actor_state(cell_id)
+            if not restart.has_index:
+                return
             if state in (None, ActorState.STOPPED):
                 self._resume_actor(cell_id)
             if state is not ActorState.STOPPING or (actor := restart.old_actor) is None:
@@ -698,8 +722,7 @@ class CellReconcileCoordinator:
             self._readiness.clear()
             self._incarnations.clear()
             self._actor_restarts.clear()
-            self._quarantined.clear()
-            self._restart_authorizations.clear()
+            self._held_handoffs.clear()
             self._stop_recoveries.clear()
             recovery = self._stop_recovery_thread
             self._stop_recovery_cancel.set()
@@ -723,24 +746,20 @@ class CellReconcileCoordinator:
                 return existing
             if restart is not None and restart.active and restart is not owner:
                 return None
+            self._host.require_retained_mailbox_support()
             found = self._host.find(RECONCILE_ACTOR_GROUP, cell_id)
             if found is not None:
                 if restart is not None:
                     return None
                 self._actors[cell_id] = found
                 return found if self._actor_state(cell_id) is ActorState.RUNNING else None
-            incarnation = _ActorIncarnation(
-                rebuild_pending=bool(restart and restart.has_index),
-                authorization=self._restart_authorizations.get(cell_id),
-            )
+            incarnation = _ActorIncarnation(rebuild_pending=bool(restart and restart.has_index))
             spec = ActorSpec(
                 name=f"{RECONCILE_ACTOR_GROUP}-{cell_id}",
                 handler_factory=self._make_factory(cell_id, incarnation),
                 mailbox_capacity=MAILBOX_CAPACITY,
                 supervision_profile=STATE_AUTHORITY,
                 event_sink=self._make_event_sink(cell_id, incarnation),
-                undelivered_sink=lambda _, reason: self._observe_quarantine(cell_id, incarnation)
-                if reason == "quarantined" else None,
                 group=RECONCILE_ACTOR_GROUP,
                 key=cell_id,
             )
@@ -761,6 +780,7 @@ class CellReconcileCoordinator:
             self._incarnations[cell_id] = incarnation
             if restart is not None:
                 restart.old_actor = None
+                restart.replacement_authorized = False
                 if not restart.active:
                     self._resume_actor_mailbox(cell_id)
             return actor
@@ -789,9 +809,19 @@ class CellReconcileCoordinator:
                     self._retire_empty_restart(cell_id, restart)
                 incarnation.owns_document = True
 
-        def quarantined() -> bool:
+        def permits_handoff_work(epoch: str) -> bool:
             with self._lock:
-                return cell_id in self._quarantined
+                if (
+                    incarnation.expected_generation is not None
+                    and incarnation.built_epoch == epoch
+                    and self._incarnations.get(cell_id) is incarnation
+                    and (actor := incarnation.actor) is not None
+                    and self._actors.get(cell_id) is actor
+                ):
+                    status = actor.supervision_status()
+                    if status[0] is ActorState.RUNNING:
+                        self._apply_supervision_status(cell_id, actor, status)
+                return cell_id not in self._held_handoffs
 
         def factory() -> _CellReconcileHandler:
             handler = _CellReconcileHandler(
@@ -802,7 +832,7 @@ class CellReconcileCoordinator:
                 dequeue_documents=dequeue_documents,
                 begin_document=begin_document,
                 owns_document=lambda: incarnation.owns_document,
-                quarantined=quarantined,
+                permits_handoff_work=permits_handoff_work,
                 publish=self._publish_snapshot,
                 remember_cell=self._remember_cell,
                 get_rejected=self._get_rejected,
@@ -810,76 +840,78 @@ class CellReconcileCoordinator:
                 accept_readiness=self._accept_actor_readiness if self._readiness_observer is not None else None,
             )
             with self._lock:
+                if self._incarnations.get(cell_id) is incarnation and (actor := incarnation.actor) is not None:
+                    status = actor.supervision_status()
+                    self._apply_supervision_status(cell_id, actor, status)
+                    self._invalidate_actor_epoch(cell_id, incarnation)
+                    if status[0] is ActorState.RESTART_PENDING:
+                        incarnation.expected_generation = status[1] + 1
+                        restart = self._actor_restarts.setdefault(cell_id, _ActorRestart(None))
+                        self._queue_stop_recovery(cell_id, restart)
                 incarnation.built_epoch = handler.epoch
             return handler
 
         return factory
 
-    def _observe_quarantine(self, cell_id: str, incarnation: _ActorIncarnation, handle: ActorHandle | None = None) -> None:
-        with self._lock:
-            if (
-                not self._closed and incarnation.actor is not None
-                and incarnation.authorization is self._restart_authorizations.get(cell_id)
-                and (handle is None or handle == incarnation.actor.handle)
-            ):
-                self._mark_quarantined(cell_id, incarnation.actor.handle)
-
     def _make_event_sink(self, cell_id: str, incarnation: _ActorIncarnation) -> Callable[[ActorEvent], None]:
-        def sink(event: ActorEvent) -> None:
-            if event.kind is ActorEventKind.CHILD_QUARANTINED:
-                self._observe_quarantine(cell_id, incarnation, event.handle)
-            self._on_actor_event(cell_id, event)
+        return lambda event: self._on_actor_event(cell_id, incarnation, event)
 
-        return sink
-
-    def _on_actor_event(self, cell_id: str, event: ActorEvent) -> None:
+    def _on_actor_event(self, cell_id: str, incarnation: _ActorIncarnation, event: ActorEvent) -> None:
         if event.kind not in (
             ActorEventKind.CHILD_FAILED,
             ActorEventKind.CHILD_QUARANTINED,
             ActorEventKind.CHILD_STOPPED,
             ActorEventKind.CHILD_RESTARTED,
+            ActorEventKind.RESTART_SCHEDULED,
             ActorEventKind.COMMAND_COMPLETED,
             ActorEventKind.COMMAND_REJECTED,
         ):
             return
         with self._lock:
+            if self._closed or incarnation.actor is None or incarnation.actor.handle != event.handle:
+                return
             actor = self._actors.get(cell_id)
             restart = self._actor_restarts.get(cell_id)
             if event.kind is ActorEventKind.CHILD_STOPPED:
-                if actor is not None and actor.handle == event.handle:
-                    restart = self._reserve_actor_stop(cell_id, actor)
-                if restart is not None and (old_actor := restart.old_actor) is not None and old_actor.handle == event.handle:
-                    restart.recover_index()
-                    self._queue_stop_recovery(cell_id, restart)
+                stopping = actor or (restart.old_actor if restart is not None else None)
+                if stopping is not None and stopping.handle == event.handle:
+                    status = stopping.supervision_status()
+                    if status[1] == event.generation and status[0] in (ActorState.STOPPING, ActorState.STOPPED):
+                        self._apply_supervision_status(cell_id, stopping, status)
+                        restart = self._actor_restarts[cell_id]
+                        restart.recover_index()
+                        self._queue_stop_recovery(cell_id, restart)
                 return
-            incarnation = self._incarnations.get(cell_id)
-            if actor is None or incarnation is None or actor.handle != event.handle:
+            if actor is None or self._incarnations.get(cell_id) is not incarnation:
                 return
             registration = self._readiness.get(cell_id)
-            if event.kind is ActorEventKind.CHILD_RESTARTED:
-                if self._quarantined.get(cell_id) == event.handle:
-                    del self._quarantined[cell_id]
-                incarnation.pending_completions.clear()
-                incarnation.epoch = incarnation.built_epoch
-                incarnation.rebuild_pending = incarnation.owns_document or bool(restart and restart.restoring_index)
-                self._resume_actor_mailbox(cell_id)
-            elif event.kind in (ActorEventKind.COMMAND_COMPLETED, ActorEventKind.COMMAND_REJECTED):
+            if event.kind in (ActorEventKind.COMMAND_COMPLETED, ActorEventKind.COMMAND_REJECTED):
                 if (
                     incarnation.rebuild_pending or incarnation.pending_completions
                     or (restart is not None and restart.pending_index)
                     or (registration is not None and registration.retry_probe)
                 ):
                     self._resume_actor_mailbox(cell_id)
-            else:
-                incarnation.epoch = None
-                self._cancel_turn_recheck(cell_id)
-                incarnation.pending_completions.clear()
-                incarnation.rebuild_pending = False
-                self._actor_state(cell_id)
-                if registration is not None:
-                    registration.invalidate()
-                if restart is not None:
+                return
+            status = actor.supervision_status()
+            if status[1] != event.generation:
+                return
+            if event.kind is ActorEventKind.RESTART_SCHEDULED and status[2] != event.generation:
+                return
+            self._apply_supervision_status(cell_id, actor, status)
+            if event.kind is not ActorEventKind.CHILD_RESTARTED:
+                self._invalidate_actor_epoch(cell_id, incarnation)
+                if (restart := self._actor_restarts.get(cell_id)) is not None:
                     self._queue_stop_recovery(cell_id, restart)
+
+    def _invalidate_actor_epoch(self, cell_id: str, incarnation: _ActorIncarnation) -> None:
+        incarnation.epoch = None
+        self._cancel_turn_recheck(cell_id)
+        incarnation.pending_completions.clear()
+        incarnation.rebuild_pending = False
+        registration = self._readiness.get(cell_id)
+        if registration is not None:
+            registration.invalidate()
 
     def _get_last_cell(self, cell_id: str) -> Cell | None:
         with self._lock:

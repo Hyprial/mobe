@@ -70,7 +70,7 @@ class _StalledActor:
         self._queued = 0
         self.asked = threading.Event()
 
-    def tell(self, command: object) -> AdmissionResult:
+    def tell(self, command: object, *, require_retained_mailbox: bool = False) -> AdmissionResult:
         self.told.append(command)
         admission = self.admission
         if admission is AdmissionResult.ACCEPTED:
@@ -92,6 +92,9 @@ class _StalledActor:
             failures_in_window=0,
         )
 
+    def supervision_status(self) -> tuple[ActorState, int, int | None]:
+        return ActorState.RUNNING, 1, None
+
     def stop(self, _timeout: float = 1.0) -> bool:
         return True
 
@@ -99,6 +102,9 @@ class _StalledActor:
 class _Host:
     def __init__(self, actor: _StalledActor) -> None:
         self.actor = actor
+
+    def require_retained_mailbox_support(self) -> None:
+        self.actor.supervision_status()
 
     def find(self, _group: str, _key: str) -> None:
         return None
@@ -588,8 +594,9 @@ def hosted_index():
 
 
 @pytest.mark.parametrize("v2_processed", [False, True], ids=["undelivered", "processed"])
+@pytest.mark.parametrize("deliver_stop", [True, False], ids=["stop-delivered", "stop-dropped"])
 def test_native_index_replays_only_undelivered_revision_after_two_rebuilds(
-    hosted_index, monkeypatch: pytest.MonkeyPatch, v2_processed: bool
+    hosted_index, monkeypatch: pytest.MonkeyPatch, v2_processed: bool, deliver_stop: bool,
 ) -> None:
     from mobe.core.domain.cells.reconcile.actor import _CellReconcileHandler
     from mobe.core.domain.cells.reconcile.requests import ReconcileDocCommand
@@ -623,7 +630,8 @@ def test_native_index_replays_only_undelivered_revision_after_two_rebuilds(
             ):
                 completed.put_nowait(event.handle)
                 assert release_completion.wait(5.0)
-            sink(event)
+            if deliver_stop or event.kind is not ActorEventKind.CHILD_STOPPED:
+                sink(event)
 
         return on_event
 

@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use mobe_core::{CellState, RestartBudget, RestartPolicy};
 use pyo3::prelude::*;
 
+use crate::engine::Admission;
 use crate::events::EventSinks;
 use crate::handlers::HandlerFactory;
 use crate::pump::{AskOutcome, PumpMsg, WakeSignal};
@@ -95,6 +96,7 @@ pub(crate) struct CellInner {
     pub state: CellState,
     /// Monotone; increments exactly when the actor enters `running`.
     pub generation: u64,
+    pub last_quarantined_generation: Option<u64>,
     /// The canonical mailbox: survives restarts (CUS-01).
     pub queue: VecDeque<QueueEntry>,
     /// True while one handler execution is in progress (serial actor).
@@ -171,6 +173,46 @@ impl Cell {
 }
 
 impl Cell {
+    /// Admit external commands into the canonical mailbox (ADM-02/03).
+    /// Replay callers can decline admission into a mailbox cleared by isolation
+    /// while that generation is still current, including during reset.
+    pub(crate) fn external_admit(
+        &self,
+        entry: QueueEntry,
+        require_retained_mailbox: bool,
+    ) -> Admission {
+        {
+            let mut inner = lock(&self.inner);
+            match inner.state {
+                CellState::Stopping | CellState::Stopped | CellState::Quarantined => {
+                    return Admission::Closed;
+                }
+                CellState::Running | CellState::RestartPending => {}
+            }
+            if inner.draining
+                || (require_retained_mailbox
+                    && inner.last_quarantined_generation == Some(inner.generation))
+            {
+                return Admission::Closed;
+            }
+            if inner.queue.len() >= self.capacity {
+                return Admission::Overloaded;
+            }
+            inner.queue.push_back(entry);
+        }
+        self.wake();
+        Admission::Accepted
+    }
+
+    pub(crate) fn supervision_status(&self) -> (String, u64, Option<u64>) {
+        let inner = lock(&self.inner);
+        (
+            inner.state.as_str().to_string(),
+            inner.generation,
+            inner.last_quarantined_generation,
+        )
+    }
+
     pub(crate) fn snapshot_tuple(&self) -> (String, u64, usize, usize, u64) {
         let inner = lock(&self.inner);
         (

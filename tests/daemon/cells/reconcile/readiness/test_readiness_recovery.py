@@ -109,8 +109,10 @@ def test_supervised_handler_restores_revision_before_retained_index(hosted_index
         assert coordinator._get_last_cell(current.cell_id) is current and applied.empty()
 
 
-@pytest.mark.parametrize("source", ["event", "snapshot", "undelivered"])
-def test_observed_quarantine_survives_external_stop(hosted_index, monkeypatch, source):
+@pytest.mark.parametrize("source", [
+    "event", "snapshot", "undelivered", "stopped-actor", "reset", "reset-without-notice", "reset-without-restarted",
+])
+def test_discarded_index_survives_stop_or_reset(hosted_index, monkeypatch, source):
     host, coordinator, v1, v2 = hosted_index
     observer, quarantined, dead = SimpleQueue(), SimpleQueue(), SimpleQueue()
     monkeypatch.setattr(coordinator, "_readiness_observer", observer)
@@ -130,17 +132,21 @@ def test_observed_quarantine_survives_external_stop(hosted_index, monkeypatch, s
             return factory()
 
         def event(event):
+            if event.kind is ActorEventKind.RESTART_SCHEDULED and source == "reset-without-notice" and authorized.is_set():
+                raise RuntimeError("drop the reset scheduling notice")
             if event.kind is ActorEventKind.CHILD_FAILED:
+                return
+            if event.kind is ActorEventKind.CHILD_RESTARTED and source == "reset-without-restarted":
                 return
             if event.kind is ActorEventKind.CHILD_QUARANTINED:
                 if source == "event":
                     event_sink(event)
-                quarantined.put_nowait(event.handle)
+                quarantined.put_nowait((event, event_sink))
                 return
             event_sink(event)
 
         def undelivered(command, reason):
-            if reason == "quarantined" and source == "undelivered" and undelivered_sink is not None:
+            if reason == "quarantined" and (source == "undelivered" or source.startswith("reset")) and undelivered_sink is not None:
                 undelivered_sink(command, reason)
             if reason == "quarantined":
                 dead.put_nowait(command)
@@ -152,13 +158,27 @@ def test_observed_quarantine_survives_external_stop(hosted_index, monkeypatch, s
     monkeypatch.setattr(type(host), "spawn", observe_spawn)
     with _queued_handoff(host, coordinator, v1, v2, monkeypatch) as (worker, middle, fail, applied):
         fail.set()
-        assert quarantined.get(timeout=5.0) == middle.handle
+        old_event, old_sink = quarantined.get(timeout=5.0)
+        assert old_event.handle == middle.handle
         assert dead.get(timeout=5.0).cell is v2
         worker.join(5.0)
         assert not worker.is_alive() and middle.snapshot().state is ActorState.QUARANTINED
         probe = _readiness_probe(v1)
         if source == "snapshot":
             assert coordinator._probe_actor_readiness(probe) is AdmissionResult.CLOSED
+        if source.startswith("reset"):
+            authorized.set()
+            assert middle.reset()
+            assert applied.get(timeout=5.0)[:2] == (v2, frozenset({"w1"}))
+            wait_until(lambda: coordinator._stop_recovery_thread is None)
+            tail = replace(v2, revision=3)
+            coordinator.on_index([tail], recheck=("w2",))
+            assert applied.get(timeout=5.0)[:2] == (tail, frozenset({"w2"}))
+            assert middle.ask(object(), timeout=5.0).effective_revision == 3
+            assert applied.empty() and v1.cell_id not in coordinator._actor_restarts
+            assert coordinator._probe_actor_readiness(probe) is AdmissionResult.ACCEPTED
+            assert observer.get(timeout=5.0).receipt.actor_epoch == coordinator.snapshot(v1.cell_id).epoch
+            return
         effects = list(coordinator._effects_port.intents)
         assert middle.stop(5.0) and not middle.reset()
         other = _agent_cell(_agent_id("b"), cell_members={"w1": {}})
@@ -197,7 +217,11 @@ def test_observed_quarantine_survives_external_stop(hosted_index, monkeypatch, s
         assert records[2][0] is records[6][0] is conflict
         replacement = host.find(RECONCILE_ACTOR_GROUP, v1.cell_id)
         assert replacement is not None and replacement.handle not in actors
+        old_sink(old_event)
+        old_sink(replace(old_event, kind=ActorEventKind.CHILD_STOPPED))
         replacement.ask(object(), timeout=5.0)
+        current = coordinator._ensure_actor(v1.cell_id)
+        assert current is not None and current.handle == replacement.handle
         assert len(spawned) == len(actors) + 1 and applied.empty()
         assert coordinator._get_last_cell(v1.cell_id) == tail
         latest_effects = coordinator._effects_port.intents[len(effects):]
@@ -295,8 +319,8 @@ def test_second_restore_failure_resumes_the_dequeued_index_first(hosted_index, m
     assert old is not None
     tell = type(old).tell
 
-    def record_tell(actor, command):
-        admission = tell(actor, command)
+    def record_tell(actor, command, **options):
+        admission = tell(actor, command, **options)
         if isinstance(command, ReconcileDocCommand) and admission is AdmissionResult.ACCEPTED:
             admitted.append(command.cell.revision)
         return admission
@@ -400,8 +424,8 @@ def test_normal_supervision_retains_an_index_after_restore_fails(
     assert actor is not None
     tell, facts_for = type(actor).tell, coordinator._facts_port.facts_for
 
-    def record_tell(target, command):
-        admission = tell(target, command)
+    def record_tell(target, command, **options):
+        admission = tell(target, command, **options)
         if isinstance(command, ReconcileDocCommand) and admission is AdmissionResult.ACCEPTED:
             admitted.append((target.handle, command.cell.revision, command.recheck))
         return admission
@@ -476,10 +500,10 @@ def test_replacement_preserves_index_handoff_until_applied(hosted_index, monkeyp
             assert tell(actor, object()) is AdmissionResult.ACCEPTED
         assert actor.snapshot().queued == limit
 
-    def record_tell(actor, command):
+    def record_tell(actor, command, **options):
         if isinstance(command, ReconcileDocCommand) and command.cell is v3 and overflow and len(attempts) == 1:
             fill_mailbox(actor, MAILBOX_CAPACITY)
-        admission = tell(actor, command)
+        admission = tell(actor, command, **options)
         if isinstance(command, ReconcileDocCommand):
             attempts.append((command.cell, admission))
         return admission
@@ -554,8 +578,8 @@ def test_full_mailbox_reserves_effect_completion_before_index_replay(hosted_inde
                 raise RuntimeError("retire the epoch while its completion is held")
         return snapshot
 
-    def observe_tell(actor, command):
-        admission = tell(actor, command)
+    def observe_tell(actor, command, **options):
+        admission = tell(actor, command, **options)
         if isinstance(command, CompleteEffectCommand):
             attempts.append((command.completion.attempt_id, admission))
         if isinstance(command, (CompleteEffectCommand, ReconcileDocCommand)) and admission is AdmissionResult.ACCEPTED:
@@ -885,13 +909,13 @@ def test_native_readiness_replays_index_and_recheck_after_reserved_stop(
                 assert release_stop.wait(5.0)
             return stop(target, timeout)
 
-        def watch_index(target, command):
+        def watch_index(target, command, **options):
             if not isinstance(command, ReconcileDocCommand):
-                return tell(target, command)
+                return tell(target, command, **options)
             attempts.append((target.handle, command))
             admission = first_admission if len(attempts) == 1 else AdmissionResult.ACCEPTED
             if admission in (None, AdmissionResult.ACCEPTED):
-                admission = tell(target, command)
+                admission = tell(target, command, **options)
             admissions.put_nowait(admission)
             return admission
 
