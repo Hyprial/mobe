@@ -477,7 +477,7 @@ describe('Recap in the connected chat', () => {
       expectedTags: ['会议'],
       expectedEditedAtMs: NOW - 60_000,
       expectedPublishedAtMs: null,
-      expectedPublishedAtMs: null,
+
     }));
     const viewBtn = await within(card).findByRole('button', { name: '查看动态' });
     fireEvent.click(viewBtn);
