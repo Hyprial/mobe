@@ -11,6 +11,7 @@ import type { UserProviderCatalogResult, UserProviderSetEnabledParams } from '..
 import { Button, Icon, Switch } from '../../../../../components/primitives';
 import type { ProviderKeysActions } from '../../use-provider-keys-controller';
 import type { ProviderKeysViewModel, ProviderRowModel } from '../../provider-keys-view-model';
+import { PiSetup } from './PiSetup';
 import { ProviderEditor } from './settings/ProviderEditor';
 import { CredentialRow } from './CredentialRow';
 import { canSwitchTarget, catalogAllows } from './provider-capabilities';
@@ -63,7 +64,8 @@ export function ProviderDirectoryRow({
   const capability = catalog?.capabilities.find(item => item.provider === row.provider);
   const providerUnknown = !row.enabled && capability?.canSetEnabled === false && capability?.canImportKey === true;
   const stale = actions.credentialCheck?.providerStale(row.provider);
-  const switchDisabled = stale || writeBlocked || switchBusy || capability?.canSetEnabled === false;
+  const providerWriteBlocked = stale || writeBlocked || switchBusy;
+  const switchDisabled = providerWriteBlocked || capability?.canSetEnabled === false;
   const hasRemovePort = Boolean(actions.onAskRemove && model.canRemove);
   const canSwitchProvider = canSwitchTarget(catalog, Boolean(onSetEnabled), row.provider);
   const canAddAccount = catalogAllows(
@@ -104,7 +106,7 @@ export function ProviderDirectoryRow({
   };
 
   const openAddKey = () => {
-    if (writeBlocked) return;
+    if (providerWriteBlocked) return;
     if (canImportKey && actions.onOpenAdd) {
       actions.onOpenAdd({ provider: row.provider, method: 'api-key', keepExisting: true });
       return;
@@ -200,7 +202,7 @@ export function ProviderDirectoryRow({
           <p className="model-provider__group-empty">暂无 API Key</p>
         )}
         <div className="model-provider__group-footer">
-          <Button variant="ghost" size="sm" disabled={writeBlocked} onClick={openAddKey}>
+          <Button variant="ghost" size="sm" disabled={providerWriteBlocked} onClick={openAddKey}>
             再添加一把 Key
           </Button>
         </div>
@@ -274,6 +276,10 @@ export function ProviderDirectoryRow({
               <dt>ID</dt><dd>{row.provider}</dd>
               {detail.protocols?.length ? <><dt>协议</dt><dd>{detail.protocols.map((id) => PROTOCOLS[id]).join(' · ')}</dd></> : null}
             </dl>
+            {actions.pi && !detail.subscription && model.dialog === null && !model.refreshing && (
+              <PiSetup key={row.provider} ports={actions.pi} provider={row.provider}
+                authorize={canImportKey && !providerWriteBlocked ? openAddKey : undefined} />
+            )}
             {panel}
           </ProviderEditor>
         ) : panel

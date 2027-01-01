@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Icon } from '../../../../../components/primitives';
 import type { UserProviderModelsResult } from '../../../../../client/generated/types';
-import { GatewayConsent, ProviderIcon, useGatewayConsent, type ProviderAccountsApi } from '../../../../model';
-import { INVALID_CATALOG, describeCatalogFailure } from './failure';
+import {
+  GatewayConsent, INVALID_CATALOG, ProviderIcon, describeCatalogFailure, useGatewayConsent, type ProviderAccountsApi,
+} from '../../../../model';
 import type { AgentModelHarness, HarnessModelPorts } from '../../api/model-binding';
 import './model-picker.css';
 

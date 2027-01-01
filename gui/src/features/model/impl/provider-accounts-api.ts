@@ -100,6 +100,7 @@ export interface ImportKeyInput {
 }
 
 export interface ProviderAccountsApi {
+  readonly models?: GeneratedClient['user']['provider']['models'];
   readonly tools?: Pick<GeneratedClient['user']['provider']['tools'], 'inspect'>
     & Partial<Omit<GeneratedClient['user']['provider']['tools'], 'inspect'>>;
   readonly list: (signal?: AbortSignal, permission?: 'allow-start') => Promise<readonly ProviderEntry[]>;
@@ -356,6 +357,7 @@ export function createProviderAccountsApi(input: ProviderAccountsInput): Provide
     }),
   };
 
+  if (can('user.provider.models', provider.models)) api.models = provider.models;
   const tools = provider.tools;
   if (can('user.provider.tools.inspect', tools?.inspect)) {
     const canInstall = can('user.provider.tools.install', tools.install)
