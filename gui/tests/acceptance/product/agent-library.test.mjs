@@ -758,7 +758,17 @@ for (const split of [undefined, {}]) {
       assert.deepEqual(navigation.clicks, ['资料库', '运行设置', '平台接入']);
     });
   }
+  test('F18.02 the ' + layout + ' button can recover one frame after the receipt', async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, ['original'], [], { navigation, split, disabled: true, transition: true });
+    assert.equal(result.recovery, 'PASS');
+    assert.deepEqual(navigation.clicks, ['资料库', '运行设置', '平台接入']);
+  });
   for (const [reason, first, atClick, later, verdict] of [
+    ['exchanged response IDs', [
+      { status: 200, envelope: {}, headers: { 'x-mobe-request-id': 'receipt-2' } },
+      { status: 200, envelope: {}, headers: { 'x-mobe-request-id': 'receipt-1' } },
+    ], null, [], 'BLOCKED'],
     ['missing timing for another read', ['original'], { ...delayed, noTiming: true }, [], 'BLOCKED'],
     ['failed read without timing', ['original'], { status: 503, noTiming: true }, [], 'FAIL'],
     ['missing timing after leaving', ['original'], null, [{ status: 200, envelope: {}, noTiming: true }], 'BLOCKED'],

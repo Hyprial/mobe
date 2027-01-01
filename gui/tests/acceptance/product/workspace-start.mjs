@@ -43,7 +43,7 @@ const stopInstruction = /先\s*停止|停止\s*(?:运行\s*)?(?:Agent\s*)?[之�
 
 const anotherService = '(?:其他|其它|其余|别的)(?:服务|进程|Agent)';
 const optionalStop = '(?:无需|无须|不必|不用|不需要?|(?:可(?:以)?)?不)';
-const stopVerb = '停(?:止|掉|下)?';
+const stopVerb = '(?:先)?停(?:止|掉|下)?';
 const unrelatedStop = new RegExp(
   '^(?:' + optionalStop + stopVerb + anotherService + '|' + anotherService + optionalStop + stopVerb + ')$', 'iu',
 );
@@ -52,7 +52,7 @@ const otherRunning = new RegExp('^' + anotherService + '(?:也|仍)?(?:可(?:以
 
 function conflictingAdvice(part) {
   if (unrelatedStop.test(part) || otherRunning.test(part)) return false;
-  return /停|(?:可(?:以)?|允许|能|照常)(?:继续|保持|照常)运行/u.test(part);
+  return /停|(?:可(?:以)?|允许|能|照常)(?:继续|保持|照常)运行|(?:继续|保持|照常)运行即可/u.test(part);
 }
 
 const readOnlyState = /^(?:(?:当前|本)?Agent)?(?:运行[中时]|运行期间)?(?:当前)?(?:工作)?(?:目录|路径)(?:为?只读|不可编辑)$/iu;
@@ -89,11 +89,19 @@ export function workspaceGuidance(region) {
   if (!labels.length) return Array.from(region.children, text).filter(Boolean).join('。');
   if (labels.length !== 1) return '';
   const label = labels[0];
-  const field = label.parentElement;
-  const description = Array.from(field.children).filter(node => !node.matches('dt,dd'));
+  const field = label.parentElement.matches('dl') ? label : label.parentElement;
+  const description = [];
+  const value = field === label ? label.nextElementSibling : field.querySelector('dd');
+  const collect = node => {
+    if (node === label) return;
+    if (node === value && node.matches('dd')) {
+      description.push(...node.querySelectorAll(':scope > p,:scope > [role="status"],:scope > [role="note"]'));
+    } else description.push(node);
+  };
+  if (field !== label) Array.from(field.children).forEach(collect);
   for (let node = field.nextElementSibling; node; node = node.nextElementSibling) {
     if (node.matches('dt') || node.querySelector('dt')) break;
-    if (!node.matches('dd')) description.push(node);
+    collect(node);
   }
   return description.map(text).filter(Boolean).join('。');
 }
@@ -109,7 +117,8 @@ export function stoppedGuide(text) {
     return fragment;
   }).join('').replace(/。+/gu, '。');
   if (!value || !/(?:目录|路径)/u.test(value)) return false;
-  const stop = stopInstruction.exec(value);
+  const target = value.replace(/[^，,。；;！!]+/gu, part => unrelatedStop.test(part) ? ' '.repeat(part.length) : part);
+  const stop = stopInstruction.exec(target);
   if (!stop) return false;
   const before = value.slice(0, stop.index);
   const prefix = before.split(/[。；;！!]/u);

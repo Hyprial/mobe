@@ -5,7 +5,10 @@ import { delay } from '../support/home.mjs';
 import { button, product } from './journey.mjs';
 import { agents, edit, panel, tab } from './agent-setup.mjs';
 import { binding, channel, sentinel } from './channel-fixture.mjs';
-import { accessNames, accessReceipt, originalAccess, panelAccess, libraryMode, libraryRequest, libraryResult, libraryView, observeSecret, receiptId } from './library-evidence.mjs';
+import {
+  accessNames, accessReceipt, originalAccess, panelAccess, libraryMode, libraryRequest, libraryResult,
+  libraryView, observeSecret, receiptId,
+} from './library-evidence.mjs';
 
 const model = 'library-model-test';
 const method = 'agent.library.list';
@@ -64,11 +67,12 @@ async function observeEditor(page, endpoint, original) {
   let count = 0, clicked, latest;
   const library = new URL('/daemon/request/' + method, endpoint).href;
   const requests = new Map();
-  const settledAtClick = (atView, reads = atView) => {
+  const settledAtClick = (atView, allReads) => {
     if (!Number.isFinite(clicked) || clicked <= 0 || !atView.length) return false;
+    const reads = allReads ?? atView;
     const timing = new Map();
     for (const [id, { sent, finished, main, receipt }] of requests) {
-      if (reads === atView && sent > clicked) continue;
+      if (!allReads && sent > clicked) continue;
       if (!id || !main || !receipt || timing.has(receipt) || !Number.isFinite(sent) || sent <= 0 ||
           !Number.isFinite(finished) || sent >= finished) return false;
       timing.set(receipt, { sent, finished });
@@ -76,6 +80,7 @@ async function observeEditor(page, endpoint, original) {
     if (timing.size !== reads.length) return false;
     return reads.every(read => {
       const id = receiptId(read);
+      if (read.requestIdHeader && read.requestIdHeader !== id) return false;
       const event = timing.get(id);
       timing.delete(id);
       return event && (atView.includes(read) ? event.finished < clicked : event.sent > clicked);
@@ -246,7 +251,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
         await safe();
         const settled = atView.length > 0 && reads.length === atView.length &&
           atView.every((read, i) => read === reads[i] && !read.pending);
-        if (mode !== 'available' || contradictsEmpty(view) || view.short || view.empty && view.selected && settled) break;
+        if (mode !== 'available' || contradictsEmpty(view) || view.short || view.empty && view.selected && view.settingsLink && settled) break;
         if (attempt >= 85 || performance.now() >= deadline) break;
         await delay(100);
       }

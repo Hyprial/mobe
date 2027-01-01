@@ -346,3 +346,19 @@ for (const suffix of ['其他服务可以继续运行。', '其他服务不用�
     test('a conditional instruction accepts the separate sentence ' + text, () => assert.ok(stoppedGuide(text)));
   }
 }
+
+for (const [extra, valid] of [
+  ['其他服务无需先停止。', true], ['无需先停止其他服务。', true], ['当前 Agent 继续运行即可。', false],
+  ['工作目录可在运行中修改。', false], ['其他服务可以继续运行。', true],
+]) for (const reversed of [true, false]) {
+  test('directory descriptions after the value, reverse=' + reversed + extra, () => {
+    const instruction = '若要更改工作目录，请先停止 Agent。';
+    const parts = ['<div role="status">' + instruction + '</div>', '<dd><p>' + extra + '</p></dd>'];
+    const detail = (reversed ? parts.reverse() : parts).join('');
+    const guide = readInstructions('<dl><div><dt>工作目录</dt><dd>/work</dd></div>' + detail +
+      '<div><dt>凭据</dt><dd>不用停</dd></div></dl>', true);
+    assert.equal(stoppedGuide(reversed ? extra + instruction : instruction + extra), valid);
+    assert.ok(guide.includes(extra) && !guide.includes('/work'));
+    assert.equal(stoppedGuide(guide), valid);
+  });
+}
