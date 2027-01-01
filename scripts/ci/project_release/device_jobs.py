@@ -6,7 +6,7 @@ Artifacts are scoped to a single run attempt. Rerun the entire workflow to
 produce a new batch; do not combine individual job retries across attempts.
 
 Targeted module runs can check both installations before the first adapter
-lands. Daily runs reserve two Macs only for registered work. A job can fail
+lands. Daily runs dispatch the pair only for registered work. A job can fail
 during key cleanup. Signal uploads only after validating and writing the
 receipt. A failed matrix retains failures but no passes.
 """
@@ -27,7 +27,11 @@ from .lab import entry
 
 
 def selected(info: dict) -> list[catalog.Case]:
-    return [c for c in catalog.load(info["suite"]) if c.pair_test]
+    return [
+        case
+        for case in catalog.load(info["suite"])
+        if case.pair_test and (not info.get("managed") or case.code in entry.DESKTOP)
+    ]
 
 
 def lab_active(info: dict) -> bool:
@@ -52,8 +56,7 @@ def validate(info: dict) -> None:
         raise ValueError("wrong pair mode")
     if info.get("managed"):
         managed.check_dispatch()
-        if info["suite"] not in managed.SUITES:
-            raise ValueError("not a managed desktop module")
+        managed.check_selection(info["suite"], info["sha"])
     if info["batch"] != packages.batch(info):
         raise ValueError("different package batch")
     if not info.get("gate") or info["installed"]["source"] != info["sha"]:
@@ -68,11 +71,22 @@ def stage(work: Path) -> None:
         info["local_sessions"] = sessions.probe(work)
         cli.save(folder / "identity.json", info)
         print("E2E-033 local three-session environment", info["local_sessions"])
+        if managed.daily() and (
+            not info.get("managed") or not managed.available(starting=False)
+        ):
+            info["pair_unavailable"] = (
+                "双机预留已过期"
+                if info.get("managed")
+                else "双机未就绪，或同批提交和安装包未获准入"
+            )
+            cli.save(folder / "identity.json", info)
+            print("::warning::" + info["pair_unavailable"])
+            return
     cases = catalog.load(info["suite"])
     diagnostics = info["suite"] != "all" and any(
         c.code in catalog.PAIRED for c in cases
     )
-    if not diagnostics and not any(c.pair_test for c in cases):
+    if not diagnostics and not selected(info):
         return
     evidence = folder / "results.json"
     if catalog.digest(evidence) != (work / "finished").read_text():
@@ -80,6 +94,8 @@ def stage(work: Path) -> None:
     plan = work / "handoff.json"
     cli.save(plan, {"identity": info, "single": cli.read(evidence)})
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+        if info.get("managed"):
+            print("managed=true", file=out)
         print("digest=" + catalog.digest(plan), file=out)
 
 

@@ -22,7 +22,7 @@ import {
 } from '../../../src/features/settings';
 import { renderWithNotifications } from '../../support/notify-harness';
 
-type Created = { pairingLink: string; shortCode: string; expiresAtMs: number; introCode: string };
+type Created = { generation: number; targetHost: string; pairingCode: string; pairingId?: string; pairingLink: string; shortCode: string; expiresAtMs: number; introCode: string };
 const created = contractExamples('mobile.pair.create').find((e) => e.name === 'created')!.result as unknown as Created;
 const waiting = contractExamples('mobile.pair.status').find((e) => e.name === 'phone-waiting')!.result as unknown as MobilePairingStatus;
 const empty = contractExamples('mobile.pair.status').find((e) => e.name === 'no-phones')!.result as unknown as MobilePairingStatus;
@@ -74,7 +74,10 @@ describe('MobilePairingDialog', () => {
   it('shows the QR, the grouped short code and a countdown, then offers 重新生成 after expiry', async () => {
     const base = await mockApi();
     let nowMs = created.expiresAtMs - 300_000;
-    const api: MobilePairingApi = { ...base, status: vi.fn(async () => empty) };
+    const unclaimed: MobilePairingStatus = { ...empty, pending: {
+      ...waiting.pending!, pairingId: created.pairingId, clientPublic: null, requestId: null, expiresAtMs: created.expiresAtMs,
+    } };
+    const api: MobilePairingApi = { ...base, status: vi.fn(async () => unclaimed).mockResolvedValueOnce(empty) };
     renderWithNotifications(<MobilePairingDialog open api={api} onClose={vi.fn()} now={() => nowMs} />);
     const dialog = await screen.findByRole('dialog', { name: '连接手机' });
     await waitFor(() => expect(within(dialog).getByText('还没有配对的手机。')).toBeTruthy());
@@ -99,19 +102,23 @@ describe('MobilePairingDialog', () => {
     const base = await mockApi();
     const confirm = vi.fn(base.confirm!);
     const api: MobilePairingApi = { ...base, confirm };
-    renderWithNotifications(<MobilePairingDialog open api={api} onClose={vi.fn()} now={() => waiting.pending!.expiresAtMs - 120_000} />);
+    renderWithNotifications(<MobilePairingDialog open api={api} onClose={vi.fn()} identity={<p>电脑「工作台」 · 账号「测试账号」</p>}
+      now={() => waiting.pending!.expiresAtMs - 120_000} />);
     const prompt = await screen.findByRole('dialog', { name: '允许手机连接？' });
     expect(prompt.textContent).toContain('允许「Pixel 8」连接这台电脑？');
     expect(prompt.textContent).toContain('2:00 后过期');
+    expect(prompt.textContent).toContain('电脑「工作台」 · 账号「测试账号」');
     expect(prompt.textContent).not.toContain('nodekey:');
     fireEvent.click(within(prompt).getByRole('button', { name: '允许' }));
-    await waitFor(() => expect(confirm).toHaveBeenCalledWith(waiting.pending!.clientPublic));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(waiting.pending!.clientPublic, waiting.pending!.pairingId));
   });
 
   it('keeps a way back after 稍后决定 and lists the paired phone with 撤销', async () => {
     const base = await mockApi();
     const revoke = vi.fn(base.revoke!);
-    const api: MobilePairingApi = { ...base, revoke };
+    const api: MobilePairingApi = { ...base, revoke, status: async () => ({
+      ...waiting, pending: { ...waiting.pending!, expiresAtMs: Date.now() + 60_000 },
+    }) };
     renderWithNotifications(<MobilePairingDialog open api={api} onClose={vi.fn()} />);
     const prompt = await screen.findByRole('dialog', { name: '允许手机连接？' });
     fireEvent.click(within(prompt).getByRole('button', { name: '稍后决定' }));
@@ -145,5 +152,144 @@ describe('MobilePairingDialog', () => {
     const mock = await connectContractMock({ scenario: 'error', cases: { 'mobile.pair.create': 'forwarding-unavailable' } });
     const api = createMobilePairingApi({ client: mock.connection.client, methodAccess: mock.connection.methodAccess })!;
     await expect(api.create()).rejects.toMatchObject({ code: 'FORWARDING_UNAVAILABLE' });
+  });
+});
+
+describe('电脑核对本轮手机申请', () => {
+  const first = '1'.repeat(32);
+  const second = '2'.repeat(32);
+  const phone = (pairingId: string): MobilePairingStatus => ({
+    ...waiting, pending: { ...waiting.pending!, pairingId, expiresAtMs: Date.now() + 120_000 },
+  });
+  const dialog = () => screen.findByRole('dialog', { name: '允许手机连接？' });
+
+  it('uses the generated reject method with the displayed phone and pairingId', async () => {
+    const mock = await connectContractMock({ scenario: 'success' });
+    const { client, methodAccess } = mock.connection;
+    const api = createMobilePairingApi({ client, methodAccess })!;
+    const reject = vi.spyOn(client.mobile.pair, 'reject');
+    const clientPublic = waiting.pending!.clientPublic!;
+    await expect(api.reject!(clientPublic, first)).resolves.toEqual({ rejected: true, pairingId: first });
+    expect(reject).toHaveBeenCalledExactlyOnceWith({ clientPublic, pairingId: first });
+    reject.mockResolvedValueOnce({ rejected: true, pairingId: first });
+    await expect(api.reject!(clientPublic, second)).rejects.toMatchObject({ code: 'MOBILE_PAIRING_RESULT_INVALID' });
+  });
+
+  it('retires the old allow button before the same phone claims another code', async () => {
+    const base = await mockApi();
+    const status = vi.fn(async () => phone(second)).mockResolvedValueOnce(phone(first));
+    const confirm = vi.fn(base.confirm!);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    renderWithNotifications(<MobilePairingDialog open api={{ ...base, status, confirm }} onClose={vi.fn()} />);
+    const oldButton = within(await dialog()).getByRole('button', { name: '允许' });
+    oldButton.focus();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(oldButton.isConnected).toBe(false);
+    fireEvent.click(oldButton);
+    expect(confirm).not.toHaveBeenCalled();
+    fireEvent.click(within(await dialog()).getByRole('button', { name: '允许' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledExactlyOnceWith(waiting.pending!.clientPublic, second));
+  });
+
+  it('hides an invalidated code when another window finishes the request', async () => {
+    const base = await mockApi();
+    const session = { ...created, pairingId: first, expiresAtMs: Date.now() + 120_000 };
+    const unclaimed = { ...empty, pending: { ...phone(first).pending!, clientPublic: null, requestId: null } };
+    const status = vi.fn(async () => empty).mockResolvedValueOnce(empty).mockResolvedValueOnce(unclaimed);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    renderWithNotifications(<MobilePairingDialog open api={{ ...base, status, create: async () => session }} onClose={vi.fn()} />);
+    await screen.findByText('还没有配对的手机。');
+    fireEvent.click(screen.getByRole('button', { name: '配对手机' }));
+    await screen.findByRole('img', { name: '配对二维码' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(screen.queryByRole('img', { name: '配对二维码' })).toBeNull();
+  });
+
+  it('stops offering a decision on an expired request even if a stale status still shows it', async () => {
+    const base = await mockApi();
+    const status = vi.fn(async () => ({ ...waiting, pending: { ...waiting.pending!, pairingId: first, expiresAtMs: Date.now() - 1 } }));
+    renderWithNotifications(<MobilePairingDialog open api={{ ...base, status }} onClose={vi.fn()} />);
+    await screen.findByText('iPhone 15');
+    expect(screen.queryByRole('button', { name: '允许' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '拒绝' })).toBeNull();
+  });
+
+  it('never treats a malformed pairingId as a legacy request', async () => {
+    const base = await mockApi();
+    renderWithNotifications(<MobilePairingDialog open api={{ ...base, status: async () => phone('bad') }} onClose={vi.fn()} />);
+    await screen.findByText('iPhone 15');
+    expect(screen.queryByRole('button', { name: '允许' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '拒绝' })).toBeNull();
+  });
+
+  it('rejects the displayed request once, retires the code and offers a new one', async () => {
+    const base = await mockApi();
+    const status = vi.fn(async () => empty).mockResolvedValueOnce(phone(first));
+    const reject = vi.fn(async () => ({ rejected: true as const, pairingId: first }));
+    const confirm = vi.fn(base.confirm!);
+    const api: MobilePairingApi = { ...base, status, reject, confirm };
+    renderWithNotifications(<MobilePairingDialog open api={api} onClose={vi.fn()} />);
+    fireEvent.click(within(await dialog()).getByRole('button', { name: '拒绝' }));
+    await screen.findByText(/已拒绝「Pixel 8」/);
+    expect(reject).toHaveBeenCalledExactlyOnceWith(waiting.pending!.clientPublic, first);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole('img', { name: '配对二维码' })).toBeNull();
+    expect(screen.getByRole('button', { name: '重新生成' })).toBeTruthy();
+  });
+
+  it('asks again on a fresh code for the same phone and pins approval to that round', async () => {
+    const base = await mockApi();
+    const status = vi.fn(async () => phone(second)).mockResolvedValueOnce(phone(first));
+    const confirm = vi.fn(base.confirm!);
+    const api = { ...base, status, confirm };
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    renderWithNotifications(<MobilePairingDialog open api={api} onClose={vi.fn()} />);
+    fireEvent.click(within(await dialog()).getByRole('button', { name: '稍后决定' }));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: '允许手机连接？' })).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    fireEvent.click(within(await dialog()).getByRole('button', { name: '允许' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledExactlyOnceWith(waiting.pending!.clientPublic, second));
+  });
+
+  it('does not restore a dismissed request from a late read after rejection', async () => {
+    const base = await mockApi();
+    let resolve!: (value: MobilePairingStatus) => void;
+    const status = vi.fn(async () => empty).mockResolvedValueOnce(phone(first))
+      .mockReturnValueOnce(new Promise<MobilePairingStatus>(done => { resolve = done; }));
+    const reject = vi.fn(async () => ({ rejected: true as const, pairingId: first }));
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    renderWithNotifications(<MobilePairingDialog open api={{ ...base, status, reject }} onClose={vi.fn()} />);
+    const prompt = await dialog();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    fireEvent.click(within(prompt).getByRole('button', { name: '拒绝' }));
+    await screen.findByText(/已拒绝/);
+    await act(async () => { resolve(phone(first)); });
+    expect(screen.queryByRole('dialog', { name: '允许手机连接？' })).toBeNull();
+  });
+
+  it('reports unknown outcomes, rereads and never resends the decision', async () => {
+    const base = await mockApi();
+    const status = vi.fn(async () => empty).mockResolvedValueOnce(phone(first));
+    const reject = vi.fn(async () => { throw new MobilePairingError('TIMEOUT', 'unknown', 'mobile.pair.reject'); });
+    renderWithNotifications(<MobilePairingDialog open api={{ ...base, status, reject }} onClose={vi.fn()} />);
+    fireEvent.click(within(await dialog()).getByRole('button', { name: '拒绝' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('结果未知');
+    expect(screen.queryByText(/已拒绝/)).toBeNull();
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(reject).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps legacy confirmation without inventing a rejection', async () => {
+    const base = await mockApi();
+    const confirm = vi.fn(base.confirm!);
+    const legacy = { ...waiting, pending: { ...waiting.pending!, pairingId: undefined, expiresAtMs: Date.now() + 60_000 } };
+    const api = { ...base, confirm, status: vi.fn(async () => legacy) };
+    renderWithNotifications(<MobilePairingDialog open api={api} onClose={vi.fn()} />);
+    const prompt = await dialog();
+    expect(within(prompt).queryByRole('button', { name: '拒绝' })).toBeNull();
+    expect(within(prompt).getByText('选择「稍后决定」只会收起提示，配对请求仍在等待确认。')).toBeVisible();
+    fireEvent.click(within(prompt).getByRole('button', { name: '允许' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledExactlyOnceWith(waiting.pending!.clientPublic));
   });
 });

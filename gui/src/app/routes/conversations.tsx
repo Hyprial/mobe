@@ -48,9 +48,10 @@ import {
   usePersonPanel,
   type ConversationPorts,
 } from '../../features/chat';
-import { SearchView, useSearchController } from '../../features/chat-search';
-import { useJoinOrCreate } from '../../features/org';
+import { MessageLookup, SearchView, useSearchController } from '../../features/chat-search';
+import { resolveViewedOrgId, useJoinOrCreate, useOrgDomain } from '../../features/org';
 import { useCallback, useRef } from 'react';
+import { localUserAddress } from '../../lib/user-address';
 import { unavailableNotice } from '../../components/notifications';
 import type { ChatRoute, GuiRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
@@ -77,7 +78,11 @@ function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
     if (next.page === 'chat' && (next.conversationId || next.draftId) && !inGroup.current) moveChat(next);
     else open(next);
   }, [moveChat, open]);
+  const { snapshot } = useOrgDomain();
+  const owner = localUserAddress(ctx.state.sessionIdentity);
   const chat = useChatController({
+    draftOrg: owner && owner === ctx.capabilities.chatDrafts?.store.localOwner && snapshot.status === 'ready' && snapshot.orgs
+      ? JSON.stringify([resolveViewedOrgId(ctx.shell.currentOrgId, snapshot)]) : null,
     capabilities: ctx.capabilities,
     route,
     navigate,
@@ -91,7 +96,17 @@ function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
   inGroup.current = chat.model.subject?.kind === 'group';
   const application = usePeerApplication({ capabilities: ctx.capabilities, currentOrgId: ctx.shell.currentOrgId,
     subject: chat.model.subject, people: ctx.ports?.people });
-  return <ChatView {...chat} application={application} />;
+  const memory = ctx.shell.lookupMemory;
+  const destination = memory?.destination;
+  const back = ctx.authenticated && destination && destination.id === route.conversationId
+    && destination.messageId === route.focusMessageId ? (
+      <MessageLookup returning key={JSON.stringify([ctx.shell.currentOrgId, ctx.capabilities.chatSession?.actor,
+        ctx.capabilities.chatSession?.generation, destination.groupId, destination.id, destination.messageId])}
+        read={ctx.capabilities.messageRead} groups={ctx.capabilities.groupChatRead} groupId={destination.groupId}
+        memory={memory} watch={ctx.capabilities.watchGroupList}
+        onOpen={(conversationId, focusMessageId) => ctx.shell.navigate({ page: 'chat', conversationId, focusMessageId })} />
+    ) : null;
+  return <ChatView {...chat} application={application} focusRequest={route} returnSearch={back} />;
 }
 
 function ChatNewRoute({ ctx }: { readonly ctx: Ctx }) {
@@ -147,12 +162,18 @@ function GroupPanelRoute({ ctx, conversationId, startAdding }: { ctx: Ctx; conve
   const avatarShown = usePageAvailable('avatar');
   const view = useGroupPanel({ conversationId, startAdding, currentOrgId: ctx.shell.currentOrgId, capabilities: ctx.capabilities, ports: ctx.ports, canCall: ctx.canCall,
     canChangeAvatar: avatarShown, navigate: ctx.shell.navigate, openPanel: ctx.shell.openPanel, notify: ctx.shell.notify });
-  return <GroupPanel {...view} />;
+  return <GroupPanel {...view} search={<MessageLookup key={JSON.stringify([ctx.shell.currentOrgId, conversationId, ctx.capabilities.chatSession?.generation])}
+    groupId={conversationId} groups={ctx.capabilities.groupChatRead} watch={ctx.capabilities.watchGroupList}
+    memory={ctx.shell.lookupMemory} onOpen={(id, focusMessageId) => {
+      ctx.shell.openPanel(null);
+      ctx.shell.navigate({ page: 'chat', conversationId: id, focusMessageId });
+    }} />} />;
 }
 
 function PersonPanelRoute({ ctx, userId }: { readonly ctx: Ctx; readonly userId: string }) {
   const view = usePersonPanel({ userId, capabilities: ctx.capabilities, ports: ctx.ports, openPanel: ctx.shell.openPanel });
-  return <PersonPanel {...view} />;
+  const chat = usePageAvailable('chat');
+  return <PersonPanel {...view} chatShell={chat && ctx.capabilities.chatSession && ctx.capabilities.chatSend ? ctx.shell : undefined} />;
 }
 
 function useChatEntryAvailable({ capabilities }: AvailabilityContext<ConversationPorts>): boolean {

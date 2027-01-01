@@ -21,6 +21,7 @@
  *   result is unknown until it is dismissed. A direct chat may send again after an unknown result; its old key is
  *   settled by lookup, never by a resend.
  */
+import type { RecheckMessage } from './message/recheck-message';
 import type { RecapDraft } from '../../chat-channels';
 import type { AvatarSubject } from '../../../components/avatar';
 import type { ConversationMessage } from '../../../state/gui-view-model';
@@ -86,7 +87,7 @@ export interface ComposerSendOptions {
 }
 
 export interface ChatTabs {
-  readonly items: readonly { id: string; label: string }[];
+  readonly items: readonly { id: string; label: string; title?: string }[];
   readonly selected: string;
   readonly select: (id: string) => void;
   readonly add?: () => void;
@@ -98,12 +99,15 @@ export interface ChatTabs {
 
 export interface ChatActions extends RecapActions {
   readonly tabs?: ChatTabs;
+  readonly messageScope?: string;
+  readonly onRecheck?: RecheckMessage;
   readonly assistantOwner?: string;
   readonly onCreateAssistant?: (task: 'todo' | 'packing') => void;
   readonly onSend?: (draft: string, options?: ComposerSendOptions) => void;
   readonly onDraftChange: (draft: string, caret?: number, replaced?: readonly [number, number]) => void;
   readonly onRecapDraftChange?: (draft: RecapDraft) => void;
   readonly onLoadOlder?: () => void;
+  readonly latestReadableId?: string;
   readonly onLatestVisible?: () => void;
   readonly onRetryRead?: () => void;
   /** The organisation's contacts, offered to a reader who was removed from the group. */

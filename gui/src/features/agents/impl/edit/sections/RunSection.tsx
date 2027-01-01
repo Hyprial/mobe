@@ -1,7 +1,7 @@
 /**
  * Decision record (GUI rework P2, 2026-12-09; P2-plan §1.4, owner decisions #10, #12):
  * - 运行 holds what only this machine uses and is never written into the cell.
- * - The working directory is typed when creating and read-only afterwards.
+ * - The working directory is typed when creating, or while an owned stopped local Agent is being prepared to start.
  * - The credential row names the shared gateway account; it links to the device page only when that page is
  *   reachable, and its label is 「网关账号」 so it never collides with the shell's 「设备」 control.
  * - 「创建后立即启动」 appears only while creating a draft that has a harness member.
@@ -22,7 +22,7 @@ export function RunSection({ run, actions }: RunSectionProps) {
       <p className="agent-edit__lead">只在这台机器上生效的设置，不写进 cell。</p>
       <section className="agent-edit__group" aria-labelledby={`${id}-local`}>
         <h2 id={`${id}-local`} className="agent-edit__group-title">本机运行</h2>
-        {run.cwdEditable ? (
+        {run.cwdVisible && run.cwdEditable ? (
           <Field label="工作目录" htmlFor={`${id}-cwd`}>
             <input
               id={`${id}-cwd`}
@@ -36,12 +36,12 @@ export function RunSection({ run, actions }: RunSectionProps) {
           </Field>
         ) : null}
         <dl className="agent-edit__facts">
-          {run.cwdEditable ? null : (
+          {run.cwdVisible && !run.cwdEditable ? (
             <div>
               <dt>工作目录</dt>
               <dd className="agent-edit__mono">{run.cwd || '—'}</dd>
             </div>
-          )}
+          ) : null}
           <div>
             <dt>凭据</dt>
             <dd>
@@ -56,6 +56,12 @@ export function RunSection({ run, actions }: RunSectionProps) {
             <div>
               <dt>状态</dt>
               <dd>{run.runState}</dd>
+            </div>
+          ) : null}
+          {run.cwdVisible && run.sessionRef ? (
+            <div>
+              <dt>会话</dt>
+              <dd className="agent-edit__mono">恢复现有会话 · {run.sessionRef}</dd>
             </div>
           ) : null}
         </dl>

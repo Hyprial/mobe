@@ -248,3 +248,76 @@ def test_bump_generation_skips_disk_when_absent_and_survives_directory_conflict(
     logged, log = _logs()
     assert MobileAccessStore(conflict, log=log).bump_generation() == 0
     assert any(ev == 'mobile.access_store.bump_failed' for _, _, ev, _ in logged)
+
+
+def test_rejection_is_specific_to_the_request_and_never_revokes_a_binding(tmp_path: Path) -> None:
+    s, path, clock = _new(tmp_path)
+    binding, bearer = _pair(s, CP_B, 'Phone B')
+    first = _mk(s)
+    _req(s, first.secret)
+    _err(lambda: s.reject(owner_uid='different', client_public=CP_A, pairing_id=first.pairing_id), E.TARGET_NOT_FOUND)
+    s.reject(owner_uid=UID, client_public=CP_A, pairing_id=first.pairing_id)
+    restored = MobileAccessStore(path, clock_ms=clock)
+    assert _auth(restored, bearer, CP_B).binding_id == binding
+    second = _mk(restored)
+    for invalid in (first.secret, short_code_to_secret(first.short_code)):
+        for _ in range(MAX_PAIR_ATTEMPTS + 1):
+            _err(lambda: _req(restored, invalid), E.PREVIEW_EXPIRED, 'pairing-expired')
+            _err(lambda: _stat(restored, invalid), E.PREVIEW_EXPIRED, 'pairing-rejected')
+        _err(lambda: _stat(restored, invalid, CP_B), E.PREVIEW_EXPIRED, 'pairing-expired')
+        _err(lambda: _stat(restored, invalid, tp=CP_B), E.CALLER_NOT_AUTHORIZED, 'tunnel-mismatch')
+    assert _req(restored, second.secret).status == 'pending'
+    clock.advance_ms(PAIRING_TTL_MS)
+    _err(lambda: _stat(restored, first.secret), E.PREVIEW_EXPIRED, 'pairing-expired')
+    _err(lambda: restored.reject(owner_uid=UID, client_public=CP_A, pairing_id=second.pairing_id), E.PREVIEW_EXPIRED)
+
+
+def test_rejected_or_active_short_code_is_not_recycled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    s, path, _ = _new(tmp_path)
+    first = _mk(s)
+    before = path.read_bytes()
+    monkeypatch.setattr(mobile_state, 'generate_short_code', lambda: first.short_code)
+    _err(lambda: _mk(s), E.DAEMON_ERROR)
+    assert path.read_bytes() == before
+    _req(s, first.secret)
+    s.reject(owner_uid=UID, client_public=CP_A, pairing_id=first.pairing_id)
+    alt = '11111111' if first.short_code != '11111111' else '22222222'
+    candidates = iter((first.short_code, alt))
+    monkeypatch.setattr(mobile_state, 'generate_short_code', lambda: next(candidates))
+    assert _mk(s).short_code == alt
+
+
+def test_a_repeated_qr_is_discarded_before_the_mobile_change_is_published(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    s, _, _ = _new(tmp_path)
+    first = _mk(s)
+    replacement = mobile_state.generate_pairing_secret()
+    other_code = '11111111' if first.short_code != '11111111' else '22222222'
+    monkeypatch.setattr(mobile_state, 'generate_short_code', lambda: other_code)
+    candidates = iter((first.secret, replacement))
+    monkeypatch.setattr(mobile_state, 'generate_pairing_secret', lambda: next(candidates))
+    assert _mk(s).secret == replacement
+    _err(lambda: _req(s, first.secret), E.PREVIEW_EXPIRED, 'pairing-expired')
+
+
+def test_legacy_round_migration_and_rejection_are_atomic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    s, path, clock = _new(tmp_path)
+    first = _mk(s)
+    _req(s, first.secret)
+    data = json.loads(path.read_bytes())
+    data['pendingPairing'].pop('pairingId', None)
+    path.write_text(json.dumps(data), encoding='utf-8')
+    legacy = MobileAccessStore(path, clock_ms=clock)
+    with monkeypatch.context() as bad_disk:
+        bad_disk.setattr(mobile_state, 'atomic_json_write', lambda *_a, **_k: (_ for _ in ()).throw(OSError('disk full')))
+        with pytest.raises(OSError):
+            legacy.status_snapshot(owner_uid=UID)
+    migrated = legacy.status_snapshot(owner_uid=UID).pending
+    assert migrated is not None and migrated.pairing_id
+    restored = MobileAccessStore(path, clock_ms=clock)
+    assert restored.status_snapshot(owner_uid=UID).pending == migrated
+    with monkeypatch.context() as bad_disk:
+        bad_disk.setattr(mobile_state, 'atomic_json_write', lambda *_a, **_k: (_ for _ in ()).throw(OSError('disk full')))
+        with pytest.raises(OSError):
+            restored.reject(owner_uid=UID, client_public=CP_A, pairing_id=migrated.pairing_id)
+    assert restored.status_snapshot(owner_uid=UID).pending == migrated
+    assert _stat(restored, first.secret).status == 'pending'

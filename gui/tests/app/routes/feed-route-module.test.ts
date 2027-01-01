@@ -24,12 +24,12 @@ function shown(ports: FeedPorts | undefined, served: readonly string[]) {
 }
 
 describe('feed route module', () => {
-  it('offers only the feed and notifications pages, the notifications popover and the two sidebar values', () => {
+  it('offers feed and notifications with separate local pairing and account badges', () => {
     expect(feedModule.id).toBe('feed');
     expect(Object.keys(feedModule.pages).sort()).toEqual(['feed', 'notifications']);
     expect(Object.keys(feedModule.available ?? {}).sort()).toEqual(['feed', 'notifications']);
     expect(Object.keys(feedModule.popovers ?? {})).toEqual(['notifications']);
-    expect(Object.keys(feedModule.sidebar ?? {}).sort()).toEqual(['feedUnread', 'notificationsUnread']);
+    expect(Object.keys(feedModule.sidebar ?? {}).sort()).toEqual(['feedUnread', 'notificationsUnread', 'pairingUnread']);
     expect(feedModule.panels).toBeUndefined();
     expect(feedModule.objectOrgPill).toBeUndefined();
   });

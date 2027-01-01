@@ -487,12 +487,20 @@ export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavaila
       }
     }
     if (groupOrg) {
+      const localNames = new Map<string, string>();
+      for (const row of roster.rows) {
+        if (row.kind !== 'member' || !row.owner) continue;
+        const name = readableName(row.displayName) ?? readableName(row.nickname) ?? readableName(row.realName);
+        if (name) localNames.set(row.owner, name);
+      }
       for (const person of org.snapshot.details[groupOrg]?.people ?? []) {
-        const id = `user:${person.account.replace(/^user:/, '')}`;
+        const account = person.account.replace(/^user:/, '');
+        const id = `user:${account}`;
         if (person.isMe || !person.account || id === self || seen.has(id)) continue;
         seen.add(id);
+        const label = readableName(person.displayName);
         seeds.push({ id, kind: 'user',
-          name: readableName(person.displayName) ?? ownerDisplayNames.get(person.account) ?? unnamedPerson(id),
+          name: (label && label !== account ? label : localNames.get(account)) ?? label ?? unnamedPerson(id),
           ownerLabel: readableName(person.account) ?? null, ...scoped(id) });
       }
       return seeds;

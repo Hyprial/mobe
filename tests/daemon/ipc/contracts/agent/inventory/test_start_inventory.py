@@ -53,6 +53,162 @@ _NEUTRAL_HARNESS_CODES = frozenset(
 )
 
 
+def test_agent_start_rejects_stale_directory_fence_before_launch(app):
+    agent = app.agents.create("fenced")
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle(
+            "agent.start",
+            {
+                "name": agent.actor,
+                "harness": "claude",
+                "expectedAgent": {"uri": agent.uri, "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+                "expectedCwd": "/stale/path",
+                "expectedStopped": True,
+            },
+        )
+    assert refused.value.code == "AGENT_VERSION_CONFLICT"
+    assert not app.desired_state.load().harnesses
+
+
+def test_agent_start_rejects_incarnation_and_running_fences_before_launch(app):
+    from mobe.kernel import HarnessLaunchSpec
+
+    agent = app.agents.create("fenced-running")
+    app.desired_state.upsert_harness(HarnessLaunchSpec("claude", agent.actor, True, status="running"))
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle(
+            "agent.start",
+            {
+                "name": agent.actor,
+                "harness": "claude",
+                "expectedAgent": {"uri": "stale-uri", "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+                "expectedStopped": True,
+            },
+        )
+    assert refused.value.code == "AGENT_VERSION_CONFLICT"
+
+
+def test_agent_start_rejects_running_member_with_stopped_fence(app):
+    from mobe.kernel import HarnessLaunchSpec
+
+    agent = app.agents.create("fenced-running-member")
+    app.desired_state.upsert_harness(HarnessLaunchSpec("claude", agent.actor, True, status="running"))
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle(
+            "agent.start",
+            {
+                "name": agent.actor,
+                "harness": "claude",
+                "expectedAgent": {"uri": agent.uri, "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+                "expectedStopped": True,
+            },
+        )
+    assert refused.value.code == "AGENT_ALREADY_RUNNING"
+
+
+def test_agent_start_rejects_failed_member_with_stopped_fence(app):
+    from mobe.kernel import HarnessLaunchSpec
+
+    agent = app.agents.create("fenced-failed-member")
+    app.desired_state.upsert_harness(HarnessLaunchSpec("claude", agent.actor, True, status="failed"))
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle(
+            "agent.start",
+            {
+                "name": agent.actor,
+                "harness": "claude",
+                "expectedAgent": {"uri": agent.uri, "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+                "expectedStopped": True,
+            },
+        )
+    assert refused.value.code == "AGENT_VERSION_CONFLICT"
+
+
+def test_agent_create_rejects_missing_fenced_agent_before_mutation(app):
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle(
+            "agent.create",
+            {
+                "name": "missing-fenced-agent",
+                "existing": "reuse",
+                "expectedAgent": {"uri": "a.stale", "actor": "a.stale", "createdAtMs": 1},
+                "expectedCwd": "/stale/path",
+                "expectedStopped": True,
+            },
+        )
+    assert refused.value.code == "AGENT_NOT_FOUND"
+    assert app.agents.get("missing-fenced-agent") is None
+
+
+def test_agent_create_rejects_expected_identity_drift(app):
+    agent = app.agents.create("fenced-create-drift")
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle(
+            "agent.create",
+            {
+                "name": agent.actor,
+                "existing": "reuse",
+                "harness": "claude",
+                "expectedAgent": {"uri": "agent:stale", "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+                "expectedCwd": agent.cwd,
+            },
+        )
+    assert refused.value.code == "AGENT_VERSION_CONFLICT"
+
+
+def test_agent_create_rejects_expected_cwd_drift(app):
+    agent = app.agents.create("fenced-create-cwd")
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle(
+            "agent.create",
+            {
+                "name": agent.actor,
+                "existing": "reuse",
+                "harness": "claude",
+                "expectedAgent": {"uri": agent.uri, "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+                "expectedCwd": "/stale/path",
+            },
+        )
+    assert refused.value.code == "AGENT_VERSION_CONFLICT"
+
+
+def test_agent_create_rejects_expected_stopped_drift(app):
+    from mobe.kernel import HarnessLaunchSpec
+
+    agent = app.agents.create("fenced-create-running")
+    app.desired_state.upsert_harness(HarnessLaunchSpec("claude", agent.actor, True, status="running"))
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle(
+            "agent.create",
+            {
+                "name": agent.actor,
+                "existing": "reuse",
+                "harness": "claude",
+                "expectedAgent": {"uri": agent.uri, "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+                "expectedCwd": agent.cwd,
+                "expectedStopped": True,
+            },
+        )
+    assert refused.value.code == "AGENT_ALREADY_RUNNING"
+
+
+def test_agent_create_compare_and_swap_conflict_is_reported(app, monkeypatch):
+    agent = app.agents.create("fenced-create-cas")
+    monkeypatch.setattr(app.agents, "compare_and_swap", lambda _expected, _replacement: False)
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle(
+            "agent.create",
+            {
+                "name": agent.actor,
+                "existing": "reuse",
+                "harness": "claude",
+                "expectedAgent": {"uri": agent.uri, "actor": agent.actor, "createdAtMs": agent.created_at_ms},
+                "expectedCwd": agent.cwd,
+            },
+        )
+    assert refused.value.code == "AGENT_VERSION_CONFLICT"
+
+
 @pytest.mark.parametrize('harness', ['pi', 'claude'])
 def test_member_start_creates_and_routes_the_agent_identity(app, pinned_binary, lifecycle_host, tmp_path, harness):
     from contextlib import ExitStack

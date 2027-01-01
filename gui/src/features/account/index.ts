@@ -8,6 +8,7 @@ export { LOGIN_EXPIRED_COPY, LoginExpiredNotice, type LoginExpiredNoticeProps } 
 export { safeAuthorizationUrl } from './impl/authorization-url';
 export type { ConnectedAccountPort } from './impl/connected-account-actions';
 export { createContactUsersPort, type ContactUsersPort } from './impl/contacts/contact-users';
+export { ContactAgentOwner } from './impl/contacts/ContactAgentOwner';
 export { ContactsScreen, ContactsView, type ContactsScreenProps } from './impl/contacts/ContactsView';
 export {
   useContactsController,

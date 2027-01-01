@@ -271,6 +271,27 @@ describe('AgentEditView', () => {
     expect(screen.getByRole('button', { name: '返回修改' })).toBeInTheDocument();
   });
 
+  it('shows the observed directory and cell revision for an unknown start result', () => {
+    inShell(<AgentEditView model={model({
+      review: true,
+      publish: { state: 'unknown', message: '启动结果待核实。' },
+      observedCwd: '/work/new',
+      observedCell: cell(),
+    })} actions={actions()} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('启动结果待核实');
+    expect(screen.getByRole('alert')).toHaveTextContent('启动结果待核实。');
+    expect(screen.getByRole('alert')).toHaveTextContent('已回读目录：/work/new，cell 版本：r4。');
+  });
+
+  it.each([
+    ['新目录已保存，启动失败', '新目录 /work/new 已保留，但启动失败：daemon failed'],
+    ['会话恢复失败，已恢复原目录', '会话恢复失败，已恢复原目录：/work/old'],
+  ])('shows a distinct visible state for %s', (title, message) => {
+    inShell(<AgentEditView model={model({ review: true, publish: { state: 'unknown', message } })} actions={actions()} />);
+    expect(screen.getByRole('alert')).toHaveTextContent(title);
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+  });
+
   it('asks once on a confirmed old model request refusal and preserves the selected harness', async () => {
     const sent: unknown[] = [];
     const client = createGeneratedClient(new HttpTransport({
@@ -674,6 +695,12 @@ describe('AgentEditView', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: '创建' }));
     expect(onCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not render a directory value when the controller cannot confirm its visibility', () => {
+    inShell(<AgentEditView model={model({ tab: 'run', cwd: '~/private', cwdVisible: false })} actions={actions()} />);
+    expect(screen.queryByLabelText('工作目录')).toBeNull();
+    expect(screen.queryByText('~/private')).toBeNull();
   });
 
   it('shows deliberate recovery actions after an unknown create', () => {

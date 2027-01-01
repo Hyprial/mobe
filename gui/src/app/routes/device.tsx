@@ -29,6 +29,7 @@
  *   surface. Settings no longer lists Agent model bindings, so this module builds no Agent port.
  */
 import { useState, type ReactNode } from 'react';
+import { readableName } from '../../lib/user-address';
 import { Button, Dialog, Icon, ListRow } from '../../components/primitives';
 import { useNotifyUnavailable } from '../../components/notifications';
 import { ShellPage } from '../../components/shell';
@@ -82,6 +83,9 @@ import {
   type DeviceSectionLink,
 } from '../../features/settings';
 import type { GuiRoute, DeviceSection } from '../../state/routes';
+import { MessageLookup } from '../../features/chat-search';
+import { useBackend } from '../backend';
+import { useGuiCapabilities } from '../capabilities';
 import { DeviceSettings } from '../first-use/DeviceSettings';
 import { FirstUseSetupCard } from '../first-use';
 import { usePageAvailable } from '../page-availability';
@@ -182,6 +186,7 @@ function DeviceOverview({ ctx, ports, route }: { readonly ctx: Ctx; readonly por
       <DevicePageView model={model} actions={actions}
         daemonProxy={ports.daemonProxy}
         mobilePairing={ctx.capabilities.hostLink ? undefined : ports.mobilePairing}
+        pairingIdentity={<PairingIdentity ctx={ctx} />}
         onRestartDeclined={!ctx.canCall('daemon.restart') ? () => unavailable('重启服务') : undefined}
         onRemove={() => unavailable('移除设备')} />
     </ShellPage>
@@ -213,6 +218,17 @@ function DevicePageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: De
   );
 }
 
+function useLocalDeviceId(ctx: Ctx, session: ReturnType<typeof useAccountSettings>): string | null {
+  const backend = useBackend();
+  const { account, device } = session.snapshot;
+  if (backend.status !== 'connected' || ctx.capabilities.hostLink || ctx.capabilities.pairedAccount
+    || !session.statusLoaded || session.busy || session.logoutState?.status === 'unknown'
+    || session.logoutState?.nextAction === 'inspect' || device.status !== 'ready'
+    || account.status !== 'authenticated' || account.loginExpired || !account.owner?.trim()) return null;
+  const { phase, principalActor, principalNode } = backend.connection.descriptor;
+  return phase === 'ready' && principalActor === `user:${account.owner}` ? principalNode ?? null : null;
+}
+
 function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: SettingsRoute }) {
   const theme = useTheme();
   const avatarShown = usePageAvailable('avatar');
@@ -220,7 +236,8 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
   const account = session.snapshot.account;
   const owner = account.status === 'authenticated' ? account.owner ?? account.username ?? '' : '';
   const avatar = useAvatar(ctx.ports?.avatar, avatarKey({ kind: 'user', owner }));
-  const deviceName = useDeviceLabel(ctx.ports?.device);
+  const localDeviceId = useLocalDeviceId(ctx, session);
+  const deviceName = useDeviceLabel(ctx.ports?.device, localDeviceId);
   const { model, actions } = useUserSettingsController({
     section: route.section === 'updates' ? undefined : route.section,
     accountActions: ctx.capabilities.account,
@@ -229,6 +246,7 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
     theme: theme.preference,
     onChooseTheme: theme.setPreference,
     deviceName,
+    localDeviceId,
     onOpenSection: (section: UserSettingsSection) => ctx.shell.navigate({ page: 'settings', section }),
     ...(avatarShown && ctx.authenticated ? {
       onOpenAvatar: () => ctx.shell.navigate({ page: 'avatar', subject: { kind: 'user' } }),
@@ -237,6 +255,12 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
     onAskLogout: () => ctx.shell.openPopover('logout-confirm'),
   });
   const sub = model.section !== 'list';
+  const search = !sub && ctx.authenticated && ctx.capabilities.messageRead ? (
+    <MessageLookup key={JSON.stringify([owner, ctx.shell.currentOrgId, ctx.shell.lookupMemory?.scopeKey,
+      ctx.capabilities.chatSession?.generation])}
+      read={ctx.capabilities.messageRead} groups={ctx.capabilities.groupChatRead} watch={ctx.capabilities.watchGroupList}
+      memory={ctx.shell.lookupMemory} onOpen={(conversationId, focusMessageId) => ctx.shell.navigate({ page: 'chat', conversationId, focusMessageId })} />
+  ) : null;
   const applicationSettings = !sub && ctx.authenticated && ctx.ports?.device.autoupdate ? (
     <div className="user-settings">
       <section className="user-settings__group" aria-label="应用设置">
@@ -267,6 +291,7 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
   if (!sub && account.status === 'authenticated' && canOpenProviderKeys && ctx.ports?.providers?.tools) {
     return <DeviceSettings key={owner} api={ctx.ports.providers}>
       <UserSettingsView model={model} actions={actions} />
+      {search}
       {applicationSettings}
       {onboarding}
     </DeviceSettings>;
@@ -277,6 +302,7 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
       {...(sub ? { onBack: () => ctx.shell.navigate({ page: 'settings' }), backLabel: '返回用户设置' } : {})}
     >
       <UserSettingsView model={model} actions={actions} onboarding={onboarding} />
+      {search}
       {applicationSettings}
     </ShellPage>
   );
@@ -298,13 +324,22 @@ function phonePairing(ctx: Ctx): MobilePairingApi | undefined {
   return ctx.capabilities.hostLink === undefined ? ctx.ports?.mobilePairing : undefined;
 }
 
+function PairingIdentity({ ctx }: { readonly ctx: Ctx }) {
+  const { account } = useAccountSettings(ctx.capabilities.account).snapshot;
+  const name = account.status === 'authenticated' ? readableName(account.username) ?? readableName(account.owner) : null;
+  const computer = useDeviceLabel(ctx.ports?.device);
+  return <p dir="auto">{`电脑「${computer || '本机'}」 · 账号「${name || '暂无法核对'}」`}</p>;
+}
+
 function MobilePairingRoute({ ctx }: { readonly ctx: Ctx }) {
   const api = phonePairing(ctx);
-  return api ? <MobilePairingDialog open api={api} onClose={ctx.shell.closePopover} /> : null;
+  return api ? <MobilePairingDialog open api={api} identity={<PairingIdentity ctx={ctx} />} onClose={ctx.shell.closePopover} /> : null;
 }
 
 function DevicesPopoverRoute({ ctx, ports }: { readonly ctx: Ctx; readonly ports: DevicePorts }) {
   const unavailable = useNotifyUnavailable();
+  const session = useAccountSettings(useGuiCapabilities().account);
+  const localDeviceId = useLocalDeviceId(ctx, session);
   const { model, actions } = useDevicesController(ports.device, (deviceId) => {
     ctx.shell.closePopover();
     ctx.shell.navigate(deviceRoute(deviceId));
@@ -317,6 +352,7 @@ function DevicesPopoverRoute({ ctx, ports }: { readonly ctx: Ctx; readonly ports
     disconnect: () => { ctx.shell.closePopover(); port.disconnect(); },
   } } : null;
   return <DevicesPopoverView model={hasDeviceRead(ports.device) ? model : null} actions={actions} hostLink={hostLink}
+    localDeviceId={localDeviceId}
     onConnectPhone={phonePairing(ctx) ? () => ctx.shell.openPopover('mobile-pairing') : undefined}
     onReadOthers={ports.device.devices ? undefined : () => unavailable('查看其他设备')} />;
 }

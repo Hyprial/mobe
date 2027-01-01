@@ -155,7 +155,7 @@ function Harness({ capabilities, route, navigate, openPanel, recap, toast, readP
   readonly findConversation?: Parameters<typeof useChatController>[0]['findConversation'];
 }) {
   const chat = useChatController({ capabilities, route, navigate, openPanel, recap, toast, readPorts, findConversation });
-  return <ChatView {...chat} />;
+  return <ChatView {...chat} focusRequest={route} />;
 }
 
 function open(capabilities: GuiCapabilities, route: { conversationId?: string; targetUri?: string; focusMessageId?: string }) {
@@ -600,7 +600,7 @@ describe('useChatController', () => {
     expect(fresh.draftId).not.toEqual(SEND_ID);
   });
 
-  it('opens a title dialog only when creation inside a group is provided', () => {
+  it('F14.01 #3440 rejects a duplicate in the current group and accepts the corrected title', () => {
     const subject: ChatSubjectModel = { kind: 'group', id: GROUP, title: '项目群',
       avatar: { kind: 'group', name: '项目群', members: [] }, panel: null };
     const model = chatViewModel({ subject, now: NOW });
@@ -609,7 +609,13 @@ describe('useChatController', () => {
       tabs: { items: [{ id: GROUP, label: subject.title }], selected: GROUP, select: vi.fn(), create } }} />);
     fireEvent.click(screen.getByRole('button', { name: '在 项目群 新建对话' }));
     expect(screen.getByRole('button', { name: '创建对话' })).toBeDisabled();
-    fireEvent.change(screen.getByRole('textbox', { name: '对话标题' }), { target: { value: '  进度  ' } });
+    const field = screen.getByRole('textbox', { name: '对话标题' });
+    fireEvent.change(field, { target: { value: '  项目群  ' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建对话' }));
+    expect(create).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('同名');
+    expect(field).toHaveValue('  项目群  ');
+    fireEvent.change(field, { target: { value: '  进度  ' } });
     fireEvent.click(screen.getByRole('button', { name: '创建对话' }));
     expect(create).toHaveBeenCalledWith('进度');
   });
@@ -624,11 +630,11 @@ describe('useChatController', () => {
     expect(calls.posts).toHaveLength(0);
   });
 
-  it('offers no device pairing help in an Agent or a group conversation', async () => {
+  it('F10.03 #3450 hides the permanent refresh shortcut and pairing help', async () => {
     const { capabilities } = world();
     const { navigate, rerender } = open(capabilities, { conversationId: DOCUMENT });
     expect(await screen.findByRole('textbox', { name: '发消息' })).toBeVisible();
-    expect(screen.getByRole('button', { name: '刷新消息' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '刷新消息' })).toBeNull();
     expect(screen.queryByRole('button', { name: '跨设备记录' })).toBeNull();
     expect(document.body).not.toHaveTextContent('配对');
     rerender(<Harness capabilities={capabilities} navigate={navigate} route={{ conversationId: GROUP }} />);
@@ -637,16 +643,34 @@ describe('useChatController', () => {
     expect(document.body).not.toHaveTextContent('配对');
   });
 
-  it('lets the operator continue in the group form from a personal Agent conversation without resending or sharing the draft', async () => {
+  it('F15.03 #3449 #3461 keeps the same avatar and hides group creation for unrelated replies', async () => {
+    const { capabilities } = world({ directHistory: async () => ({
+      entries: [entry('a', OWNER, WORKER, '整理资料'), entry('b', WORKER, OWNER, '已整理')],
+      nextCursor: null, recordAvailable: true,
+    }) });
+    open(capabilities, { conversationId: DOCUMENT });
+    await screen.findByText('已整理');
+    expect(screen.queryByRole('button', { name: '新建群聊' })).toBeNull();
+    expect(document.querySelector('.chat-view__subject .ui-avatar')).toBeInTheDocument();
+    expect(document.querySelector('.chat-view__subject .ui-avatar')?.outerHTML)
+      .toEqual(document.querySelector('.chat-message__avatar .ui-avatar')?.outerHTML);
+  });
+
+  it('F12.01 F15.03 #3463 keeps edits in the composer and offers manual group creation under the answer', async () => {
     const { capabilities, calls } = world({ directHistory: async () => ({
-      entries: [entry('m-1', WORKER, OWNER, '没有权限执行此操作。')], nextCursor: null, recordAvailable: true,
+      entries: [entry('m-0', OWNER, WORKER, '请帮我建群'), entry('m-1', WORKER, OWNER, '没有权限执行此操作。')], nextCursor: null, recordAvailable: true,
     }) });
     const { navigate, rerender } = open(capabilities, { conversationId: DOCUMENT });
     expect(await screen.findByText('没有权限执行此操作。')).toBeVisible();
     const input = screen.getByRole('textbox', { name: '发消息' });
     fireEvent.change(input, { target: { value: '保留在这里' } });
-    fireEvent.click(screen.getByRole('button', { name: '新建群聊' }));
+    const action = screen.getByRole('button', { name: '新建群聊' });
+    expect(action.closest('[data-message-id]')).toHaveAttribute('data-message-id', 'm-1');
+    fireEvent.click(action);
     expect(navigate.mock.calls).toEqual([[{ page: 'group-new' }]]);
+    expect(input).toHaveValue('保留在这里');
+    expect(fireEvent.keyDown(action, { key: 'Backspace' })).toBe(false);
+    expect(fireEvent.keyDown(input, { key: 'Backspace' })).toBe(true);
     expect(input).toHaveValue('保留在这里');
     expect([...calls.sent, ...calls.posts]).toHaveLength(0);
     rerender(<Harness capabilities={{ ...capabilities, groupAdmin: undefined }} navigate={navigate} route={{ conversationId: DOCUMENT }} />);
@@ -870,6 +894,57 @@ describe('useChatController', () => {
     expect(await screen.findByText('找不到这条消息')).toBeInTheDocument();
   });
 
+  it.each(['short', 'padding', 'outside'])('F13.02 #3443 同群重复定位并按定位后的可见范围标记已读 %s', async mode => {
+    const short = mode !== 'outside';
+    const { capabilities } = world({ groupHistory: async () => ({
+      entries: [entry('g-0', WORKER_ID, GROUP, '早期消息', GROUP), entry('g-1', WORKER_ID, GROUP, '最近消息', GROUP)],
+      nextCursor: null,
+    }) });
+    const markRead = vi.fn(async (conversationId: string, throughMessageId: string) => ({
+      conversationId, lastReadMessageId: throughMessageId, unreadCount: 0,
+    }));
+    const ports = { avatar: {}, unread: async () => [], markRead };
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    const scroll = vi.fn(function(this: HTMLElement) {
+      const stream = this.closest<HTMLElement>('.chat-stream');
+      if (!stream) return;
+      Object.defineProperties(stream, {
+        clientHeight: { configurable: true, value: 400 },
+        scrollHeight: { configurable: true, value: mode === 'padding' ? 425 : short ? 400 : 1400 },
+      });
+      const latest = stream.querySelector<HTMLElement>('[data-message-id="g-1"]')!;
+      stream.getBoundingClientRect = () => new DOMRect(0, 100, 360, 400);
+      latest.getBoundingClientRect = () => new DOMRect(0, (short ? 455 : 1455) - stream.scrollTop, 320, 40);
+      stream.scrollTop = 0;
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
+    try {
+      const page = () => <Harness capabilities={capabilities} route={{ conversationId: GROUP, focusMessageId: 'g-0' }}
+        navigate={vi.fn()} readPorts={ports} />;
+      const view = render(page());
+      const row = (await screen.findByText('早期消息')).closest('[data-message-id]')!;
+      await waitFor(() => expect(row).toHaveClass('chat-message--highlight'));
+      if (short) await waitFor(() => expect(markRead).toHaveBeenCalledWith(GROUP, 'g-1'));
+      else expect(markRead).not.toHaveBeenCalled();
+      const stream = view.container.querySelector<HTMLElement>('.chat-stream')!;
+      stream.scrollTop = short ? 0 : 500;
+      fireEvent.scroll(stream);
+      view.rerender(page());
+      await waitFor(() => expect(scroll.mock.contexts.filter(node => node === row)).toHaveLength(2));
+      expect(row).toHaveClass('chat-message--highlight');
+      expect(stream.scrollTop).toBe(0);
+      if (!short) {
+        expect(markRead).not.toHaveBeenCalled();
+        stream.scrollTop = 1000;
+        fireEvent.scroll(stream);
+        await waitFor(() => expect(markRead).toHaveBeenCalledWith(GROUP, 'g-1'));
+      }
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+  });
+
   it('finds the message the route asks for', async () => {
     const { capabilities } = world({
       groupHistory: async (_id, cursor) => cursor
@@ -1028,5 +1103,127 @@ describe('a group member that stands at its own question', () => {
       'Worker：等你在终端里确认是否信任这个文件夹。请在运行它的电脑上执行 mobe agent tui attach worker'));
     expect(screen.queryByText(/Outside：/)).toBeNull();
     expect(calls.getGroup).toEqual([GROUP]);
+  });
+});
+
+describe('当前对话的消息操作', () => {
+  function deferredWrite() {
+    let resolve!: () => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
+    return { promise, resolve, reject };
+  }
+  const text = '  原文  🙂\nhttps://example.test/a?b=c  ';
+  const view = (scope = 'one', body = text, removed = false, onRecheck?: ChatActions['onRecheck']) => <ChatView model={chatViewModel({
+    subject: SUBJECT, now: NOW, composer: 'ready', draft: '草稿',
+    membership: removed ? 'removed' : null,
+    history: { status: 'ready', messages: [
+      { id: 'first', author: 'user', text: '上一条原文', targetId: WORKER },
+      { id: 'second', author: 'assistant', text: body, targetId: WORKER, createdAt: new Date(NOW).toISOString(),
+        replyTo: { messageId: 'first', authorName: '我', excerpt: '别复制引用' } },
+      { id: 'missing', author: 'assistant', text: '不可读', bodyNotRecorded: true, targetId: WORKER },
+    ] },
+  })} actions={{ ...NOOP, messageScope: scope, onRecheck }} />;
+  const click = (label: string) => fireEvent.click(screen.getByRole('button', { name: label }));
+  const inspect = () => fireEvent.click(screen.getAllByRole('button', { name: '消息操作' })[1]!);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('F12.09 只复制所选正文，完成写入才确认', async () => {
+    const pending = deferredWrite();
+    const writeText = vi.fn(() => pending.promise);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    render(view());
+    inspect();
+    click('复制正文');
+    expect(writeText).toHaveBeenCalledWith(text);
+    expect(screen.queryByText('已复制')).toBeNull();
+    expect(screen.queryByLabelText('手动复制正文')).toBeNull();
+    await act(async () => pending.resolve());
+    expect(screen.getByText('已复制')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('草稿')).toBeInTheDocument();
+  });
+
+  it('F12.09 无写入能力时选中原文，失权关闭，未记录正文没有操作', async () => {
+    vi.stubGlobal('navigator', {});
+    const { rerender } = render(view());
+    expect(screen.getAllByRole('button', { name: '消息操作' })).toHaveLength(2);
+    inspect();
+    click('复制正文');
+    const field = await screen.findByLabelText<HTMLTextAreaElement>('手动复制正文');
+    expect(field.readOnly).toBe(true);
+    expect(field.value.slice(field.selectionStart, field.selectionEnd)).toBe(text);
+    rerender(view('one', text, true));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: '消息操作' })).toBeNull();
+  });
+
+  it.each([true, false])('F12.09 离开再返回后忽略迟到的写入结果 %s', async ok => {
+    const pending = deferredWrite();
+    vi.stubGlobal('navigator', { clipboard: { writeText: () => pending.promise } });
+    const { rerender } = render(view());
+    inspect();
+    click('复制正文');
+    rerender(view('two'));
+    rerender(view());
+    const draft = screen.getByDisplayValue('草稿');
+    draft.focus();
+    await act(async () => { if (ok) pending.resolve(); else pending.reject(new Error()); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('已复制')).toBeNull();
+    expect(draft).toHaveFocus();
+  });
+
+  it('F13.02 在已读到的正文中按编号定位，过滤未记录内容，换会话清空', async () => {
+    const { container, rerender } = render(view());
+    click('搜索本对话');
+    const field = screen.getByLabelText('查找消息');
+    fireEvent.change(field, { target: { value: '不可读' } });
+    expect(screen.getByText('已加载消息中无匹配')).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: '原文' } });
+    const hit = () => container.querySelector('.chat-message--highlight')?.getAttribute('data-message-id');
+    await waitFor(() => expect(hit()).toBe('second'));
+    click('上一条匹配');
+    await waitFor(() => expect(hit()).toBe('first'));
+    click('下一条匹配');
+    await waitFor(() => expect(hit()).toBe('second'));
+    rerender(view('two'));
+    expect(screen.queryByLabelText('查找消息')).toBeNull();
+  });
+
+  it('F28.03 只核实选中的消息，失败不保留上次成功，也不会发送', async () => {
+    const read = vi.fn().mockResolvedValueOnce('已写入原对话').mockRejectedValueOnce(new Error('offline'));
+    render(view('one', text, false, read));
+    inspect();
+    click('重新核实');
+    await screen.findByText('已写入原对话');
+    expect(read).toHaveBeenCalledWith('second', text, false, expect.any(AbortSignal));
+    click('重新核实');
+    await screen.findByText('暂时无法核实，请稍后重试。');
+    expect(screen.queryByText('已写入原对话')).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('F28.03 失权后忽略迟到的核实结果', async () => {
+    const pending = deferredWrite();
+    const read = vi.fn(async () => { await pending.promise; return '已写入原对话'; });
+    const { rerender } = render(view('one', text, false, read));
+    inspect();
+    click('重新核实');
+    expect(screen.getByRole('button', { name: '正在核实…' })).toBeDisabled();
+    rerender(view('one', text, true, read));
+    await act(async () => pending.resolve());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('已写入原对话')).toBeNull();
+  });
+
+  it('F28.05 单条详情显示作者、完整时间与所属对话，撤回时关闭', () => {
+    const { rerender } = render(view());
+    inspect();
+    const panel = screen.getByRole('dialog', { name: '消息详情' });
+    expect(panel).toHaveTextContent('发送者Worker');
+    expect(panel).toHaveTextContent('所在对话Worker');
+    expect(panel.querySelector('time')).toHaveAttribute('datetime', new Date(NOW).toISOString());
+    rerender(view('one', ''));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

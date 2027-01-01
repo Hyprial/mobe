@@ -322,20 +322,23 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
                 code="SIDECAR_EXPOSE_UNSUPPORTED",
             )
         previous_port = getattr(sup, "mobile_exposed_port", None)
-        sup.mobile_expose(port, target)
         if unexpose_previous and type(previous_port) is int and previous_port != port:
-            self.mobile_unexpose(previous_port)
+            if not self.mobile_unexpose(previous_port):
+                raise ForwardingSidecarError(
+                    "could not retire previous mobile ingress", code="FORWARDING_UNAVAILABLE"
+                )
+        sup.mobile_expose(port, target)
 
-    def mobile_unexpose(self, port: int | None = None) -> None:
+    def mobile_unexpose(self, port: int | None = None) -> bool:
         sup = self._forwarding_supervisor
         if sup is None:
-            return
+            return True
         resolved = port if type(port) is int else getattr(sup, "mobile_exposed_port", None)
         if type(resolved) is not int:
-            return
+            return True
         fn = getattr(sup, "mobile_unexpose", None)
         if not callable(fn):
-            return
+            return False
         try:
             fn(resolved)
         except Exception as error:
@@ -346,6 +349,8 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
                 port=resolved,
                 reason=type(error).__name__,
             )
+            return False
+        return True
 
     def _slot_mode(self) -> bool:
         """Whether forwarding dials the fixed slot pool on this daemon.

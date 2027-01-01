@@ -144,7 +144,12 @@ jobs:
           "$venv_python" -I "$source_root/scripts/build/locked_dependencies.py" wheels wheels --source-sha "$SOURCE_SHA"
           "$venv_python" -I "$source_root/scripts/build/locked_dependencies.py" installed
           MOBE_HOME="$RUNNER_TEMP/smoke-home" MOBE_NETWORK_ISOLATED=1 "$bin/mobe" version --json
-      - if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
+      - name: Hand off the verified wheel to the requesting dev workflow
+        if: >-
+          github.ref == 'refs/heads/dev' && (github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'schedule' && github.run_attempt == '1' &&
+          github.workflow_ref == 'Hyprial/mobe/.github/workflows/project-release.yml@refs/heads/dev' &&
+          inputs.track == 'internal' && inputs.source_sha == github.sha))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: wheel-part-${{ matrix.slug }}
