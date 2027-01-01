@@ -47,13 +47,14 @@ const precondition = '(?:请您?|需(?:要)?|必须|只有|仅在|在|应当?|�
 const runningDescription = `(?:${currentAgent}|${anotherService})?(?:当前|目前)?` +
   '(?:运行(?:中|时|期间)|(?:还|仍|正|已|已经)?在运行中?|(?:正|仍|还)?处于运行(?:中|状态))';
 const runningState = new RegExp(`^${runningDescription}`, 'iu');
-const stopTarget = `(?:${currentAgent}(?:的?运行(?!中|时|期间))?|运行(?!中|时|期间)(?:${currentAgent})?)`;
+const namedTarget = `(?:${currentAgent}(?:的?运行(?!中|时|期间))?|运行${currentAgent})`;
+const stopTarget = `(?:${namedTarget}|运行(?!中|时|期间))`;
 const stopAction = `停止${stopTarget}?`;
 const permission = '(?:能(?:够)?|可(?:以)?|允许)';
 const ordered = `(?=然后|请?(?:才|就|方|即|仍?${permission}?再))`;
 const afterStop = new RegExp(
   `^${precondition}(?:(?:先)?${stopAction}[之以]?后[，,；;]?|` +
-  `先停止${currentAgent}(?:的?运行)?[，,；;]|先${stopAction}[，,；;]?${ordered})` +
+  `先停止${namedTarget}[，,；;]|先${stopAction}[，,；;]?${ordered})` +
   `(?:然后)?请?(?:才|就|仍|方|即)?${permission}?再?(?:直接)?${change}${directory}?`, 'iu',
 );
 const beforeChange = new RegExp(
@@ -74,12 +75,7 @@ const deniedChange = new RegExp(
 
 export function workspaceGuidance(region) {
   const shown = node => node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
-  const labels = Array.from(region.querySelectorAll('dt')).filter(label => shown(label) && label.textContent.trim() === '工作目录');
-  if (labels.length > 1) return '';
-  const [label] = labels;
-  const startsField = 'dt,dl,label,fieldset,legend,input,textarea,select,h1,h2,h3,h4,h5,h6,[role="heading"],.ui-field';
-  const end = label && Array.from(region.querySelectorAll(startsField))
-    .find(node => label.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
+  let end;
   const text = node => {
     if (end && (node === end || end.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) return '';
     if (node.nodeType === 3) {
@@ -96,12 +92,27 @@ export function workspaceGuidance(region) {
       if (!rect.width || !rect.height) return '';
     }
     const value = Array.from(node.childNodes, text).join('').trim();
-    return value && node.matches('p,li,div') ? '。' + value + '。' : value;
+    return value && node.matches('p,li,div') && !node.closest('dt') ? '。' + value + '。' : value;
   };
+  const labels = Array.from(region.querySelectorAll('dt')).filter(node => text(node).replace(/\s+/gu, '') === '工作目录');
+  if (labels.length > 1) return '';
+  const [label] = labels;
   if (!label) {
     const related = /目录|路径|运行|停|修改|更改|编辑|调整|切换|选择/u;
     return Array.from(region.childNodes, text).join('').split(/(?<=。)/u).filter(part => related.test(part)).join('');
   }
+  const controls = 'input,textarea,select';
+  const visibleControl = node => {
+    if (!shown(node)) return false;
+    const rect = node.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
+  const fields = controls + ',dt,dl,label,fieldset,legend,h1,h2,h3,h4,h5,h6,[role="heading"],.ui-field';
+  end = Array.from(region.querySelectorAll(fields)).find(node => {
+    if (label.contains(node) || !(label.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+    if (node.matches(controls)) return visibleControl(node);
+    return !!text(node).trim() || Array.from(node.querySelectorAll(controls)).some(visibleControl);
+  });
   const description = [];
   const value = label.nextElementSibling;
   for (let start = label; start !== region; start = start.parentElement) {

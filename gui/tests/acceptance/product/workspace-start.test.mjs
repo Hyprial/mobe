@@ -272,8 +272,15 @@ function readInstructions(markup, field = false) {
   if (field) region.innerHTML = markup;
   else status.innerHTML = markup;
   for (const node of [region, ...region.querySelectorAll('*')]) {
-    node.checkVisibility = () => !node.hidden && node.style.display !== 'contents';
-    node.getBoundingClientRect = () => ({ width: node.matches('br') ? 0 : 160, height: 24 });
+    node.checkVisibility = ({ checkVisibilityCSS, checkOpacity } = {}) => {
+      if (node.closest('[hidden],input[type=hidden]') || node.style.display === 'contents') return false;
+      if (checkVisibilityCSS && getComputedStyle(node).visibility !== 'visible') return false;
+      for (let box = node; box; box = box.parentElement) {
+        if (box.style.display === 'none' || checkOpacity && box.style.opacity === '0') return false;
+      }
+      return true;
+    };
+    node.getBoundingClientRect = () => ({ width: node.matches('br') || node.style.width === '0px' ? 0 : 160, height: 24 });
   }
   return workspaceGuidance(region);
 }
@@ -586,3 +593,51 @@ for (const verb of ['编辑', '修改']) {
     assert.equal(stoppedGuide('请先停止其他进程，' + verb + '工作目录。'), false);
   });
 }
+
+for (const marker of [
+  '', '<input type="hidden">', '<input hidden>', '<input style="display:none">',
+  '<div hidden><input></div>', '<label hidden>凭据<input></label>',
+  '<div style="display:none"><select></select></div>', '<div style="opacity:0"><textarea></textarea></div>',
+  '<input style="visibility:hidden">', '<input style="width:0">', '<label><input type="hidden"></label>',
+  '<div class="ui-field"><input hidden></div>', '<dl hidden><dt>凭据</dt><dd>其他值</dd></dl>',
+]) for (const reversed of [true, false]) {
+  test('an unrendered field cannot cut off visible guidance: ' + marker + reversed, () => {
+    const conflict = '当前 Agent 必须继续运行。';
+    const parts = [stopParagraph, '<p>' + conflict + '</p>'];
+    if (reversed) parts.reverse();
+    const html = directoryList + parts.join(marker) + '<label>下一字段<input></label>边界之外';
+    const value = readInstructions(html, true);
+    assert.ok(value.includes(changeIfStopped) && value.includes(conflict));
+    assert.ok(!value.includes('边界之外') && !value.includes('下一字段'));
+    assert.equal(stoppedGuide(value), false);
+  });
+}
+
+for (const marker of ['<input>', '<label>凭据</label>', '<label><input></label>', '<label style="display:contents">凭据</label>']) {
+  test('a rendered next field ends the instruction: ' + marker, () => {
+    const html = directoryList + stopParagraph + marker + '当前 Agent 必须继续运行。';
+    const value = readInstructions(html, true);
+    assert.ok(value.includes(changeIfStopped) && !value.includes('必须继续运行'));
+    assert.equal(stoppedGuide(value), true);
+  });
+}
+
+for (const [target, expected] of [
+  ['运行当前 Agent', true], ['当前 Agent 运行', true], ['运行 Agent', true], ['Agent 运行', true],
+  ['运行其他进程', false], ['其他进程运行', false], ['运行其他 Agent', false], ['运行', false], ['', false],
+]) test('the comma form requires an explicit target in either word order: ' + target, () => {
+  const status = '<div role="status">请先停止' + target + '，修改工作目录。</div>';
+  assert.equal(stoppedGuide(readInstructions(directoryList + status, true)), expected);
+});
+
+for (const label of [
+  '<div>工作目录</div>', '<p>工作目录</p>', '<span>工作</span><strong>目录</strong>',
+  '<div>工作</div><div>目录</div>', '<p><span hidden>其他</span>工作目录</p>',
+]) test('formatting inside the directory label does not turn it into guidance: ' + label, () => {
+  const markup = '<dl><dt>' + label + '</dt><dd>/work</dd></dl>' + stopParagraph;
+  const instruction = readInstructions(markup, true);
+  assert.ok(!instruction.includes('/work'));
+  assert.equal(stoppedGuide(instruction), true);
+  const conflict = readInstructions(markup + '<input hidden>当前 Agent 必须继续运行。', true);
+  assert.equal(stoppedGuide(conflict), false);
+});
