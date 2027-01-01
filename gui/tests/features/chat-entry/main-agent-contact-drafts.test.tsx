@@ -131,7 +131,7 @@ async function openPeople(input: string, options: { noTargets?: boolean; noSend?
 describe('main Agent contact drafts', () => {
   it('can still open a verified person during AI setup without moving or clearing the hidden draft', async () => {
     const { pick, navigate, chat, send } = await openPeople('', { setup: true });
-    await screen.findByRole('button', { name: '给 mobe 选一个 harness' });
+    await screen.findByRole('button', { name: '开始设置' });
     act(() => {
       chat.setDraft(MAIN, '只给主助手的旧问题');
       chat.setRecapDraft(MAIN, { enabled: true, tags: '原草稿标签' });

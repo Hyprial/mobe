@@ -1,8 +1,7 @@
 '''Local owner daemon request methods for mobile pairing and revocation.
 
-The four ``mobile.pair.*`` methods serve the local owner through the CLI and, since #1478, the
-shared GUI over its local HTTP binding (identity mode ``none``). They are never on the phone
-whitelists in ``admission``; a phone reaches pairing only through the pair frames.
+The ``mobile.pair.*`` methods serve the local owner through the GUI. The CLI also exposes
+create, status, confirm and revoke. Unpaired phones can only submit pair and pair-status frames.
 ``mobile.pair.create`` also returns ``pairingLink``, the pairing QR payload built by
 ``codec.encode_pairing_link``, so the CLI and GUI render the same bytes.
 '''
@@ -56,8 +55,9 @@ def _spec(name: str, params: dict[str, Any], result: dict[str, Any], extra: tupl
 
 
 _REQUEST_ID = {'type': 'string', 'pattern': r'^[0-9a-f]{8}$'}
+_PAIRING_ID = {'type': 'string', 'pattern': r'^[0-9a-f]{32}$'}
 _PENDING_SCHEMA = _obj(
-    {'status': {'enum': ['PENDING_CONFIRM', 'CONFIRMED']}, 'targetHost': _TARGET_HOST, 'expiresAtMs': _UINT, 'clientPublic': _null(_NODEKEY), 'installationName': _null(_NAME), 'requestId': _null(_REQUEST_ID)},
+    {'status': {'enum': ['PENDING_CONFIRM', 'CONFIRMED']}, 'targetHost': _TARGET_HOST, 'expiresAtMs': _UINT, 'clientPublic': _null(_NODEKEY), 'installationName': _null(_NAME), 'requestId': _null(_REQUEST_ID), 'pairingId': _PAIRING_ID},
     ('status', 'targetHost', 'expiresAtMs', 'clientPublic', 'installationName', 'requestId'),
 )
 _BINDING_SCHEMA = _obj(
@@ -69,7 +69,7 @@ MOBILE_PAIR_CREATE_SPEC = _spec(
     'mobile.pair.create',
     _obj({'port': {'type': 'integer', 'minimum': 1024, 'maximum': 65535}}),
     _obj(
-        {'targetHost': _TARGET_HOST, 'expiresAtMs': _UINT, 'generation': _UINT, 'pairingCode': _NONEMPTY, 'shortCode': {'type': 'string', 'pattern': r'^[1-9][0-9]{7}$'}, 'introCode': _NONEMPTY, 'pairingLink': {'type': 'string', 'pattern': r'^mobe://pair\?v=1&'}},
+        {'targetHost': _TARGET_HOST, 'expiresAtMs': _UINT, 'generation': _UINT, 'pairingId': _PAIRING_ID, 'pairingCode': _NONEMPTY, 'shortCode': {'type': 'string', 'pattern': r'^[1-9][0-9]{7}$'}, 'introCode': _NONEMPTY, 'pairingLink': {'type': 'string', 'pattern': r'^mobe://pair\?v=1&'}},
         ('targetHost', 'expiresAtMs', 'generation', 'pairingCode', 'shortCode', 'introCode', 'pairingLink'),
     ),
     (MethodError(FORWARDING_UNAVAILABLE), MethodError(SIDECAR_EXPOSE_UNSUPPORTED)),
@@ -82,9 +82,15 @@ MOBILE_PAIR_STATUS_SPEC = _spec(
 )
 MOBILE_PAIR_CONFIRM_SPEC = _spec(
     'mobile.pair.confirm',
-    _obj({'clientPublic': _NODEKEY, 'requestId': _REQUEST_ID}),
+    _obj({'clientPublic': _NODEKEY, 'requestId': _REQUEST_ID, 'pairingId': _PAIRING_ID}),
     _obj({'status': {'const': 'confirmed'}, 'targetHost': _TARGET_HOST, 'clientPublic': _NODEKEY, 'installationName': _NAME, 'expiresAtMs': _UINT, 'generation': _UINT}, ('status', 'targetHost', 'clientPublic', 'installationName', 'expiresAtMs', 'generation')),
     (MethodError(E.PREVIEW_EXPIRED, _REASON), MethodError(E.TARGET_NOT_FOUND, _REASON), MethodError(E.AMBIGUOUS_TARGET, _REASON)),
+)
+MOBILE_PAIR_REJECT_SPEC = _spec(
+    'mobile.pair.reject',
+    _obj({'clientPublic': _NODEKEY, 'pairingId': _PAIRING_ID}, ('clientPublic', 'pairingId')),
+    _obj({'rejected': {'const': True}, 'pairingId': _PAIRING_ID}, ('rejected', 'pairingId')),
+    (MethodError(E.PREVIEW_EXPIRED, _REASON), MethodError(E.TARGET_NOT_FOUND, _REASON)),
 )
 MOBILE_PAIR_REVOKE_SPEC = _spec(
     'mobile.pair.revoke',
@@ -142,8 +148,7 @@ def _mobile_ingress_target(app: MobilePort) -> str:
 
 
 def _active_mobile_port(store: MobileAccessStore, owner_uid: str) -> int | None:
-    snap = store.status_snapshot(owner_uid=owner_uid)
-    if snap.pending is None and not any(b.status == 'ACTIVE' for b in snap.bindings):
+    if not store.needs_exposure(owner_uid):
         return None
     persisted = store.exposed_port()
     return persisted if type(persisted) is int else DEFAULT_MOBILE_PORT
@@ -167,7 +172,17 @@ def _ensure_mobile_exposure(app: MobilePort, owner_uid: str, store: MobileAccess
         if getattr(error, 'code', None) == SIDECAR_EXPOSE_UNSUPPORTED:
             raise DaemonRequestError(SIDECAR_EXPOSE_UNSUPPORTED, str(error)) from error
         raise DaemonRequestError(FORWARDING_UNAVAILABLE, str(error)) from error
+    store.exposure_open = True
     return port
+
+
+def retire_unused_exposure(app: MobilePort, store: MobileAccessStore, owner_uid: str) -> None:
+    if store.needs_exposure(owner_uid):
+        return
+    unexpose = app.mobile_unexpose
+    if unexpose is not None and unexpose():
+        store.set_exposed_port(None)
+        store.exposure_open = False
 
 
 def desired_mobile_exposure_for_app(app: MobilePort) -> tuple[int, str] | None:
@@ -187,13 +202,19 @@ def desired_mobile_exposure_for_app(app: MobilePort) -> tuple[int, str] | None:
 
 
 def mobile_pair_create_handler(app: MobilePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
-    uid = require_serving_owner_uid(app)
     store = _store(app)
-    addr, pub = _read_forwarding_intro(app)
-    active_port = _ensure_mobile_exposure(app, uid, store, params.get('port'))
-    c = store.create(owner_uid=uid, target_host=derive_target_host(uid, pub), exposed_port=active_port)
+    with store.exposure_lock:
+        uid = require_serving_owner_uid(app)
+        addr, pub = _read_forwarding_intro(app)
+        active_port = _ensure_mobile_exposure(app, uid, store, params.get('port'))
+        try:
+            c = store.create(owner_uid=uid, target_host=derive_target_host(uid, pub), exposed_port=active_port)
+        except Exception:
+            retire_unused_exposure(app, store, uid)
+            raise
     return {
         'targetHost': c.target_host, 'expiresAtMs': c.expires_at_ms, 'generation': c.generation,
+        'pairingId': c.pairing_id,
         'pairingCode': encode_pairing_code(target_host=c.target_host, secret=c.secret, expires_at_ms=c.expires_at_ms),
         'shortCode': c.short_code,
         'introCode': encode_intro_code(target_host=c.target_host, address=addr, server_public=pub, port=active_port),
@@ -212,27 +233,29 @@ def mobile_pair_status_handler(app: MobilePort, params: Mapping[str, Any], *, tr
     return {
         'targetHost': None if pub is None else derive_target_host(uid, pub),
         'generation': snap.generation,
-        'pending': None if p is None else {'status': p.status, 'targetHost': p.target_host, 'expiresAtMs': p.expires_at_ms, 'clientPublic': p.client_public, 'installationName': p.installation_name, 'requestId': None if p.client_public is None else pairing_request_id(p.client_public)},
+        'pending': None if p is None else {'status': p.status, 'targetHost': p.target_host, 'expiresAtMs': p.expires_at_ms, 'clientPublic': p.client_public, 'installationName': p.installation_name, 'requestId': None if p.client_public is None else pairing_request_id(p.client_public), 'pairingId': p.pairing_id},
         'bindings': [{'bindingId': b.binding_id, 'clientPublic': b.client_public, 'installationName': b.installation_name, 'status': b.status, 'createdAtMs': b.created_at_ms, 'revokedAtMs': b.revoked_at_ms} for b in snap.bindings],
     }
 
 
 def mobile_pair_confirm_handler(app: MobilePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
     uid = require_serving_owner_uid(app)
-    c = _store(app).confirm(owner_uid=uid, client_public=params.get('clientPublic'), request_id=params.get('requestId'))
+    c = _store(app).confirm(owner_uid=uid, client_public=params.get('clientPublic'), request_id=params.get('requestId'), pairing_id=params.get('pairingId'))
     return {'status': 'confirmed', 'targetHost': c.target_host, 'clientPublic': c.client_public, 'installationName': c.installation_name, 'expiresAtMs': c.expires_at_ms, 'generation': c.generation}
 
 
-def mobile_pair_revoke_handler(app: MobilePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
+def mobile_pair_reject_handler(app: MobilePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
     uid = require_serving_owner_uid(app)
+    _store(app).reject(owner_uid=uid, client_public=params.get('clientPublic'), pairing_id=params.get('pairingId'))
+    return {'rejected': True, 'pairingId': params['pairingId']}
+
+
+def mobile_pair_revoke_handler(app: MobilePort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None) -> dict[str, Any]:
     store = _store(app)
-    r = store.revoke(owner_uid=uid, binding_id=params.get('bindingId'), client_public=params.get('clientPublic'))
-    snap = store.status_snapshot(owner_uid=uid)
-    if snap.pending is None and not any(b.status == 'ACTIVE' for b in snap.bindings):
-        store.set_exposed_port(None)
-        unexpose = app.mobile_unexpose
-        if unexpose is not None:
-            unexpose()
+    with store.exposure_lock:
+        uid = require_serving_owner_uid(app)
+        r = store.revoke(owner_uid=uid, binding_id=params.get('bindingId'), client_public=params.get('clientPublic'))
+        retire_unused_exposure(app, store, uid)
     return {'revoked': True, 'bindingId': r.binding_id, 'clientPublic': r.client_public, 'generation': r.generation}
 
 
@@ -240,5 +263,6 @@ MOBILE_BINDINGS = (
     (MOBILE_PAIR_CREATE_SPEC, mobile_pair_create_handler),
     (MOBILE_PAIR_STATUS_SPEC, mobile_pair_status_handler),
     (MOBILE_PAIR_CONFIRM_SPEC, mobile_pair_confirm_handler),
+    (MOBILE_PAIR_REJECT_SPEC, mobile_pair_reject_handler),
     (MOBILE_PAIR_REVOKE_SPEC, mobile_pair_revoke_handler),
 )

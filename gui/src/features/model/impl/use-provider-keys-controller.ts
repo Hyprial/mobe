@@ -31,6 +31,7 @@
  *   changes nothing and reads nothing. A connection change also closes the dialog and clears the unknown latch,
  *   catalog snapshot and switch busy flag, which belonged to the old connection (critic-509 M4, 2026-12-09).
  */
+import { useCredentialCheck } from './use-credential-check';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { methodRefusal } from '../../../client';
 import type { UserProviderCatalogResult, UserProviderSetEnabledParams, UserProviderUpdateParams } from '../../../client/generated/types';
@@ -76,6 +77,7 @@ export interface AddPreset {
 }
 
 export interface ProviderKeysActions {
+  readonly credentialCheck?: ReturnType<typeof useCredentialCheck>;
   readonly onRefresh: () => void;
   readonly onToggle: (provider: string) => void;
   readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
@@ -218,7 +220,10 @@ async function directoryRecovery(api: ProviderAccountsApi, listOnly: boolean, fa
   if (refusedReadParameter(failure, 'user.provider.catalog')) {
     return { title: READ_PARAMETER_REFUSAL, hint, retry: PAGE_COPY.recheck };
   }
-  const recovery = await diagnoseGateway(api, failure);
+  return catalogReadFailure(await diagnoseGateway(api, failure));
+}
+
+function catalogReadFailure(recovery?: GatewayRecovery): GatewayRecovery {
   return {
     ...recovery,
     title: '服务商目录读取失败',
@@ -786,7 +791,18 @@ export function useProviderKeysController(
     };
   }, [api, currentCatalog, dialog, entries, expanded, gateway, isSwitchBusy, outcomeUnknown, recovery, refreshing, subscription.login]);
 
+  const credentialCheck = useCredentialCheck(api, entries, currentCatalog, expanded,
+    refreshing || gateway !== 'running' || isSwitchBusy || outcomeUnknown || dialog !== null, (next, error) => {
+      if (refreshingRef.current) return;
+      const failed = { api, value: null, recovery: catalogReadFailure() };
+      setEntries(next);
+      setCatalogState(failed);
+      void directoryRecovery(api, false, asFailure(error, 'catalog')).then(recovery => {
+        setCatalogState(current => current === failed && recovery ? { ...failed, recovery } : current);
+      });
+    });
   const actions = useMemo<ProviderKeysActions>(() => ({
+    credentialCheck,
     onRefresh: () => {
       if (recovery && refreshingRef.current) return;
       void refresh();
@@ -807,7 +823,7 @@ export function useProviderKeysController(
     onCopyCode: copyCode,
     ...(api.removeCredential ? { onAskRemove: askRemove, onConfirmRemove: confirmRemove } : {}),
     onCloseDialog: closeDialog,
-  }), [api, askRemove, beginLogin, changeAdd, closeDialog, confirmRemove, copyCode, openAdd, recovery, refresh, retryLogin, setEnabled, submitKey, subscription, updateProvider]);
+  }), [api, credentialCheck, askRemove, beginLogin, changeAdd, closeDialog, confirmRemove, copyCode, openAdd, recovery, refresh, retryLogin, setEnabled, submitKey, subscription, updateProvider]);
 
   return { model, actions };
 }

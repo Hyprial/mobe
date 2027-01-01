@@ -80,7 +80,10 @@ export function avatarPageBack(subject: AvatarPageSubject): AvatarPageBack {
   switch (subject.kind) {
     case 'agent':
       return subject.agentId === null
-        ? { label: '返回创建 Agent', route: { page: 'agent-create' } }
+        ? {
+          label: '返回创建 Agent',
+          route: { page: 'agent-create', ...(subject.directory ? { directory: subject.directory } : {}) },
+        }
         : { label: '返回 Agent 设置', route: { page: 'agent-edit', agentId: subject.agentId } };
     case 'user':
       return { label: '返回用户设置', route: { page: 'settings' } };

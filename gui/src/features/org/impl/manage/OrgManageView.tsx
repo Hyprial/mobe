@@ -22,16 +22,18 @@ import { orgPermissions } from '../domain/selectors';
 import { OrgAddressPanel, RequestPolicyControl } from '../request/OrgRequestPanels';
 import type { OrgEntryShell } from '../entry/use-org-entry-controller';
 import { personAvatarKey } from '../overview/use-org-overview-controller';
+import { AgentDirectory } from './agents/AgentDirectory';
 import { AuthorityControls } from './AuthorityControls';
 import { MemberSheet } from './MemberSheet';
 import { ORG_MANAGE_TAB_LABELS } from './org-manage-view-model';
 import { SubOrgSheet } from './SubOrgSheet';
-import { useOrgManage, type OrgManageController, type OrgManageRoute } from './use-org-manage-controller';
+import { useOrgManage, type AgentAccess, type OrgManageController, type OrgManageRoute } from './use-org-manage-controller';
 import './org-manage.css';
 
 const TAB_LEADS = {
   basics: '组织的名称与所有者。',
   roster: '组织里的成员与他们的设备。点一行查看成员。',
+  agents: '这里只管理 Agent 在组织名录中的显示。添加后，群成员和服务授权保持不变。',
   'sub-orgs': '你已加入的子组织。子组织的设备由根组织管理。',
 } as const;
 
@@ -117,6 +119,15 @@ function Roster({ controller }: { readonly controller: OrgManageController }) {
   const { model, avatars } = controller;
   return (
     <>
+      {model.rosterIssue && (
+        <Notice
+          tone="warning"
+          title={model.roster === null ? '成员名册读取失败' : '旧名单，仅供查看'}
+          action={{ label: '重新读取', onClick: controller.onRetry }}
+        >
+          {model.rosterIssue}
+        </Notice>
+      )}
       {controller.onInvite ? (
         <div className="org-manage__actions">
           <Button variant="secondary" size="sm" onClick={controller.onInvite}>邀请成员</Button>
@@ -218,7 +229,11 @@ function Body({ controller }: { readonly controller: OrgManageController }): Rea
             <section className="org-manage__panel" role="tabpanel" aria-label={ORG_MANAGE_TAB_LABELS[model.tab]} data-org-section={model.tab}>
               <p className="org-manage__lead">{TAB_LEADS[model.tab]}</p>
               {model.tab === 'roster' ? <Roster controller={controller} />
-                : model.tab === 'sub-orgs' ? <SubOrgs controller={controller} />
+                : model.tab === 'agents' && controller.agentAccess && model.org?.spaceId ? (
+                  <AgentDirectory key={JSON.stringify([controller.agentAccess.owner, controller.currentOrgId, model.org.id, model.org.spaceId])}
+                    target={{ id: model.org.id, spaceId: model.org.spaceId, owner: controller.agentAccess.owner }}
+                    name={model.org.name} onCreate={controller.onCreateAgent} />
+                ) : model.tab === 'sub-orgs' ? <SubOrgs controller={controller} />
                   : <Basics controller={controller} />}
             </section>
             <Sheet controller={controller} />
@@ -244,16 +259,19 @@ function Dialogs({ controller }: { readonly controller: OrgManageController }): 
     );
   }
   const org = model.org;
+  if (dialog.kind === 'invite') {
+    return <InviteDialog orgId={dialog.orgId} orgName={org?.name ?? ''} paused={!org} onClose={controller.onCloseDialog} />;
+  }
   if (!org) return null;
   switch (dialog.kind) {
-    case 'invite':
-      return <InviteDialog orgId={org.id} orgName={org.name} onClose={controller.onCloseDialog} />;
     case 'remove':
       return (
         <RemoveMemberDialog
           orgId={org.id}
           orgName={org.name}
           person={{ id: dialog.person.id, name: dialog.person.name }}
+          targetCurrent={model.member?.removable === true && dialog.person.id === model.member.person.id
+            && dialog.person.target === model.member.person.target}
           subSeat={model.isSub}
           onSubmitted={controller.onRemovalSubmitted}
           onClose={controller.onCloseDialog}
@@ -285,8 +303,9 @@ export interface OrgManageScreenProps {
   readonly shell: OrgEntryShell;
   readonly route: OrgManageRoute;
   readonly avatarPorts?: AvatarPorts;
+  readonly agentAccess?: AgentAccess;
 }
 
-export function OrgManageScreen({ shell, route, avatarPorts }: OrgManageScreenProps) {
-  return <OrgManageView controller={useOrgManage(shell, route, avatarPorts)} />;
+export function OrgManageScreen({ shell, route, avatarPorts, agentAccess }: OrgManageScreenProps) {
+  return <OrgManageView controller={useOrgManage(shell, route, avatarPorts, agentAccess)} />;
 }

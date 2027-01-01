@@ -5,6 +5,11 @@ export function userAddress(identity?: string): string | undefined {
   return identity?.startsWith('u.') ? `user:${identity}` : identity;
 }
 
+export function localUserAddress(identity?: string | null): string | undefined {
+  const owner = identity?.replace(/^user:/, '');
+  return owner && owner === owner.trim() && !owner.includes(':') ? `user:${owner}` : undefined;
+}
+
 /** `value` as a reader may see it, without the `user:` prefix. An opaque account id is never a name. */
 export function readableName(value: string | null | undefined): string | undefined {
   const owner = value?.trim().replace(/^user:/, '').trim();

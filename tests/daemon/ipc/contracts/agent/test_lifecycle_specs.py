@@ -881,7 +881,7 @@ def test_http_exposure_is_explicit() -> None:
         "message.query",
         "mobile.pair.create",
         "mobile.pair.status",
-        "mobile.pair.confirm",
+        "mobile.pair.confirm", "mobile.pair.reject",
         "mobile.pair.revoke",
         "progress.list",
         "targets",

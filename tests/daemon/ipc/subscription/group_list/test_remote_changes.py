@@ -24,12 +24,14 @@ GUEST = "user:guest"
 
 
 @pytest.fixture
-def pair(golden_daemon, monkeypatch):
+def pair(golden_daemon, monkeypatch, tmp_path):
     boot, group = _setup(golden_daemon, monkeypatch)
     source, receiver, _, _ = _pair(boot, monkeypatch)
     fs = LocalOrgFs(author=GUEST, actor_host_factory=lambda: ActorHostCustody(
         owner="orgfs", fallback=standalone_actor_host_registry))
     guest = receiver.app
+    guest.state_dir = tmp_path
+    guest._consumer_read_keys = lambda address: (address,)
     guest._conversation_placement = OwnerHomePlacement(guest, fs=fs)
     guest._direct_messages = SimpleNamespace(groups=receiver)
     guest._subscription_state = lambda: ("guest-epoch", "serving")

@@ -6,7 +6,7 @@ import type { AgentCreateResult, AgentListResult } from '../../src/client/genera
 import { contractExamples } from '../../src/dev/contract-mock';
 import { AUTHENTICATED_TEST_CAPABILITIES } from '../support/demo-baseline';
 import { LinkedPreviewComposition } from '../support/linked-composition';
-import { agentTarget, notServed, orgList, orgPortDouble } from '../support/org/shell-harness';
+import { acmeOwnerRead, agentTarget, orgList, orgPortDouble } from '../support/org/shell-harness';
 import { openContacts } from '../support/shell-navigation';
 
 const ORIGINAL_AGENT = `a.${'s'.repeat(26)}`;
@@ -18,7 +18,8 @@ function example(method: string, name: string) {
   return value.result;
 }
 
-function connectedDirectory() {
+function connectedDirectory(readable = true) {
+  const reads = readable ? ['org.network', 'orgfs.spaces', 'orgfs.members'] : [];
   const exampleList = example('agent.list', 'one-agent') as unknown as AgentListResult;
   const exampleCreate = example('agent.create', 'new-agent') as unknown as AgentCreateResult;
   const existing = { ...exampleList.agents[0], actor: 'squire', agentId: ORIGINAL_AGENT, displayName: 'Squire' };
@@ -39,7 +40,7 @@ function connectedDirectory() {
       case 'agent.cell.get': return example(method, 'active-cell');
       case 'org.list': return orgList([{ org: 'group-acme', role: 'owner', current: true }]);
       case 'targets': return { targets: params.kind === 'agent' ? [agentTarget(ORIGINAL_AGENT, ['group-acme'])] : [] };
-      default: return notServed(method);
+      default: return acmeOwnerRead(method, params);
     }
   });
   const connection = createBackendConnection({
@@ -52,7 +53,7 @@ function connectedDirectory() {
     phase: 'ready',
     generation: 'linked-directory',
     catalogDigest: 'sha256:linked-directory',
-    methods: ['agent.list', 'agent.create', 'agent.cell.get', 'org.list', 'targets'].map((name) => ({
+    methods: ['agent.list', 'agent.create', 'agent.cell.get', 'org.list', 'targets', ...reads].map((name) => ({
       name, state: 'available', callable: true, mutates: name === 'agent.create',
     })),
   });
@@ -92,8 +93,19 @@ describe('linked development session', () => {
     const panel = await screen.findByRole('complementary', { name: 'Organiser' });
     expect(within(panel).queryByRole('button', { name: '组织 acme' })).toBeNull();
     const orgMethods = calls.filter(({ method }) => /^(org|orgfs)\./.test(method)).map(({ method }) => method);
-    expect(new Set(orgMethods)).toEqual(new Set(['org.list']));
+    expect(new Set(orgMethods)).toEqual(new Set(['org.list', 'org.network', 'orgfs.spaces', 'orgfs.members']));
+    expect(calls).toContainEqual({ method: 'orgfs.members', params: { spaceId: 'space-group-acme' } });
   }, 20_000);
+
+  it('keeps a shared Agent out of contacts when only the organization list can be read', async () => {
+    const { connection, calls } = connectedDirectory(false);
+    render(<App backend={{ status: 'connected', connection }} capabilities={AUTHENTICATED_TEST_CAPABILITIES} />);
+    await openContacts(userEvent.setup({ delay: null }));
+    expect(await screen.findByText('没有已确认的 Agent')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^SquireAgent/ })).toBeNull();
+    const orgMethods = calls.filter(({ method }) => /^(org|orgfs)\./.test(method)).map(({ method }) => method);
+    expect(new Set(orgMethods)).toEqual(new Set(['org.list']));
+  });
 
   it('V-05 offers the account menu with settings only and mounts no Agent settings page', async () => {
     const user = userEvent.setup({ delay: null });

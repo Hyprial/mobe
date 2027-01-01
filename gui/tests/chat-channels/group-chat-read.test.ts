@@ -8,7 +8,7 @@
  */
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { HttpError, MethodRefusedError } from '../../src/client';
+import { DomainError, HttpError, MethodRefusedError } from '../../src/client';
 import {
   ConnectedChatController,
   GroupChatController,
@@ -250,6 +250,97 @@ describe('GroupChatController read budget and state', () => {
     expect(resolveGroupMemberName(REVIEWER_ID, { identity: OWNER, members, targets })).toBe('target-reviewer');
     expect(resolveGroupMemberName('a.deletedagentaaaaaaaaaaaa', { identity: OWNER, members, targets }))
       .toBe('a.deletedagentaaaaaaaaaaaa');
+  });
+
+  it.each(['new page', 'old page', 'local only'])('orders older pages and detail checks by successful access: %s', async order => {
+    const history = vi.fn<GroupChatReadApi['history']>(async () => ({
+      entries: [makeEntry('visible')], nextCursor: 'next',
+    }));
+    const controller = new GroupChatController({ read: { history } });
+    await controller.select(GROUP_ID);
+    const denial = { code: 'CONVERSATION_NOT_MEMBER' };
+    const begin = controller.observeRecheck(GROUP_ID);
+    if (order === 'old page') {
+      let reject!: (error: unknown) => void;
+      history.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+      const pending = controller.loadMore(GROUP_ID);
+      begin().granted();
+      reject(denial);
+      await pending;
+      expect(controller.getSnapshot().entries[GROUP_ID].loadingMore).toBe(false);
+      expect(controller.getSnapshot().entries[GROUP_ID].messages).toHaveLength(1);
+    } else {
+      const old = begin();
+      history.mockResolvedValueOnce({ entries: [], nextCursor: null, recordAvailable: order !== 'local only' });
+      if (order === 'local only') await controller.refresh();
+      else await controller.loadMore(GROUP_ID);
+      expect(old.denied(denial)).toBe(order === 'local only');
+    }
+    controller.deselect();
+  });
+
+  it('clears root and topic only once when an old removal arrives after rejoining', async () => {
+    const topic = 'g.5nwm5tv7i6fkxiryphjufinzva';
+    const denial = new DomainError('CONVERSATION_NOT_MEMBER', 'removed', { conversationId: topic, reason: 'removed' }, {
+      method: 'conversations.history', requestId: 'r', status: 403, dispatch: 'dispatched',
+      catalogDigest: 'd', attempts: 1, startedAt: 1, durationMs: 1,
+    });
+    let member = true;
+    const removed = vi.fn();
+    const controller = new GroupChatController({
+      onRemoved: removed,
+      read: { history: async () => {
+        if (!member) throw denial;
+        return { entries: [makeEntry('visible')], nextCursor: null };
+      } },
+    });
+    controller.setContext([groupHead, { ...groupHead, conversationId: topic, groupId: GROUP_ID }], []);
+    await controller.select(topic);
+    const oldDenial = controller.observeRecheck(topic)();
+    member = false;
+    await controller.refresh(true);
+    expect(removed).toHaveBeenCalledWith(topic, new Set([GROUP_ID, topic]));
+    member = true;
+    await controller.refresh(true);
+    expect(controller.getSnapshot().entries[topic].messages).toHaveLength(1);
+    expect(oldDenial.denied(denial)).toBe(false);
+    expect(removed).toHaveBeenCalledTimes(1);
+    expect(controller.getSnapshot().entries[topic].messages).toHaveLength(1);
+    controller.deselect();
+  });
+
+  it.each(['unavailable', 'refused', 'repeat'])('retires the whole group on a topic removal before %s', async scenario => {
+    const topic = 'g.5nwm5tv7i6fkxiryphjufinzva';
+    const diagnostics = {
+      method: 'conversations.history', requestId: 'r', status: 403, dispatch: 'dispatched' as const,
+      catalogDigest: 'd', attempts: 1, startedAt: 1, durationMs: 1,
+    };
+    let retry = false;
+    const removed = vi.fn();
+    const controller = new GroupChatController({
+      onRemoved: removed,
+      read: { history: async id => {
+        if (id === topic) throw new DomainError('CONVERSATION_NOT_MEMBER', 'removed', { conversationId: id, reason: 'removed' }, diagnostics);
+        if (retry && scenario === 'unavailable') throw new HttpError('DAEMON_UNAVAILABLE', 'offline', 503, diagnostics);
+        if (retry && scenario === 'refused') throw new MethodRefusedError('conversations.history', 'METHOD_NOT_FOUND');
+        return { entries: [makeEntry('old')], nextCursor: null };
+      } },
+    });
+    controller.setContext([groupHead, { ...groupHead, conversationId: topic, groupId: GROUP_ID }], []);
+    await controller.select(GROUP_ID);
+    expect(controller.getSnapshot().entries[GROUP_ID].messages).toHaveLength(1);
+    await controller.select(topic);
+    expect(removed).toHaveBeenCalledWith(topic, new Set([GROUP_ID, topic]));
+    retry = true;
+    await controller.select(GROUP_ID);
+    if (scenario === 'repeat') {
+      await controller.select(topic);
+      expect(removed).toHaveBeenCalledTimes(2);
+      expect(removed).toHaveBeenLastCalledWith(topic, new Set([GROUP_ID, topic]));
+    } else {
+      expect(controller.getSnapshot().entries[GROUP_ID].messages).toEqual([]);
+    }
+    controller.deselect();
   });
 
   it('maps membership events, CONVERSATION_NOT_MEMBER, CONVERSATION_NOT_FOUND, DAEMON_UNAVAILABLE and MethodRefusedError', async () => {

@@ -1,10 +1,10 @@
 /** All content comes from a real group. Keep the two source IDs and both publish states for independent verification. */
 import assert from 'node:assert/strict';
 import { recentConversation } from '../support/browser.mjs';
-import { delay, waitFor } from '../support/home.mjs';
+import { cardMenu, confirmWithdrawal } from './publication-actions.mjs';
 import { bar, button, desktop, from, postCard } from './journey.mjs';
 import { item, readyGroups } from './publication.mjs';
-import { history, input, open, posted, submit } from './feed-comments.mjs';
+import { history, input, open, posted, submit, uniqueMessage } from './feed-comments.mjs';
 
 export const authorText = '请核对原始周报';
 export const followUp = '原始周报的进度已确认';
@@ -72,14 +72,33 @@ export async function quoted(page, message, parent, body, source) {
   assert.ok((await target.innerText()).includes(body));
 }
 
+export async function verifyThread(session, { parent, child }, published) {
+  const { posts: [ref] } = session;
+  const rows = await history(session);
+  const source = uniqueMessage(rows, ref.blockId);
+  const comment = uniqueMessage(rows, parent);
+  const reply = uniqueMessage(rows, child);
+  for (const message of [source, comment, reply]) {
+    assert.equal(message.conversationId, ref.conversationId);
+    assert.equal(message.from, from);
+  }
+  assert.equal(source.kind, 'recap');
+  assert.equal(source.author, from);
+  assert.equal(source.published, published);
+  if (published) assert.equal(source.publishedBy, from);
+  assert.equal(source.message, authorText);
+  assert.equal(comment.message, followUp);
+  assert.equal(reply.message, answer);
+  for (const [message, target] of [[comment, source], [reply, comment]]) {
+    assert.equal(message.replyTo?.messageId, target.messageId);
+    assert.equal(message.replyTo?.from, target.from);
+    assert.equal(message.replyTo?.excerpt, target.message);
+  }
+}
+
 export async function preserved(session, { parent, child }) {
   const { page, posts: [ref] } = session;
-  const rows = await history(session);
-  const original = rows.find(r => r.messageId === ref.blockId);
-  assert.equal(original.message, authorText);
-  assert.equal(original.published, false);
-  assert.equal(rows.find(r => r.messageId === parent).replyTo.messageId, ref.blockId);
-  assert.equal(rows.find(r => r.messageId === child).replyTo.messageId, parent);
+  await verifyThread(session, { parent, child }, false);
   await session.chat();
   const source = item(page, ref.blockId);
   await source.getByRole('article').waitFor();
@@ -88,36 +107,25 @@ export async function preserved(session, { parent, child }) {
   await quoted(page, child, parent, answer, followUp);
 }
 
-export async function withdraw(session) {
+export async function withdraw(session, armConfirmation) {
   const { page, call, posts: [ref, second], cards: [card, other] } = session;
   const visible = async () => (await call('feed.blocks.list', { list: 'all' })).items.map(row => row.blockId);
   assert.equal((await visible()).length, 2);
   const method = 'feed.blocks.publish';
   const count = () => session.count(method);
   const start = count();
-  await button(card, /^(更多|动态菜单|下架)/).first().click();
-  const menu = page.getByRole('menuitem', { name: '下架', exact: true });
-  if (await menu.isVisible()) await menu.click();
-  const dialog = page.getByRole('dialog').filter({ hasText: '下架' });
-  await waitFor(async () => await dialog.isVisible() || count() > start, 'prompt or direct withdrawal', 4000);
-  const prompted = await dialog.isVisible();
-  let copy = false;
-  let cancelled = false;
-  if (prompted) {
-    copy = (await dialog.innerText()).includes('下架后，动态列表将不再显示这条内容。聊天里的原文和引用仍可见。');
-    assert.equal(count(), start);
-    await button(dialog, '取消').click();
-    await delay(250);
-    cancelled = await card.isVisible() && (await visible()).includes(ref.blockId) && count() === start;
-    assert.ok(cancelled);
-    await button(card, /^(更多|动态菜单|下架)/).first().click();
-    if (await menu.isVisible()) await menu.click();
-    await button(dialog, /^(确认下架|下架)$/).click();
-  }
+  const { item: post } = await call('feed.blocks.get', ref);
+  const initial = uniqueMessage(await history(session), ref.blockId);
+  assert.ok(initial?.published);
+  const result = await confirmWithdrawal(session, ref, () => cardMenu(page, card, ref, post, true), async () => {
+    assert.deepEqual(uniqueMessage(await history(session), ref.blockId), initial);
+    assert.ok(await card.isVisible() && await other.isVisible());
+    assert.deepEqual((await visible()).sort(), [ref.blockId, second.blockId].sort());
+  }, armConfirmation);
   await card.waitFor({ state: 'detached' });
   assert.ok(await other.isVisible());
   assert.deepEqual(await visible(), [second.blockId]);
   assert.equal(count(), start + 1);
-  console.log('withdrawal', { prompted, copy, cancelled, remaining: 1 });
-  return { prompted, copy, cancelled };
+  console.log('withdrawal', { ...result, remaining: 1 });
+  return result;
 }

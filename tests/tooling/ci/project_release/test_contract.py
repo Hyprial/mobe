@@ -54,12 +54,13 @@ def test_two_account_suites_prepare_one_relay_and_pi_even_with_prebuilt_packages
     assert existing["with"]["go-version-file"] == "sidecar/mobe-tailcat/go.mod"
     assert existing["if"] == (
         "steps.plan.outputs.build == 'false' && (github.event_name == 'schedule' || "
-        "inputs.suite == 'all' || inputs.suite == '3180' || inputs.suite == '3181')"
+        "inputs.suite == 'all' || inputs.suite == '3176' || inputs.suite == '3177' || "
+        "inputs.suite == '3180' || inputs.suite == '3181')"
     )
     assert "product-release/tools/bin/mobe-tailcat-labrelay" in relay["run"]
     assert "@earendil-works/pi-coding-agent@1.11.0" in pi["run"]
     assert '--prefix "$RUNNER_TEMP/product-release/tools"' in pi["run"]
-    assert relay["if"] == pi["if"]
+    assert pi["if"] == relay["if"] + " || inputs.suite == '3175' || inputs.suite == '3180'"
     for step in (relay, pi):
         assert steps.index(install) < steps.index(step) < steps.index(run)
         assert "hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != ''" in step["if"]

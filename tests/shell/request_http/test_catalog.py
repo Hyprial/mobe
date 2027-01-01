@@ -152,7 +152,7 @@ def test_only_eligible_operator_routes_become_routes() -> None:
         "message.send.key_lookup",
         "message.send.lookup",
         "message.query",
-        "mobile.pair.create", "mobile.pair.status", "mobile.pair.confirm", "mobile.pair.revoke",
+        "mobile.pair.create", "mobile.pair.status", "mobile.pair.confirm", "mobile.pair.reject", "mobile.pair.revoke",
         "progress.list",
         "targets",
         "org.create",

@@ -42,7 +42,9 @@ it.each(['contacts', 'chat', 'org', 'feed'] as const)('keeps %s empty without mo
   render(<App initialPage={page} capabilities={{ ...capabilities, orgSource }} />);
   expect(await screen.findByText('请先登录')).toBeInTheDocument();
   expect(read).not.toHaveBeenCalled();
-  await userEvent.setup().click(screen.getByRole('button', { name: '去登录' }));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: '立即加入' }));
+  await user.click(screen.getByRole('button', { name: '去登录' }));
   expect(await screen.findByRole('button', { name: '登录 mobe' })).toBeInTheDocument();
 });
 
@@ -69,7 +71,8 @@ it('shares login and logout receipts with navigation without retaining protected
   expect(screen.getByRole('menuitem', { name: '退出本机登录' })).toBeInTheDocument();
   await user.click(screen.getByRole('menuitem', { name: '退出本机登录' }));
   await user.click(await screen.findByRole('button', { name: '退出登录' }));
-  expect(await screen.findByRole('button', { name: '登录 mobe' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: '立即加入' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: '登录 mobe' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '账号与登录' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '我的账号' }));
   expect(screen.queryByRole('menuitem', { name: '退出本机登录' })).not.toBeInTheDocument();
@@ -101,7 +104,10 @@ it('refreshes organization reads after each confirmed login', async () => {
   await user.click(await screen.findByRole('button', { name: '账号与登录' }));
   await user.click(await screen.findByRole('button', { name: '退出本机登录' }));
   await user.click(await screen.findByRole('button', { name: '退出登录' }));
+  await user.click(await screen.findByRole('button', { name: '立即加入' }));
+  await user.click(await screen.findByRole('button', { name: '去登录' }));
   await user.click(await screen.findByRole('button', { name: '登录 mobe' }));
+  await user.click(await screen.findByRole('button', { name: '账号与登录' }));
   await screen.findByText('test@example.invalid（本机账号）');
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
 });

@@ -25,6 +25,7 @@ export interface AgentEditDraft {
   readonly pendingModel?: AgentModelConfigureRequest;
   readonly overlaps?: readonly string[];
   readonly cwd: string;
+  readonly baseCwd?: string;
   readonly startAfterCreate: boolean;
   readonly tab: AgentEditTab;
 }

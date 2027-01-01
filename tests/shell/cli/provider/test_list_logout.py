@@ -71,3 +71,39 @@ def test_f16_05_interactive_disable_keeps_preview_and_honors_cancel(daemon, tty,
         })]
     else:
         assert result.exit_code != 0 and daemon.methods() == ["user.provider.impact"]
+
+
+@pytest.mark.parametrize(("action", "status"), [("enable", "enabled"), ("disable", "disabled")])
+@pytest.mark.parametrize(("flags", "target", "label"), [
+    (["--key-id", "one"], {"scope": "key", "keyId": "one"}, "vendor keyId=one"),
+    (["--provider-wide"], {"scope": "provider"}, "vendor provider"),
+])
+def test_f16_05_text_receipt_names_only_the_selected_target(daemon, action, status, flags, target, label):
+    command = ["provider", action, "vendor", *flags, "--yes"]
+    if action == "disable":
+        command.extend(["--impact-version", "d" * 64])
+    daemon.answers["user.provider.setEnabled"] = {
+        "provider": "vendor", **target, "enabled": action == "enable",
+    }
+    result = invoke(command)
+    assert result.exit_code == 0
+    assert result.stdout.strip() == f"{label} {status}"
+
+
+@pytest.mark.parametrize(("action", "scope", "flag", "field"), [
+    ("disable", "key", "--key-id", "keyId"),
+    ("logout", "key", "--key-id", "keyId"),
+    ("logout", "account", "--account-id", "accountId"),
+])
+def test_f16_05_text_preview_pairs_reference_and_version(daemon, action, scope, flag, field):
+    version = "c" * 64
+    daemon.answers["user.provider.impact"] = {
+        "provider": "vendor", "action": action, "scope": scope, field: "one",
+        "impactVersion": version, "affected": [], "possible": [],
+        "complete": True, "lastEnabled": "no", "change": "write",
+    }
+    result = invoke(["provider", action, "vendor", flag, "one", "--dry-run"])
+    assert result.exit_code == 0
+    assert result.stdout.splitlines()[0] == f"vendor {field}=one · {action}"
+    assert f"Impact version: {version}" in result.stdout
+    assert daemon.methods() == ["user.provider.impact"]

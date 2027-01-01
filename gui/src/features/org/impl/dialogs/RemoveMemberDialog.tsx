@@ -16,6 +16,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Dialog, Field, Notice } from '../../../../components/primitives';
 import { useOrgDomain } from '../domain/context';
 import { ORG_COPY } from '../domain/copy';
+import { canConfirmRosterChange } from '../domain/roster/confirmation';
 import type { RemovalPreview } from '../domain/types';
 import { RemovalPreviewView, RemovalStages } from './RemovalPreviewView';
 import './org-dialogs.css';
@@ -24,6 +25,7 @@ export interface RemoveMemberDialogProps {
   readonly orgId: string;
   readonly orgName: string;
   readonly person: { readonly id: string; readonly name: string };
+  readonly targetCurrent: boolean;
   readonly subSeat: boolean;
   readonly onSubmitted: (text: string) => void;
   readonly onClose: () => void;
@@ -31,7 +33,7 @@ export interface RemoveMemberDialogProps {
 
 export const SUB_SEAT_NOTE = '这是子组织：移出只释放这个子组织的席位，对方仍是根组织成员。';
 
-export function RemoveMemberDialog({ orgId, orgName, person, subSeat, onSubmitted, onClose }: RemoveMemberDialogProps) {
+export function RemoveMemberDialog({ orgId, orgName, person, targetCurrent, subSeat, onSubmitted, onClose }: RemoveMemberDialogProps) {
   const domain = useOrgDomain();
   const fieldId = useId();
   const [preview, setPreview] = useState<RemovalPreview | null>(null);
@@ -47,6 +49,10 @@ export function RemoveMemberDialog({ orgId, orgName, person, subSeat, onSubmitte
   const alive = useRef(true);
   const confirmLabel = changed ? '再次确认移除' : '确认移除';
   const matches = typed.trim() === orgName;
+  const canConfirm = targetCurrent && domain.snapshot.status === 'ready' && matches && preview !== null;
+  useEffect(() => {
+    if (!targetCurrent && !busy && submitted === null) onClose();
+  }, [targetCurrent, busy, submitted, onClose]);
 
   const loadPreview = async (subject: string) => {
     const result = await domain.labelled(subject).previewRemoveMember(orgId, person.id);
@@ -68,12 +74,19 @@ export function RemoveMemberDialog({ orgId, orgName, person, subSeat, onSubmitte
   }, []);
 
   const confirm = async () => {
-    if (inFlight.current || preview === null || !matches) return;
+    if (inFlight.current || !canConfirm) return;
     inFlight.current = true;
     setBusy(true);
     setMessage(null);
     try {
-      const result = await domain.labelled(confirmLabel).removeMember(orgId, person.id, preview.revision);
+      const gateway = domain.labelled(confirmLabel);
+      const read = await gateway.refresh(orgId);
+      if (!alive.current) return;
+      if (read.kind !== 'ok' || !canConfirmRosterChange(domain.snapshot, domain.currentSnapshot(), orgId, person.id)) {
+        onClose();
+        return;
+      }
+      const result = await gateway.removeMember(orgId, person.id, preview.revision);
       if (!alive.current || result.kind === 'unavailable') return;
       if (result.kind === 'failed' && result.code === 'stale') {
         setChanged(true);
@@ -121,12 +134,14 @@ export function RemoveMemberDialog({ orgId, orgName, person, subSeat, onSubmitte
         <p role="status">{unfinished ? ORG_COPY.removalUnfinished : ORG_COPY.submitted}</p>
         <RemovalStages />
         <p className="org-manage-dialog__note">
-          {unfinished ? '处理完成后，名册收到事件或刷新才会更新；在那之前会保留这一行。' : '名册收到事件或刷新后才更新，不会立即删除这一行。'}
+          {!targetCurrent ? '成员名册已更新，请核对当前名单。'
+            : unfinished ? '处理完成后，名册收到事件或刷新才会更新；在那之前会保留这一行。' : '名册收到事件或刷新后才更新，不会立即删除这一行。'}
         </p>
       </Dialog>
     );
   }
 
+  if (!targetCurrent) return null;
   return (
     <Dialog
       open
@@ -141,7 +156,7 @@ export function RemoveMemberDialog({ orgId, orgName, person, subSeat, onSubmitte
           label: confirmLabel,
           variant: 'danger',
           loading: busy,
-          disabled: busy || preview === null || !matches,
+          disabled: busy || !canConfirm,
           onClick: () => void confirm(),
         },
       ]}

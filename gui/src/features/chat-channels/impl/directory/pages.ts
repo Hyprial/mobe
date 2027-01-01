@@ -14,6 +14,17 @@ function newestByKey<T>(items: readonly T[], keyOf: (item: T) => string, timeOf:
   return newest;
 }
 
+export function newestSessions(entries: ConversationPage['entries']) {
+  const newest = newestByKey(entries, head => documentKey(head.peer, head.conversationId), head => head.lastMessageAtMs);
+  return [...newest.values()].sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs);
+}
+
+export function mergeGroups(previous: readonly GroupHead[], confirmed: readonly GroupHead[]) {
+  const groups = new Map(previous.map(group => [group.conversationId, group]));
+  for (const group of confirmed) groups.set(group.conversationId, group);
+  return [...groups.values()].sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs);
+}
+
 export async function readDirectoryPages(
   list: (cursor?: string, kinds?: readonly ConversationKind[]) => Promise<ConversationPage>,
   includeGroups: boolean | undefined,
@@ -36,12 +47,10 @@ export async function readDirectoryPages(
     if (cursor && (cursors.has(cursor) || cursors.size >= 100)) throw new Error('会话目录分页未完成，请刷新');
     if (cursor) cursors.add(cursor);
   } while (cursor);
-  const newest = newestByKey(entries, head => documentKey(head.peer, head.conversationId), head => head.lastMessageAtMs);
   const groupMap = newestByKey(groupEntries, group => group.conversationId, group => group.lastMessageAtMs);
   return {
     participant,
-    sessions: [...newest.values()]
-      .sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs),
+    sessions: newestSessions(entries),
     groups: [...groupMap.values()].sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs),
     groupsUnknown: Boolean(includeGroups) && recordUnavailable,
   };

@@ -144,8 +144,8 @@ const LIST_JOINED = {
   orgs: [
     {
       org: 'group-partner-net',
-        name: 'partner-net',
-        spaceId: 'space-partner',
+      name: 'partner-net',
+      spaceId: JOIN_SPACE_ID,
       role: 'member',
       devices: 2,
       state: 'active',
@@ -501,7 +501,7 @@ describe('org lifecycle live source', () => {
     expect(steps).toEqual(['connect', 'join', 'register', 'peers']);
     expect(result).toMatchObject({
       kind: 'ok',
-      value: { id: 'group-partner-net', role: 'member', deviceCount: 2 },
+      value: { id: 'group-partner-net', spaceId: JOIN_SPACE_ID, role: 'member', deviceCount: 2 },
     });
   });
 

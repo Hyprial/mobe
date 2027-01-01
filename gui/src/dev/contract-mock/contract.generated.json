@@ -2449,6 +2449,42 @@
               "object"
             ]
           },
+          "expectedAgent": {
+            "additionalProperties": false,
+            "description": "Optional incarnation fence for an existing Agent row.",
+            "properties": {
+              "actor": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "createdAtMs": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "uri": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "actor",
+              "createdAtMs"
+            ],
+            "type": "object"
+          },
+          "expectedCwd": {
+            "description": "Optional working-directory fence for an existing Agent row.",
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expectedStopped": {
+            "description": "Require the selected member to remain stopped before create/update.",
+            "type": "boolean"
+          },
           "harness": {
             "description": "A non-empty string harness also ensures/spawns that harness after the identity exists; anything else creates the identity only.",
             "type": [
@@ -4016,6 +4052,29 @@
           }
         ],
         "properties": {
+          "management": {
+            "additionalProperties": false,
+            "properties": {
+              "agentId": {
+                "pattern": "^a\\.[a-z2-7]{26}$",
+                "type": "string"
+              },
+              "orgId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "selectionRevision": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "orgId",
+              "agentId",
+              "selectionRevision"
+            ],
+            "type": "object"
+          },
           "name": {
             "minLength": 1,
             "type": "string"
@@ -5695,6 +5754,42 @@
           "effort": {
             "minLength": 1,
             "type": "string"
+          },
+          "expectedAgent": {
+            "additionalProperties": false,
+            "description": "Optional incarnation fence read from agent.list before this start.",
+            "properties": {
+              "actor": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "createdAtMs": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "uri": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "actor",
+              "createdAtMs"
+            ],
+            "type": "object"
+          },
+          "expectedCwd": {
+            "description": "Optional prior working-directory fence; null means no prior directory.",
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expectedStopped": {
+            "description": "Require the selected member to still be stopped before mutation.",
+            "type": "boolean"
           },
           "harness": {
             "allOf": [
@@ -15099,7 +15194,8 @@
         "additionalProperties": false,
         "examples": [
           {
-            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "pairingId": "11111111111111111111111111111111"
           },
           {
             "requestId": "aaaaaaaa"
@@ -15111,6 +15207,10 @@
         "properties": {
           "clientPublic": {
             "pattern": "^nodekey:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "pairingId": {
+            "pattern": "^[0-9a-f]{32}$",
             "type": "string"
           },
           "requestId": {
@@ -15130,11 +15230,12 @@
       },
       "examples": [
         {
-          "description": "Allow the pending phone.",
+          "description": "Allow this pairing request.",
           "kind": "success",
           "name": "allowed",
           "params": {
-            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "pairingId": "11111111111111111111111111111111"
           },
           "result": {
             "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -15224,6 +15325,7 @@
             "generation": 2,
             "introCode": "{\"address\":\"tcEXAMPLEADDRESS\",\"kind\":\"mobe-mobile-intro\",\"port\":7449,\"serverPublic\":\"nodekey:0000000000000000000000000000000000000000000000000000000000000001\",\"targetHost\":\"h.g6emb5da7ocvmy7ms74nhhexwz\",\"v\":1}",
             "pairingCode": "{\"expiresAtMs\":1794412800000,\"kind\":\"mobe-mobile-pairing\",\"secret\":\"EXAMPLExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"targetHost\":\"h.g6emb5da7ocvmy7ms74nhhexwz\",\"v\":1}",
+            "pairingId": "11111111111111111111111111111111",
             "pairingLink": "mobe://pair?v=1&h=h.g6emb5da7ocvmy7ms74nhhexwz&a=tcEXAMPLEADDRESS&k=nodekey:0000000000000000000000000000000000000000000000000000000000000001&p=7449&s=EXAMPLExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx&e=1794412800000",
             "shortCode": "48213057",
             "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
@@ -15250,6 +15352,88 @@
           "kind": "domain-error",
           "name": "forwarding-unavailable",
           "params": {}
+        }
+      ]
+    },
+    "mobile.pair.reject": {
+      "path": "/daemon/request/mobile.pair.reject",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "pairingId": "11111111111111111111111111111111"
+          },
+          {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "pairingId": "11111111111111111111111111111111"
+          }
+        ],
+        "properties": {
+          "clientPublic": {
+            "pattern": "^nodekey:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "pairingId": {
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientPublic",
+          "pairingId"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "pairingId"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "Rejection always names one pending request."
+      },
+      "examples": [
+        {
+          "description": "Reject this pairing request without revoking existing bindings.",
+          "kind": "success",
+          "name": "rejected",
+          "params": {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "pairingId": "11111111111111111111111111111111"
+          },
+          "result": {
+            "pairingId": "11111111111111111111111111111111",
+            "rejected": true
+          }
+        },
+        {
+          "description": "Reject unexpected parameters on mobile.pair.reject.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "mobile.pair.reject params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-param",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "The pairing request is no longer active.",
+          "error": {
+            "code": "PREVIEW_EXPIRED",
+            "data": {
+              "reason": "pairing-expired"
+            },
+            "message": "no pending pairing"
+          },
+          "kind": "domain-error",
+          "name": "expired",
+          "params": {
+            "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "pairingId": "11111111111111111111111111111111"
+          }
         }
       ]
     },
@@ -15368,6 +15552,7 @@
               "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "expiresAtMs": 1794412800000,
               "installationName": "Pixel 8",
+              "pairingId": "11111111111111111111111111111111",
               "requestId": "aaaaaaaa",
               "status": "PENDING_CONFIRM",
               "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
@@ -17604,7 +17789,11 @@
           {},
           {}
         ],
-        "properties": {},
+        "properties": {
+          "includeSelectionRevision": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "selectors": [],

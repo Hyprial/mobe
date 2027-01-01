@@ -58,6 +58,7 @@ export interface ShellApi {
   readonly moveChat: (route: ChatRoute) => void;
   readonly backToChat: () => void;
   readonly lastChat: ChatRoute | null;
+  readonly lookupMemory?: import('../../features/chat-search').LookupMemory;
   readonly openPanel: (subject: ObjectPanelSubject | null) => void;
   readonly openPopover: (popover: ShellPopover) => void;
   readonly closePopover: () => void;
@@ -111,6 +112,7 @@ export interface SidebarSlots<Ports> {
     readonly look?: MobeLook | null;
   } | null;
   readonly notificationsUnread?: (ctx: RouteContext<Ports>) => number | boolean;
+  readonly pairingUnread?: (ctx: RouteContext<Ports>) => boolean;
   readonly feedUnread?: (ctx: RouteContext<Ports>) => number | boolean;
   readonly deviceLabel?: (ctx: RouteContext<Ports>) => string | null;
 }

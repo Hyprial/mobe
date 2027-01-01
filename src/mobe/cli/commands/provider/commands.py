@@ -128,8 +128,15 @@ def login(
     services.runtime.execute(operation, json_output=json_output)
 
 
+def _target_label(data: dict[str, Any]) -> str:
+    for field in ("keyId", "accountId"):
+        if data.get(field) is not None:
+            return f"{data['provider']} {field}={data[field]}"
+    return f"{data['provider']} provider"
+
+
 def _render_impact(data: dict[str, Any]) -> str:
-    lines = [f"{data['provider']} {data['scope']} · {data['action']}"]
+    lines = [f"{_target_label(data)} · {data['action']}"]
     for key, label in (("affected", "Will lose the selected model"), ("possible", "May be affected")):
         lines.append(label + ":")
         for row in data[key]:
@@ -156,12 +163,26 @@ def _render_change(data: dict[str, Any]) -> str:
     if data.get("state") == "removed":
         lines = [f"Removed entry from {data['provider']}"]
     else:
-        lines = [f"{data['provider']} {'enabled' if data['enabled'] else 'disabled'}"]
+        lines = [f"{_target_label(data)} {'enabled' if data['enabled'] else 'disabled'}"]
     if data.get("impactAfter") == "unknown":
         lines.append("Could not verify model availability after the change.")
     for row in data.get("unavailable", []):
         lines.append(f"Now unavailable: {row['agentId']} / {row['member']} · {row['model']}")
     return "\n".join(lines)
+
+
+def _remove_credential(services: Any, target: dict[str, str], version: str | None) -> dict[str, Any]:
+    payload = {**target, "impactVersion": version} if version is not None else target
+    return services.runtime.request("user.provider.logout", payload)
+
+
+def _set_enabled(
+    services: Any, target: dict[str, str], scope: str, enabled: bool, version: str | None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {**target, "scope": scope, "enabled": enabled}
+    if version is not None:
+        payload["impactVersion"] = version
+    return services.runtime.request("user.provider.setEnabled", payload)
 
 
 def _change(action, provider, wide, key, account, dry, version, yes, json_output):
@@ -201,13 +222,10 @@ def _change(action, provider, wide, key, account, dry, version, yes, json_output
                 token = impact["impactVersion"]
             if not confirm(f"Confirm {action}?", preview=preview):
                 raise services.CliError("CONFIRMATION_REQUIRED", "Change canceled.")
-        if token is not None:
-            target["impactVersion"] = token
-        method = "user.provider.logout"
-        if action != "logout":
-            method = "user.provider.setEnabled"
-            target.update(scope=scope, enabled=action == "enable")
-        result = services.runtime.request(method, target)
+        if action == "logout":
+            result = _remove_credential(services, target, token)
+        else:
+            result = _set_enabled(services, target, scope, action == "enable", token)
         return CliResult({"ok": True, **result}, render=_render_change)
 
     services.runtime.execute(operation, json_output=json_output)
@@ -229,7 +247,7 @@ def logout(
 
 @provider_app.command("disable")
 def disable(
-    provider: str,
+    provider: str = typer.Argument(..., help="Configured provider ID from provider list."),
     provider_wide: bool = typer.Option(False, "--provider-wide", help="Disable the whole provider."),
     key_id: str | None = typer.Option(None, "--key-id", help="Disable only this key."),
     account_id: str | None = typer.Option(None, "--account-id", help="Unsupported for subscriptions. Use logout instead."),
@@ -244,7 +262,7 @@ def disable(
 
 @provider_app.command("enable")
 def enable(
-    provider: str,
+    provider: str = typer.Argument(..., help="Configured provider ID from provider list."),
     provider_wide: bool = typer.Option(False, "--provider-wide", help="Enable the whole provider."),
     key_id: str | None = typer.Option(None, "--key-id", help="Enable only this key."),
     yes: bool = typer.Option(False, "--yes", help="Confirm enabling without prompting."),

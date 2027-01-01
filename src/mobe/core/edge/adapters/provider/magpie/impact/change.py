@@ -2,7 +2,7 @@
 
 from mobe.core.runtime.ports import ModelProviderError
 
-from ..accounts import _chat_choices, _decision_choices, _selection_rows
+from ..accounts import MagpieAccounts, _chat_choices, _decision_choices, _selection_rows
 from .preview import _target, snapshot
 
 
@@ -33,8 +33,10 @@ def _after(session, members, before):
     ]}
 
 
-def apply(accounts, read_members, method, *, provider, impactVersion, scope=None,
-          enabled=None, keyId=None, accountId=None):
+def apply(
+    accounts: MagpieAccounts, read_members, method, *, provider, impactVersion, scope=None,
+    enabled=None, keyId=None, accountId=None,
+):
     if method == "logout":
         target = _target(provider, "key" if keyId is not None else "account", "logout", keyId, accountId)
     elif method == "setEnabled" and enabled is False:

@@ -506,3 +506,264 @@ describe('ports the catalog does not admit', () => {
     expect(screen.getByRole('button', { name: '添加' })).toBeInTheDocument();
   });
 });
+
+describe('F16.04 检查指定模型账号', () => {
+  const two = { ...openai, keys: [...openai.keys, { keyId: 'key-2', enabled: true }] };
+  async function expand(api: ProviderAccountsApi) {
+    const page = renderWithNotifications(<Page api={api} />);
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    return page;
+  }
+  function check(label = 'Key key-1') {
+    fireEvent.click(screen.getByRole('button', { name: label + ' 操作菜单' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '检查账号连接' }));
+  }
+
+  const known = async () => ({
+    choices: [], capabilities: [{ provider: 'openai', canImportKey: true, canAddAccount: false,
+      canSetEnabled: true, accounts: [], keys: [{ keyId: 'key-1', canRemove: true, canSetEnabled: true }] }],
+  });
+
+  const writable = async () => {
+    const { capabilities } = await known();
+    return {
+      choices: [], capabilities: [{ ...capabilities[0],
+        accounts: [{ accountId: 'acct-1', canSetEnabled: false, canRemove: true }] }],
+      directory: { presets: [], providers: [{ name: 'openai', provider: 'openai', subscription: true }] },
+    };
+  };
+
+  it.each([
+    ['Key key-1', '删除 Key', 'missing'],
+    ['Key key-1', '删除 Key', 'switch'],
+    ['账号登录 acct-1', '退出账号', 'missing'],
+    ['账号登录 acct-1', '退出账号', 'remove'],
+  ])('F16.04 %s 原可操作，重查后锁住旧开关和%s（%s）', async (label, action, reason) => {
+    const next = await writable();
+    const cap = next.capabilities[0];
+    if (reason === 'missing') {
+      cap.keys = [];
+      cap.accounts = [];
+    } else if (reason === 'switch') cap.keys[0].canSetEnabled = false;
+    else cap.accounts[0].canRemove = false;
+    const catalog = vi.fn().mockResolvedValueOnce(await writable()).mockResolvedValue(next);
+    const api = fakeApi([openai], { catalog, setEnabled: vi.fn() });
+    await expand(api);
+    const currentRow = () => within(screen.getByRole('button', { name: label + ' 操作菜单' }).closest('li')!);
+    if (label.startsWith('Key')) expect(currentRow().getByRole('switch')).toBeEnabled();
+    fireEvent.click(currentRow().getByRole('button'));
+    expect(screen.getByRole('menuitem', { name: action })).toBeEnabled();
+    if (action === '退出账号') {
+      fireEvent.click(screen.getByRole('menuitem', { name: action }));
+      const confirm = await screen.findByRole('dialog', { name: action });
+      fireEvent.click(within(confirm).getByRole('button', { name: '取消' }));
+      expect(api.removeCredential).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: label + ' 操作菜单' }));
+    }
+    const row = currentRow();
+    fireEvent.click(screen.getByRole('menuitem', { name: '检查账号连接' }));
+    expect(await row.findByText('列表已失效')).toBeVisible();
+    expect(row.queryByRole('switch')).toBeNull();
+    fireEvent.click(row.getByRole('button'));
+    expect(screen.queryByRole('menuitem', { name: action })).toBeNull();
+  });
+
+  it.each([true, false])('F16.04 服务商原状态 %s，重查暂停两处总开关，刷新后按新方向操作', async enabled => {
+    const list = vi.fn().mockResolvedValueOnce([{ ...openai, enabled }]).mockResolvedValue([{ ...openai, enabled: !enabled }]);
+    const setEnabled = vi.fn<NonNullable<ProviderAccountsApi['setEnabled']>>(async () => {
+      list.mockResolvedValue([{ ...openai, enabled }]);
+    });
+    renderWithNotifications(<Page api={fakeApi([openai], { list, catalog: writable, setEnabled })} />);
+    if (!enabled) fireEvent.click(await screen.findByRole('button', { name: /已停用（1）/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    const switches = () => screen.queryAllByRole('switch', { name: '切换 openai 启用状态', hidden: true });
+    expect(switches()).toHaveLength(2);
+    check();
+    await screen.findByText(enabled ? /服务商已停用/ : /账号已启用/);
+    expect(switches()).toHaveLength(0);
+    expect(setEnabled).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: '关闭' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    if (enabled) fireEvent.click(await screen.findByRole('button', { name: /已停用（1）/ }));
+    await waitFor(() => expect(switches()).toHaveLength(1));
+    await act(async () => fireEvent.click(switches()[0]));
+    expect(setEnabled.mock.calls[0][0]).toMatchObject({ scope: 'provider', provider: 'openai', enabled });
+  });
+
+  it.each([true, false])('F16.04 检查后旧开关失效，原状态为 %s', async enabled => {
+    const key = (value: boolean) => ({ ...openai, keys: [{ keyId: 'key-1', enabled: value }] });
+    const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValueOnce([key(enabled)])
+      .mockResolvedValue([key(!enabled)]);
+    const setEnabled = vi.fn();
+    await expand(fakeApi([key(enabled)], { list, catalog: known, setEnabled }));
+    check();
+    await screen.findByText(enabled ? /这把 Key 已停用/ : /账号已启用/);
+    const row = within(screen.getByRole('button', { name: 'Key key-1 操作菜单' }).closest('li')!);
+    expect(row.getByText('列表已失效')).toBeVisible();
+    expect(row.queryByRole('switch')).toBeNull();
+    fireEvent.click(row.getByRole('button', { name: 'Key key-1 操作菜单' }));
+    expect(screen.queryByRole('menuitem', { name: '删除 Key' })).toBeNull();
+    expect(setEnabled).not.toHaveBeenCalled();
+  });
+
+  it('F16.04 列表未变且目录超时后，Key 仍显示状态未知，刷新确认后才显示已停用', async () => {
+    const entry = { ...openai, keys: [{ keyId: 'key-1', enabled: false }] };
+    const initial = await writable();
+    const catalog = vi.fn().mockResolvedValueOnce({
+      ...initial,
+      capabilities: initial.capabilities.map(cap => ({
+        ...cap, keys: cap.keys.map(key => ({ ...key, canSetEnabled: false })),
+      })),
+    }).mockRejectedValueOnce(
+      new ProviderRequestError('SERVICE_UNAVAILABLE', 'catalog', 'dispatched', 'user.provider.catalog', 'gateway-timeout'),
+    ).mockResolvedValue(initial);
+    const api = fakeApi([entry], { catalog });
+    await expand(api);
+    const key = () => within(screen.getByText('key-1').closest('li')!);
+    expect(key().getByText('状态未知')).toBeVisible();
+    check();
+    await screen.findByText(/服务商目录读取失败/);
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(key().getByText('状态未知')).toBeVisible();
+    expect(key().queryByText('已停用')).toBeNull();
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    await waitFor(() => expect(key().getByText('已停用')).toBeVisible());
+  });
+
+  it('F16.04 目录失败时保留刚读到的订阅停用状态和具体恢复提示', async () => {
+    const disabled = { ...openai, accounts: [{ accountId: 'acct-1', enabled: false }] };
+    const list = vi.fn().mockResolvedValueOnce([openai]).mockResolvedValue([disabled]);
+    const catalog = vi.fn().mockResolvedValueOnce(await writable()).mockRejectedValueOnce(
+      new ProviderRequestError('SERVICE_UNAVAILABLE', 'catalog', 'dispatched', 'user.provider.catalog', 'gateway-timeout'),
+    );
+    await expand(fakeApi([openai], { list, catalog }));
+    const account = () => within(screen.getByRole('button', { name: '账号登录 acct-1 操作菜单' }).closest('li')!);
+    expect(account().getByText('已启用')).toBeVisible();
+    check('账号登录 acct-1');
+    await screen.findByText(/服务商目录读取失败/);
+    expect(account().getByText('已停用')).toBeVisible();
+    expect(account().queryByText('已启用')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('读取 Magpie 超时');
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+  });
+
+  it('F16.04 单行目录失败保留列表，暂停详情及全局添加，刷新恢复', async () => {
+    const catalog = vi.fn().mockResolvedValueOnce(await writable())
+      .mockRejectedValueOnce(failure('SERVICE_UNAVAILABLE', 'catalog')).mockResolvedValue(await writable());
+    const update = vi.fn();
+    const api = fakeApi([openai], { catalog, update });
+    await expand(api);
+    expect(screen.getByRole('button', { name: '再添加一把 Key' })).toBeEnabled();
+    check();
+    await screen.findByText(/服务商目录读取失败/);
+    expect(screen.getByText('key-1')).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: '添加供应商' })).toBeNull();
+    for (const name of ['添加', '再添加一把 Key', '再登录一个账号']) {
+      const control = screen.getByRole('button', { name });
+      expect(control).toBeDisabled();
+      fireEvent.click(control);
+    }
+    expect(api.importKey).not.toHaveBeenCalled();
+    expect(api.beginLogin).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '再添加一把 Key' })).toBeEnabled());
+    await waitFor(() => expect(screen.queryByText(/服务商目录读取失败/)).toBeNull());
+  });
+
+  it('F16.04 目录缺失时区分未确认的 Key 和明确停用的登录账号', async () => {
+    const off = { ...openai, keys: [{ keyId: 'key-1', enabled: false }], accounts: [{ accountId: 'acct-1', enabled: false }] };
+    await expand(fakeApi([off]));
+    check();
+    expect(await screen.findByText(/无法确认这把 Key/)).toBeVisible();
+    check('账号登录 acct-1');
+    expect(await screen.findByText(/此账号已停用/)).toBeVisible();
+    expect(within(screen.getByText('key-1').closest('li')!).queryByRole('switch')).toBeNull();
+  });
+
+  it('F16.04 缺少服务商状态证据时不报告停用', async () => {
+    const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValueOnce([openai])
+      .mockResolvedValue([{ ...openai, enabled: false }]);
+    await expand(fakeApi([openai], { list }));
+    check();
+    expect(await screen.findByText(/无法确认服务商状态/)).toBeVisible();
+  });
+
+  it('重新只读核对目标，另一把已启用的 Key 不能替代目标', async () => {
+    const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValueOnce([two])
+      .mockResolvedValueOnce([{ ...two, keys: [{ keyId: 'key-1', enabled: false }, two.keys[1]] }])
+      .mockResolvedValueOnce([{ ...two, keys: [two.keys[1]] }]).mockResolvedValue([two]);
+    const api = fakeApi([two], { list, catalog: known });
+    await expand(api);
+    check();
+    expect(await screen.findByText(/这把 Key 已停用/)).toBeInTheDocument();
+    check();
+    expect(await screen.findByText(/找不到此账号/)).toBeInTheDocument();
+    expect(within(screen.getByText('key-1').closest('li')!).queryByRole('switch')).toBeNull();
+    check('Key key-2');
+    expect(await screen.findByText(/尚未核实此账号/)).toBeInTheDocument();
+    expect(screen.queryByText(/找不到此账号|连接成功/)).toBeNull();
+    expect(list).toHaveBeenCalledTimes(4);
+    for (const args of list.mock.calls.slice(1)) expect(args).toEqual([expect.any(AbortSignal)]);
+    expect(api.importKey).not.toHaveBeenCalled();
+  });
+
+  it('切换检查对象即取消旧读取，只呈现最新结果，网关失败可重试', async () => {
+    let finish!: (value: ProviderEntry[]) => void;
+    const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValueOnce([two])
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockRejectedValueOnce(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'unknown', 'user.provider.list', 'gateway-offline'))
+      .mockResolvedValue([two]);
+    await expand(fakeApi([two], { list }));
+    check();
+    check('账号登录 acct-1');
+    expect(list.mock.calls[1][0]?.aborted).toBe(true);
+    expect(await screen.findByText(/网关未运行/)).toBeInTheDocument();
+    finish([]);
+    check('账号登录 acct-1');
+    expect(await screen.findByText(/尚未核实此账号/)).toBeInTheDocument();
+    expect(screen.queryByText(/找不到此账号|网关未运行/)).toBeNull();
+  });
+
+  it('F16.04 重复编号时不推断状态，检查失败不回显敏感内容', async () => {
+    const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValueOnce([two])
+      .mockResolvedValueOnce([{ ...two, keys: [...two.keys, two.keys[0]] }])
+      .mockRejectedValueOnce(new Error('https://unexpected.invalid/secret'));
+    await expand(fakeApi([two], { list }));
+    check();
+    expect(await screen.findByText(/无法唯一识别此账号/)).toBeInTheDocument();
+    check();
+    expect(await screen.findByText(/未能读取账号/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('unexpected.invalid');
+  });
+
+  it('F16.04 服务商目录无启用模型，重查同一 Key 时仍不推断授权', async () => {
+    const catalog = (on: boolean) => ({
+      capabilities: [], choices: [], directory: { presets: [], providers: [
+        { provider: 'openai', name: 'openai', subscription: false, models: [{ id: 'one', name: 'One', on }] },
+      ] },
+    });
+    const read = vi.fn<NonNullable<ProviderAccountsApi['catalog']>>()
+      .mockResolvedValueOnce(catalog(true)).mockResolvedValueOnce(catalog(false)).mockResolvedValue(catalog(true));
+    await expand(fakeApi([two], { catalog: read }));
+    check();
+    expect(await screen.findByText(/服务商目录中没有启用的模型/)).toBeInTheDocument();
+    check();
+    expect(await screen.findByText(/尚未核实此账号/)).toBeInTheDocument();
+    expect(screen.queryByText(/没有启用的模型|连接成功/)).toBeNull();
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('F16.04 网关无权切换且未返回确定状态时不误报停用', async () => {
+    const catalog = async () => ({
+      choices: [], capabilities: [{ provider: 'openai', canImportKey: true, canAddAccount: false,
+        canSetEnabled: true, accounts: [], keys: [{ keyId: 'key-1', canRemove: true, canSetEnabled: false }] }],
+    });
+    await expand(fakeApi([{ ...two, keys: [{ keyId: 'key-1', enabled: false }] }], { catalog }));
+    check();
+    expect(await screen.findByText(/无法确认这把 Key 的状态/)).toBeInTheDocument();
+    expect(screen.queryByText(/这把 Key 已停用/)).toBeNull();
+  });
+});

@@ -4,8 +4,9 @@
  */
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import type { OnboardingStatusResult, OrgfsMembersResult } from '../../../src/client/generated/types';
 import {
-  CONTACT, CONTACT_CHAT, GROUP, ORG, contactAnswers, mountComputer, mountPhone, openConversation, openMenu, people, press, shownPage, sidebar,
+  CONTACT, CONTACT_CHAT, GROUP, ORG, contactAnswers, example, mountComputer, mountPhone, openConversation, openMenu, people, press, shownPage, sidebar,
 } from './support';
 
 describe('phone sidebar with the full method table', () => {
@@ -42,7 +43,12 @@ describe('phone sidebar with the full method table', () => {
   });
 
   it('row 5: shows the current organisation and switches it', async () => {
-    const phone = await mountPhone();
+    const { result: login } = example<OnboardingStatusResult>('onboarding.status', 'first-run-recorded');
+    const { result: roster } = example<OrgfsMembersResult>('orgfs.members', 'mobe-dev-members');
+    const phone = await mountPhone({ answers: {
+      'onboarding.status': () => ({ ...login, owner: 'alice' }),
+      'orgfs.members': ({ spaceId }) => ({ members: roster.members!.map(row => ({ ...row, space_id: spaceId, uidRef: 'u.ou_aaaaaaaaaaaaaaaa' })) }),
+    } });
     const pill = await screen.findByRole('button', { name: '当前组织，点击切换' });
     await waitFor(() => expect(pill).toHaveTextContent('mobe dev'));
     await phone.expectCall('org.list');
@@ -50,6 +56,8 @@ describe('phone sidebar with the full method table', () => {
     const switcher = within(await screen.findByRole('group', { name: '切换组织' }));
     fireEvent.click(switcher.getByRole('button', { name: 'mobe design' }));
     await waitFor(() => expect(screen.getByRole('button', { name: '当前组织，点击切换' })).toHaveTextContent('mobe design'));
+    await phone.expectCall('orgfs.members', { spaceId: '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b' });
+    expect(phone.called('org.use')).toEqual([]);
   });
 
   it('row 6: offers a new Agent, a new group and an invitation', async () => {

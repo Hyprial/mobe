@@ -120,3 +120,36 @@ it('requires both fresh directory and membership evidence without restoring any 
   settle('refused');
   expect(store.read(group)).toBeUndefined();
 });
+
+it.each(['root', 'topic', 'offline'])('discards all related phone drafts on removal reported by %s', from => {
+  const directory = ['root', 'topic', 'sibling', 'unrelated'].map(conversationId => ({ conversationId }));
+  const create = () => new TabDrafts(sessionStorage, 'phone', true, true);
+  let store = create();
+  const prepare = () => {
+    store.allow([], directory);
+    store.groupAccess('root', 'first', true);
+    store.groupAccess('unrelated', 'second', true);
+    for (const { conversationId: id } of directory) {
+      if (id === 'topic' || id === 'sibling') store.linkGroup(id, 'root');
+      store.confirmConversation(['group', id], 'org', id);
+    }
+  };
+  prepare();
+  for (const { conversationId: id } of directory) {
+    store.save(['group', id], id, { enabled: true, tags: id + '-tags' });
+    expect(store.read(['group', id])?.text).toBe(id);
+  }
+  if (from === 'offline') {
+    store.retire(false);
+    store = create();
+    store.allow([], directory);
+  }
+  const settle = store.sending(['group', 'topic']);
+  store.discardGroup(from === 'topic' ? 'topic' : 'root');
+  expect(JSON.stringify(sessionStorage)).not.toContain('sibling-tags');
+  expect(store.verified(['group', 'root'], 'org', 'root')).toBe(false);
+  prepare();
+  settle('not-started');
+  for (const id of ['root', 'topic', 'sibling']) expect(store.read(['group', id])).toBeUndefined();
+  expect(store.read(['group', 'unrelated'])?.text).toBe('unrelated');
+});
