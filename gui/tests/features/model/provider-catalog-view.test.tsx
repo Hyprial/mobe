@@ -552,7 +552,9 @@ describe('switches, capabilities and catalog states', () => {
 
     const keySwitch = screen.getByRole('switch', { name: '切换 example Key sample-key-id 启用状态' });
     fireEvent.click(keySwitch);
-    expect(onSetEnabled).toHaveBeenLastCalledWith({ provider: 'example', scope: 'key', keyId: 'sample-key-id', enabled: false });
+    expect(onSetEnabled).toHaveBeenLastCalledWith(
+      { provider: 'example', scope: 'key', keyId: 'sample-key-id', enabled: false }, 'sample-key-id',
+    );
     expect(keySwitch).toHaveAttribute('aria-checked', 'true');
 
     fireEvent.click(screen.getByRole('switch', { name: `切换 ${SUB_ROW.provider} 账号登录 acct-1 启用状态` }));

@@ -24,7 +24,7 @@ export function CheckedProviderAccounts(props: ReadProps) {
 
 function Accounts({ api, intent, showTool, children }: ReadProps) {
   const { read, pending } = useGatewayConsent(api.tools);
-  const [disable, setDisable] = useState<UserProviderSetEnabledParams>();
+  const [disable, setDisable] = useState<{ target: UserProviderSetEnabledParams; displayLabel?: string }>();
   const { model, actions } = useProviderKeysController(api, read);
   if (pending) return <>
     {intent}
@@ -34,9 +34,10 @@ function Accounts({ api, intent, showTool, children }: ReadProps) {
   const switchTarget = actions.onSetEnabled;
   const guarded = switchTarget ? {
     ...actions,
-    onSetEnabled: (target: UserProviderSetEnabledParams) => {
+    onSetEnabled: (target: UserProviderSetEnabledParams, displayLabel?: string) => {
+      if (model.refreshing) return;
       if (target.enabled) switchTarget(target);
-      else if (!disable && !removal && !model.switchBusy && !model.outcomeUnknown) setDisable(target);
+      else if (!disable && !removal && !model.switchBusy && !model.outcomeUnknown) setDisable({ target, displayLabel });
     },
   } : actions;
   return <>
@@ -46,14 +47,16 @@ function Accounts({ api, intent, showTool, children }: ReadProps) {
         action: 'logout', provider: removal.provider, scope: removal.credential.kind,
         ...(removal.credential.kind === 'key' ? { keyId: removal.credential.id } : { accountId: removal.credential.id }),
       }}
+      displayLabel={removal.displayLabel} returnOnly={removal.returnOnly} refreshing={model.refreshing}
       onCancel={actions.onCloseDialog} busy={removal.busy} error={removal.error}
       onConfirm={version => actions.onConfirmRemove?.(version)}
     /> : disable && <ReviewImpact api={api}
-      target={{ action: 'disable', provider: disable.provider, scope: disable.scope, keyId: disable.keyId }}
+      target={{ action: 'disable', provider: disable.target.provider, scope: disable.target.scope, keyId: disable.target.keyId }}
+      displayLabel={disable.displayLabel} refreshing={model.refreshing}
       onCancel={() => setDisable(undefined)}
       onConfirm={impactVersion => {
         setDisable(undefined);
-        switchTarget?.({ ...disable, impactVersion });
+        switchTarget?.({ ...disable.target, impactVersion });
       }}
     />}
   </>;

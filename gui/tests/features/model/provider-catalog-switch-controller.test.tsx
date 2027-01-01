@@ -87,6 +87,13 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+async function reviewedDisable() {
+  await screen.findByText('会失去所选模型');
+  const confirm = screen.getByRole('button', { name: '确认停用' });
+  expect(confirm).toBeEnabled();
+  return confirm;
+}
+
 function dismissToasts() {
   for (const close of screen.queryAllByRole('button', { name: '关闭提示' })) fireEvent.click(close);
 }
@@ -491,7 +498,7 @@ describe('switch gating, duplicate-click guard, read-back verification and disti
     }
     renderWithNotifications(<Device />);
     fireEvent.click(await screen.findByRole('switch', { name: '切换 example 启用状态' }));
-    fireEvent.click(await screen.findByRole('button', { name: '确认停用' }));
+    fireEvent.click(await reviewedDisable());
     const refresh = await screen.findByRole('button', { name: '刷新列表' });
     expect(api.setEnabled).toHaveBeenCalledTimes(1);
     await act(async () => { fireEvent.click(refresh); });
@@ -660,7 +667,7 @@ it('F16.05 #3456 requires review and preserves the exact version on disable', as
   expect(toggle).toBeVisible();
   expect(toggle).toHaveAttribute('aria-checked', 'true');
   fireEvent.click(toggle);
-  fireEvent.click(await screen.findByRole('button', { name: '确认停用' }));
+  fireEvent.click(await reviewedDisable());
   await waitFor(() => expect(api.setEnabled).toHaveBeenCalledExactlyOnceWith({
     provider: 'example', scope: 'provider', enabled: false, impactVersion: proposed.impactVersion,
   }));
@@ -675,7 +682,7 @@ it.each(['unsupported', 'mismatch', 'stale'] as const)('F16.05 #3456 refuses unr
   renderWithNotifications(<LocalModelAccounts api={api} />);
   fireEvent.click(await screen.findByRole('switch', { name: '切换 example 启用状态' }));
   if (reason === 'stale') {
-    fireEvent.click(await screen.findByRole('button', { name: '确认停用' }));
+    fireEvent.click(await reviewedDisable());
     expect(await screen.findByText(/影响范围已变化/)).toBeVisible();
     expect(api.setEnabled).toHaveBeenCalledTimes(1);
   } else {
@@ -741,4 +748,103 @@ it('F16.05 #3456 discards the previous connection’s late preview', async () =>
   expect(screen.queryByText(/agent-a/)).toBeNull();
   expect(first.setEnabled).not.toHaveBeenCalled();
   expect(second.setEnabled).not.toHaveBeenCalled();
+});
+
+it.each(['list', 'catalog'] as const)('F16.05 keeps the disable result when %s readback fails', async failure => {
+  const list = vi.fn().mockResolvedValueOnce([EXAMPLE_ENTRY]);
+  const catalog = vi.fn().mockResolvedValueOnce(DECLARED_CATALOG);
+  const result = failure === 'list' ? { unavailable: proposed.affected } : { impactAfter: 'unknown' as const };
+  if (failure === 'list') list.mockRejectedValue(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched'));
+  else {
+    list.mockResolvedValue([{ ...EXAMPLE_ENTRY, enabled: false }]);
+    catalog.mockRejectedValue(new ProviderRequestError('SERVICE_UNAVAILABLE', 'catalog', 'dispatched'));
+  }
+  const api = makeApi({ tools: gatewayTools, list, catalog, impact: vi.fn(async () => proposed),
+    setEnabled: vi.fn(async () => result) });
+  renderWithNotifications(<LocalModelAccounts api={api} />);
+  fireEvent.click(await screen.findByRole('switch', { name: '切换 example 启用状态' }));
+  fireEvent.click(await reviewedDisable());
+  const message = await screen.findByText(/当前开关状态未确认/);
+  expect(message).toHaveTextContent(failure === 'list' ? 'agent-a · main · example/demo' : '模型可用性尚未核实');
+  expect(message).not.toHaveTextContent('已停用。');
+  expect(api.setEnabled).toHaveBeenCalledExactlyOnceWith({
+    provider: 'example', scope: 'provider', enabled: false, impactVersion: proposed.impactVersion,
+  });
+});
+
+it('F16.05 pauses disable while refreshing and resumes after a successful read', async () => {
+  const read = deferred<ProviderEntry[]>();
+  const list = vi.fn().mockResolvedValueOnce([EXAMPLE_ENTRY]).mockReturnValueOnce(read.promise);
+  const api = makeApi({ tools: gatewayTools, list, impact: vi.fn(async () => proposed) });
+  renderWithNotifications(<LocalModelAccounts api={api} />);
+  const toggle = await screen.findByRole('switch', { name: '切换 example 启用状态' });
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+  expect(toggle).toBeDisabled();
+  fireEvent.click(toggle);
+  expect(api.impact).not.toHaveBeenCalled();
+  expect(api.setEnabled).not.toHaveBeenCalled();
+  await act(async () => read.resolve([EXAMPLE_ENTRY]));
+  fireEvent.click(screen.getByRole('switch', { name: '切换 example 启用状态' }));
+  await reviewedDisable();
+  expect(api.impact).toHaveBeenCalledTimes(1);
+  expect(api.setEnabled).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['key', '停用', 'second-id', 'Key 2', true],
+  ['key', '删除 Key', 'second-id', 'Key 2', true],
+  ['account', '退出账号', 'second-id', '账号登录 2', true],
+  ['key', '删除 Key', 'hidden value', 'Key #2', false],
+] as const)('F16.05 reviews the selected %s row for %s (%s)', async (kind, action, id, label, masked) => {
+  const ids = ['first-id', id];
+  const keys = ids.map(keyId => ({ keyId, enabled: true, canSetEnabled: true, canRemove: true }));
+  const accounts = ids.map(accountId => ({ accountId, enabled: true, canSetEnabled: false, canRemove: true }));
+  const provider = 'example';
+  const entry = { ...EXAMPLE_ENTRY, accounts, keys };
+  const catalog = {
+    choices: [], capabilities: [{ provider, accounts, keys, canSetEnabled: true, canImportKey: true, canAddAccount: true }],
+    directory: { presets: [], providers: [{ name: 'Example API', provider, subscription: kind === 'account' }] },
+  };
+  const impact = vi.fn().mockImplementation(async target => ({ ...proposed, ...target }));
+  const api = makeApi({ tools: gatewayTools, list: async () => [entry], catalog: async () => catalog, impact });
+  renderWithNotifications(<LocalModelAccounts api={api} />);
+  const mask = await screen.findByRole('button', { name: '账号打码' });
+  if (masked) fireEvent.click(mask);
+  fireEvent.click(screen.getByRole('button', { name: /Example API/ }));
+  const type = kind === 'key' ? 'Key' : '账号登录';
+  if (action === '停用') fireEvent.click(screen.getByRole('switch', { name: '切换 example Key ' + label + ' 启用状态' }));
+  else {
+    fireEvent.click(screen.getByRole('button', { name: type + ' ' + label + ' 操作菜单' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: action }));
+  }
+  const dialog = await screen.findByRole('dialog', { name: action + '前核对影响' });
+  expect(dialog).toHaveTextContent('example · ' + label);
+  expect(dialog).not.toHaveTextContent(id);
+  const confirm = await screen.findByRole('button', { name: '确认' + action });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+  if (action === '停用') expect(api.setEnabled).toHaveBeenCalledExactlyOnceWith({
+    provider, scope: 'key', keyId: id, enabled: false, impactVersion: proposed.impactVersion,
+  });
+  else expect(api.removeCredential).toHaveBeenCalledExactlyOnceWith(provider, { kind, id }, proposed.impactVersion);
+});
+
+it('F16.05 offers a return after a refused removal without resubmitting', async () => {
+  const api = makeApi({ tools: gatewayTools,
+    impact: vi.fn().mockImplementation(async target => ({ ...proposed, ...target })),
+    removeCredential: vi.fn().mockRejectedValue(
+      new ProviderRequestError('METHOD_NOT_CALLABLE', 'remove', 'not-dispatched', 'user.provider.logout')),
+  });
+  renderWithNotifications(<LocalModelAccounts api={api} />);
+  fireEvent.click(await screen.findByRole('button', { name: /example(?!-managed)/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Key .*操作菜单/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '删除 Key' }));
+  await screen.findByText('会失去所选模型');
+  fireEvent.click(screen.getByRole('button', { name: '确认删除 Key' }));
+  const back = await screen.findByRole('button', { name: '返回列表' });
+  expectUnavailableToast('删除账号或 Key暂不可用。');
+  expect(screen.queryByRole('button', { name: '确认删除 Key' })).toBeNull();
+  fireEvent.click(back);
+  expect(screen.queryByRole('dialog', { name: '删除 Key前核对影响' })).toBeNull();
+  expect(api.removeCredential).toHaveBeenCalledTimes(1);
 });

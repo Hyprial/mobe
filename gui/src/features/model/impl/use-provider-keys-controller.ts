@@ -58,6 +58,7 @@ import {
   type GatewayRecovery,
   type GatewayState,
   type ProviderDialogModel,
+  type RemoveDialogModel,
   type ProviderKeysViewModel,
 } from './provider-keys-view-model';
 import { loginRunning, useSubscriptionLogin } from './use-subscription-login';
@@ -80,7 +81,7 @@ export interface ProviderKeysActions {
   readonly credentialCheck?: ReturnType<typeof useCredentialCheck>;
   readonly onRefresh: () => void;
   readonly onToggle: (provider: string) => void;
-  readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
+  readonly onSetEnabled?: (target: UserProviderSetEnabledParams, displayLabel?: string) => void;
   readonly onUpdate?: (target: UserProviderUpdateParams) => void;
   readonly onOpenAdd?: (preset?: AddPreset) => void;
   readonly onChangeAdd: (patch: AddPatch) => void;
@@ -91,7 +92,7 @@ export interface ProviderKeysActions {
   readonly onRecheckLogin: () => void;
   readonly onRetryLogin: () => void;
   readonly onCopyCode: () => void;
-  readonly onAskRemove?: (provider: string, credential: ProviderCredential) => void;
+  readonly onAskRemove?: (provider: string, credential: ProviderCredential, displayLabel?: string) => void;
   readonly onConfirmRemove?: (impactVersion?: string) => void;
   readonly pi?: Pick<ProviderAccountsApi, 'tools' | 'models'>;
   readonly onCloseDialog: () => void;
@@ -110,7 +111,7 @@ type DialogState =
       readonly error: string | null;
     }
   | { readonly kind: 'login' }
-  | { readonly kind: 'remove'; readonly provider: string; readonly credential: ProviderCredential; readonly busy: boolean; readonly error: string | null };
+  | Omit<RemoveDialogModel, 'impact'>;
 
 function resolveKeyMode(intent: AddIntent, provider: string, entries: readonly ProviderEntry[]): AddKeyMode {
   if (intent === 'append') return 'append';
@@ -486,7 +487,7 @@ export function useProviderKeysController(
     setDialog(null);
   }, [dialog, subscription]);
 
-  const askRemove = useCallback((provider: string, credential: ProviderCredential) => {
+  const askRemove = useCallback((provider: string, credential: ProviderCredential, displayLabel?: string) => {
     if (currentCatalog === null) {
       notifyUnavailable(refusalSubject('remove'), { source: 'user.provider.catalog' });
       return;
@@ -495,12 +496,13 @@ export function useProviderKeysController(
       notify({ tone: 'warning', text: PAGE_COPY.actionDisallowed });
       return;
     }
-    setDialog({ kind: 'remove', provider, credential, busy: false, error: null });
+    setDialog({ kind: 'remove', provider, credential, displayLabel, busy: false, error: null });
   }, [currentCatalog, notify, notifyUnavailable]);
 
   const confirmRemove = useCallback((impactVersion?: string) => {
     const remove = api.removeCredential;
-    if (!remove || dialog?.kind !== 'remove' || dialog.busy || gateway !== 'running' || outcomeUnknown) return;
+    if (!remove || dialog?.kind !== 'remove' || dialog.busy || dialog.returnOnly || refreshingRef.current
+      || gateway !== 'running' || outcomeUnknown) return;
     if (currentCatalog === null) {
       notifyUnavailable(refusalSubject('remove'), { source: 'user.provider.catalog' });
       return;
@@ -530,7 +532,7 @@ export function useProviderKeysController(
           return;
         }
         if (methodRefusal(failure)) {
-          setDialog((current) => (current?.kind === 'remove' ? { ...current, busy: false } : current));
+          setDialog((current) => (current?.kind === 'remove' ? { ...current, busy: false, returnOnly: true } : current));
           refused(failure);
           return;
         }
@@ -609,8 +611,8 @@ export function useProviderKeysController(
         void refresh().then((refreshed) => {
           if (mine !== epoch.current) return;
           setSwitchBusyFor(false);
-          if (!refreshed) return;
-          const observed = observeSwitchResult(refreshed.entries, refreshed.catalog, payload);
+          if (!refreshed && !result) return;
+          const observed = refreshed && observeSwitchResult(refreshed.entries, refreshed.catalog, payload);
           if (observed === 'matched') {
             notify({
               tone: 'success',
@@ -619,9 +621,12 @@ export function useProviderKeysController(
             });
             return;
           }
+          const status = !refreshed?.catalog
+            ? '当前开关状态未确认，请刷新列表核对。'
+            : observed === 'missing' ? PAGE_COPY.switchTargetChanged : PAGE_COPY.switchStateUnconfirmed;
           notify({
             tone: 'warning',
-            text: observed === 'missing' ? PAGE_COPY.switchTargetChanged : PAGE_COPY.switchStateUnconfirmed,
+            text: payload.enabled || !result ? status : afterCopy(result, '停用请求已成功。' + status),
             action: {
               label: '刷新列表',
               onSelect: () => {

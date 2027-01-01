@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { UserProviderImpactParams, UserProviderImpactResult } from '../../../../client/generated/types';
 import { ConfirmDialog } from '../../../../components/primitives';
 import type { ProviderAccountsApi } from '../provider-accounts-api';
-import { maskCredentialLabel } from './provider-screen/provider-mask';
 
 type Props = {
   api: ProviderAccountsApi;
@@ -10,6 +9,9 @@ type Props = {
   onConfirm: (version: string) => void;
   onCancel: () => void;
   busy?: boolean;
+  displayLabel?: string;
+  refreshing: boolean;
+  returnOnly?: boolean;
   error?: string | null;
 };
 
@@ -35,7 +37,9 @@ function Members({ title, rows }: { title: string; rows: UserProviderImpactResul
   </section>;
 }
 
-export function ReviewImpact({ api, target, onConfirm, onCancel, busy, error }: Props) {
+export function ReviewImpact({
+  api, target, onConfirm, onCancel, busy, error, displayLabel, refreshing, returnOnly,
+}: Props) {
   const [preview, setPreview] = useState<UserProviderImpactResult | null>();
   const [attempt, setAttempt] = useState(0);
   const submitted = useRef(false);
@@ -58,24 +62,25 @@ export function ReviewImpact({ api, target, onConfirm, onCancel, busy, error }: 
     return () => controller.abort();
   }, [api, provider, scope, action, keyId, accountId, attempt]);
   const label = action === 'disable' ? '停用' : scope === 'key' ? '删除 Key' : '退出账号';
-  const item = scope === 'provider' ? '整个服务商' : maskCredentialLabel(keyId ?? accountId ?? '', scope, 0).label;
-  const retry = preview === null || Boolean(error);
-  const allowed = preview && !preview.refusal && preview.change === 'write';
+  const item = scope === 'provider' ? '整个服务商' : displayLabel ?? (scope === 'key' ? '所选 Key' : '所选账号');
+  const back = returnOnly || Boolean(error);
+  const retry = preview === null;
+  const allowed = !refreshing && preview && !preview.refusal && preview.change === 'write';
   return <ConfirmDialog open tone="danger" title={label + '前核对影响'} busy={busy}
-    confirmLabel={error ? '返回列表' : retry ? '重新核对' : '确认' + label}
-    confirmDisabled={!retry && !allowed}
+    confirmLabel={back ? '返回列表' : retry ? '重新核对' : '确认' + label}
+    confirmDisabled={!back && !retry && !allowed}
     onCancel={onCancel}
     onConfirm={() => {
-      if (retry) {
-        if (error) onCancel();
-        else setAttempt(value => value + 1);
-      } else if (allowed && !submitted.current) {
+      if (back) onCancel();
+      else if (retry) setAttempt(value => value + 1);
+      else if (allowed && !submitted.current) {
         submitted.current = true;
         onConfirm(preview.impactVersion);
       }
     }}
     body={<div className="model-remove">
       <p>{provider} · {item}</p>
+      {refreshing && <p role="status">正在刷新账号列表，请稍后确认。</p>}
       {preview === undefined && <p role="status">正在核对本机 Agent…</p>}
       {preview === null && <p role="alert">无法核对影响。请检查网关和管理授权，或更新本机服务。</p>}
       {preview && <>
