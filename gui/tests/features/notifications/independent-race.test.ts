@@ -13,12 +13,17 @@ const later = events.at(-1)!.id;
 function lab() {
   let release!: () => void;
   const wait = new Promise<void>(resolve => { release=resolve; });
+  let releaseList!: () => void;
+  const listWait = new Promise<void>(resolve => { releaseList=resolve; });
   const calls: unknown[] = [];
-  const state = { batchError:false, holdSingle:false, listError:false, count:25 };
+  const state = { batchError:false, holdSingle:false, holdList:false, listError:false, count:25 };
   const port:NotificationsPort = {
     status: async () => pass(state.count),
-    list: async params => state.listError ? refused : {status:'ok',value: params.cursor
-      ? {items:events.slice(20), nextCursor:null} : {items:events.slice(0,20), nextCursor:'page-2'}},
+    list: async params => {
+      if (state.holdList && !params.cursor) await listWait;
+      return state.listError ? refused : {status:'ok',value: params.cursor
+        ? {items:events.slice(20), nextCursor:null} : {items:events.slice(0,20), nextCursor:'page-2'}};
+    },
     seen: async params => {
       calls.push(params);
       if (params.throughSeq !== undefined) return state.batchError ? refused : pass(0);
@@ -31,8 +36,24 @@ function lab() {
     const token=store.presentationToken(id);
     return () => store.markSeenWhenReady(id, () => token !== null && store.isPresentationTokenCurrent(token,id));
   }
-  return {store, state, click, calls, release};
+  return {store, state, click, calls, release, releaseList};
 }
+
+
+it('queues a presented row during same-filter reload and marks it after the refreshed list is ready',async()=>{
+  const {store, state, calls, releaseList}=lab();
+  await store.load(true);
+  state.holdList=true;
+  const refresh=store.load(true);
+  store.markSeenWhenReady(first, () => {
+    const token=store.presentationToken(first);
+    return token !== null && store.isPresentationTokenCurrent(token, first);
+  });
+  expect(calls).toEqual([]);
+  releaseList();
+  await refresh;
+  expect(calls).toEqual([{eventId:first}]);
+});
 
 it('allows a fresh user click after a batch failure via the same token gate as the controller',async()=>{
   const {store, state, click, calls}=lab();

@@ -393,7 +393,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
   };
 
   const presentationToken = (eventId: string): number | null => {
-    if (state.status !== 'ready' || !state.items.some((item) => item.id === eventId && item.unseen)) return null;
+    if (!state.items.some((item) => item.id === eventId && item.unseen)) return null;
     return presentationTokens.get(eventId) ?? null;
   };
 
