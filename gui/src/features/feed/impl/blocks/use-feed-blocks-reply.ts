@@ -304,7 +304,12 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     if (!composer || composer.busy) return;
     const unchanged = sameReplyTarget(composer.replyTo, target);
     if (!unchanged && composer.operationKey !== null) REPLY_UNCERTAIN_MESSAGES.delete(composer.operationKey);
-    const next = { ...composer, replyTo: target, operationKey: unchanged ? composer.operationKey : null };
+    const next = {
+      ...composer,
+      replyTo: target,
+      operationKey: unchanged ? composer.operationKey : null,
+      notice: unchanged ? composer.notice : null,
+    };
     drafts.save(blockKey, next);
     update(blockKey, (thread) => ({ ...thread, composer: next }));
   }, [drafts, update]);
@@ -313,7 +318,13 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     const composer = threadsRef.current.get(blockKey)?.composer;
     if (!composer || composer.busy) return;
     if (composer.draft !== text && composer.operationKey !== null) REPLY_UNCERTAIN_MESSAGES.delete(composer.operationKey);
-    const next = { ...composer, draft: text, operationKey: composer.draft === text ? composer.operationKey : null };
+    const changed = composer.draft !== text;
+    const next = {
+      ...composer,
+      draft: text,
+      operationKey: changed ? null : composer.operationKey,
+      notice: changed ? null : composer.notice,
+    };
     drafts.save(blockKey, next);
     update(blockKey, (thread) => ({ ...thread, composer: next }));
   }, [drafts, update]);
@@ -331,6 +342,7 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     if (message.trim() === '') return;
     const replyToId = thread.composer.replyTo?.messageId ?? target.blockId;
     const operationKey = thread.composer.operationKey ?? undefined;
+    if (operationKey === undefined && thread.composer.notice === FEED_COPY.replyUnknown) return;
     const flight = drafts.begin(blockKey, message, thread.composer.replyTo, operationKey ?? null);
     update(blockKey, (current) => ({ ...current, composer: { ...current.composer, busy: true, notice: null } }));
     drafts.save(blockKey, { ...thread.composer, notice: FEED_COPY.replyUnknown });
