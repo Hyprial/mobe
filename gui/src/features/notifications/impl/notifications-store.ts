@@ -241,8 +241,10 @@ function createStore(port: NotificationsPort): NotificationsStore {
     if (generation !== statusGeneration) return;
     if (outcome.status === 'ok') {
       lastAppliedStatusMutation = Math.max(lastAppliedStatusMutation, mutationAtStart);
-      const localFloor = state.status === 'error' ? 0 : postMutationListObserved ? localUnseenCount() : 0;
-      set({ unseenCount: Math.max(outcome.value.unseenCount, localFloor) });
+      const localFloor = state.status === 'error' || state.status === 'unavailable'
+        ? 0 : postMutationListObserved ? localUnseenCount() : 0;
+      const retainedErrorCount = state.status === 'error' || state.status === 'unavailable' ? state.unseenCount : 0;
+      set({ unseenCount: Math.max(outcome.value.unseenCount, localFloor, retainedErrorCount) });
     }
   };
 
@@ -255,7 +257,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
       pendingSeen.clear();
       presentationTokens.clear();
     }
-    set({ status: 'loading', refusal: null, unseenOnly });
+    set({ status: 'loading', refusal: null, unseenOnly, loadingMore: false });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, ...(unseenOnly ? { unseenOnly: true } : {}) });
     if (generation !== listGeneration) return false;
     if (outcome.status === 'method-refused') {
@@ -307,7 +309,6 @@ function createStore(port: NotificationsPort): NotificationsStore {
     set({ loadingMore: true });
     const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, cursor, ...(state.unseenOnly ? { unseenOnly: true } : {}) });
     if (generation !== listGeneration) {
-      set({ loadingMore: false });
       return null;
     }
     if (outcome.status !== 'ok') {
@@ -438,6 +439,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
       pendingSeen.delete(id);
       presentationTokens.delete(id);
     }
+    pendingSeen.clear();
     const mutation = ++seenMutationGeneration;
     const generation = ++listGeneration;
     statusGeneration += 1;
