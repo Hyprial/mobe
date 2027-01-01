@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, waitFor, fireEvent, screen, within } from '@testing-library/react';
 import { useLayoutEffect, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type {
@@ -154,7 +154,18 @@ describe('catalog add flow', () => {
     expect(screen.queryByRole('switch')).toBeNull();
   });
 
-  it('passes a custom configuration through a single explicit action and clears the secret input', () => {
+  it('F16.02 F16.03 opens AI setup from the directory and restores focus on cancel', async () => {
+    renderView(makeModel({ catalog: contractCatalog('directory') }), makeActions({ onUpdate: vi.fn() }));
+    const add = screen.getByRole('button', { name: '接入新的 AI' });
+    expect(screen.getByRole('heading', { name: '接入 AI' })).toBeVisible();
+    fireEvent.click(add);
+    const sheet = within(screen.getByRole('region', { name: '添加供应商' }));
+    expect(sheet.getByRole('heading', { name: '接入新的 AI' })).toBeVisible();
+    fireEvent.keyDown(sheet.getByRole('searchbox'), { key: 'Escape' });
+    await waitFor(() => expect(add).toHaveFocus());
+  });
+
+  it('F16.10 #3460 validates the host before passing a custom configuration through a single explicit action and clears the secret input', () => {
     const onUpdate = vi.fn();
     renderView(makeModel({ catalog: contractCatalog('directory') }), makeActions({ onUpdate }));
     fireEvent.click(screen.getByRole('button', { name: '添加供应商' }));
@@ -163,13 +174,38 @@ describe('catalog add flow', () => {
     fireEvent.change(dialog.getByLabelText('名称'), { target: { value: 'Sample' } });
     fireEvent.change(dialog.getByLabelText('ID'), { target: { value: 'sample' } });
     const entered = dialog.getByLabelText('ID') as HTMLInputElement;
-    fireEvent.change(dialog.getByLabelText('Base URL'), { target: { value: `https://${entered.value}/v1` } });
+    const address = dialog.getByLabelText('Base URL');
     const key = dialog.getByLabelText('API 密钥');
     fireEvent.change(key, { target: { value: 'example-not-a-credential' } });
+    fireEvent.change(dialog.getByLabelText('模型'), { target: { value: 'alpha,beta' } });
+    for (const [value, reason] of [
+      ['https://', '域名或 IP 地址'], ['https:///v1', '域名或 IP 地址'], ['https://:8080', '域名或 IP 地址'],
+      ['http://example.com', 'HTTPS'], ['https://example.com:99999', '端口'], ['https://[::1]:0', '端口'],
+      ['https://example.com:port', '端口'], ['https://example.com:', '端口'], ['https://user@host', '账号'],
+    ]) {
+      fireEvent.change(address, { target: { value } });
+      fireEvent.click(dialog.getByRole('button', { name: '保存' }));
+      expect(onUpdate).not.toHaveBeenCalled();
+      const alert = dialog.getByRole('alert');
+      expect(alert).toHaveTextContent(reason);
+      expect(address).toHaveAttribute('aria-invalid', 'true');
+      expect(address).toHaveAttribute('aria-errormessage', alert.id);
+      expect(key).toHaveValue('example-not-a-credential');
+      expect(dialog.getByLabelText('模型')).toHaveValue('alpha,beta');
+      expect(dialog.getByLabelText('名称')).toHaveValue('Sample');
+      expect(address).toHaveFocus();
+      expect(entered).toHaveValue('sample');
+    }
+    fireEvent.change(address, { target: { value: `https://${entered.value}/v1` } });
+    expect(address).not.toHaveAttribute('aria-invalid', 'true');
+    expect(dialog.queryByRole('alert')).toBeNull();
     expect(onUpdate).not.toHaveBeenCalled();
     fireEvent.click(dialog.getByRole('button', { name: '保存' }));
     expect(onUpdate).toHaveBeenCalledOnce();
-    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ provider: 'sample', action: 'create' }));
+    expect(onUpdate).toHaveBeenCalledWith({
+      provider: 'sample', action: 'create', secret: 'example-not-a-credential',
+      custom: { label: 'Sample', baseUrl: 'https://sample/v1', models: ['alpha', 'beta'], protocol: 'chat' },
+    });
     expect(key).toHaveValue('');
   });
 

@@ -91,10 +91,13 @@ describe('phone device and settings pages with the full method table', () => {
     await phone.expectCall('user.profile.set', { displayName: 'Alice C.', expectedRevision: 2 });
   });
 
-  it.each(['本机模型账号', '第三方依赖'])('row 21: opens 「%s」 from the settings', async (entry) => {
+  it.each([
+    { entry: '本机模型账号', label: /^接入 AI.*本机模型账号/ },
+    { entry: '第三方依赖', label: /^第三方依赖/ },
+  ])('row 21: opens 「$entry」 from the settings', async ({ entry, label }) => {
     const phone = await mountPhone({ route: { page: 'settings' } });
     const row = await waitFor(() => {
-      const found = screen.getAllByRole('button', { name: new RegExp(`^${entry}`) }).filter(item => item.matches('.ui-list-row'));
+      const found = screen.getAllByRole('button', { name: label }).filter(item => item.matches('.ui-list-row'));
       expect(found).toHaveLength(1);
       return found[0];
     });

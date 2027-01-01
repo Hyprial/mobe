@@ -172,7 +172,7 @@ export function ProviderAddChoiceDialog({
   const content = (
       <div className="model-choice">
         <div className="model-choice__search-row">
-          {directory && <h2>添加供应商</h2>}
+          {directory && <h2>接入新的 AI</h2>}
           <div className="model-choice__search-wrap">
             <label className="ui-visually-hidden" htmlFor={searchId}>搜索服务商</label>
             <input
