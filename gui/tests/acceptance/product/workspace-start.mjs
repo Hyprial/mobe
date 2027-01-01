@@ -69,11 +69,16 @@ function reversesChange(sentence) {
 export function workspaceGuidance(region) {
   const shown = node => node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   const text = node => {
-    if (node.nodeType === 3) return node.textContent;
+    if (node.nodeType === 3) {
+      let box = node.parentElement;
+      if (getComputedStyle(box).visibility !== 'visible') return '';
+      while (box && getComputedStyle(box).display === 'contents') box = box.parentElement;
+      return box?.checkVisibility({ checkOpacity: true }) ? node.textContent : '';
+    }
     if (node.nodeType !== 1) return '';
     if (node.matches('br')) return shown(node) ? '。' : '';
     if (getComputedStyle(node).display !== 'contents') {
-      if (!shown(node)) return '';
+      if (!node.checkVisibility({ checkOpacity: true })) return '';
       const rect = node.getBoundingClientRect();
       if (!rect.width || !rect.height) return '';
     }
