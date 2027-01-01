@@ -568,6 +568,42 @@ describe('F16.04 检查指定模型账号', () => {
     expect(screen.queryByRole('menuitem', { name: action })).toBeNull();
   });
 
+  it('F16.10 #3455 服务商失效后收起 Pi 授权，刷新成功才能再次添加 Key', async () => {
+    const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValueOnce([openai])
+      .mockResolvedValueOnce([]).mockResolvedValue([openai]);
+    const catalog = async () => ({
+      ...await known(),
+      directory: { presets: [], providers: [{ name: 'openai', provider: 'openai', subscription: false }] },
+    });
+    const inspect = vi.fn().mockResolvedValue({
+      tool: 'pi', state: 'installed', compatibility: 'supported', version: '1.0.0',
+    });
+    const api = fakeApi([openai], { list, catalog, tools: { inspect }, models: vi.fn().mockResolvedValue({ models: [] }) });
+    await expand(api);
+    const authorize = { name: '授权 Pi 使用此供应商' };
+    const append = { name: '再添加一把 Key' };
+    const openPi = () => fireEvent.click(screen.getByRole('button', { name: '项目 · Pi' }));
+    openPi();
+    expect(await screen.findByRole('button', authorize)).toBeEnabled();
+    check();
+    await screen.findByText('找不到此账号，请刷新列表。');
+    expect(screen.queryByRole('button', authorize)).toBeNull();
+    expect(screen.getByRole('button', append)).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', append));
+    expect(screen.queryByRole('dialog', { name: '添加供应商' })).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: '关闭' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    openPi();
+    fireEvent.click(await screen.findByRole('button', authorize));
+    const form = await screen.findByRole('dialog', { name: '添加供应商' });
+    expect(within(form).getByLabelText('供应商 ID')).toHaveValue('openai');
+    expect(within(form).getByLabelText('供应商 ID')).toHaveAttribute('readonly');
+    expect(within(form).getByLabelText('API 密钥')).toHaveValue('');
+    expect(api.importKey).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])('F16.04 服务商原状态 %s，重查暂停两处总开关，刷新后按新方向操作', async enabled => {
     const list = vi.fn().mockResolvedValueOnce([{ ...openai, enabled }]).mockResolvedValue([{ ...openai, enabled: !enabled }]);
     const setEnabled = vi.fn<NonNullable<ProviderAccountsApi['setEnabled']>>(async () => {

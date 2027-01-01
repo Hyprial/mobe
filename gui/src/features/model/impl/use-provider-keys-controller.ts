@@ -93,6 +93,7 @@ export interface ProviderKeysActions {
   readonly onCopyCode: () => void;
   readonly onAskRemove?: (provider: string, credential: ProviderCredential) => void;
   readonly onConfirmRemove?: (impactVersion?: string) => void;
+  readonly pi?: Pick<ProviderAccountsApi, 'tools' | 'models'>;
   readonly onCloseDialog: () => void;
 }
 
@@ -813,6 +814,7 @@ export function useProviderKeysController(
     ...(api.setEnabled ? { onSetEnabled: setEnabled } : {}),
     ...(api.update ? { onUpdate: updateProvider } : {}),
     ...(api.importKey || api.beginLogin ? { onOpenAdd: openAdd } : {}),
+    pi: api.tools ? api : undefined,
     onChangeAdd: changeAdd,
     ...(api.importKey ? { onSubmitKey: submitKey } : {}),
     ...(api.beginLogin ? { onBeginLogin: beginLogin } : {}),
