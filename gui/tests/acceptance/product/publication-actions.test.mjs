@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, test, vi } from 'vitest';
+import { MOBE } from '../support/home.mjs';
+import { observedProduct } from './daily-result.mjs';
+import { confirmationTrace } from './publication-reads.mjs';
+import { verifyRetention } from './concurrent-publication.mjs';
 import * as actions from './publication-actions.mjs';
-import { afterEach, test } from 'vitest';
 import {
   canWithdraw, confirmWithdrawal, confirmsWithdrawal, menuBelongsTo, quoteEvidence, rejectedBeforeDispatch, sameAttempt,
 } from './publication-actions.mjs';
@@ -530,6 +537,69 @@ function publishedFlow() {
   return { built, read, publish };
 }
 
+async function observeFirstRead(change, duplicate = false) {
+  const { built, read, publish } = publishedFlow();
+  const baseline = actions.confirmationRead(built, [read], publish).key;
+  const session = new EventEmitter();
+  const body = {
+    requestId: 'r1', method: 'conversations.history', schemaVersion: 1, dispatch: 'dispatched', ok: true,
+    result: { ok: true, entries: other.history, nextCursor: null, conversationId: draftRef.conversationId },
+  };
+  session.send = async name => {
+    if (name === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } };
+    if (name === 'Network.getResponseBody') return { body: JSON.stringify(body) };
+  };
+  const trace = await confirmationTrace({
+    context: () => ({ newCDPSession: async () => session }), url: () => 'http://localhost/',
+  }, true);
+  const request = (method, item) => {
+    const requestId = item.id;
+    session.emit('Network.requestWillBeSent', {
+      requestId, frameId: 'main', timestamp: item.sent, initiator: { stack: item.stack },
+      request: { url: 'http://localhost/daemon/request/' + method, method: 'POST', postData: JSON.stringify(item.params) },
+    });
+    if (item.failed) return session.emit('Network.loadingFailed', { requestId });
+    session.emit('Network.responseReceived', { requestId, timestamp: item.received, response: { status: item.status } });
+    session.emit('Network.loadingFinished', { requestId, timestamp: item.finished });
+  };
+  request('conversations.post', built);
+  request('conversations.history', { ...read, ...change });
+  if (duplicate) request('conversations.history', { ...read, id: 'second' });
+  return trace.observed(baseline);
+}
+
+for (const [label, change, duplicate, expected] of [
+  ['attributed denial', { status: 403 }, false, 'FAIL'],
+  ['attributed upstream error', { status: 503 }, false, 'FAIL'],
+  ['attributed connection failure', { failed: true }, false, 'FAIL'],
+  ['ambiguous confirmation', { status: 403 }, true, 'BLOCKED'],
+  ['background refresh', { stack: null }, false, 'BLOCKED'],
+  ['successful confirmation', {}, false, 'PASS'],
+]) test('the recovery report distinguishes ' + label, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'publication-result-'));
+  const file = join(dir, 'result.json');
+  const code = 'F24.03';
+  const phases = ['action', 'outcome', 'recovery'];
+  try {
+    vi.stubEnv('MOBE_BIN', MOBE);
+    vi.stubEnv('MOBE_PRODUCT_REQUEST', JSON.stringify({ token: 'local', sha: 'a'.repeat(40), batch: 'local', cases: { [code]: phases } }));
+    vi.stubEnv('MOBE_PRODUCT_RESULTS', file);
+    const read = await observeFirstRead(change, duplicate);
+    await observedProduct(code, async ({ check, block }) => {
+      await check('action', () => {});
+      await check('outcome', () => {});
+      await check('recovery', () => verifyRetention(draftRef, null, {
+        ...other, beforeRead: true, publishes: 0, failed: false, read,
+      }, block));
+    });
+    const report = JSON.parse(await readFile(file, 'utf8'));
+    assert.deepEqual(report.results[code], { action: 'PASS', outcome: 'PASS', recovery: expected });
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('the first read needs the same confirmation as an observed post, tail and publish sequence', () => {
   const { built, read, publish } = publishedFlow();
   const evidence = actions.confirmationRead(built, [read], publish);
@@ -613,10 +683,25 @@ const dropped = {
   response: { id: 'op', result: { ...acceptedPublish.body.result, publishedAtMs: 109 } },
 };
 
+const forwardedPost = { method: 'conversations.post', id: 'build', params: { ...job, from: draftRef.from } };
+const forwarded = [forwardedPost, dropped.request];
+
+for (const [reason, posts] of [
+  ['missing post', [dropped.request]],
+  ['duplicate post', [forwardedPost, ...forwarded]],
+  ['late post', [...forwarded, { ...forwardedPost, id: 'again' }]],
+  ['different operation', [{ ...forwardedPost, params: { ...forwardedPost.params, idempotencyKey: 'other' } }, dropped.request]],
+  ['wrong publish', [forwardedPost, { ...dropped.request, id: 'other' }]],
+  ['reversed requests', [...forwarded].reverse()],
+]) test('a lost response still rejects a forwarded ' + reason, () => {
+  assert.equal(actions.acceptedButLost(draftRef, acceptedPost, receiptLost, [dropped], posts), false);
+});
+
 test('an accepted publication and a lost response are established independently on both sides', () => {
   const confirm = (browser = receiptLost, lost = [dropped], built = acceptedPost) =>
-    actions.acceptedButLost(draftRef, built, browser, lost);
+    actions.acceptedButLost(draftRef, built, browser, lost, forwarded);
   assert.ok(confirm());
+  assert.ok(confirm(receiptLost, [{ ...dropped, request: { ...dropped.request, jsonrpc: '2.0' } }]));
   for (const change of [{ status: 200 }, { main: false }, { params: { ...publication, expectedOperationKey: 'wrong' } }]) {
     assert.equal(confirm({ ...receiptLost, ...change }), false);
   }
@@ -672,12 +757,7 @@ for (const [reason, invalid] of [
   tick = 0;
   await assert.rejects(attempt(true, true), assert.AssertionError);
   tick = 0;
-  if (reason === 'late refusal' || reason === 'unchanged refusal') {
-    await assert.rejects(attempt(true), assert.AssertionError);
-  } else {
-    assert.equal((await attempt(true)).status, pending);
-    assert.equal(tick, 9);
-  }
+  await assert.rejects(attempt(true), assert.AssertionError);
 });
 
 test('only the complete original draft in the selected conversation can start or finish the observation', () => {
@@ -687,4 +767,19 @@ test('only the complete original draft in the selected conversation can start or
     { conversationId: 'g.other' }, { by: '发布人 小张' }, { audience: '可见范围 其它群 的群成员' },
     { tags: '一' }, { message: '改稿' }, { settled: false }, { status: '动态已发布' }, { status: '发布失败' },
   ]) assert.equal(actions.originalDraft({ ...ready, ...change }, draftRef, true), false);
+});
+
+for (const [status, result] of [
+  ['已发布。', 'FAIL'], ['动态已发布。', 'FAIL'], ['发布成功。', 'FAIL'], ['正在发布，请稍后。', 'PASS'],
+  ['无法确认是否发布成功。', 'PASS'], ['发布结果未知，发布失败。', 'FAIL'],
+]) test('an uncertain receipt retains sampled evidence after ' + status, async () => {
+  let tick = 0;
+  const pending = '发布结果还不确定，请核对群聊记录。';
+  const observation = actions.stablePublication({
+    snapshot: () => ({ ...edited.draft, status: tick === 1 ? status : pending }),
+    ref: draftRef, lost: true, clock: () => tick, observe: () => { tick++; },
+    checkWrites: () => {}, windowMs: 5,
+  });
+  if (result === 'FAIL') await assert.rejects(observation, assert.AssertionError);
+  else assert.equal((await observation).status, pending);
 });

@@ -277,7 +277,7 @@ export function retainedOutcome(ref, delta, observation) {
   }
   const [post] = items;
   const lost = observation.lost;
-  const confirmed = lost ? !early && acceptedButLost(ref, lost.built, lost.write, lost.dropped) &&
+  const confirmed = lost ? !early && acceptedButLost(ref, lost.built, lost.write, lost.dropped, lost.forwarded) &&
     verificationNotice(draft.status, true) : failed === !early && response === null;
   return confirmed && items.length === 1 && post?.blockId === ref.blockId &&
     post.conversationId === ref.conversationId && samePublisher(row, post, ref.from) &&
@@ -295,10 +295,15 @@ export function publishedOnce(ref, writes) {
     result.published === true && result.publishedBy?.kind === 'user' && result.publishedBy.id === ref.from;
 }
 
-export function acceptedButLost(ref, built, write, dropped) {
+export function acceptedButLost(ref, built, write, dropped, forwarded) {
   if (built?.main !== true || built.status !== 200 || !confirmedPost(ref, built.params, built.body) ||
       write?.main !== true || write.status !== 503 || !confirmedVersion(ref, built.params, write.params) ||
-      dropped?.length !== 1) return false;
+      dropped?.length !== 1 || !Array.isArray(forwarded)) return false;
+  const writes = forwarded.filter(entry => entry.method === 'conversations.post' || entry.method === method);
+  const [created, published] = writes;
+  if (writes.length !== 2 || created.method !== 'conversations.post' || published.method !== method ||
+      !isDeepStrictEqual(created.params, { ...built.params, from: ref.from }) ||
+      published.id !== dropped[0]?.request?.id || !isDeepStrictEqual(published.params, dropped[0]?.request?.params)) return false;
   const { body } = write;
   if (body?.ok !== false || body.schemaVersion !== 1 || !body.requestId || body.method !== method ||
       body.code !== 'DAEMON_DISCONNECTED' || body.dispatch !== 'unknown' || Object.hasOwn(body, 'result')) return false;
@@ -312,14 +317,20 @@ export function acceptedButLost(ref, built, write, dropped) {
     result.publishedBy?.kind === 'user' && result.publishedBy.id === ref.from;
 }
 
+const failedPublication = /^(?:该|本次)?(?:动态)?(?:未能发布(?:到动态)?|发布失败|(?:检测到)?(?:原稿|版本|发布版本)冲突)$/u;
+const successfulPublication = /^(?:该|本次)?(?:动态)?(?:已发布(?:到动态)?|发布成功)$/u;
+
+function noticeClauses(value) {
+  if (typeof value !== 'string') return [];
+  return value.replace(/\s+/gu, '').split(/[，,。；;!！]/u).filter(Boolean);
+}
+
 export function verificationNotice(value, pending = false) {
-  if (typeof value !== 'string') return false;
-  const clauses = value.replace(/\s+/gu, '').split(/[，,。；;!！]/u).filter(Boolean);
+  const clauses = noticeClauses(value);
   const uncertain = /^(?:暂时)?(?:无法|未能|尚未|未)(?:确认|核实)(?:是否)?(?:已经|已)?发布(?:成功)?$/u;
-  const failed = /^(?:该|本次)?(?:动态)?(?:未能发布(?:到动态)?|发布失败|(?:检测到)?(?:原稿|版本|发布版本)冲突)$/u;
   const guidance = /^(?:小结已发到群里|请(?:先)?(?:核实|核对)(?:原消息|群聊记录|发布结果)?|再次确认(?:只会发布原小结|会先检查原记录))$/u;
   const unknown = clause => uncertain.test(clause) || /^(?:本次)?发布结果(?:还|仍)?(?:不确定|未知|未确认|未核实)$/u.test(clause);
-  const negative = clause => unknown(clause) || !pending && failed.test(clause);
+  const negative = clause => unknown(clause) || !pending && failedPublication.test(clause);
   return clauses.some(negative) && clauses.every(clause => negative(clause) || guidance.test(clause));
 }
 
@@ -393,15 +404,15 @@ export function confirmationRead(post, reads, publish, baseline) {
       params.cursor == null && isDeepStrictEqual(sites(request.stack, 'history')?.trigger, submitted.trigger);
   });
   const [request] = matches;
-  if (matches.length !== 1 || !completeRequest(request) || request.id === post.id ||
+  if (matches.length !== 1 || !request.id || request.id === post.id || !Number.isFinite(request.sent) ||
     request.sent <= Math.max(post.finished, post.received)) return null;
   const key = JSON.stringify([submitted.route, sites(request.stack, 'history').route]);
   if (publish) {
-    if (!publish.main || !publish.id || [request.id, post.id].includes(publish.id) ||
+    if (!completeRequest(request) || !publish.main || !publish.id || [request.id, post.id].includes(publish.id) ||
       !Number.isFinite(publish.sent) || publish.sent <= Math.max(request.received, request.finished) ||
       !isDeepStrictEqual(sites(publish.stack, 'publish')?.trigger, submitted.trigger)) return null;
   } else if (key !== baseline) return null;
-  return { request, key };
+  return { request, key, successful: completeRequest(request) };
 }
 
 export function originalDraft(view, ref, lost) {
@@ -417,6 +428,9 @@ export async function stablePublication({ snapshot, ref, lost, checkWrites, obse
     checkWrites();
     const state = await snapshot();
     checkWrites();
+    if (lost && noticeClauses(state?.status).some(clause => failedPublication.test(clause) || successfulPublication.test(clause))) {
+      assert.fail('A lost receipt was presented as a definite publication result');
+    }
     const now = clock();
     if (!originalDraft(state, ref, lost)) since = undefined;
     else {

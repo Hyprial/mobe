@@ -97,8 +97,12 @@ export async function confirmationTrace(page, holdPost = false) {
       const found = match(baseline);
       if (!found) return null;
       const { id, main, params, status } = found.request;
-      const body = decode(await session.send('Network.getResponseBody', { requestId: id }));
-      if (match(baseline)?.request !== found.request) return null;
+      const body = found.successful
+        ? await session.send('Network.getResponseBody', { requestId: id }).then(decode).catch(() => null)
+        : null;
+      const current = match(baseline);
+      if (current?.request !== found.request) return null;
+      if (!current.successful) return { main, params, status, body: null };
       return { main, params, status, body };
     },
     stop: () => session.detach(),

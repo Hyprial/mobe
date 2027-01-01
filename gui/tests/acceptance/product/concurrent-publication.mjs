@@ -145,12 +145,12 @@ async function afterAcceptance(session, draft) {
     assert.deepEqual(requests.map(request => request.url()), endpoints);
     const [built, write] = await Promise.all(requests.map(request => browserReceipt(page, request)));
     const ref = { ...original(session), blockId: built.body?.result?.messageId };
-    const dropped = proxy.dropped;
-    assert.ok(ref.blockId && acceptedButLost(ref, built, write, dropped));
+    const { dropped, posts: forwarded } = proxy;
+    assert.ok(ref.blockId && acceptedButLost(ref, built, write, dropped, forwarded));
     console.log('confirmed server publication, receipt withheld', {
       upstream: dropped[0].response.result.published, status: write.status, dispatch: write.body.dispatch,
     });
-    return { ref, lost: { built, write, dropped } };
+    return { ref, lost: { built, write, dropped, forwarded } };
   } finally {
     page.off('request', record);
   }
@@ -159,16 +159,16 @@ async function afterAcceptance(session, draft) {
 async function retained(session, draft, delta, baseline, block, beforeRead) {
   const { page, count } = session;
   const trace = beforeRead && await confirmationTrace(page, true);
+  let attempt;
   const checkWrites = () => {
     assert.equal(count(post), 1);
     assert.equal(count(method), beforeRead ? 0 : 1);
-    if (session.proxy) {
-      assert.equal(session.proxy.posts.filter(entry => entry.method === method).length, 1);
-      assert.equal(session.proxy.dropped.length, 1);
+    if (attempt.lost) {
+      const { built, write, dropped, forwarded } = attempt.lost;
+      assert.ok(acceptedButLost(attempt.ref, built, write, dropped, forwarded));
     }
   };
   try {
-    let attempt;
     if (beforeRead) {
       await button(draft.dialog, '确认发布').click();
       const ref = await trace.intervene(original(session), row => intervene(session, null, row));
@@ -208,14 +208,18 @@ async function retained(session, draft, delta, baseline, block, beforeRead) {
       ...attempt, beforeRead, posts, publishes, history, items, read,
       draft: { ...final, notice: verificationNotice(final.status, lost) },
     };
-    if (beforeRead && !read) {
-      assert.ok(retainedOutcome(ref, delta, evidence));
-      return block('recovery', 'Unable to distinguish this confirmation read from a background refresh');
-    }
-    assert.ok(protectedDraft(ref, delta, evidence));
+    verifyRetention(ref, delta, evidence, block);
   } finally {
     if (trace) await trace.stop();
   }
+}
+
+export function verifyRetention(ref, delta, evidence, block) {
+  if (evidence.beforeRead && !evidence.read) {
+    assert.ok(retainedOutcome(ref, delta, evidence));
+    return block('recovery', 'Unable to distinguish this confirmation read from a background refresh');
+  }
+  assert.ok(protectedDraft(ref, delta, evidence));
 }
 
 export async function concurrentPublication(check, fillPublication, block, baseline) {
