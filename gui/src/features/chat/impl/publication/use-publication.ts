@@ -114,6 +114,11 @@ export function usePublication(input: PublicationInput) {
     const active = () => live.current.choice === choice && live.current.allowed && book.get(id) === draft
       && (draft.revision ?? 0) === revision;
     if (!active() || !group || !post || !publish || !draft.text.trim() || draft.busy) return;
+    if (draft.awaitingConfirmation && !draft.block && !draft.retryKey) {
+      draft.notice = VERIFY;
+      update();
+      return;
+    }
     const [, , replyTo] = draft.address;
     const finish = () => {
       if (!active()) return;
@@ -167,6 +172,7 @@ export function usePublication(input: PublicationInput) {
         }
         draft.retryKey = result.operationKey;
         draft.block = result.messageId;
+        draft.expectedEditedAtMs = null;
         draft.awaitingConfirmation = false;
         input.refresh();
         if (!active()) return;
@@ -217,8 +223,17 @@ export function usePublication(input: PublicationInput) {
     busy: !!draft.busy, locked: !!(draft.busy || ((draft.block || draft.retryKey) && !draft.awaitingConfirmation)),
     change: (text: string, tags: string) => {
       if (draft.busy || live.current.choice !== current || !valid(current, input)) return;
+      const sameConfirmedContent = text.trim() === draft.text.trim()
+        && JSON.stringify(parseRecapTags(tags)) === JSON.stringify(parseRecapTags(draft.tags));
       if (draft.block || draft.retryKey) {
-        if (!draft.awaitingConfirmation) return;
+        if (!draft.awaitingConfirmation || !sameConfirmedContent) {
+          if (!draft.awaitingConfirmation) return;
+          draft.block = undefined;
+          draft.retryKey = undefined;
+          draft.expectedEditedAtMs = undefined;
+          draft.awaitingConfirmation = false;
+        }
+      } else if (draft.awaitingConfirmation && !sameConfirmedContent) {
         draft.block = undefined;
         draft.retryKey = undefined;
         draft.expectedEditedAtMs = undefined;

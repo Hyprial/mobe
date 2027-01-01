@@ -120,7 +120,24 @@ it('keeps the confirmation edit version fixed across a later history reread', as
     .mockResolvedValueOnce(published);
   open(); write(); await confirm();
   await confirm();
-  expect(publish).toHaveBeenNthCalledWith(2, expect.objectContaining({ expectedEditedAtMs: 10 }));
+  expect(publish).toHaveBeenNthCalledWith(2, expect.objectContaining({ expectedEditedAtMs: null }));
+});
+
+it('blocks an unknown post without a key until the user changes its content', async () => {
+  const { dialog, open, post, history, write, confirm } = setup();
+  post.mockResolvedValueOnce({ status: 'unknown' });
+  history.mockResolvedValue({ entries: [], nextCursor: null });
+  open(); write(); await confirm();
+  await confirm();
+  expect(post).toHaveBeenCalledTimes(1);
+  act(() => dialog().change('草稿 ', '进度'));
+  await confirm();
+  expect(post).toHaveBeenCalledTimes(1);
+  act(() => dialog().change('新草稿', '进度'));
+  post.mockResolvedValueOnce(accepted);
+  history.mockResolvedValue({ entries: [entry], nextCursor: null });
+  await confirm();
+  expect(post).toHaveBeenCalledTimes(2);
 });
 
 it('retries a lost post only by hand, with the same key after checking the original history', async () => {

@@ -209,12 +209,17 @@ function recapModelOf(
   context: ChatItemsContext,
 ): RecapBlockModel {
   const authorId = message.authorId ?? (mine ? context.selfId ?? null : null);
-  const editedAtMs = overlay?.editedAtMs ?? message.editedAtMs ?? null;
-  const published = overlay?.published ?? message.published ?? false;
-  const publishedBy = overlay?.publishedBy !== undefined ? overlay.publishedBy : (message.publishedBy ?? null);
-  const publishedAtMs = overlay?.publishedAtMs !== undefined ? overlay.publishedAtMs : (message.publishedAtMs ?? null);
-  const publishedByLabel = overlay?.publishedByLabel !== undefined
-    ? publisherName(publishedBy, overlay.publishedByLabel)
+  const currentOverlay = overlay === undefined
+    || overlay.editedAtMs === undefined
+    || message.editedAtMs === undefined
+    || overlay.editedAtMs >= message.editedAtMs
+    ? overlay : undefined;
+  const editedAtMs = currentOverlay?.editedAtMs ?? message.editedAtMs ?? null;
+  const published = currentOverlay?.published ?? message.published ?? false;
+  const publishedBy = currentOverlay?.publishedBy !== undefined ? currentOverlay.publishedBy : (message.publishedBy ?? null);
+  const publishedAtMs = currentOverlay?.publishedAtMs !== undefined ? currentOverlay.publishedAtMs : (message.publishedAtMs ?? null);
+  const publishedByLabel = currentOverlay?.publishedByLabel !== undefined
+    ? publisherName(publishedBy, currentOverlay.publishedByLabel)
     : publishedBy === null
       ? null
       : context.selfId && publishedBy === context.selfId
@@ -225,7 +230,7 @@ function recapModelOf(
   return {
     blockId: message.id,
     authorId,
-    tags: overlay?.tags ?? message.tags ?? [],
+    tags: currentOverlay?.tags ?? message.tags ?? [],
     editedAtMs,
     editedLabel: editedAtMs !== null ? timeSeparatorLabel(editedAtMs, context.now) : null,
     published,
@@ -235,8 +240,8 @@ function recapModelOf(
     canEdit: isAuthor && !published,
     canPublish: context.canPublishRecap === true,
     canUnpublish: published && (isAuthor || isPublisher || context.isOwner === true),
-    ...(overlay?.operation ? { operation: overlay.operation } : {}),
-    ...(overlay?.notice ? { notice: overlay.notice } : {}),
+    ...(currentOverlay?.operation ? { operation: currentOverlay.operation } : {}),
+    ...(currentOverlay?.notice ? { notice: currentOverlay.notice } : {}),
   };
 }
 
