@@ -209,21 +209,29 @@ def publish_block(
                     operation_hash = None
                 if expected_message is not None and current_message != expected_message:
                     raise DaemonRequestError(
-                        ipc_errors.INVALID_ARGUMENT, "publish confirmation does not match the current recap text",
+                        ipc_errors.INVALID_ARGUMENT,
+                        "publish confirmation does not match the current recap text",
+                        {"reason": "publish-confirmation-conflict", "field": "message"},
                     )
                 if expected_tags is not None and tuple(current_tags) != tuple(expected_tags):
                     raise DaemonRequestError(
-                        ipc_errors.INVALID_ARGUMENT, "publish confirmation does not match the current recap tags",
+                        ipc_errors.INVALID_ARGUMENT,
+                        "publish confirmation does not match the current recap tags",
+                        {"reason": "publish-confirmation-conflict", "field": "tags"},
                     )
                 if has_expected_edited_at and current_edited_at != expected_edited_at:
                     raise DaemonRequestError(
-                        ipc_errors.INVALID_ARGUMENT, "publish confirmation does not match the current recap version",
+                        ipc_errors.INVALID_ARGUMENT,
+                        "publish confirmation does not match the current recap version",
+                        {"reason": "publish-confirmation-conflict", "field": "editedAtMs"},
                     )
                 if expected_operation_key is not None and operation_hash != hashlib.sha256(
                     expected_operation_key.encode("utf-8")
                 ).hexdigest():
                     raise DaemonRequestError(
-                        ipc_errors.INVALID_ARGUMENT, "publish confirmation does not match the original post",
+                        ipc_errors.INVALID_ARGUMENT,
+                        "publish confirmation does not match the original post",
+                        {"reason": "publish-confirmation-conflict", "field": "operationKey"},
                     )
             current = live_overlays.publishes.get(block_id)
             currently_published = current is not None and current.published

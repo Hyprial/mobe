@@ -192,7 +192,7 @@ PUBLISH_SPEC = MethodSpec(
         publishedAtMs=nullable(AT_MS),
     ),
     errors=(
-        *CALLER_ERRORS,
+        *_FEED_CALLER_ERRORS,
         NOT_FOUND,
         NOT_MEMBER,
         BLOCK_NOT_FOUND_ERROR,

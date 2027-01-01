@@ -53317,6 +53317,14 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "reason": {
+        "minLength": 1,
+        "type": "string"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -53329,6 +53337,7 @@
         "type": "array"
        }
       },
+      "required": [],
       "type": "object"
      },
      "description": "params, cursor or caller selector rejected"

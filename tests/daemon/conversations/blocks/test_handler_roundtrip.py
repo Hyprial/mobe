@@ -63,6 +63,7 @@ def test_publish_rejects_a_changed_recap_confirmation(golden_daemon, monkeypatch
     }, trusted_origin="ipc")
     error = refused(boot, "feed.blocks.publish", OWNER, **{k: v for k, v in target.items() if k != "from"})
     assert error.code == ipc_errors.INVALID_ARGUMENT
+    assert error.data == {"reason": "publish-confirmation-conflict", "field": "message"}
     assert messages(boot, group)[0]["published"] is False
 
     current = {
