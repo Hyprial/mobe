@@ -783,3 +783,35 @@ for (const [status, result] of [
   if (result === 'FAIL') await assert.rejects(observation, assert.AssertionError);
   else assert.equal((await observation).status, pending);
 });
+
+for (const status of [
+  '已成功发布，原稿状态不确定。', '上次发布失败，本次已发布。', '成功发布，仍需核对原稿。',
+  '已发布，重发失败。', '发布失败已解决，成功发布。', '发布结果还不确定，但已成功发布。',
+  '本次发布已成功。', '已确认发布失败，请核对原消息。', '发布结果未知，动态已发布。',
+  '该动态已经发布。', '无法确认是否发布成功。动态已发布。',
+]) {
+  for (const at of [0, 2]) test('a sampled verdict persists at tick ' + at + ': ' + status, async () => {
+    let tick = 0;
+    const pending = '发布结果还不确定，请核对群聊记录。再次确认会先检查原记录。';
+    await assert.rejects(actions.stablePublication({
+      snapshot: () => ({ ...edited.draft, status: tick === at ? status : pending }),
+      ref: draftRef, lost: true, checkWrites: () => {},
+      clock: () => tick, observe: () => { tick++; }, windowMs: 5,
+    }), assert.AssertionError);
+    assert.equal(tick, at);
+  });
+}
+
+for (const status of ['正在发布，请稍后。', '正在核对群聊记录。', '核对中…', '正在确认发布结果，请稍候。', '']) {
+  test('a normal transition can settle into an uncertain result: ' + status, async () => {
+    let tick = 0;
+    const pending = '无法确认是否发布成功。';
+    const state = await actions.stablePublication({
+      snapshot: () => ({ ...edited.draft, status: tick === 2 ? status : pending }),
+      ref: draftRef, lost: true, checkWrites: () => {},
+      clock: () => tick, observe: () => { tick++; }, windowMs: 5,
+    });
+    assert.equal(state.status, pending);
+    assert.equal(tick, 8);
+  });
+}

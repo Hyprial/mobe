@@ -318,19 +318,22 @@ export function acceptedButLost(ref, built, write, dropped, forwarded) {
 }
 
 const failedPublication = /^(?:该|本次)?(?:动态)?(?:未能发布(?:到动态)?|发布失败|(?:检测到)?(?:原稿|版本|发布版本)冲突)$/u;
-const successfulPublication = /^(?:该|本次)?(?:动态)?(?:已发布(?:到动态)?|发布成功)$/u;
+const guidance = /^(?:小结已发到群里|请(?:先)?(?:核实|核对)(?:原消息|群聊记录|发布结果)?|再次确认(?:只会发布原小结|会先检查原记录))$/u;
+const progress = /^(?:正在(?:发布(?:到动态)?|(?:核对|核实|确认|检查)(?:原消息|原记录|群聊记录|发布结果)?)|(?:发布|核对|核实|确认|检查)中|请稍[后候])(?:…+|\.{3})?$/u;
 
 function noticeClauses(value) {
   if (typeof value !== 'string') return [];
   return value.replace(/\s+/gu, '').split(/[，,。；;!！]/u).filter(Boolean);
 }
 
+function uncertain(clause) {
+  return /^(?:暂时)?(?:无法|未能|尚未|未)(?:确认|核实)(?:是否)?(?:已经|已)?发布(?:成功)?$/u.test(clause) ||
+    /^(?:本次)?发布结果(?:还|仍)?(?:不确定|未知|未确认|未核实)$/u.test(clause);
+}
+
 export function verificationNotice(value, pending = false) {
   const clauses = noticeClauses(value);
-  const uncertain = /^(?:暂时)?(?:无法|未能|尚未|未)(?:确认|核实)(?:是否)?(?:已经|已)?发布(?:成功)?$/u;
-  const guidance = /^(?:小结已发到群里|请(?:先)?(?:核实|核对)(?:原消息|群聊记录|发布结果)?|再次确认(?:只会发布原小结|会先检查原记录))$/u;
-  const unknown = clause => uncertain.test(clause) || /^(?:本次)?发布结果(?:还|仍)?(?:不确定|未知|未确认|未核实)$/u.test(clause);
-  const negative = clause => unknown(clause) || !pending && failedPublication.test(clause);
+  const negative = clause => uncertain(clause) || !pending && failedPublication.test(clause);
   return clauses.some(negative) && clauses.every(clause => negative(clause) || guidance.test(clause));
 }
 
@@ -428,8 +431,9 @@ export async function stablePublication({ snapshot, ref, lost, checkWrites, obse
     checkWrites();
     const state = await snapshot();
     checkWrites();
-    if (lost && noticeClauses(state?.status).some(clause => failedPublication.test(clause) || successfulPublication.test(clause))) {
-      assert.fail('A lost receipt was presented as a definite publication result');
+    if (lost) {
+      const allowed = clause => uncertain(clause) || guidance.test(clause) || progress.test(clause);
+      assert.ok(noticeClauses(state?.status).every(allowed), 'Unexpected result while the publication receipt is missing');
     }
     const now = clock();
     if (!originalDraft(state, ref, lost)) since = undefined;
