@@ -241,10 +241,8 @@ function createStore(port: NotificationsPort): NotificationsStore {
     if (generation !== statusGeneration) return;
     if (outcome.status === 'ok') {
       lastAppliedStatusMutation = Math.max(lastAppliedStatusMutation, mutationAtStart);
-      const localFloor = state.status === 'error' || state.status === 'unavailable'
-        ? 0 : postMutationListObserved ? localUnseenCount() : 0;
-      const retainedErrorCount = state.status === 'error' || state.status === 'unavailable' ? state.unseenCount : 0;
-      set({ unseenCount: Math.max(outcome.value.unseenCount, localFloor, retainedErrorCount) });
+      const localFloor = state.status === 'error' ? 0 : postMutationListObserved ? localUnseenCount() : 0;
+      set({ unseenCount: Math.max(outcome.value.unseenCount, localFloor) });
     }
   };
 
