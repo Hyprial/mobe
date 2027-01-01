@@ -78,7 +78,7 @@ REVOKES = frozenset({"agent.revoke", "agent.secret.revoke"})
 """Allowed on purpose: revocation only removes (``test_revoke_allowed``)."""
 NAME_GATED = frozenset({"agent.create"})
 ALLOWED = REVOKES | frozenset({
-    "agent.connector.status", "agent.tui.attach",
+    "agent.connector.installation", "agent.connector.assignment", "agent.connector.status", "agent.tui.attach",
     "agent.model.status",
     "agent.destroy", "agent.reset",
     "agent.get", "agent.grant.check", "agent.grant.visibility", "agent.grants",

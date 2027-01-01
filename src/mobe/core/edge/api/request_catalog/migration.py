@@ -62,6 +62,8 @@ MIGRATED_METHODS = frozenset(
         'agent.harness-args.set',
         'agent.harness-args.validate',
         'agent.list',
+        'agent.connector.installation',
+        'agent.connector.assignment',
         'agent.connector.prepare',
         'agent.connector.status',
         'agent.connector.release',

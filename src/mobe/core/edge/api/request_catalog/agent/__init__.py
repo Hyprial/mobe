@@ -71,6 +71,8 @@ PARTIAL_MIGRATED_METHODS = frozenset(
         "agent.tui.attach",
         "agent.list",
         "agent.resolve",
+        "agent.connector.installation",
+        "agent.connector.assignment",
         "agent.connector.prepare",
         "agent.connector.status",
         "agent.connector.release",

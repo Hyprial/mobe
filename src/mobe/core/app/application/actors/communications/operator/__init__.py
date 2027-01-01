@@ -1,11 +1,12 @@
 """Operator authorization and readback for the default communication member."""
 
 from base64 import b64decode
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from hashlib import sha256
 
 from mobe.core.runtime.harness import external_protocol as protocol
 
-from ..access import denied, installations_for, offers_for
+from ..access import denied, installations_for, local_subject, offers_for
 from ..consent import Intent
 from ..selection import Selections
 from .source import Source, guarded, source_for, unavailable
@@ -64,6 +65,49 @@ def _prepare(app, params):
 
 def record_installation(app, params):
     return guarded(lambda: installations_for(app).accept(params))
+
+
+def _assignment(app, params):
+    name = params["name"]
+    subject, login = local_subject(app, app.agents.get(name))
+    if name != subject.member:
+        raise denied()
+    store = Selections(app.state_dir)
+    choice = store.get(subject)
+    if (choice is None or choice.phase != "external" or choice.intent.target != "external"
+            or choice.version != params["version"] or choice.intent.operation != params["operation"]
+            or not store.started(choice)):
+        raise denied()
+    binding = choice.intent.proposed
+    if binding is None:
+        raise denied()
+    offers = offers_for(app)
+    installation = offers.installation(binding.route.host)
+    if installation.key != binding.public_key:
+        raise denied()
+    result = {
+        "ok": True, "issuer": subject.issuer, "account": subject.uid, "owner": subject.owner,
+        "device": subject.device, "member": subject.member, "agent": subject.agent, "entity": subject.entity,
+        **asdict(binding.route), "operation": choice.intent.operation, "version": choice.version,
+        "source": choice.intent.source, "fingerprint": sha256(binding.public_key).hexdigest(),
+    }
+    if (store.get(subject) != choice or not store.started(choice)
+            or offers.installation(binding.route.host) != installation
+            or local_subject(app, app.agents.get(name)) != (subject, login)):
+        raise denied()
+    return result
+
+
+def assignment(app, params):
+    from ...agent_start.orchestrator import member_start_gate
+
+    gate = member_start_gate(app, params["name"])
+    if not gate.acquire(blocking=False):
+        raise unavailable()
+    try:
+        return guarded(lambda: _assignment(app, params))
+    finally:
+        gate.release()
 
 
 def prepare_connection(app, params):

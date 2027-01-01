@@ -9,7 +9,7 @@ from mobe.core.domain.cells.interface import begin_supervision
 from ..access import denied, local_subject, offers_for
 from ..selection import Selections
 from . import _deliveries
-from .source import current_launch, current_terminals, source_for, unavailable
+from .source import current_launch, current_terminals, retired_connector, source_for, unavailable
 
 
 def _fences(app, binding, source):
@@ -54,9 +54,17 @@ def _stop_verified(app, agent, choice):
         result = manager.result(operation)
     if result.state != "completed":
         raise unavailable()
+    retired = app._state_persistence.settled_journal.load(operation).target
+    if choice.intent.target == "revoked" and retired.harness.harness == "external":
+        current = current_launch(app, agent.actor)[0]
+        if current or Selections(app.state_dir).get(choice.intent.subject) != choice:
+            raise unavailable()
+        live = current_terminals(app, agent)
+        if live:
+            terminal = retired_connector(app, agent, choice, retired, live)
+            member_supervisor(app).stop_member_terminal(terminal)
     binding = app._agent_liveness.binding(agent.uri)
     if binding:
-        retired = app._state_persistence.settled_journal.load(operation).target
         if (retired.expected_entity_token != agent.entity_token or retired.actor != agent.uri
                 or binding.operation_id or binding.harness != retired.harness.harness
                 or not binding.session_id or binding.session_id != retired.harness.session_ref
@@ -117,7 +125,7 @@ def release(app, params):
             if choice.intent.previous != previous or choice.intent.target != "revoked":
                 raise denied()
         else:
-            source = source_for(app, agent.actor)
+            source = source_for(app, agent.actor, releasing=True)
             if source.subject != subject or source.version != previous:
                 raise denied()
             choice = store.withdraw(subject, op, previous, source=source.key, retire=bool(source.row))
