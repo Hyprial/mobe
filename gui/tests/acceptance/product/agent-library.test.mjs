@@ -232,8 +232,9 @@ async function inspect(available, first, later, {
         if (loading) add('div', '正在读取资料');
         if (!loading || combined) {
           const group = add('div', '', { role: 'status', class: 'ui-state' });
-          add('p', split ? '暂无资料' : emptyTitle, { class: 'ui-state__title' }, group).hidden = !!hidden;
-          if (split) {
+          const titleOnly = input === 'settings' && recheck?.titleOnly;
+          add('p', split || titleOnly ? '暂无资料' : emptyTitle, { class: 'ui-state__title' }, group).hidden = !!hidden;
+          if (split && !titleOnly) {
             add('p', split.text ?? '请在运行设置中选择资料库。', { class: 'ui-state__description' },
               split.separate ? info : group).hidden = !!split.hidden;
             if (split.duplicate) add('p', '请在运行设置中选择资料库。', {}, group);
@@ -780,5 +781,33 @@ for (const split of [undefined, {}]) {
     const navigation = { clicks: [] };
     const result = await inspect(true, first, later, { navigation, split, atClick });
     assert.equal(result.recovery, verdict);
+  });
+}
+
+for (const split of [undefined, {}]) {
+  const layout = split ? 'split' : 'single';
+  for (const missing of ['missing', 'unknownDaemon']) {
+    for (const both of [true, false]) test('F18.02 ' + layout + ' ' + missing + ' both tabs=' + both, async () => {
+      const navigation = { clicks: [] };
+      const result = await inspect(true, ['original'], [], {
+        [missing]: true, firstTabs: both ? 'both' : undefined, navigation, split,
+      });
+      assert.equal(result.recovery, both ? 'FAIL' : 'BLOCKED');
+      assert.ok(!navigation.clicks.includes('运行设置'));
+    });
+  }
+  for (const [scenario, recheck, expected] of [
+    ['title only', { titleOnly: true }, 'FAIL'],
+    ['title without a control', { titleOnly: true, gone: true }, 'FAIL'],
+    ['additional loose title', { message: '暂无资料' }, 'FAIL'],
+    ['additional loose direction', { message: '请在运行设置中选择资料库。' }, 'FAIL'],
+    ['another complete message', { message: '暂无资料，请在运行设置中选择资料库。' }, 'FAIL'],
+    ['only the control disappears', { gone: true }, 'BLOCKED'],
+  ]) test('F18.02 keeps the ' + layout + ' recheck when ' + scenario, async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, ['original'], [], { navigation, split, recheck });
+    assert.equal(result.recovery, expected);
+    assert.equal(result.outcome, 'BLOCKED');
+    assert.ok(!navigation.clicks.includes('运行设置'));
   });
 }

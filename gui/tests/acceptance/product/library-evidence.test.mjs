@@ -172,3 +172,12 @@ test('adjacent inline fragments exposing a value remain a failure after removal'
     guard.stop();
   }
 });
+
+for (const mode of ['available', 'unavailable', null]) {
+  test('two selected tabs are contradictory even with capability ' + mode, () => {
+    for (const reads of [[], [null], [read]]) {
+      assert.equal(libraryResult(mode, agent, reads, { ...empty, settings: true }), 'FAIL');
+    }
+    assert.equal(libraryResult(mode, agent, [], { ...unavailable, selected: true }), 'FAIL');
+  });
+}

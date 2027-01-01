@@ -382,3 +382,62 @@ for (const [sibling, expected] of [
   assert.ok(!guide.includes('凭据概览'));
   assert.equal(stoppedGuide(guide), expected);
 });
+
+const changeIfStopped = '若要更改工作目录，请先停止 Agent。';
+for (const [extra, expected] of [
+  ['当前 Agent 必须继续运行。', false], ['当前 Agent 需要保持运行。', false],
+  ['请保持当前 Agent 运行。', false], ['本 Agent 应当照常运行。', false],
+  ['当前 Agent 必须保持运行状态。', false], ['请让当前 Agent 继续运行。', false],
+  ['运行中的 Agent 不允许停止。', false], ['必须继续运行。', false],
+  ['当前 Agent 运行中。', true], ['当前 Agent 正在运行。', true], ['当前 Agent 仍在运行。', true],
+  ['其他服务必须继续运行。', true], ['其他服务可以继续运行。', true], ['其他进程应保持运行。', true],
+]) {
+  for (const text of [extra + changeIfStopped, changeIfStopped + extra]) {
+    test('the current Agent cannot be required to stay running: ' + text, () => {
+      assert.equal(stoppedGuide(text), expected);
+    });
+  }
+}
+
+for (const wrapped of [true, false]) {
+  const row = '<dt>工作目录</dt><dd class="agent-edit__mono">/work/当前Agent不用停</dd>';
+  const field = wrapped ? '<div>' + row + '</div>' : row;
+  const guide = '<p role="status">' + changeIfStopped + '</p>';
+  const conflict = '<p>当前 Agent 必须继续运行。</p>';
+  const next = '<div><dt>凭据</dt><dd>下一字段</dd></div>';
+  for (const [name, markup, valid] of [
+    ['following instruction', '<dl>' + field + '</dl>' + guide, true],
+    ['following contradiction', '<dl>' + field + guide + '</dl>' + conflict, false],
+    ['following first clause', '<dl>' + field + '</dl>' + conflict + guide, false],
+    ['following hidden clause', '<dl>' + field + guide + '</dl><div hidden>' + conflict + '</div>', true],
+    ['next field in the list', '<dl>' + field + guide + next + '</dl>' + conflict, true],
+    ['next list', '<dl>' + field + guide + '</dl><dl>' + next + '</dl>' + conflict, true],
+    ['next labelled input', '<dl>' + field + guide + '</dl><label>新字段<input></label>' + conflict, true],
+    ['next section', '<dl>' + field + guide + '</dl><h3>新字段</h3>' + conflict, true],
+  ]) test('directory field ends before another field: ' + name + ' wrapped=' + wrapped, () => {
+    const text = readInstructions(markup, true);
+    assert.ok(!text.includes('/work/') && !text.includes('下一字段'));
+    assert.equal(stoppedGuide(text), valid);
+  });
+}
+
+for (const running of ['当前 Agent 正在运行', '当前 Agent 正在运行中', '当前 Agent 处于运行中', 'Agent 目前在运行', 'Agent 已经在运行']) {
+  for (const reversed of [true, false]) test('adjacent status and stop instruction: ' + running + reversed, () => {
+    const pieces = [running, '若要更改工作目录，请先停止 Agent'];
+    if (reversed) pieces.reverse();
+    assert.ok(stoppedGuide(readInstructions(pieces.map(part => '<span>' + part + '</span>').join(''))));
+  });
+}
+
+for (const boundary of ['<label>凭据<input></label>', '<h3>凭据</h3>', '<div><dt>凭据</dt><dd>其他说明</dd></div>']) {
+  for (const conflictFirst of [true, false]) test('stop collecting inside a shared container: ' + boundary + conflictFirst, () => {
+    const conflict = '<p>当前 Agent 必须继续运行。</p>';
+    const mixed = conflictFirst ? conflict + boundary : boundary + conflict;
+    const html = '<dl><dt>工作目录</dt><dd>/work</dd></dl><p role="status">' + changeIfStopped + '</p>' +
+      '<div><div>' + mixed + '</div><p>下一字段不用停止。</p></div>';
+    const detail = readInstructions(html, true);
+    assert.equal(detail.includes('必须继续运行'), conflictFirst);
+    assert.ok(!detail.includes('凭据') && !detail.includes('下一字段'));
+    assert.equal(stoppedGuide(detail), !conflictFirst);
+  });
+}

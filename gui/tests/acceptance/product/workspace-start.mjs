@@ -48,11 +48,14 @@ const unrelatedStop = new RegExp(
   '^(?:' + optionalStop + stopVerb + anotherService + '|' + anotherService + optionalStop + stopVerb + ')$', 'iu',
 );
 
-const otherRunning = new RegExp('^' + anotherService + '(?:也|仍)?(?:可(?:以)?|允许|能|照常)?(?:继续|保持|照常)运行(?:即可)?$', 'iu');
+const otherRunning = new RegExp(
+  '^' + anotherService + '(?:也|仍)?(?:可(?:以)?|允许|能|必须|需要?|应当?|须)?(?:继续|保持|照常)?运行(?:即可)?$', 'iu',
+);
+const runningState = /^(?:(?:当前|本)?Agent)?(?:当前|目前)?(?:运行[中时]|运行期间|正在运行中?|仍在运行|在运行|已(?:经)?在运行|处于运行(?:中|状态))$/iu;
 
 function conflictingAdvice(part) {
-  if (unrelatedStop.test(part) || otherRunning.test(part)) return false;
-  return /停|(?:可(?:以)?|允许|能|照常)(?:继续|保持|照常)运行|(?:继续|保持|照常)运行即可/u.test(part);
+  if (unrelatedStop.test(part) || otherRunning.test(part) || runningState.test(part)) return false;
+  return /停|运行/u.test(part);
 }
 
 const readOnlyState = /^(?:(?:当前|本)?Agent)?(?:运行[中时]|运行期间)?(?:当前)?(?:工作)?(?:目录|路径)(?:为?只读|不可编辑)$/iu;
@@ -68,7 +71,14 @@ function reversesChange(sentence) {
 
 export function workspaceGuidance(region) {
   const shown = node => node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  const labels = Array.from(region.querySelectorAll('dt')).filter(label => shown(label) && label.textContent.trim() === '工作目录');
+  if (labels.length > 1) return '';
+  const [label] = labels;
+  const startsField = 'dt,dl,label,fieldset,legend,input,textarea,select,h1,h2,h3,h4,h5,h6,[role="heading"],.ui-field';
+  const end = label && Array.from(region.querySelectorAll(startsField))
+    .find(node => label.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
   const text = node => {
+    if (end && (node === end || end.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) return '';
     if (node.nodeType === 3) {
       let box = node.parentElement;
       if (getComputedStyle(box).visibility !== 'visible') return '';
@@ -85,26 +95,18 @@ export function workspaceGuidance(region) {
     const value = Array.from(node.childNodes, text).filter(Boolean).join('\n').trim();
     return value && node.matches('p,li,div') ? '。' + value + '。' : value;
   };
-  const labels = Array.from(region.querySelectorAll('dt')).filter(label => shown(label) && label.textContent.trim() === '工作目录');
-  if (!labels.length) {
+  if (!label) {
     const related = /目录|路径|运行|停|修改|更改|编辑|调整|切换|选择/u;
     return Array.from(region.children, text).filter(part => related.test(part)).join('\n。\n');
   }
-  if (labels.length !== 1) return '';
-  const label = labels[0];
-  const field = label.parentElement.matches('dl') ? label : label.parentElement;
   const description = [];
-  const value = field === label ? label.nextElementSibling : field.querySelector('dd');
-  const collect = node => {
-    if (node === label) return;
-    if (node === value && node.matches('dd')) {
-      description.push(...node.querySelectorAll(':scope > p,:scope > [role="status"],:scope > [role="note"]'));
-    } else description.push(node);
-  };
-  if (field !== label) Array.from(field.children).forEach(collect);
-  for (let node = field.nextElementSibling; node; node = node.nextElementSibling) {
-    if (node.matches('dt') || node.querySelector('dt')) break;
-    collect(node);
+  const value = label.nextElementSibling;
+  for (let start = label; start !== region; start = start.parentElement) {
+    for (let node = start.nextElementSibling; node; node = node.nextElementSibling) {
+      if (node === value && node.matches('dd')) {
+        description.push(...node.querySelectorAll(':scope > p,:scope > [role="status"],:scope > [role="note"]'));
+      } else description.push(node);
+    }
   }
   return description.map(text).filter(Boolean).join('\n。\n');
 }
@@ -114,7 +116,8 @@ export function stoppedGuide(text) {
     const fragment = line.replace(/\s+/gu, '');
     const clause = fragment.replace(/^。+|。+$/gu, '');
     const state = clause.replace(/[，,]/gu, '');
-    if (otherRunning.test(clause) || unrelatedStop.test(clause) || readOnlyState.test(state) || deniedChange.test(state)) {
+    if (otherRunning.test(clause) || unrelatedStop.test(clause) || runningState.test(clause) ||
+        readOnlyState.test(state) || deniedChange.test(state)) {
       return '。' + clause + '。';
     }
     return fragment;

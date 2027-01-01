@@ -6,7 +6,7 @@ import { button, product } from './journey.mjs';
 import { agents, edit, panel, tab } from './agent-setup.mjs';
 import { binding, channel, sentinel } from './channel-fixture.mjs';
 import {
-  accessNames, accessReceipt, originalAccess, panelAccess, libraryMode, libraryRequest, libraryResult,
+  accessNames, accessReceipt, originalAccess, panelAccess, libraryConflict, libraryMode, libraryRequest, libraryResult,
   libraryView, observeSecret, receiptId,
 } from './library-evidence.mjs';
 
@@ -57,8 +57,7 @@ function accessRows(region, title) {
 }
 
 function contradictsEmpty(view) {
-  return view.error || view.refused || view.unconfigured || view.unavailable || view.inlineUnavailable ||
-    view.ready || view.selected && view.settings || view.empty && view.loading;
+  return libraryConflict(view) || view.unavailable || view.inlineUnavailable;
 }
 
 async function observeEditor(page, endpoint, original) {
@@ -251,7 +250,8 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
         await safe();
         const settled = atView.length > 0 && reads.length === atView.length &&
           atView.every((read, i) => read === reads[i] && !read.pending);
-        if (mode !== 'available' || contradictsEmpty(view) || view.short || view.empty && view.selected && view.settingsLink && settled) break;
+        if (mode !== 'available' || contradictsEmpty(view)) break;
+        if (view.empty && view.selected && view.settingsLink && settled) break;
         if (attempt >= 85 || performance.now() >= deadline) break;
         await delay(100);
       }

@@ -63,8 +63,14 @@ export function accessReceipt(fixture, expected, read) {
 
 const pending = read => read === null || read.pending === true;
 
+export function libraryConflict(page) {
+  return page.error || page.ready || page.short || page.refused || page.unconfigured ||
+    page.selected && page.settings || page.empty > 1 ||
+    page.empty && (page.loading || page.unavailable || page.inlineUnavailable);
+}
+
 export function libraryResult(mode, agent, reads, page, atView = reads) {
-  if (page.error || page.ready || page.short || page.refused || page.unconfigured) return 'FAIL';
+  if (libraryConflict(page)) return 'FAIL';
   if (reads.some(read => read && (!libraryRequest(agent, read.params) || !pending(read) && !emptyPage(read)))) return 'FAIL';
   if (mode === 'unavailable') {
     if (reads.length || page.empty || page.loading || page.selected || !page.settings) return 'FAIL';
