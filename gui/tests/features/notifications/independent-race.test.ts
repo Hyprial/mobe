@@ -64,6 +64,15 @@ it('allows a fresh user click after a batch failure via the same token gate as t
   click(first)();
   expect(calls).toEqual([{throughSeq:25},{eventId:first}]);
 });
+it('does not let a click captured before a failed batch acknowledgement mark the row',async()=>{
+  const {store,state,click,calls}=lab();
+  await store.load(true);
+  const present=click(first);
+  state.batchError=true;
+  await store.markAllSeen();
+  present();
+  expect(calls).toEqual([{throughSeq:25}]);
+});
 it('a successful batch through 25 also covers a pending click from the previously loaded second page',async()=>{
   const {store, click, calls}=lab();
   await store.load(true);

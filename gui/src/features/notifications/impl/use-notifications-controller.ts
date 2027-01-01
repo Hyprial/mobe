@@ -92,6 +92,7 @@ export function useNotificationsController(input: NotificationsControllerInput):
     onOpenItem: (id) => {
       const route = routes.get(id);
       if (!route) return;
+      const presentationToken = store.presentationToken(id);
       registerPendingNotification(
         input.sessionIdentity,
         (input.navigationInstance ?? 0) + 1,
@@ -99,7 +100,6 @@ export function useNotificationsController(input: NotificationsControllerInput):
         id,
         (eventId, isLive) => {
           const live = () => {
-            const presentationToken = store.presentationToken(eventId);
             return (isLive?.() ?? true)
               && presentationToken !== null
               && store.isPresentationTokenCurrent(presentationToken, eventId);
