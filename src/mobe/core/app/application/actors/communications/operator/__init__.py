@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from mobe.core.runtime.harness import external_protocol as protocol
 
-from ..access import denied, offers_for
+from ..access import denied, installations_for, offers_for
 from ..consent import Intent
 from ..selection import Selections
 from .source import Source, guarded, source_for, unavailable
@@ -60,6 +60,10 @@ def _prepare(app, params):
         "scope": ["inbox", "send", "reply", "ack", "wake"], "expiresIn": 120,
         "stopsMember": bool(source.row and source.row.status == "running"), **offer,
     }
+
+
+def record_installation(app, params):
+    return guarded(lambda: installations_for(app).accept(params))
 
 
 def prepare_connection(app, params):

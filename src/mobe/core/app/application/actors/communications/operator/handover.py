@@ -92,7 +92,7 @@ def finish(app, store, agent, choice):
     proposed = choice.intent.proposed
     if proposed:
         try:
-            if offers_for(app).resolve(proposed.route.host) != proposed.public_key:
+            if offers_for(app).installation(proposed.route.host).key != proposed.public_key:
                 raise unavailable()
             begin_supervision(app.agents, agent)
         except Exception:

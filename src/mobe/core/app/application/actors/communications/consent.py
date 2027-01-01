@@ -15,6 +15,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from mobe.core.runtime.harness import external_protocol as protocol
 
+from .installations import Installation
+
 
 @dataclass(frozen=True, slots=True)
 class Subject:
@@ -50,15 +52,11 @@ class Intent:
     native: str | None = None
 
 
-def verified_installation(_host: str) -> bytes | None:
-    """No production host has passed the joint conformance run yet."""
-    return None
-
-
 @dataclass(frozen=True, slots=True)
 class _Approval:
     intent: Intent
     generation: int
+    installation: Installation
     until: float
     wire: bytes = field(repr=False)
 
@@ -76,25 +74,31 @@ def _host(offer, resolve):
         route = protocol.HostRoute(*(offer[name] for name in route_fields))
     except ValueError:
         raise PermissionError("Invalid host identity") from None
-    key = resolve(route.host)
-    if type(key) is not bytes or len(key) != 32:
-        raise PermissionError("No verified installation")
-    return route, key
+    return route, resolve(route.host)
 
 
 class Offers:
-    def __init__(self, resolve: Callable[[str], bytes | None] = verified_installation, *, clock=monotonic):
+    def __init__(self, resolve: Callable[[str], Installation | bytes | None] | None = None, *, clock=monotonic):
         self.resolve = resolve
         self._clock = clock
         self._pending = {}
         self._lock = Lock()
+
+    def installation(self, host: str) -> Installation:
+        current = self.resolve(host) if self.resolve is not None else None
+        if type(current) is bytes:
+            current = Installation(current, 0)
+        if not isinstance(current, Installation) or type(current.key) is not bytes or len(current.key) != 32:
+            raise PermissionError("No verified installation")
+        return current
 
     def prepare(self, subject, proposal, *, operation, version, login, source):
         protocol.Call.parse("open", operation, {})
         if (not protocol.reference(source) or (version is not None and not protocol.reference(version))
                 or type(login) is not int or login < 1):
             raise PermissionError("Missing source")
-        route, key = _host(proposal, self.resolve)
+        route, installed = _host(proposal, self.installation)
+        key = installed.key
         proposed = subject.assignment(route, token_hex(16), key)
         intent = Intent(subject, operation, version, source, proposed)
         nonce = token_hex(32)
@@ -111,7 +115,7 @@ class Offers:
             self._pending = {k: v for k, v in self._pending.items() if v.until > now}
             if len(self._pending) >= 64:
                 raise PermissionError("Too many open confirmations")
-            self._pending[nonce] = _Approval(intent, login, now + 120, proof)
+            self._pending[nonce] = _Approval(intent, login, installed, now + 120, proof)
         return {"approval": nonce, "challenge": b64encode(proof).decode(),
                 "fingerprint": sha256(key).hexdigest(), "version": proposed.version}
 
@@ -126,7 +130,7 @@ class Offers:
         proposed = intent.proposed
         if (intent.subject != subject or intent.source != source or intent.operation != operation
                 or item.generation != login or proposed is None
-                or self.resolve(proposed.route.host) != proposed.public_key):
+                or self.installation(proposed.route.host) != item.installation):
             raise PermissionError("Member, host or login changed")
         try:
             Ed25519PublicKey.from_public_bytes(proposed.public_key).verify(signature, item.wire)

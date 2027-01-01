@@ -2,22 +2,31 @@
 
 from __future__ import annotations
 
-from threading import Lock
+from threading import RLock
 
 from mobe.core.domain.cells.interface import attached_earlier, is_user_agent
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from .consent import Offers, Subject
+from .installations import Installations
 from .selection import Selections
 
-_init = Lock()
+_init = RLock()
+
+
+def installations_for(app) -> Installations:
+    with _init:
+        registry = getattr(app, "_communication_installations", None)
+        if registry is None:
+            registry = app._communication_installations = Installations(app)
+        return registry
 
 
 def offers_for(app) -> Offers:
     with _init:
         offers = getattr(app, "_communication_offers", None)
         if offers is None:
-            offers = app._communication_offers = Offers()
+            offers = app._communication_offers = Offers(installations_for(app).resolve)
         return offers
 
 
@@ -49,11 +58,11 @@ def approved(app, agent, spec, *, launching=False):
         if binding is None:
             raise denied()
         try:
-            verified = offers_for(app).resolve(binding.route.host) == binding.public_key
+            installed = offers_for(app).installation(binding.route.host)
         except Exception:
-            verified = False
-        if verified:
-            return binding, login
+            installed = None
+        if installed and installed.key == binding.public_key:
+            return binding, login, installed.generation
         if launching:
             store.reject_launch(subject, binding.version)
     except Exception as error:
