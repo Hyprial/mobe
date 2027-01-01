@@ -19,7 +19,7 @@ vi.mock('../support/home.mjs', () => ({ delay: async () => run.tick?.() }));
 
 async function inspect(available, first, later, {
   missing, unknownDaemon, loading, transition, combined, hidden, disabled, link, navigation, message,
-  emptyTitle = '暂无资料，请在运行设置中选择资料库。', split, outside, displaced, duringView, recheck, duringMarker, atClick, transient,
+  emptyTitle = '暂无资料，请在运行设置中选择资料库。', split, outside, displaced, duringView, recheck, duringMarker, atClick, transient, firstTabs,
 } = {}) {
   const name = 'agent.library.list';
   const agent = { agentId: 'original', uri: 'agent:owner:device:original' };
@@ -46,14 +46,21 @@ async function inspect(available, first, later, {
     finishCell?.();
     if (stopped) afterStop?.();
   };
-  const emptyPage = { schemaVersion: 1, method: name, requestId: 'first-read', dispatch: 'dispatched', ok: true, result: { items: [], nextCursor: null } };
   const emit = target => {
     count += 1;
     const requestId = 'library-' + count;
+    const receipt = target.receipt ?? 'receipt-' + count;
+    const emptyPage = { schemaVersion: 1, method: name, requestId: receipt, dispatch: 'dispatched', ok: true,
+      result: { items: [], nextCursor: null } };
     const started = target.sent ?? (left ? 310 : 52 + count);
-    const request = { method: 'POST', url: root + 'daemon/request/' + name };
+    const params = target.params ?? { name: target === 'other' ? target : 'original' };
+    const request = { method: 'POST', url: root + 'daemon/request/' + name, postData: JSON.stringify(params) };
     if (!target.noTiming) {
       session.emit('Network.requestWillBeSent', { requestId, frameId: 'top', request, timestamp: started });
+      const value = target.timedId ?? target.headers?.['x-mobe-request-id'] ?? receipt;
+      if (!target.noResponse) session.emit('Network.responseReceived', {
+        requestId, response: { headers: { 'X-Mobe-Request-Id': value } },
+      });
       if (target.finish !== null) session.emit('Network.loadingFinished', {
         requestId, timestamp: target.finish ?? (target.onLeave ? 350 : started + 1),
       });
@@ -62,7 +69,7 @@ async function inspect(available, first, later, {
     page.emit('request', {
       headers: () => ({ 'x-mobe-catalog-digest': 'original', ...target.requestHeaders }),
       method: () => 'POST', frame: () => frame, url: () => root + 'daemon/request/' + name,
-      postDataJSON: () => target.params ?? { name: target === 'other' ? target : 'original' },
+      postDataJSON: () => params,
       response: async () => {
         if (target === 'pending' || target.pending) return new Promise(() => {});
         if (typeof target !== 'string') {
@@ -122,7 +129,8 @@ async function inspect(available, first, later, {
           if (link?.slow === scope) await new Promise(done => { finishCell = done; });
           if (link?.afterPanel === scope) await new Promise(done => onLeave.push(done));
           if (link?.duringFinal === scope) await new Promise(done => { finishDuringFinal = done; });
-          const receipt = { ...emptyPage, method: get, result: { ok: true, cell: cell(scope) } };
+          const receipt = { schemaVersion: 1, method: get, requestId: scope, dispatch: 'dispatched', ok: true,
+            result: { ok: true, cell: cell(scope) } };
           if (link?.wrongMethod === scope) receipt.method = 'agent.list';
           return receipt;
         },
@@ -207,8 +215,10 @@ async function inspect(available, first, later, {
         scope.append(node);
         return node;
       };
-      add('button', '资料库', { role: 'tab', 'aria-selected': String(available) });
-      add('button', '设置', { role: 'tab', 'aria-selected': String(!available) });
+      const selection = input === 'settings' ? recheck?.tabs : firstTabs;
+      firstTabs = undefined;
+      add('button', '资料库', { role: 'tab', 'aria-selected': String(available && selection !== 'none') });
+      add('button', '设置', { role: 'tab', 'aria-selected': String(!available || selection === 'both') });
       if (message) add('div', message);
       if (transient) {
         add('div', transient);
@@ -242,7 +252,10 @@ async function inspect(available, first, later, {
         emit(duringView);
         duringView = null;
       }
-      if (transition) loading = false;
+      if (transition) {
+        loading = false;
+        disabled = false;
+      }
       return frame;
     },
     locator, getByText: locator, getByRole: locator, control: locator,
@@ -723,4 +736,39 @@ for (const split of [undefined, {}]) {
       assert.ok(!navigation.clicks.includes('运行设置'));
     });
   }
+}
+
+for (const split of [undefined, {}]) {
+  const layout = split ? 'split' : 'single';
+  for (const [phase, options] of [
+    ['pending refresh', { firstTabs: 'both' }], ['before click', { recheck: { tabs: 'both' } }],
+  ]) test('F18.02 rejects simultaneous tabs on a ' + layout + ' empty page during ' + phase, async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, ['original', { status: 200, slow: true }], [], { navigation, split, ...options });
+    assert.equal(result.recovery, 'FAIL');
+    assert.ok(!navigation.clicks.includes('运行设置'));
+  });
+  for (const change of [{ firstTabs: 'none', loading: true }, { disabled: true }]) {
+    test('F18.02 waits for the ' + layout + ' empty page during ' + JSON.stringify(change), async () => {
+      const navigation = { clicks: [] };
+      const result = await inspect(true, ['original', { status: 200, slow: true }], [], {
+        navigation, split, transition: true, ...change,
+      });
+      assert.equal(result.recovery, 'PASS');
+      assert.deepEqual(navigation.clicks, ['资料库', '运行设置', '平台接入']);
+    });
+  }
+  for (const [reason, first, atClick, later, verdict] of [
+    ['missing timing for another read', ['original'], { ...delayed, noTiming: true }, [], 'BLOCKED'],
+    ['failed read without timing', ['original'], { status: 503, noTiming: true }, [], 'FAIL'],
+    ['missing timing after leaving', ['original'], null, [{ status: 200, envelope: {}, noTiming: true }], 'BLOCKED'],
+    ['missing response event', [{ status: 200, envelope: {}, noResponse: true }], null, [], 'BLOCKED'],
+    ['wrong request identifier', [{ status: 200, envelope: {}, timedId: 'different' }], null, [], 'BLOCKED'],
+    ['reused request identifier', ['original', { status: 200, envelope: {}, receipt: 'receipt-1' }], null, [], 'BLOCKED'],
+    ['valid later read', ['original'], null, ['original'], 'PASS'],
+  ]) test('F18.02 binds every ' + layout + ' page receipt to timing: ' + reason, async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, first, later, { navigation, split, atClick });
+    assert.equal(result.recovery, verdict);
+  });
 }

@@ -85,10 +85,17 @@ export function workspaceGuidance(region) {
     const value = Array.from(node.childNodes, text).filter(Boolean).join('\n').trim();
     return value && node.matches('p,li,div') ? '。' + value + '。' : value;
   };
-  const selector = '[role="status"],[role="note"],[aria-live],.ui-state';
-  return Array.from(region.querySelectorAll(selector))
-    .filter(node => !region.contains(node.parentElement?.closest(selector)))
-    .map(text).filter(Boolean).join('。');
+  const labels = Array.from(region.querySelectorAll('dt')).filter(label => shown(label) && label.textContent.trim() === '工作目录');
+  if (!labels.length) return Array.from(region.children, text).filter(Boolean).join('。');
+  if (labels.length !== 1) return '';
+  const label = labels[0];
+  const field = label.parentElement;
+  const description = Array.from(field.children).filter(node => !node.matches('dt,dd'));
+  for (let node = field.nextElementSibling; node; node = node.nextElementSibling) {
+    if (node.matches('dt') || node.querySelector('dt')) break;
+    if (!node.matches('dd')) description.push(node);
+  }
+  return description.map(text).filter(Boolean).join('。');
 }
 
 export function stoppedGuide(text) {
@@ -114,13 +121,13 @@ export function stoppedGuide(text) {
   if (requestedChange.test(parts.at(-1))) parts.pop();
   if (prefix.some(reversesChange) || reversesChange(parts.join('，'))) return false;
   const next = value.slice(stop.index + stop[0].length);
-  if (/^(?:运行)?(?:Agent)?[。！!]?$/u.test(next)) {
+  const [actionClause, ...rest] = next.split(/[。！!]/u);
+  if (rest.some(reversesChange)) return false;
+  const step = actionClause.split(/[，,；;]/u).filter(part => !unrelatedStop.test(part) && !otherRunning.test(part)).join('，');
+  if (/^(?:运行)?(?:Agent)?$/u.test(step)) {
     const clause = before.replace(/(?:请您?|需要?|必须)?$/u, '').replace(/[，,；;]$/u, '').split(/[，,。；;！!]/u).at(-1);
     return requestedChange.test(clause);
   }
-  const [actionClause, ...rest] = next.split(/[。！!]/u);
-  const step = actionClause.split(/[，,；;]/u).filter(part => !unrelatedStop.test(part) && !otherRunning.test(part)).join('，');
-  if (rest.some(reversesChange)) return false;
   const instruction = step
     .replace(/^(?:运行)?(?:Agent)?(?:[之以]?后)?[，,；;]?(?:然后)?(?:请)?/u, '')
     .replace(/^(?:才|就|仍|方|即)?(?:能(?:够)?|可(?:以)?|允许)?(?:再)?(?:直接)?/u, '');

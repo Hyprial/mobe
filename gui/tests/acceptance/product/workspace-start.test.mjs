@@ -264,12 +264,13 @@ for (const [extra, valid] of [
   });
 }
 
-function readInstructions(markup) {
+function readInstructions(markup, field = false) {
   const region = document.createElement('section');
   const status = document.createElement('div');
   status.setAttribute('role', 'status');
   region.append(status);
-  status.innerHTML = markup;
+  if (field) region.innerHTML = markup;
+  else status.innerHTML = markup;
   for (const node of region.querySelectorAll('*')) {
     node.checkVisibility = () => !node.hidden && node.style.display !== 'contents';
     node.getBoundingClientRect = () => ({ width: node.matches('br') ? 0 : 160, height: 24 });
@@ -321,5 +322,27 @@ for (const visibility of ['hidden', 'collapse']) {
       const visible = '<span style="' + style + '"><span style="visibility:visible">当前 Agent 可以不停。</span></span>';
       assert.equal(stoppedGuide(readInstructions(changeDirectory + visible)), false);
     });
+  }
+}
+
+for (const instruction of [changeDirectory, '若要更改工作目录，请先停止 Agent。']) {
+  for (const [extra, valid] of [
+    ['其他服务可以继续运行。', true], ['当前 Agent 运行中，工作目录只读。', true],
+    ['工作目录可在运行中修改。', false], ['当前 Agent 可以不停。', false],
+  ]) for (const reversed of [true, false]) {
+    test('the whole directory field includes plain siblings: ' + instruction + extra + reversed, () => {
+      const nodes = ['<div role="status">' + instruction + '</div>', '<p>' + extra + '</p>'];
+      const detail = (reversed ? nodes.reverse() : nodes).join('');
+      const actual = readInstructions('<dl><div><dt>工作目录</dt><dd>/path/不用停</dd></div>' + detail +
+        '<p hidden>运行中可修改目录。</p><div><dt>凭据</dt><dd>其他凭据不用停</dd></div></dl>', true);
+      assert.ok(actual.includes(extra) && !actual.includes('/path/') && !actual.includes('其他凭据'));
+      assert.equal(stoppedGuide(actual), valid);
+    });
+  }
+}
+for (const suffix of ['其他服务可以继续运行。', '其他服务不用停。', '当前 Agent 运行中，工作目录只读。']) {
+  const main = '若要更改工作目录，请先停止 Agent。';
+  for (const text of [main + suffix, suffix + main]) {
+    test('a conditional instruction accepts the separate sentence ' + text, () => assert.ok(stoppedGuide(text)));
   }
 }

@@ -5,7 +5,7 @@ import { delay } from '../support/home.mjs';
 import { button, product } from './journey.mjs';
 import { agents, edit, panel, tab } from './agent-setup.mjs';
 import { binding, channel, sentinel } from './channel-fixture.mjs';
-import { accessNames, accessReceipt, originalAccess, panelAccess, libraryMode, libraryRequest, libraryResult, libraryView, observeSecret } from './library-evidence.mjs';
+import { accessNames, accessReceipt, originalAccess, panelAccess, libraryMode, libraryRequest, libraryResult, libraryView, observeSecret, receiptId } from './library-evidence.mjs';
 
 const model = 'library-model-test';
 const method = 'agent.library.list';
@@ -55,7 +55,7 @@ function accessRows(region, title) {
 
 function contradictsEmpty(view) {
   return view.error || view.refused || view.unconfigured || view.unavailable || view.inlineUnavailable ||
-    view.ready || view.empty && view.loading;
+    view.ready || view.selected && view.settings || view.empty && view.loading;
 }
 
 async function observeEditor(page, endpoint, original) {
@@ -63,24 +63,39 @@ async function observeEditor(page, endpoint, original) {
   const title = 'edit-' + randomUUID();
   let count = 0, clicked, latest;
   const library = new URL('/daemon/request/' + method, endpoint).href;
-  const requests = [];
-  const finished = new Map();
-  const settledAtClick = size => {
-    if (!Number.isFinite(clicked) || clicked <= 0 || size < 1) return false;
-    const before = requests.filter(read => !Number.isFinite(read.sent) || read.sent <= clicked);
-    return before.length === size && new Set(before.map(read => read.id)).size === size &&
-      before.every(({ id, main, sent }) => main && id && sent > 0 && sent < finished.get(id) && finished.get(id) < clicked);
+  const requests = new Map();
+  const settledAtClick = (atView, reads = atView) => {
+    if (!Number.isFinite(clicked) || clicked <= 0 || !atView.length) return false;
+    const timing = new Map();
+    for (const [id, { sent, finished, main, receipt }] of requests) {
+      if (reads === atView && sent > clicked) continue;
+      if (!id || !main || !receipt || timing.has(receipt) || !Number.isFinite(sent) || sent <= 0 ||
+          !Number.isFinite(finished) || sent >= finished) return false;
+      timing.set(receipt, { sent, finished });
+    }
+    if (timing.size !== reads.length) return false;
+    return reads.every(read => {
+      const id = receiptId(read);
+      const event = timing.get(id);
+      timing.delete(id);
+      return event && (atView.includes(read) ? event.finished < clicked : event.sent > clicked);
+    });
   };
   try {
     const { frameTree } = await session.send('Page.getFrameTree');
     await session.send('Network.enable');
     await session.send('Performance.enable');
+    session.on('Network.responseReceived', ({ requestId, response }) => {
+      const read = requests.get(requestId);
+      if (read) read.receipt = Object.entries(response.headers).find(([key]) => key.toLowerCase() === 'x-mobe-request-id')?.[1];
+    });
     session.on('Network.loadingFinished', ({ requestId, timestamp }) => {
-      if (requests.some(read => read.id === requestId)) finished.set(requestId, timestamp);
+      const read = requests.get(requestId);
+      if (read) read.finished = timestamp;
     });
     session.on('Network.requestWillBeSent', ({ frameId, requestId, request, timestamp }) => {
       if (request.method === 'POST' && request.url === library) {
-        requests.push({ id: requestId, sent: timestamp, main: frameId === frameTree.frame.id });
+        requests.set(requestId, { sent: timestamp, main: frameId === frameTree.frame.id });
         return;
       }
       if (frameId !== frameTree.frame.id || request.method !== 'POST' || request.url !== endpoint) return;
@@ -231,7 +246,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
         await safe();
         const settled = atView.length > 0 && reads.length === atView.length &&
           atView.every((read, i) => read === reads[i] && !read.pending);
-        if (mode !== 'available' || contradictsEmpty(view) || view.short || view.empty && settled) break;
+        if (mode !== 'available' || contradictsEmpty(view) || view.short || view.empty && view.selected && settled) break;
         if (attempt >= 85 || performance.now() >= deadline) break;
         await delay(100);
       }
@@ -277,7 +292,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
         const verified = await confirmed(editor.matches);
         await safe();
         assert.ok(!receipts.includes(false));
-        if (!editor.settledAtClick(atView.length)) {
+        if (!editor.settledAtClick(atView)) {
           block('recovery', 'Library refresh was not confirmed before opening the editor');
           return;
         }
@@ -346,7 +361,7 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
         await safe();
         for (let attempt = 0; following && attempt < 20 && reads.some(read => read.pending); attempt++) await delay(50);
         const evidence = libraryResult(mode, fixture.agent, reads, view, atView);
-        const opened = followed && editor.settledAtClick(atView.length);
+        const opened = followed && editor.settledAtClick(atView, reads);
         const verdict = mode === 'available' && !opened && evidence === 'PASS' ? 'BLOCKED' : evidence;
         console.log('F18.02 proof library=' + (mode ?? 'unknown') + ' reads=' + reads.length + ' status=' + verdict.toLowerCase());
         assert.notEqual(verdict, 'FAIL');

@@ -27,9 +27,13 @@ export function libraryRequest(agent, params) {
     Object.keys(params).every(key => key === 'name' || key === 'limit');
 }
 
+export function receiptId({ body, requestIdHeader }) {
+  return typeof body?.requestId === 'string' && body.requestId.length ? body.requestId : requestIdHeader;
+}
+
 function successful(read, expectedMethod) {
-  const { body, requestIdHeader, expectedDigest, digest } = read;
-  const requestId = typeof body?.requestId === 'string' && body.requestId.length ? body.requestId : requestIdHeader;
+  const { body, expectedDigest, digest } = read;
+  const requestId = receiptId(read);
   return read.status === 200 && body?.schemaVersion === 1 && body.ok === true && body.method === expectedMethod &&
     body.dispatch === 'dispatched' && typeof requestId === 'string' && requestId.length > 0 &&
     (!expectedDigest || expectedDigest === digest);
@@ -106,13 +110,12 @@ export function libraryView(info, select) {
   const directions = matches('请在运行设置中选择资料库。');
   const together = matches('暂无资料，请在运行设置中选择资料库。');
   const owner = node => node?.closest('.ui-state,[role="status"]');
-  const state = owner(links[0]);
-  const unique = links.length === 1 && state && state !== info && info.contains(state) &&
-    !links[0].matches(':disabled') && !links[0].closest('[aria-disabled="true"]');
-  const split = headings.length === 1 && directions.length === 1 && unique &&
-    owner(headings[0]) === state && owner(directions[0]) === state &&
-    !!(headings[0].compareDocumentPosition(directions[0]) & 4);
-  const whole = together.length === 1 && unique && owner(together[0]) === state;
+  const state = owner(headings[0]);
+  const split = headings.length === 1 && directions.length === 1 && state && state !== info && info.contains(state) &&
+    owner(directions[0]) === state && !!(headings[0].compareDocumentPosition(directions[0]) & 4);
+  const container = split ? state : owner(together[0]);
+  const enabled = links.length === 1 && container && container !== info && info.contains(container) &&
+    owner(links[0]) === container && !links[0].matches(':disabled') && !links[0].closest('[aria-disabled="true"]');
   const messages = shown(doc, '.toast-host .toast-text');
   const contains = value => panel.some(node => text(node).includes(value)) ||
     messages.some(node => text(node).includes(value));
@@ -122,7 +125,7 @@ export function libraryView(info, select) {
     unconfigured: ['资料库未配置', '未配置资料库', '未选择资料库'].some(contains),
     refused: ['无权访问资料库', '暂无权限访问资料库', '资料库访问受限', '没有权限查看资料库'].some(contains),
     inlineUnavailable: panel.some(node => text(node) === '资料库暂不可用。'),
-    settingsLink: !!(whole || split),
+    settingsLink: !!enabled,
     unavailable: messages.filter(node => text(node) === '资料库暂不可用。').length,
     empty: together.length + Number(!!split),
     selected: selected('资料库'), settings: selected('设置'),
