@@ -81,25 +81,51 @@ export function workspaceGuidance(region) {
     if (position === 'absolute' || position === 'fixed') return node.offsetParent;
     return node.parentElement;
   };
-  const inset = (area, node, path) => {
+  const shapes = new Map();
+  const distance = (value, size) => value.endsWith('%') ? parseFloat(value) * size / 100 : parseFloat(value);
+  const polygon = (node, path) => {
+    const match = /^polygon\((?:(evenodd|nonzero),\s*)?([^()]+)\)$/u.exec(path);
+    if (!match) return null;
+    const box = node.getBoundingClientRect();
+    const outline = new Path2D();
+    for (const point of match[2].split(',')) {
+      const [x, y] = point.trim().split(/\s+/u);
+      outline.lineTo(box.left + distance(x, box.width), box.top + distance(y, box.height));
+    }
+    outline.closePath();
+    return { outline, rule: match[1] ?? 'nonzero' };
+  };
+  const crop = (area, node, path) => {
     const match = /^inset\(([^()]+)\)$/u.exec(path);
     if (!match) {
-      area.masked = true;
+      const visible = shapes.get(node);
+      if (!visible) return;
+      if (visible.outline) area.masks.push(visible);
+      area.left = Math.max(area.left, visible.rect.left);
+      area.right = Math.min(area.right, visible.rect.right);
+      area.top = Math.max(area.top, visible.rect.top);
+      area.bottom = Math.min(area.bottom, visible.rect.bottom);
       return;
     }
     const bounds = node.getBoundingClientRect();
-    const distance = (value, size) => value.endsWith('%') ? parseFloat(value) * size / 100 : parseFloat(value);
     const [top, right = top, bottom = top, left = right] = match[1].split(' round ')[0].trim().split(/\s+/u);
     area.left = Math.max(area.left, bounds.left + distance(left, bounds.width));
     area.right = Math.min(area.right, bounds.right - distance(right, bounds.width));
     area.top = Math.max(area.top, bounds.top + distance(top, bounds.height));
     area.bottom = Math.min(area.bottom, bounds.bottom - distance(bottom, bounds.height));
   };
+  const clipEdge = (style, side) => {
+    const frame = style.overflowClipMargin || '0px';
+    const margin = parseFloat(frame.split(' ').at(-1)) || 0;
+    if (frame.includes('content-box')) return margin - (parseFloat(style['padding' + side]) || 0);
+    if (frame.includes('border-box')) return margin + (parseFloat(style['border' + side + 'Width']) || 0);
+    return margin;
+  };
   const limits = (node, container) => {
-    const area = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity };
+    const area = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity, masks: [] };
     for (let box = node; box; box = box.parentElement) {
       const style = getComputedStyle(box);
-      if (style.clipPath && style.clipPath !== 'none') inset(area, box, style.clipPath);
+      if (style.clipPath && style.clipPath !== 'none') crop(area, box, style.clipPath);
       if (box !== container) continue;
       container = parentBox(box);
       if (style.display === 'contents' || style.display === 'inline') continue;
@@ -108,31 +134,48 @@ export function workspaceGuidance(region) {
         const bounds = box.getBoundingClientRect();
         const scale = box.offsetWidth ? bounds.width / box.offsetWidth : 1;
         const start = bounds.left + box.clientLeft * scale;
-        area.left = Math.max(area.left, start);
-        area.right = Math.min(area.right, start + box.clientWidth * scale);
+        const extend = style.overflowX === 'clip';
+        const low = extend ? clipEdge(style, 'Left') : 0;
+        const high = extend ? clipEdge(style, 'Right') : 0;
+        area.left = Math.max(area.left, start - low * scale);
+        area.right = Math.min(area.right, start + (box.clientWidth + high) * scale);
       }
       if (both || clips.test(style.overflowY)) {
         const bounds = box.getBoundingClientRect();
         const scale = box.offsetHeight ? bounds.height / box.offsetHeight : 1;
         const start = bounds.top + box.clientTop * scale;
-        area.top = Math.max(area.top, start);
-        area.bottom = Math.min(area.bottom, start + box.clientHeight * scale);
+        const extend = style.overflowY === 'clip';
+        const low = extend ? clipEdge(style, 'Top') : 0;
+        const high = extend ? clipEdge(style, 'Bottom') : 0;
+        area.top = Math.max(area.top, start - low * scale);
+        area.bottom = Math.min(area.bottom, start + (box.clientHeight + high) * scale);
       }
     }
     return area;
   };
-  const exposed = (rect, area, node) => {
+  let canvas;
+  const exposed = (rect, area) => {
     const left = Math.max(area.left, rect.left);
     const right = Math.min(area.right, rect.right);
     const top = Math.max(area.top, rect.top);
     const bottom = Math.min(area.bottom, rect.bottom);
     if (!(right > left && bottom > top)) return false;
-    return !area.masked || region.ownerDocument.elementsFromPoint((left + right) / 2, (top + bottom) / 2).includes(node);
+    if (!area.masks.length) return true;
+    const size = 32;
+    canvas ??= new OffscreenCanvas(size, size).getContext('2d', { willReadFrequently: true });
+    canvas.clearRect(0, 0, size, size);
+    canvas.save();
+    canvas.scale(size / (right - left), size / (bottom - top));
+    canvas.translate(-left, -top);
+    for (const mask of area.masks) canvas.clip(mask.outline, mask.rule);
+    canvas.fillRect(left, top, right - left, bottom - top);
+    canvas.restore();
+    return canvas.getImageData(0, 0, size, size).data.some(value => value > 0);
   };
   const range = region.ownerDocument.createRange();
   const fragment = (node, box) => {
     const area = limits(box, box);
-    if (!range.getClientRects) return exposed(box.getBoundingClientRect(), area, box) ? node.data : '';
+    if (!range.getClientRects) return exposed(box.getBoundingClientRect(), area) ? node.data : '';
     let value = '';
     for (const { index, 0: char } of node.data.matchAll(/./gsu)) {
       if (/\s/u.test(char)) {
@@ -141,7 +184,7 @@ export function workspaceGuidance(region) {
       }
       range.setStart(node, index);
       range.setEnd(node, index + char.length);
-      if (Array.from(range.getClientRects()).some(rect => exposed(rect, area, box))) value += char;
+      if (Array.from(range.getClientRects()).some(rect => exposed(rect, area))) value += char;
     }
     return value;
   };
@@ -161,34 +204,58 @@ export function workspaceGuidance(region) {
     const value = Array.from(node.childNodes, text).join('').trim();
     return value && node.matches('p,li,div') && !node.closest('dt') ? '。' + value + '。' : value;
   };
-  const labels = Array.from(region.querySelectorAll('dt')).filter(node => text(node).replace(/\s+/gu, '') === '工作目录');
-  if (labels.length > 1) return '';
-  const [label] = labels;
-  if (!label) {
-    const related = /目录|路径|运行|停|修改|更改|编辑|调整|切换|选择/u;
-    return Array.from(region.childNodes, text).join('').split(/(?<=。)/u).filter(part => related.test(part)).join('');
-  }
-  const controls = 'input,textarea,select';
-  const visibleControl = node => {
-    if (!shown(node)) return false;
-    return exposed(node.getBoundingClientRect(), limits(node, parentBox(node)), node);
-  };
-  const fields = controls + ',dt,dl,label,fieldset,legend,h1,h2,h3,h4,h5,h6,[role="heading"],.ui-field';
-  end = Array.from(region.querySelectorAll(fields)).find(node => {
-    if (label.contains(node) || !(label.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
-    if (node.matches(controls)) return visibleControl(node);
-    return !!text(node).trim() || Array.from(node.querySelectorAll(controls)).some(visibleControl);
-  });
-  const description = [];
-  const value = label.nextElementSibling;
-  for (let start = label; start !== region; start = start.parentElement) {
-    for (let node = start.nextSibling; node; node = node.nextSibling) {
-      if (node === value && node.matches('dd')) {
-        description.push(...node.querySelectorAll(':scope > p,:scope > [role="status"],:scope > [role="note"]'));
-      } else description.push(node);
+  const collect = () => {
+    const labels = Array.from(region.querySelectorAll('dt')).filter(node => text(node).replace(/\s+/gu, '') === '工作目录');
+    if (labels.length > 1) return '';
+    const [label] = labels;
+    if (!label) {
+      const related = /目录|路径|运行|停|修改|更改|编辑|调整|切换|选择/u;
+      return Array.from(region.childNodes, text).join('').split(/(?<=。)/u).filter(part => related.test(part)).join('');
     }
-  }
-  return description.map(text).join('');
+    const controls = 'input,textarea,select';
+    const visibleControl = node => {
+      if (!shown(node)) return false;
+      return exposed(node.getBoundingClientRect(), limits(node, parentBox(node)));
+    };
+    const fields = controls + ',dt,dl,label,fieldset,legend,h1,h2,h3,h4,h5,h6,[role="heading"],.ui-field';
+    end = Array.from(region.querySelectorAll(fields)).find(node => {
+      if (label.contains(node) || !(label.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+      if (node.matches(controls)) return visibleControl(node);
+      return !!text(node).trim() || Array.from(node.querySelectorAll(controls)).some(visibleControl);
+    });
+    const description = [];
+    const value = label.nextElementSibling;
+    for (let start = label; start !== region; start = start.parentElement) {
+      for (let node = start.nextSibling; node; node = node.nextSibling) {
+        if (node === value && node.matches('dd')) {
+          description.push(...node.querySelectorAll(':scope > p,:scope > [role="status"],:scope > [role="note"]'));
+        } else description.push(node);
+      }
+    }
+    return description.map(text).join('');
+  };
+  const paths = Array.from(region.querySelectorAll('*'));
+  for (let box = region; box; box = box.parentElement) paths.push(box);
+  const shaped = paths.filter(node => {
+    const path = getComputedStyle(node).clipPath;
+    return path && path !== 'none' && !/^inset\([^()]+\)$/u.test(path);
+  });
+  if (!shaped.length) return collect();
+  return new Promise((resolve, reject) => {
+    const observer = new IntersectionObserver(entries => {
+      for (const { target, intersectionRect } of entries) {
+        shapes.set(target, { rect: intersectionRect, ...polygon(target, getComputedStyle(target).clipPath) });
+      }
+      if (shapes.size !== shaped.length) return;
+      observer.disconnect();
+      try {
+        resolve(collect());
+      } catch (error) {
+        reject(error);
+      }
+    });
+    for (const node of shaped) observer.observe(node);
+  });
 }
 
 export function stoppedGuide(text) {

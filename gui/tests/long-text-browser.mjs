@@ -5,6 +5,7 @@ import { chromium } from 'playwright-core';
 import { withDigest } from '../contract-mock/contract.ts';
 import { loadTable } from '../contract-mock/serve.ts';
 import { browserExecutable } from './support/browser.mjs';
+import { stoppedGuide, workspaceGuidance } from './acceptance/product/workspace-start.mjs';
 import { withContractMockView } from './support/contract-mock-gui.mjs';
 
 const deviceReads = ['user.device.list', 'daemon.status', 'agent.list'];
@@ -305,5 +306,60 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await page.close();
       }
     }));
+  }
+});
+
+test('workspace guidance follows painted content across clipping and pointer settings', async t => {
+  const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
+  t.after(() => browser.close());
+  const guide = '若要更改工作目录，请先停止 Agent。';
+  const conflict = '当前 Agent 必须继续运行。';
+  const full = 'polygon(0 0, 100% 0, 100% 100%, 0 100%)';
+  const partial = 'polygon(0 0, 40% 0, 40% 100%, 0 100%)';
+  const clipped = 'polygon(0 0, 0 0, 0 100%, 0 100%)';
+  const field = '<dl><dt>工作目录</dt><dd>/work</dd></dl><p role="status">' + guide + '</p>';
+  const control = '<input type="checkbox" aria-label="下一项">';
+  for (const width of [390, 1366]) {
+    const page = await browser.newPage({ viewport: { width, height: 780 } });
+    const check = async (markup, expected) => {
+      await page.setContent('<style>p,input{margin:0}section{font:16px/24px sans-serif}input{width:24px;height:24px}</style>' +
+        '<section>' + field + markup + '</section>');
+      const text = await page.locator('section').evaluate(workspaceGuidance);
+      assert.ok(text.includes(guide));
+      assert.equal(text.includes(conflict), !expected, markup);
+      assert.equal(stoppedGuide(text), expected, markup);
+    };
+    for (const pointer of ['auto', 'none']) {
+      for (const [shape, visible] of [['inset(0)', true], [full, true], [clipped, false]]) {
+        await check(`<p style="pointer-events:${pointer};clip-path:${shape}">${conflict}</p>`, !visible);
+      }
+      for (const [shape, visible] of [[partial, true], ['inset(0 60% 0 0)', true], [clipped, false], ['inset(50%)', false]]) {
+        const style = `pointer-events:${pointer};clip-path:${shape}`;
+        await check(`<input type="checkbox" style="${style}"><p>${conflict}</p>`, visible);
+        await check(`<label class="ui-field" style="display:block;width:24px;${style}">${control}</label>${conflict}`, visible);
+      }
+    }
+    for (const [overflow, margin, visible] of [['clip', 0, false], ['clip', 32, true], ['hidden', 32, false]]) {
+      const style = `height:0;overflow:${overflow};overflow-clip-margin:${margin}px`;
+      await check(`<div style="${style}">${conflict}</div>`, !visible);
+      await check(`<div style="${style}"><span>${conflict}</span></div>`, !visible);
+      await check(`<div style="${style}">${control}</div>${conflict}`, visible);
+    }
+    const triangle = 'position:relative;width:100px;height:80px;clip-path:polygon(0 0,100% 0,0 100%)';
+    for (const [position, visible] of [['top:0;left:0', true], ['right:0;bottom:0', false]]) {
+      const checkBox = `<input type="checkbox" style="position:absolute;${position};pointer-events:none">`;
+      await check(`<div style="${triangle}">${checkBox}</div>${conflict}`, visible);
+      await check(`<div style="${triangle}"><div class="ui-field">${checkBox}</div></div>${conflict}`, visible);
+    }
+    for (const [frame, visible] of [
+      ['border-bottom:32px solid transparent;overflow-clip-margin:border-box', true],
+      ['padding-bottom:32px;overflow-clip-margin:content-box', false],
+      ['padding-bottom:32px;overflow-clip-margin:content-box 32px', true],
+    ]) {
+      const style = `height:0;overflow:clip;${frame}`;
+      await check(`<div style="${style}"><span>${conflict}</span></div>`, !visible);
+      await check(`<div style="${style}">${control}</div>${conflict}`, visible);
+    }
+    await page.close();
   }
 });
