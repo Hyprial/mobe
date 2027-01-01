@@ -220,196 +220,153 @@ class TestGuard(unittest.TestCase):
         self.assertRegex(result.stdout, r'^hc-old-paths PASS \([1-9]\d* files checked, 0 findings\)\n$')
 
     def test_each_regression_has_one_diagnostic(self) -> None:
+        attach = 'retired RPC agent.attach'
+        route = 'retired Pi tool harness_route'
+        headless = 'legacy agent start flag --headless'
+        start_param = 'legacy agent.start parameter headless'
+        unresolved_tool = 'unresolved Pi tool registration'
+        unresolved_invoke = 'unresolved Pi tool invocation'
+        attach_argv = 'legacy agent attach argv'
+        missing_gate = 'missing the Jev delivery gate injection'
+        missing_refusal = 'missing the verified external connector refusal'
+        extension = PI + 'pi_mobe.ts'
+        pi_ipc = PI + 'pi_daemon_ipc.ts'
+        invoke_identity = 'invoke("identity.whoami", {});'
+        start_request = 'daemon_request("agent.start", {"name": "worker"},'
         cases = [
             (PYTHON_FIXTURE, 'orgfs_package("agent.attach", "agent.start", dict(name="worker"))',
-             'orgfs_package(endpoint, "agent.attach", {})', 'retired RPC agent.attach'),
-            (PYTHON_FIXTURE, 'kernel_package("agent.start", dict(name="worker"),',
-             'kernel_package("agent.start", {"headless": True},', 'legacy agent.start parameter headless'),
-            (PYTHON_FIXTURE, 'kernel_once("message.echo", "agent.attach",',
-             'kernel_once("agent.attach", {},', 'retired RPC agent.attach'),
-            (PYTHON_FIXTURE, 'daemon_request("agent.start", {"name": "worker"},',
-             'daemon_request("agent.start", params=dict(headless=True),', 'legacy agent.start parameter headless'),
-            (PYTHON_FIXTURE, 'daemon_request("agent.start", {"name": "worker"},',
-             'daemon_request("agent.model.configure", params=dict(configuration=dict(mode="old")),',
-             'legacy agent.model.configure parameter mode'),
-            (PYTHON_FIXTURE, 'Audit().invoke(history)', 'terminal.run(["mobe", *history])', 'legacy agent attach argv'),
-            (PYTHON_FIXTURE, 'Audit().invoke(history)', 'import subprocess as command\ncommand.run(["mobe", *history])',
-             'legacy agent attach argv'),
+             'orgfs_package(endpoint, "agent.attach", {})', attach),
+            (PYTHON_FIXTURE, 'kernel_package("agent.start", dict(name="worker"),', 'kernel_package("agent.start", {"headless": True},', start_param),
+            (PYTHON_FIXTURE, 'kernel_once("message.echo", "agent.attach",', 'kernel_once("agent.attach", {},', attach),
+            (PYTHON_FIXTURE, start_request, 'daemon_request("agent.start", params=dict(headless=True),', start_param),
+            (PYTHON_FIXTURE, start_request,
+             'daemon_request("agent.model.configure", params=dict(configuration=dict(mode="old")),', 'legacy agent.model.configure parameter mode'),
+            (PYTHON_FIXTURE, 'Audit().invoke(history)', 'terminal.run(["mobe", *history])', attach_argv),
+            (PYTHON_FIXTURE, 'Audit().invoke(history)', 'import subprocess as command\ncommand.run(["mobe", *history])', attach_argv),
             (PYTHON_FIXTURE, 'Audit().invoke(history)',
-             'from typer.testing import CliRunner as Runner\nfrom mobe.cli.commands.common.root import app\n'
-             'runner = Runner()\nrunner.invoke(app, args=history)',
-             'legacy agent attach argv'),
-            (PI + 'ordinary.ts', 'ipc("identity.whoami", {});', 'ipc("agent.attach", {});', 'retired RPC agent.attach'),
-            (PI + 'ordinary.ts', 'daemon.callDaemon("identity.whoami", {});', 'daemon.callDaemon(chooseMethod(), {});',
-             'unresolved Pi tool invocation'),
+             'from typer.testing import CliRunner as Runner\nfrom mobe.cli.commands.common.root import app\nrunner = Runner()\n'
+             'runner.invoke(app, args=history)', attach_argv),
+            (PI + 'ordinary.ts', 'ipc("identity.whoami", {});', 'ipc("agent.attach", {});', attach),
+            (PI + 'ordinary.ts', 'daemon.callDaemon("identity.whoami", {});', 'daemon.callDaemon(chooseMethod(), {});', unresolved_invoke),
             (LAUNCHER, '        self._python_delivery_gate = python_delivery_gate',
              '        if worker_channel_factory is not None:\n            python_delivery_gate = gate_for_tests\n'
              '        self._python_delivery_gate = python_delivery_gate', 'original python_delivery_gate parameter'),
             (LAUNCHER, '        self._python_worker_uses_observer =',
              '        if worker_channel_factory is not None:\n            (_, python_worker_factory) = choice\n'
              '        self._python_worker_uses_observer =', 'original python_worker_factory parameter'),
-            (REGISTRATION, "runtime.add_family(tui_app", "runtime.add_family(alternate_app",
-             'missing effective agent tui registration'),
-            (REGISTRATION, 'pass', 'pass\nagent_parser.add_parser("tui", aliases=["attach"])',
-             'legacy CLI parser attach'),
-            (LIFECYCLE, 'AGENT_START = "agent.start"', 'AGENT_START = "agent.attach"',
-             'AGENT_START must resolve to agent.start'),
-            (PI + 'pi_mobe.ts', 'independent = "harness_send"', 'independent = "harness_route"',
-             'retired Pi tool harness_route'),
-            (PI + 'pi_mobe.ts', 'invoke("identity.whoami", {});',
-             'let method = "identity.whoami";\nmethod = "agent.attach";\ninvoke(method, {});', 'retired RPC agent.attach'),
-            (PI + 'pi_mobe.ts', 'independent = "harness_send";', 'if (maybe) independent = "harness_send";',
-             'unresolved Pi tool registration'),
-            (PI + 'pi_mobe.ts', 'invoke("identity.whoami", {});',
-             'const method = "identity.whoami";\nfunction caller(method: string): void { invoke(method, {}); }',
-             'unresolved Pi tool invocation'),
-            (PI + 'pi_mobe.ts', 'invoke("identity.whoami", {});',
-             'let method = "identity.whoami";\nfunction request() { invoke(method, {}); }\nmethod = "agent.attach";\nrequest();',
-             'unresolved Pi tool invocation'),
-            (PI + 'pi_mobe.ts', 'const options = {name: "harness_read"};',
-             'let name = "harness_route";\nconst options = {name};\nname = "harness_read";',
-             'retired Pi tool harness_route'),
-            (PI + 'pi_mobe.ts', 'pi.registerTool(options);', 'options.name = "harness_route";\npi.registerTool(options);',
-             'retired Pi tool harness_route'),
-            (PI + 'pi_mobe.ts', 'invoke("identity.whoami", {});',
-             'const key = "MOBE_PI_" + "MEMBER_CONFIG";\nconst config = process.env[key];', 'retired Pi member config'),
-            (PI + 'pi_daemon_ipc.ts', 'export function',
-             'let key = "MOBE_CURRENT";\nkey = "MOBE_PI_MEMBER_CONFIG";\nprocess.env[key] = value;\nexport function',
-             'retired Pi member config'),
-            (PI + 'ordinary.ts', 'export const current', 'pi.registerTool({name: "harness_route"});\nexport const current',
-             'retired Pi tool harness_route'),
-            (PYTHON_FIXTURE, 'historical =', 'env = dict(os.environ, MOBE_PI_MEMBER_CONFIG=path)\nhistorical =',
-             'retired Pi member config'),
-            (PYTHON_FIXTURE, '"agent.start", {"name": "worker"}, socket_path',
-             '"agent.start", params={"headless": True}, socket_path', 'legacy agent.start parameter headless'),
-            (PYTHON_FIXTURE, 'once("message.echo", "agent.attach",', 'once("agent.attach", {},', 'retired RPC agent.attach'),
-            (PYTHON_FIXTURE, '"agent.attach", "agent.start", {"name": "worker"}',
-             '"agent.attach", "agent.start", {"headless": True}', 'legacy agent.start parameter headless'),
-            (PYTHON_FIXTURE, '"agent.attach", "agent.start", {"name": "worker"}',
-             'endpoint, "agent.detach", {}', 'retired RPC agent.detach'),
-            (GUI, 'export const rejected',
-             'const headless = true; transport.invoke("agent.start", {headless});\nexport const rejected',
-             'legacy agent.start parameter headless'),
+            (REGISTRATION, 'runtime.add_family(tui_app', 'runtime.add_family(alternate_app', 'missing effective agent tui registration'),
+            (REGISTRATION, 'pass', 'pass\nagent_parser.add_parser("tui", aliases=["attach"])', 'legacy CLI parser attach'),
+            (LIFECYCLE, 'AGENT_START = "agent.start"', 'AGENT_START = "agent.attach"', 'AGENT_START must resolve to agent.start'),
+            (extension, 'independent = "harness_send"', 'independent = "harness_route"', route),
+            (extension, invoke_identity, 'let method = "identity.whoami";\nmethod = "agent.attach";\ninvoke(method, {});', attach),
+            (extension, 'independent = "harness_send";', 'if (maybe) independent = "harness_send";', unresolved_tool),
+            (extension, invoke_identity,
+             'const method = "identity.whoami";\nfunction caller(method: string): void { invoke(method, {}); }', unresolved_invoke),
+            (extension, invoke_identity,
+             'let method = "identity.whoami";\nfunction request() { invoke(method, {}); }\nmethod = "agent.attach";\nrequest();', unresolved_invoke),
+            (extension, 'const options = {name: "harness_read"};',
+             'let name = "harness_route";\nconst options = {name};\nname = "harness_read";', route),
+            (extension, 'pi.registerTool(options);', 'options.name = "harness_route";\npi.registerTool(options);', route),
+            (extension, invoke_identity, 'const key = "MOBE_PI_" + "MEMBER_CONFIG";\nconst config = process.env[key];', 'retired Pi member config'),
+            (pi_ipc, 'export function',
+             'let key = "MOBE_CURRENT";\nkey = "MOBE_PI_MEMBER_CONFIG";\nprocess.env[key] = value;\nexport function', 'retired Pi member config'),
+            (PI + 'ordinary.ts', 'export const current', 'pi.registerTool({name: "harness_route"});\nexport const current', route),
+            (PYTHON_FIXTURE, 'historical =', 'env = dict(os.environ, MOBE_PI_MEMBER_CONFIG=path)\nhistorical =', 'retired Pi member config'),
+            (PYTHON_FIXTURE, '"agent.start", {"name": "worker"}, socket_path', '"agent.start", params={"headless": True}, socket_path', start_param),
+            (PYTHON_FIXTURE, 'once("message.echo", "agent.attach",', 'once("agent.attach", {},', attach),
+            (PYTHON_FIXTURE, '"agent.attach", "agent.start", {"name": "worker"}', '"agent.attach", "agent.start", {"headless": True}', start_param),
+            (PYTHON_FIXTURE, '"agent.attach", "agent.start", {"name": "worker"}', 'endpoint, "agent.detach", {}', 'retired RPC agent.detach'),
+            (GUI, 'export const rejected', 'const headless = true; transport.invoke("agent.start", {headless});\nexport const rejected', start_param),
             (TRANSPORT, 'python_delivery_gate=python_worker_delivery_gate,',
-             'python_delivery_gate=python_worker_delivery_gate, python_worker_factory=other_worker,',
-             'missing the default Jev worker factory in production'),
+             'python_delivery_gate=python_worker_delivery_gate, python_worker_factory=other_worker,', 'missing the default Jev worker factory in production'),
             (TRANSPORT, 'from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate',
              'from unrelated import python_worker_delivery_gate', 'missing the production python_worker_delivery_gate import'),
-            (TRANSPORT, '        return _StartupGraph(', '        harnesses = alternate_port\n        return _StartupGraph(',
-             'missing the wired launcher in the harness port'),
-            (TRANSPORT, '        return _StartupGraph(', '        harness_actor = alternate_actor\n        return _StartupGraph(',
-             'missing the Jev delivery gate injection'),
-            (LAUNCHER, '        self._connectors =', '        self._python_worker_factory = other\n        self._connectors =',
-             'missing the default Jev process factory binding'),
-            (LAUNCHER, '        self._connectors =', '        self._python_delivery_gate = other\n        self._connectors =',
-             'missing the Jev delivery gate binding'),
+            (TRANSPORT, '        return _StartupGraph(',
+             '        harnesses = alternate_port\n        return _StartupGraph(', 'missing the wired launcher in the harness port'),
+            (TRANSPORT, '        return _StartupGraph(', '        harness_actor = alternate_actor\n        return _StartupGraph(', missing_gate),
+            (LAUNCHER, '        self._connectors =',
+             '        self._python_worker_factory = other\n        self._connectors =', 'missing the default Jev process factory binding'),
+            (LAUNCHER, '        self._connectors =',
+             '        self._python_delivery_gate = other\n        self._connectors =', 'missing the Jev delivery gate binding'),
             (MEMBER, 'not isinstance(port, _Verified)\n            or port.call.action != action',
              'port.call.action != action\n            or not isinstance(port, _Verified)', 'condition order and exact set'),
-            (MEMBER, 'or params != _arguments(port.call)):', 'or params != _arguments(port.call) or True):',
-             'condition order and exact set'),
+            (MEMBER, 'or params != _arguments(port.call)):', 'or params != _arguments(port.call) or True):', 'condition order and exact set'),
             (MEMBER, '    if (trusted_message_origin',
-             '    if True: raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "alternate")\n    if (trusted_message_origin',
-             'missing the verified external connector refusal'),
-            (REGISTRATION, 'pass', 'pass\nalias.add_typer(tui_app, name="at" + "tach")',
-             'legacy agent CLI registration attach'),
+             '    if True: raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "alternate")\n    if (trusted_message_origin', missing_refusal),
+            (REGISTRATION, 'pass', 'pass\nalias.add_typer(tui_app, name="at" + "tach")', 'legacy agent CLI registration attach'),
             (REGISTRATION, 'pass', 'pass\nalias.command()(attach)', 'legacy agent CLI registration attach'),
             (REGISTRATION, 'pass', 'pass\nalias.command()(choose_handler())', 'unresolved agent CLI registration'),
-            (REGISTRATION, 'pass', 'pass\nagent_parser.add_parser("start").add_argument("--" + "headless")',
-             'legacy agent CLI option --headless'),
+            (REGISTRATION, 'pass', 'pass\nagent_parser.add_parser("start").add_argument("--" + "headless")', 'legacy agent CLI option --headless'),
             (AGENT_MODEL, 'typer.Option(..., "--model"', 'typer.Option(..., "--mode"', 'legacy agent CLI option --mode'),
             (ROUTER, '        if method == "agent.attach":',
-             '        if method == "agent." + "detach": return bypass()\n        if method == "agent.attach":',
-             'retired RPC agent.detach'),
+             '        if method == "agent." + "detach": return bypass()\n        if method == "agent.attach":', 'retired RPC agent.detach'),
             (ROUTER, '        if method == "agent.attach":',
-             '        if method == get_method(): return bypass()\n        if method == "agent.attach":',
-             'unresolved direct IPC dispatch'),
+             '        if method == get_method(): return bypass()\n        if method == "agent.attach":', 'unresolved direct IPC dispatch'),
+            (REGISTRY, 'METHOD_REGISTRY =', 'def dynamic(name): return MethodSpec(name=name)\nMETHOD_REGISTRY =', 'unresolved MethodSpec target'),
+            (REGISTRY, 'METHOD_REGISTRY =', 'dynamic = MethodSpec(name=get_method())\nMETHOD_REGISTRY =', 'unresolved MethodSpec target'),
             (REGISTRY, 'METHOD_REGISTRY =',
-             'def dynamic(name): return MethodSpec(name=name)\nMETHOD_REGISTRY =', 'unresolved MethodSpec target'),
-            (REGISTRY, 'METHOD_REGISTRY =',
-             'dynamic = MethodSpec(name=get_method())\nMETHOD_REGISTRY =', 'unresolved MethodSpec target'),
-            (REGISTRY, 'METHOD_REGISTRY =',
-             'def build(name): return MethodSpec(name=name)\nbuild(name="agent." + "detach")\nMETHOD_REGISTRY =',
-             'retired RPC agent.detach'),
-            (DECLARATIONS, '"harness": {}', '"harness": {}, "mode": {"type": "string"}',
-             'legacy agent.model.configure parameter mode'),
-            (OPENAPI, '"additionalProperties": false', '"additionalProperties": true',
-             'agent.start parameters must be closed'),
-            (PI + 'pi_mobe.ts', '"message.pending.batch"', '"agent.member." + "turn.refresh"',
-             'retired RPC agent.member.turn.refresh'),
-            (PI + 'pi_mobe.ts', '"message.pending.batch"', '"agent.member." + chooseMethod()',
-             'unresolved Pi tool invocation'),
-            (PI + 'pi_mobe.ts', '"message.pending.batch"', 'chooseMethod()', 'unresolved Pi tool invocation'),
-            (PI + 'pi_mobe.ts', 'invoke("message.pending.batch", {});',
+             'def build(name): return MethodSpec(name=name)\nbuild(name="agent." + "detach")\nMETHOD_REGISTRY =', 'retired RPC agent.detach'),
+            (DECLARATIONS, '"harness": {}', '"harness": {}, "mode": {"type": "string"}', 'legacy agent.model.configure parameter mode'),
+            (OPENAPI, '"additionalProperties": false', '"additionalProperties": true', 'agent.start parameters must be closed'),
+            (extension, '"message.pending.batch"', '"agent.member." + "turn.refresh"', 'retired RPC agent.member.turn.refresh'),
+            (extension, '"message.pending.batch"', '"agent.member." + chooseMethod()', unresolved_invoke),
+            (extension, '"message.pending.batch"', 'chooseMethod()', unresolved_invoke),
+            (extension, 'invoke("message.pending.batch", {});',
              'const suffix = "turn.refresh";\ninvoke("agent.member." + suffix, {});', 'retired RPC agent.member.turn.refresh'),
-            (PI + 'pi_mobe.ts', 'const qualifier = "read"', 'const qualifier = "route"', 'retired Pi tool harness_route'),
-            (PI + 'pi_mobe.ts', 'pi.registerTool({name: "harness_other"});',
-             'const routed = "harness_route";\npi.registerTool({label: "Late name", name: routed});',
-             'retired Pi tool harness_route'),
-            (PI + 'pi_mobe.ts', '`harness_${qualifier}`', '`${getPrefix()}_route`', 'unresolved Pi tool registration'),
-            (PI + 'pi_mobe.ts', '`harness_${qualifier}`', 'chooseName()', 'unresolved Pi tool registration'),
-            (PI + 'pi_mobe.ts', '`harness_${qualifier}`', 'retiredName', 'unresolved Pi tool registration'),
-            (PI + 'pi_mobe.ts', '"message.pending.batch"', '`agent.member.${turn}`', 'unresolved Pi tool invocation'),
-            (PI + 'ordinary.ts', 'export const current', 'export class InboxWatch {}\nexport const current',
-             'retired Pi inbox-watch export'),
-            (PI + 'pi_daemon_ipc.ts', 'export function', 'const config = process.env["MOBE_PI_MEMBER_CONFIG"];\nexport function',
-             'retired Pi member config MOBE_PI_MEMBER_CONFIG'),
-            ('src/mobe/history.py', 'historical', 'MOBE_PI_MEMBER_CONFIG = config\nhistorical',
-             'retired Pi member config MOBE_PI_MEMBER_CONFIG'),
-            ('src/mobe/history.py', 'historical', 'env["MOBE_PI_MEMBER_CONFIG"] = config\nhistorical',
-             'retired Pi member config MOBE_PI_MEMBER_CONFIG'),
-            ('src/mobe/history.py', 'historical', 'env = {"MOBE_PI_MEMBER_CONFIG": config}\nhistorical',
-             'retired Pi member config MOBE_PI_MEMBER_CONFIG'),
-            ('src/mobe/history.py', 'historical', 'from tests.fixtures.harnesses.fake_pi_rpc import main\nhistorical',
-             'legacy harness fixture imported by production'),
-            ('src/mobe/history.py', 'historical', 'client.request("agent.start", params={"headless": True})\nhistorical',
-             'legacy agent.start parameter headless'),
-            ('src/mobe/history.py', 'historical', 'client.request("agent.attach", params={})\nhistorical',
-             'retired RPC agent.attach'),
-            (GUI, 'export const rejected', 'transport.invoke<Result>("agent.start", {headless: true});\nexport const rejected',
-             'legacy agent.start parameter headless'),
-            (GUI, 'export const rejected', 'transport.invoke("agent.attach", {});\nexport const rejected',
-             'retired RPC agent.attach'),
-            ('scripts/standalone.py', '"""', 'exports = {"old": ("mobe.core.edge.adapters.harness.codex."'
-             ' + "app_server", "Runner")}\n"""', 'legacy Codex import/export'),
-            ('scripts/standalone.py', '"""', 'from mobe.core.edge.adapters.harness.pi import '
-             'PI_HARNESS_ATTACH_EXTENSION as path\n"""', 'retired Pi attach export'),
+            (extension, 'const qualifier = "read"', 'const qualifier = "route"', route),
+            (extension, 'pi.registerTool({name: "harness_other"});',
+             'const routed = "harness_route";\npi.registerTool({label: "Late name", name: routed});', route),
+            (extension, '`harness_${qualifier}`', '`${getPrefix()}_route`', unresolved_tool),
+            (extension, '`harness_${qualifier}`', 'chooseName()', unresolved_tool),
+            (extension, '`harness_${qualifier}`', 'retiredName', unresolved_tool),
+            (extension, '"message.pending.batch"', '`agent.member.${turn}`', unresolved_invoke),
+            (PI + 'ordinary.ts', 'export const current', 'export class InboxWatch {}\nexport const current', 'retired Pi inbox-watch export'),
+            (pi_ipc, 'export function',
+             'const config = process.env["MOBE_PI_MEMBER_CONFIG"];\nexport function', 'retired Pi member config MOBE_PI_MEMBER_CONFIG'),
+            (PYTHON_FIXTURE, 'historical', 'MOBE_PI_MEMBER_CONFIG = config\nhistorical', 'retired Pi member config MOBE_PI_MEMBER_CONFIG'),
+            (PYTHON_FIXTURE, 'historical', 'env["MOBE_PI_MEMBER_CONFIG"] = config\nhistorical', 'retired Pi member config MOBE_PI_MEMBER_CONFIG'),
+            (PYTHON_FIXTURE, 'historical', 'env = {"MOBE_PI_MEMBER_CONFIG": config}\nhistorical', 'retired Pi member config MOBE_PI_MEMBER_CONFIG'),
+            (PYTHON_FIXTURE, 'historical',
+             'from tests.fixtures.harnesses.fake_pi_rpc import main\nhistorical', 'legacy harness fixture imported by production'),
+            (PYTHON_FIXTURE, 'historical', 'client.request("agent.start", params={"headless": True})\nhistorical', start_param),
+            (PYTHON_FIXTURE, 'historical', 'client.request("agent.attach", params={})\nhistorical', attach),
+            (GUI, 'export const rejected', 'transport.invoke<Result>("agent.start", {headless: true});\nexport const rejected', start_param),
+            (GUI, 'export const rejected', 'transport.invoke("agent.attach", {});\nexport const rejected', attach),
+            ('scripts/standalone.py', '"""',
+             'exports = {"old": ("mobe.core.edge.adapters.harness.codex." + "app_server", "Runner")}\n"""', 'legacy Codex import/export'),
+            ('scripts/standalone.py', '"""',
+             'from mobe.core.edge.adapters.harness.pi import PI_HARNESS_ATTACH_EXTENSION as path\n"""', 'retired Pi attach export'),
             (PI + 'pi_harness_attach.ts', '', 'export default function old() {}\n', 'retired Pi resource'),
-            (TRANSPORT, 'python_delivery_gate=python_worker_delivery_gate', 'python_delivery_gate=other_gate',
-             'missing the Jev delivery gate injection'),
-            (TRANSPORT, '            HarnessLauncher(', '            OtherConstructor(',
-             'missing the Jev delivery gate injection'),
+            (TRANSPORT, 'python_delivery_gate=python_worker_delivery_gate', 'python_delivery_gate=other_gate', missing_gate),
+            (TRANSPORT, '            HarnessLauncher(', '            OtherConstructor(', missing_gate),
             (TRANSPORT, 'harnesses=harnesses,', 'harnesses=other,', 'missing the wired harness port'),
-            (TRANSPORT, 'def _startup_compose_delivery_plane(self,', 'def _startup_compose_delivery_plane(self, unused,',
-             'changed protected function or signature'),
-            (LAUNCHER, 'return self._start_python_worker(spec, on_created)', 'return self._start_interactive(spec, on_created)',
-             'missing the Jev-only worker selection'),
-            (LAUNCHER, 'return self._start_python_worker(spec, on_created)', 'return self._start_python_worker(other, on_created)',
-             'missing the Jev-only worker selection'),
+            (TRANSPORT, 'def _startup_compose_delivery_plane(self,',
+             'def _startup_compose_delivery_plane(self, unused,', 'changed protected function or signature'),
+            (LAUNCHER, 'return self._start_python_worker(spec, on_created)',
+             'return self._start_interactive(spec, on_created)', 'missing the Jev-only worker selection'),
+            (LAUNCHER, 'return self._start_python_worker(spec, on_created)',
+             'return self._start_python_worker(other, on_created)', 'missing the Jev-only worker selection'),
             (LAUNCHER, 'return PythonHarnessProcess(', 'return AlternateWorker(', 'missing the Jev worker delivery gate'),
             (LAUNCHER, 'delivery_gate=self._python_delivery_gate', 'delivery_gate=other', 'missing the Jev worker delivery gate'),
-            (LAUNCHER, '_factory or self._make_python_process', '_factory or self._other_process',
-             'missing the default Jev process factory binding'),
+            (LAUNCHER, '_factory or self._make_python_process', '_factory or self._other_process', 'missing the default Jev process factory binding'),
             (STORE, 'self._end_retired_runs()', 'pass', 'missing startup migration of retired runs'),
-            (STORE_IO, 'remember_replaced_sessions(self.state_db)', 'remember_replaced_sessions(other)',
-             'missing the retired session migration'),
-            (MEMBER, 'preauthorize=partial(_admit, action)', 'preauthorize=another',
-             'missing the external admission binding'),
+            (STORE_IO, 'remember_replaced_sessions(self.state_db)', 'remember_replaced_sessions(other)', 'missing the retired session migration'),
+            (MEMBER, 'preauthorize=partial(_admit, action)', 'preauthorize=another', 'missing the external admission binding'),
             (MEMBER, 'trusted_message_origin != "connector" or ', '', 'missing the verified external connector source'),
             (MEMBER, ' or not isinstance(port, _Verified)', '', 'missing the verified external connector port'),
             (MEMBER, 'or port.call.action != action ', '', 'missing the verified external connector action'),
-            (MEMBER, 'params != _arguments(port.call)', 'params != _arguments(other)',
-             'missing the verified external connector parameter'),
+            (MEMBER, 'params != _arguments(port.call)', 'params != _arguments(other)', 'missing the verified external connector parameter'),
             (MEMBER, 'raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED,',
-             'return DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED,', 'missing the verified external connector refusal'),
+             'return DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED,', missing_refusal),
             (MEMBER, 'raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED,',
              'raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT,', 'refusal with CALLER_NOT_AUTHORIZED'),
-            (PARTICIPANTS, 'timeout=100', 'timeout=101', 'legacy agent start flag --headless'),
-            (PARTICIPANTS, 'create=True', 'create=True, extra=None', 'legacy agent start flag --headless'),
-            (PARTICIPANTS, 'create=True', 'create=False', 'legacy agent start flag --headless'),
-            ('contract/e2e/current.py', "'--detach'", "'--headless=True'", 'legacy agent start flag --headless'),
+            (PARTICIPANTS, 'timeout=100', 'timeout=101', headless),
+            (PARTICIPANTS, 'create=True', 'create=True, extra=None', headless),
+            (PARTICIPANTS, 'create=True', 'create=False', headless),
+            ('contract/e2e/current.py', "'--detach'", "'--headless=True'", headless),
             ('sidecar/router.go', '"connect"', '"agent.attach"', 'retired Go dispatch agent.attach'),
-            ('gui/src/client/generated/types.ts', '  name: string;', '  name: string;\n  replaceInteractive?: boolean;',
-             'legacy generated AgentStartParams parameter replaceInteractive'),
+            ('gui/src/client/generated/types.ts', '  name: string;',
+             '  name: string;\n  replaceInteractive?: boolean;', 'legacy generated AgentStartParams parameter replaceInteractive'),
         ]
         for path, old, new, message in cases:
             with self.subTest(path=path, message=message), self.mirrored_root() as root:
@@ -487,13 +444,9 @@ class TestGuard(unittest.TestCase):
                 self.assert_one_finding(self.run_guard(root), f'{path}:{line}: legacy agent attach argv')
 
     def test_terminal_checks_only_argv(self) -> None:
-        with self.mirrored_root() as root:
-            original = (root / PYTHON_FIXTURE).read_text(encoding='utf-8')
-            call = 'client.run_terminal(argv=["mobe", "agent", "start"], labels=history, command=history)\n'
-            put(root, PYTHON_FIXTURE, original + call)
-            self.run_guard(root, 0)
-            put(root, PYTHON_FIXTURE, original + call.replace('["mobe", "agent", "start"]', '["mobe", *history]'))
-            self.assert_one_finding(self.run_guard(root), 'legacy agent attach argv')
+        for argv, expected in (('["mobe", "agent", "start"]', []), ('["mobe", *history]', [(1, 'legacy agent attach argv')])):
+            self.assert_source_findings(PYTHON_FIXTURE,
+                                        f'client.run_terminal(argv={argv}, labels=history, command=history)\n', expected)
 
     def test_service_factory_reviews_unprovable_iterable_writes(self) -> None:
         cases = (
@@ -537,6 +490,7 @@ class TestGuard(unittest.TestCase):
                         'type Mix = First & { id: string } & { invoke(x: string): void };\n'
                         'class Worker { value = 1\n public invoke(x: string): void {} }\n'
                         'class W { field!: {id:string} & {invoke(x:string):void} }\n'
+                        'class ArrowField { field!: () => {id:string} & {invoke(x:string):void} }\n'
                         'class Text { value = `invoke("agent.attach", {})` }\n'
                         'class Current { value = [1, invoke("identity.whoami", {}, false)] }\n')
         self.assert_source_findings(path, declarations, [])
@@ -740,9 +694,26 @@ CliRunner().invoke(app, *packed)
 def forward(daemon: "IsolatedDaemon", other: "OtherDaemon"):
     daemon.command(*argv)
     other.command(*argv)
+enabled = True; disabled = False
+CliRunner().invoke(app, *((argv,) if enabled else ()))
+CliRunner().invoke(app, *((argv,) if disabled else ()))
+CliRunner().invoke(other, *((argv,) if enabled else ()))
+CliRunner().invoke(app, {"args": argv}["args"])
+subprocess.run(["mobe", "agent", "start", *(["--headless"] if enabled else [])])
+subprocess.run(["mobe", "agent", "start", *(["--headless"] if disabled else [])])
+if choice: opts = {"capture_output": True}
+else: opts = {}
+subprocess.run(["mobe", *argv], **opts)
+if choice: opts = {"shell": True}
+subprocess.run(["mobe", *argv], **opts)
+opts = [("shell", True), ("shell", False)]
+subprocess.run(["mobe", *argv], **dict(opts))
+opts.reverse()
+subprocess.run(["mobe", *argv], **dict(opts))
 '''
-        self.assert_source_findings('contract/e2e/argv_fixture.py', source, [(line, 'legacy agent attach argv')
-                                                                           for line in (7, 9, 19, 21, 23, 25, 29, 31, 33)])
+        sites = (7, 9, 19, 21, 23, 25, 29, 31, 33, 36, 39, 40, 44, 48)
+        expected = [(line, 'legacy agent start flag --headless' if line == 40 else 'legacy agent attach argv') for line in sites]
+        self.assert_source_findings('contract/e2e/argv_fixture.py', source, expected)
 
     def test_only_agent_subparsers_and_typer_options_are_guarded(self) -> None:
         source = '''other = parser.add_subparsers().add_parser("other")
@@ -754,6 +725,7 @@ start = agent_parser.add_parser("start")
 start.add_argument_group("startup").add_argument("--headless")
 start.add_mutually_exclusive_group().add_argument("--headless")
 other.add_argument_group("startup").add_mutually_exclusive_group().add_argument("--headless")
+start.add_argument("-v/--headless")
 '''
         self.assert_source_findings(REGISTRATION, source, [(4, 'legacy agent CLI option --mode'),
                                                             (5, 'legacy agent CLI option --replace-interactive'),
@@ -761,10 +733,12 @@ other.add_argument_group("startup").add_mutually_exclusive_group().add_argument(
         self.assert_source_findings(AGENT_MODEL, 'import click\na = typer.Option("--mode", "--model")\n'
                                     'b = typer.Option("--model", "--mode")\nclick.option("--mode", default="--model")\n'
                                     'from typing import Annotated as A\nM = A[str, typer.Option("--mode")]\n'
-                                    'typer.Option(False, "--headless/--no-headless")\n'
-                                    'click.option("--headless/--no-headless")\n',
+                                    + ''.join(f'{option}{flag!r})\n'
+                                              for option in ('typer.Option(False, ', 'click.option(')
+                                              for flag in ('--headless/--no-headless', '--headless / --visible',
+                                                           '--visible/ --headless', '-v/--headless', '/v; --headless', ' /--headless')),
                                     [(line, 'legacy agent CLI option --mode') for line in (3, 4, 6)]
-                                    + [(line, 'legacy agent CLI option --headless') for line in (7, 8)])
+                                    + [(line, 'legacy agent CLI option --headless') for line in range(7, 19)])
         self.assert_source_findings(ORG_COMMANDS, '\nimport typer\nmode = typer.Option(None, "--mode", "--headless")\n', [])
 
     def test_typescript_tool_aliases_and_object_spread(self) -> None:
@@ -794,11 +768,20 @@ class Retired { value = [1, invoke("agent.attach", {}, false)] }
 function unused() { changed.name = "harness_route"; pi.registerTool(changed); }
 pi.registerTool(changed);
 class Template { value = `${invoke("agent.attach", {}, false)}`; nested = `outer ${`inner ${invoke("agent.attach", {})}`}` }
+function typed(): {ok:boolean} { changed.name = "harness_route"; return {ok:true}; }
+pi.registerTool(changed);
+(() => { changed.name = "harness_route"; })(); pi.registerTool(changed);
+if (false) { const method = "identity.whoami"; invoke(method, {}, false); }
+if (false) { let tool = {name: "harness_send"}; tool = {name: "harness_read"}; pi.registerTool(tool); }
+class Regex { value = `${/[}]/.test("}") ? invoke("agent.attach",{},false) : ""}`; ratio = `${4 / 2}` }
+class Division { value = `${4 / 2 ? invoke("agent.attach",{}) : ""}` }
+class Field { field!: () => {id:string} & {invoke(x:string):void}; real = invoke("agent.attach",{},false); }
 '''
         retired = 'retired Pi tool harness_route'
         self.assert_source_findings(PI + 'pi_mobe.ts', source, [
             *((line, retired) for line in (6, 7, 8, 10, 20)), (23, 'retired RPC agent.attach'), (24, retired),
-            (26, 'retired RPC agent.attach'), (26, 'retired RPC agent.attach'),
+            (26, 'retired RPC agent.attach'), (26, 'retired RPC agent.attach'), (29, retired),
+            *((line, 'retired RPC agent.attach') for line in (32, 33, 34)),
         ])
         source = '''const old = {headless: true};
 const legacy = {mode: "old"};
@@ -828,11 +811,21 @@ let rebound = {headless: true}; function unusedRebind() { rebound = {}; }
 transport.invoke("agent.model.configure", snap); transport.invoke("agent.start", rebound);
 if (false) { old.headless = true; } else { delete old.headless; }
 transport.invoke("agent.start", {...old});
+function typed(): {ok:boolean} { delete rebound.headless; return {ok:true}; }
+transport.invoke("agent.start", {...rebound});
+(() => { delete rebound.headless; })(); transport.invoke("agent.start", {...rebound});
+if (true) { rebound = {headless:true}; } transport.invoke("agent.start", rebound);
+if (false) {} else { rebound = {}; } transport.invoke("agent.start", rebound);
+if (false) { rebound = {headless: true}; } transport.invoke("agent.start", rebound);
+(async () => { rebound.headless = true; })(); call.return(() => { rebound.headless = true; })();
+transport.invoke("agent.start", rebound);
+if (true) (() => { rebound.headless = true; })(); transport.invoke("agent.start", rebound);
 '''
         start = 'legacy agent.start parameter headless'
         configure = 'legacy agent.model.configure parameter mode'
-        self.assert_source_findings(GUI, source, [(4, start), (5, start), (6, configure), (7, configure),
-                                                  (11, start), (15, configure), (16, configure), (22, start), (26, configure), (26, start)])
+        self.assert_source_findings(GUI, source, [(4, start), (5, start), (6, configure), (7, configure), (11, start),
+                                                  (15, configure), (16, configure), (22, start), (26, configure),
+                                                  (26, start), (30, start), (32, start), (37, start)])
 
     def test_contract_diagnostics_locate_each_openapi_schema(self) -> None:
         with self.mirrored_root() as root:
@@ -931,17 +924,15 @@ transport.invoke("agent.start", {...old});
                     put(root, path, altered)
                     self.assert_one_finding(self.run_guard(root), 'missing effective agent tui registration')
 
-    def test_exact_retained_statement_cannot_be_copied(self) -> None:
+    def test_retained_allowance_requires_exactly_one_original_statement(self) -> None:
         with self.mirrored_root() as root:
             text = (root / PARTICIPANTS).read_text(encoding='utf-8')
-            put(root, PARTICIPANTS, text + text.split('\n', 1)[1])
-            self.assert_one_finding(self.run_guard(root), f'{PARTICIPANTS}:4: legacy agent start flag --headless')
-
-    def test_removed_allowance_cannot_be_reintroduced_later(self) -> None:
-        with self.mirrored_root() as root:
-            put(root, PARTICIPANTS, 'def start_worker(peer, name, *, create=True): pass\n')
-            result = self.run_guard(root, 1)
-        self.assertIn('unused compatibility allowance in start_worker', result.stdout)
+            for source, diagnostic in (
+                (text + text.split('\n', 1)[1], f'{PARTICIPANTS}:4: legacy agent start flag --headless'),
+                ('def start_worker(peer, name, *, create=True): pass\n', 'unused compatibility allowance in start_worker'),
+            ):
+                put(root, PARTICIPANTS, source)
+                self.assert_one_finding(self.run_guard(root), diagnostic)
 
     def test_renamed_watch_is_detected_through_a_live_reexport(self) -> None:
         with self.mirrored_root() as root:

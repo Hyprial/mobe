@@ -63,13 +63,26 @@ Reference = ast.AST | Container | None
 class MappingValue:
     fields: dict[str, Reference] = field(default_factory=dict)
     unknown_keys: bool = False
+    optional_keys: frozenset[str] = frozenset()
 
     def overlay(self, incoming: MappingValue | None) -> MappingValue:
         obscured = incoming is None or incoming.unknown_keys
         fields = dict.fromkeys(self.fields) if obscured else self.fields.copy()
+        optional = self.optional_keys
         if incoming is not None:
+            for key in fields.keys() & incoming.optional_keys:
+                fields[key] = None
             fields.update(incoming.fields)
-        return MappingValue(fields, self.unknown_keys or obscured)
+            optional = (optional | incoming.optional_keys).difference(fields)
+        return MappingValue(fields, self.unknown_keys or obscured, optional)
+
+    def write(self, key: str, value: Reference, *, delete: bool = False) -> MappingValue:
+        fields = self.fields.copy()
+        if delete:
+            fields.pop(key, None)
+        else:
+            fields[key] = value
+        return MappingValue(fields, self.unknown_keys, self.optional_keys - {key})
 
 
 Contents = tuple | MappingValue | None
@@ -87,7 +100,8 @@ def common_reference(left: Reference, right: Reference) -> Reference:
 def common_contents(left: Contents, right: Contents, join_reference) -> Contents:
     if isinstance(left, MappingValue) and isinstance(right, MappingValue):
         fields = {key: join_reference(left.fields[key], right.fields[key]) for key in left.fields.keys() & right.fields.keys()}
-        return MappingValue(fields, left.unknown_keys or right.unknown_keys or left.fields.keys() != right.fields.keys())
+        optional = left.optional_keys.union(right.optional_keys, left.fields, right.fields).difference(fields)
+        return MappingValue(fields, left.unknown_keys or right.unknown_keys, optional)
     if isinstance(left, tuple) and isinstance(right, tuple):
         common = []
         for a, b in zip(left, right):
@@ -96,6 +110,21 @@ def common_contents(left: Contents, right: Contents, join_reference) -> Contents
             common.append(join_reference(a, b))
         return tuple(common) if len(left) == len(right) else (*common, UNKNOWN_ITEM)
     return None
+
+
+class LiteralNames(dict[str, object]):
+    """Resolve a binding only when the literal evaluator asks for it."""
+
+    def __init__(self, surface: PythonSurface):
+        super().__init__()
+        self.surface = surface
+
+    def get(self, key: str, default=None):
+        for frame in reversed(self.surface.values):
+            if key in frame:
+                reference, value = frame[key]
+                return self.surface.resolved(reference) if isinstance(reference, Container) else value
+        return default
 
 
 class PythonSurface(ast.NodeVisitor):
@@ -127,18 +156,15 @@ class PythonSurface(ast.NodeVisitor):
         self.live['agent tui registration'] = len(self.agent_roots & self.agent_tuis)
 
     def value(self, node: ast.AST | None) -> object:
+        if node is None or isinstance(node, ast.Constant):
+            return node.value if node is not None else None
         if isinstance(node, ast.Subscript):
             return self.resolved(self.dereference(node))
         if isinstance(node, (ast.List, ast.Tuple)):
             return self.resolved(self.reference(node))
-        if isinstance(node, ast.Name) and isinstance(reference := self.dereference(node), Container):
-            return self.resolved(reference)
-        names = {}
-        for frame in self.values:
-            for name, (reference, value) in frame.items():
-                contents = self.contents.get(reference) if isinstance(reference, Container) else None
-                names[name] = self.resolved(reference) if isinstance(contents, tuple) else value
-        return literal(node, names)
+        if isinstance(node, ast.Call) and (not isinstance(node.func, ast.Attribute) or node.func.attr not in {'join', 'format'}):
+            return None
+        return literal(node, LiteralNames(self))
 
     def annotation_name(self, node: ast.AST | None) -> str:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -238,7 +264,7 @@ class PythonSurface(ast.NodeVisitor):
             name = dotted(target)
             return next((frame[name][0] for frame in reversed(self.values) if name in frame), None)
         if isinstance(target, ast.Subscript):
-            base = self.dereference(target.value)
+            base = self.reference(target.value)
             items = self.contents.get(base) if isinstance(base, Container) else None
             key = self.value(target.slice)
             if isinstance(items, MappingValue) and isinstance(key, str):
@@ -263,6 +289,8 @@ class PythonSurface(ast.NodeVisitor):
         return key % len(items)
 
     def reference(self, node: ast.AST | None) -> Reference:
+        if isinstance(node, ast.IfExp) and isinstance(condition := self.value(node.test), bool):
+            return self.reference(node.body if condition else node.orelse)
         origin = self.dereference(node)
         if isinstance(origin, (Container, ast.Constant)) or isinstance(origin, ast.Name) and self.name(origin) in MOBE_CLI_APPS:
             return origin
@@ -389,12 +417,7 @@ class PythonSurface(ast.NodeVisitor):
             if isinstance(items, MappingValue):
                 if not isinstance(key, str):
                     return MappingValue(unknown_keys=True) if value is None else items.overlay(None)
-                fields = items.fields.copy()
-                if value is None:
-                    fields.pop(key, None)
-                else:
-                    fields[key] = reference
-                return MappingValue(fields, items.unknown_keys)
+                return items.write(key, reference, delete=value is None)
             if isinstance(items, tuple) and (index := self.sequence_index(items, key)) is not None:
                 return (*items[:index], *replacement, *items[index + 1:])
             return (None,) * len(items) if isinstance(items, tuple) and value is not None and not isinstance(target.slice, ast.Slice) else None
@@ -585,8 +608,11 @@ class PythonSurface(ast.NodeVisitor):
                 args = expanded_args(node.args, self.value)
                 if option == 'typer.Option' and not self.annotated_option(node):
                     args = () if args[:1] == (UNKNOWN_SPREAD,) else args[1:]
-                flags = {part for flag in args if isinstance(flag, str)
-                         for part in (flag.split('/') if option and flag.startswith('--') else (flag,))}
+                flags = {flag for flag in args if isinstance(flag, str)}
+                if option:
+                    declarations = (flag.partition(';' if flag.startswith('/') else '/') for flag in flags)
+                    flags = {part for left, sep, right in declarations
+                             for part in ((left.rstrip(), right.lstrip()) if sep else (left,))}
                 model = self.path.startswith(AGENT_CLI + 'model/') or bool(group and group[1:2] == ('model',))
                 for flag in sorted(flags & (OLD_FLAGS | ({'--mode'} if model else set()))):
                     self.emit(node, f'legacy agent CLI option {flag}', AGENT_ENTRY)
@@ -637,7 +663,8 @@ class PythonSurface(ast.NodeVisitor):
                 return None
             if index < len(positional):
                 return positional[index]
-            return keywords.fields.get(key, None if keywords.unknown_keys else default)
+            uncertain = keywords.unknown_keys or key in keywords.optional_keys
+            return keywords.fields.get(key, None if uncertain else default)
 
         if operation in TERMINAL_ARGV_METHODS or call in {'terminal.run', 'terminal.spawn'}:
             return mobe_argv(self.resolved(actual(0, 'argv')))
@@ -676,7 +703,9 @@ class PythonSurface(ast.NodeVisitor):
             return not reference.value
         if isinstance(reference, Container):
             contents = self.contents.get(reference)
-            return contents == () or isinstance(contents, MappingValue) and not (contents.fields or contents.unknown_keys)
+            return contents == () or isinstance(contents, MappingValue) and not (
+                contents.fields or contents.unknown_keys or contents.optional_keys
+            )
         return False
 
     def visit_Call(self, node: ast.Call) -> None:
@@ -757,17 +786,15 @@ class PythonSurface(ast.NodeVisitor):
                 if isinstance(items, MappingValue):
                     if operation == 'popitem' or operation in {'pop', '__delitem__'} and not isinstance(arg, str):
                         return MappingValue(unknown_keys=True)
-                    fields = items.fields.copy()
                     if isinstance(arg, str):
-                        if operation in {'pop', '__delitem__'}:
-                            fields.pop(arg, None)
-                        elif operation == '__setitem__':
-                            fields[arg] = reference
-                        elif operation == 'setdefault':
-                            fields.setdefault(arg, None if items.unknown_keys else reference)
+                        if operation in {'pop', '__delitem__', '__setitem__'}:
+                            return items.write(arg, reference, delete=operation != '__setitem__')
+                        if operation == 'setdefault' and arg not in items.fields:
+                            uncertain = items.unknown_keys or arg in items.optional_keys
+                            return items.write(arg, None if uncertain else reference)
                     elif operation == '__setitem__':
                         return items.overlay(None)
-                    return MappingValue(fields, items.unknown_keys)
+                    return items
                 if isinstance(items, tuple):
                     if operation == 'append' and len(node.args) == 1:
                         return (*items, self.reference(node.args[0]))
@@ -811,19 +838,21 @@ class PythonSurface(ast.NodeVisitor):
         return None
 
     def mapping_pairs(self, source: ast.expr) -> MappingValue | None:
-        if isinstance(source, (ast.List, ast.Tuple)):
-            current = MappingValue()
-            for pair in source.elts:
-                if not isinstance(pair, (ast.List, ast.Tuple)) or len(pair.elts) != 2:
-                    return None
-                key, value = pair.elts
-                name = self.value(key)
-                current = current.overlay(MappingValue({name: self.reference(value)}) if isinstance(name, str) else None)
-            return current
-        pairs = self.value(source)
-        if isinstance(pairs, tuple) and all(isinstance(pair, tuple) and len(pair) == 2 and isinstance(pair[0], str) for pair in pairs):
-            return MappingValue(dict.fromkeys(pair[0] for pair in pairs))
-        return None
+        reference = self.dereference(source)
+        if isinstance(reference, (ast.List, ast.Tuple, ast.BinOp)):
+            reference = self.reference(reference)
+        pairs = self.contents.get(reference) if isinstance(reference, Container) else None
+        if not isinstance(pairs, tuple):
+            return None
+        current = MappingValue()
+        for pair in pairs:
+            items = self.contents.get(pair) if isinstance(pair, Container) else None
+            if not isinstance(items, tuple) or len(items) != 2 or UNKNOWN_ITEM in items:
+                return None
+            key, value = items
+            name = self.resolved(key)
+            current = current.overlay(MappingValue({name: value}) if isinstance(name, str) else None)
+        return current
 
     def mapping_updates(self, current: MappingValue, positional: list[ast.expr], keywords: list[ast.keyword],
                         depth: int = 0) -> MappingValue:
