@@ -59,6 +59,7 @@ const HINT_READS: Readonly<Record<ChangeHint, string>> = { agents: 'agent.list',
 /** changed: a reset or the list's own frame, so reread now; lost: no frame can arrive until the next changed. */
 export type AgentChangeWatch = (notify: (kind: 'changed' | 'lost') => void) => () => void;
 interface StreamControls {
+  readonly onCatalog: (recover: () => void) => () => void;
   readonly supervise: (check: StreamCheck) => () => void;
   readonly watchAgents: AgentChangeWatch;
   readonly watchGroups: (notify: () => void) => () => void;
@@ -94,6 +95,10 @@ export function superviseStream(
 ): (() => void) | undefined {
   const watch = connection.watchHistory;
   return watch ? streamControls.get(watch)?.supervise(check) : undefined;
+}
+
+export function onCatalogChange({ watchHistory }: ManagedBackendConnection, recover: () => void) {
+  return watchHistory && streamControls.get(watchHistory)?.onCatalog(recover);
 }
 
 export function reopenSessionStream({ watchHistory }: ManagedBackendConnection): void {
@@ -296,6 +301,8 @@ function createHistoryWatcher(
   let close: (() => void) | undefined;
   let revision = 0;
   let check: StreamCheck | undefined;
+  let recoverCatalog: (() => void) | undefined;
+  let pendingCatalog = false;
   let orphaned = false;
   const agentListeners = new Set<Parameters<AgentChangeWatch>[0]>();
   const groupListeners = new Set<() => void>();
@@ -375,7 +382,11 @@ function createHistoryWatcher(
               close?.();
               lost();
             }
-            recheck();
+            if (event.type === 'catalog' && recoverCatalog) recoverCatalog();
+            else {
+              pendingCatalog = event.type === 'catalog' && !check && !retired;
+              recheck();
+            }
             return;
           }
           if (event.type !== 'agents' && event.type !== 'groups') scope?.notify(event.type);
@@ -413,9 +424,23 @@ function createHistoryWatcher(
     update();
     if (visible()) void check?.();
   };
+  const onCatalog = (recover: () => void) => {
+    recoverCatalog = recover;
+    if (pendingCatalog && !retired) {
+      pendingCatalog = orphaned = false;
+      recover();
+    }
+    return () => { if (recoverCatalog === recover) recoverCatalog = undefined; };
+  };
   const supervise = (next: StreamCheck) => {
     check = next;
-    if (orphaned) {
+    if (pendingCatalog) {
+      queueMicrotask(() => {
+        if (retired || !pendingCatalog || check !== next) return;
+        pendingCatalog = orphaned = false;
+        recheck();
+      });
+    } else if (orphaned) {
       orphaned = false;
       recheck();
     }
@@ -442,7 +467,7 @@ function createHistoryWatcher(
   };
   const supervised = typeof document !== 'undefined' && enabled;
   if (supervised) {
-    streamControls.set(watchHistory, { supervise, watchAgents, watchGroups, ask, reopen: update });
+    streamControls.set(watchHistory, { onCatalog, supervise, watchAgents, watchGroups, ask, reopen: update });
     document.addEventListener('visibilitychange', returned);
     update();
   }
@@ -453,6 +478,7 @@ function createHistoryWatcher(
       revision++;
       selection = undefined;
       check = undefined;
+      recoverCatalog = undefined;
       agentListeners.clear();
       groupListeners.clear();
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', returned);

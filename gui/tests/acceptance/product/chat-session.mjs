@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { chatPage, openTargetChat, recentConversation } from '../support/browser.mjs';
 import { delay } from '../support/home.mjs';
 import { bar, button, product } from './journey.mjs';
-import { linkedQuestion, sameExchange } from './dialogue-evidence.mjs';
+import { sameExchange } from './dialogue-evidence.mjs';
+import { fillPage, replyLocations } from './question-locate.mjs';
 import { name, writeMethods } from './agent-setup.mjs';
 import { visitWorker } from './chat-worker.mjs';
 
@@ -14,9 +15,9 @@ export async function dialogue(code, pairs) {
       const chat = chatPage(page);
       const box = chat.getByRole('textbox', { name: '发消息', exact: true });
       const ids = [];
-      let thread, document;
+      let thread, document, recheckLocations;
       const entries = async () => (await ipc('conversations.history', {
-        from: inbox, conversationId: document, mode: 'tail', limit: 40,
+        from: inbox, conversationId: document, mode: 'tail', limit: code === 'F21.03' ? 100 : 40,
       })).entries;
       const submit = async ([question, answer]) => {
         await box.fill(question);
@@ -81,35 +82,15 @@ export async function dialogue(code, pairs) {
         const startRows = await entries();
         assert.ok(startRows.some(row => row.messageId === ids[0]));
         const initial = count('message.send');
-        const length = await submit(['这份报告的篇幅是多少？', '采用三页正文。']);
-        const work = await submit(['另一个问题，初稿怎样分工？', '由编辑撰写，审阅人复核。']);
+        const prefix = '这是同一项工作进展的准备材料，先按已确认的报告范围核对。'.repeat(5);
+        const length = await submit([prefix + '这份报告的篇幅是多少？', '采用三页正文。']);
+        const work = await submit([prefix + '另一个问题，初稿怎样分工？', '由编辑撰写，审阅人复核。']);
+        const actors = { inbox, target, thread };
+        const padding = await fillPage(ipc, actors);
         const last = await record(work);
         const first = await record(length);
+        recheckLocations = await replyLocations({ page, ipc, actors, id: document, prompts: [first, last], padding });
         assert.equal(count('message.send'), initial + 2);
-        const associations = async () => {
-          const result = [];
-          for (const receipt of [last, first]) {
-            await received(receipt);
-            const sources = [];
-            for (const quote of await row(receipt.reply.id).locator('[data-quote-id]').all()) {
-              const text = quote.locator('.chat-message__quote-text');
-              sources.push({ visible: await quote.isVisible() && await text.isVisible(),
-                messageId: await quote.getAttribute('data-quote-id'), excerpt: await text.innerText() });
-            }
-            result.push(linkedQuestion(sources, receipt));
-          }
-          return result;
-        };
-        const original = await associations();
-        await button(bar(page), /^动态/).click();
-        await recentConversation(page, document).click();
-        const reopened = await associations();
-        const history = await entries();
-        for (const receipt of [last, first]) assert.ok(sameExchange({ thread, inbox, target }, history, receipt));
-        assert.equal(count('message.send'), initial + 2);
-        console.log('reverse delivery', 'questions=2 replies=2', 'original=' + original.join(','), 'reopened=' + reopened.join(','));
-        assert.deepEqual(original, [true, true]);
-        assert.deepEqual(reopened, [true, true]);
         block('outcome', 'Only the recipient can confirm actual use of an answer');
       });
       if (code === 'F21.02') await check('recovery', async () => {
@@ -135,6 +116,7 @@ export async function dialogue(code, pairs) {
       await check('recovery', async () => {
         const before = (await entries()).map(row => row.messageId);
         const text = '断线时请检查这条消息';
+        const originalPage = recheckLocations && await page.evaluateHandle(() => window.document);
         const sendCount = count('message.send');
         await box.fill(text);
         await page.context().setOffline(true);
@@ -146,7 +128,19 @@ export async function dialogue(code, pairs) {
         } finally {
           await page.context().setOffline(false);
         }
+        await page.waitForFunction(() => navigator.onLine);
         await delay(5000);
+        if (recheckLocations) {
+          try {
+            await recheckLocations();
+            assert.ok(await originalPage.evaluate(node => node === window.document).catch(() => false));
+            console.log('both original questions located after reconnect in the same document');
+          } finally {
+            await originalPage.dispose();
+          }
+        } else if (code === 'F21.03') {
+          block('recovery', 'Question locations were not confirmed before the interruption');
+        }
         assert.equal(count('message.send'), sendCount + 1);
         assert.deepEqual((await entries()).map(row => row.messageId), before);
         for (const method of writeMethods) assert.equal(count(method), 0);

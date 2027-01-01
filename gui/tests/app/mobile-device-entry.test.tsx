@@ -69,10 +69,21 @@ function answer(method: string, params?: { kind?: string }): unknown {
   throw { code: 'METHOD_NOT_FOUND', message: method, dispatch: 'not-dispatched' };
 }
 
-function mount(methods: readonly Method[]) {
-  let current: MobileShellState = { status: 'connected', targetHost: HOST_A, hosts: HOSTS, descriptor: descriptor(methods) };
+function connected(targetHost: string, methods: readonly Method[]): MobileShellState {
+  return {
+    status: 'connected', targetHost, descriptor: descriptor(methods),
+    hosts: HOSTS.map(h => ({ ...h, active: h.targetHost === targetHost })),
+  };
+}
+
+function mount(methods: readonly Method[], switchReady?: Promise<void>) {
+  let current = connected(HOST_A, methods);
   const spies = {
-    switchHost: vi.fn(async (host: string) => (current = { ...current, targetHost: host } as MobileShellState)),
+    switchHost: vi.fn(async (targetHost: string) => {
+      if (switchReady) await switchReady;
+      current = connected(targetHost, methods);
+      return current;
+    }),
     disconnectHost: vi.fn(async () => (current = { status: 'unpaired', hosts: HOSTS })),
   };
   const bridge: MobileShellBridge = {
@@ -103,6 +114,12 @@ async function openDeviceEntry() {
   return screen.findByRole('region', { name: '电脑' });
 }
 
+async function expectOfficeConnected(section: HTMLElement) {
+  const computer = within(section);
+  expect(await computer.findByRole('button', { name: '切换到 MacBook' })).toBeInTheDocument();
+  expect(computer.getByText('Office PC').closest('li')).toHaveTextContent('已连接');
+}
+
 describe('mobile device entry (#1487)', () => {
   afterEach(() => { cleanup(); extraPeers = []; });
 
@@ -126,6 +143,7 @@ describe('mobile device entry (#1487)', () => {
     await waitFor(() => expect(spies.switchHost).toHaveBeenCalledWith(HOST_B));
 
     const again = await openDeviceEntry();
+    await expectOfficeConnected(again);
     fireEvent.click(within(again).getByRole('button', { name: '添加电脑' }));
     expect(await screen.findByText('配对并连接目标电脑')).toBeInTheDocument();
     expect(screen.getByText(/在电脑上点左下角的设备图标，选「连接手机」，再点「配对手机」/)).toBeInTheDocument();
@@ -162,15 +180,14 @@ describe('mobile device entry (#1487)', () => {
   });
 
   it('shows one notice on the home screen while a switch is in flight', async () => {
-    const spies = mount(READS);
-    let finish: () => void = () => {};
-    spies.switchHost.mockImplementationOnce(() => new Promise(resolve => {
-      finish = () => resolve({ status: 'connected', targetHost: HOST_B, hosts: HOSTS, descriptor: descriptor(READS) });
-    }));
+    let finish!: () => void;
+    const switchReady = new Promise<void>(resolve => { finish = resolve; });
+    mount(READS, switchReady);
     const section = await openDeviceEntry();
     fireEvent.click(within(section).getByRole('button', { name: '切换到 Office PC' }));
     expect(await screen.findByRole('status', { name: '电脑连接' })).toHaveTextContent('正在切换到 Office PC');
     finish();
     await waitFor(() => expect(screen.queryByRole('status', { name: '电脑连接' })).toBeNull());
+    await expectOfficeConnected(await openDeviceEntry());
   });
 });
