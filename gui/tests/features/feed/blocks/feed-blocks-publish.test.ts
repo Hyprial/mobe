@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DomainError, TransportError } from '../../../../src/client';
+import { DomainError, HttpError, TransportError } from '../../../../src/client';
 import type { GeneratedClient } from '../../../../src/client/generated';
 import { createFeedBlocksApiFromClient } from '../../../../src/features/feed/impl/blocks/feed-blocks-api';
 import { connectFeedMock } from '../../../support/feed/feed-contract-mock';
@@ -59,6 +59,16 @@ describe('feed.blocks.publish toggle adapter', () => {
   it('returns unknown on lost transport response without resending', async () => {
     const publish = vi.fn(async () => {
       throw new TransportError('network', 'NETWORK', 'lost', diagnostics('unknown'));
+    });
+    const api = createFeedBlocksApiFromClient(clientWith(publish));
+    expect(await api.setPublished({ conversationId: GROUP_ID, blockId: DRAFT_BLOCK, published: true }))
+      .toEqual({ status: 'unknown' });
+    expect(publish).toHaveBeenCalledOnce();
+  });
+
+  it('keeps an HTTP 503 with unknown dispatch as unknown', async () => {
+    const publish = vi.fn(async () => {
+      throw new HttpError('DAEMON_DISCONNECTED', 'lost after dispatch', 503, diagnostics('unknown'));
     });
     const api = createFeedBlocksApiFromClient(clientWith(publish));
     expect(await api.setPublished({ conversationId: GROUP_ID, blockId: DRAFT_BLOCK, published: true }))

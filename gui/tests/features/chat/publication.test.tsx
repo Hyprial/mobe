@@ -80,6 +80,7 @@ it('checks a lost publish reply in history, never guesses from a matching body a
   open(); write(); await confirm();
   expect(history).toHaveBeenCalled();
   expect(dialog().text).toBe('草稿');
+  expect(dialog().notice).toBe('发布结果还不确定，请核对群聊记录。再次确认会先检查原记录。');
   publish.mockResolvedValueOnce({ status: 'unknown' });
   history.mockResolvedValueOnce({ entries: [{ ...entry, messageId: 'different' }], nextCursor: null });
   await confirm();
