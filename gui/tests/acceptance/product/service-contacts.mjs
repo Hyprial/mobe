@@ -3,10 +3,9 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
-import { messageRows } from './dialogue-evidence.mjs';
+import { chatSnapshot } from './dialogue-evidence.mjs';
 import {
-  adviceVisible, deliveries, lostService, onlyDelivery, originalBubble, probeText,
-  sameConversation, sendingUnavailable, targetRefresh,
+  deliveries, onlyDelivery, originalBubble, sameConversation, serviceSample, targetRefresh,
 } from './service-proof.mjs';
 import { join } from 'node:path';
 import { chatPage, launchBrowser, openContacts, recentConversation } from '../support/browser.mjs';
@@ -28,21 +27,14 @@ function delivery(root, id, text) {
   }
 }
 
+const selectedRows = page => page.getByRole('navigation', { name: '最近对话' })
+  .locator('[data-conversation-id] [aria-current="true"]');
+
 async function originalSelected(page, original) {
-  const active = page.getByRole('navigation', { name: '最近对话' }).locator('[data-conversation-id] [aria-current="true"]');
-  return sameConversation(await active.evaluateAll(nodes => nodes.map(row => ({
+  return sameConversation(await selectedRows(page).evaluateAll(nodes => nodes.map(row => ({
     id: row.closest('[data-conversation-id]').dataset.conversationId,
     visible: row.getClientRects().length > 0 && row.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
   }))), original);
-}
-
-async function hasGuidance(page) {
-  const notices = chatPage(page).locator('[role="alert"],[role="status"],[role="note"]');
-  return adviceVisible(await notices.evaluateAll(nodes => nodes.map(node => ({
-    text: node.innerText, notice: true,
-    visible: node.getClientRects().length > 0 && node.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
-    inContent: Boolean(node.closest('[data-message-id],textarea,[contenteditable="true"],.chat-quote-chip')),
-  }))));
 }
 
 function observeTargets(page, state) {
@@ -58,33 +50,21 @@ function observeTargets(page, state) {
   return () => page.off('request', observe);
 }
 
-const messages = page => chatPage(page).locator('.chat-stream [data-message-id]').evaluateAll(messageRows);
+const messages = async page => (await page.evaluate(chatSnapshot)).messages;
 
-function composerState(nodes) {
-  const inputs = nodes.filter(node => node.matches('textarea,input,[role="textbox"],[contenteditable="true"]'));
-  const disabled = node => node.matches(':disabled') || Boolean(node.closest('[aria-disabled="true"]'));
+function serviceWindow(page, documentHandle) {
+  const box = chatPage(page).getByRole('textbox', { name: '发消息', exact: true });
   return {
-    editable: inputs.map(node => !disabled(node) && !node.readOnly && node.getAttribute('aria-readonly') !== 'true'),
-    draft: inputs[0]?.value ?? inputs[0]?.innerText,
-    enabled: nodes.filter(node => !inputs.includes(node)).map(node => !disabled(node)),
+    snapshot: () => page.evaluate(chatSnapshot, { owner: documentHandle }),
+    fill: (value, timeout) => box.fill(value, { timeout }),
   };
 }
 
 async function verifyLostService(session, original, documentHandle, evidence, stable, lookup, targets) {
   const { page, count } = session;
-  const chat = chatPage(page);
-  const box = chat.getByRole('textbox', { name: '发消息', exact: true });
-  const controls = () => box.or(button(chat, '发送')).evaluateAll(composerState);
   const { expected } = evidence;
-  let probed;
-  const sample = async request => {
-    if (!await originalSelected(page, original) || !await hasGuidance(page) ||
-        !originalBubble(await messages(page), expected)) return false;
-    const initial = await controls();
-    if (initial.editable.length === 1 && initial.editable[0] && request !== probed) {
-      await box.fill(probeText, { timeout: 1500 });
-      probed = request;
-    }
+  const { snapshot, fill } = serviceWindow(page, documentHandle);
+  const inspect = async () => {
     await delay(350);
     const rows = (await evidence.read()).filter(row => row.messageId === expected.id || row.message === expected.text);
     assert.equal(rows.length, 1);
@@ -92,20 +72,16 @@ async function verifyLostService(session, original, documentHandle, evidence, st
     assert.equal(rows[0].message, expected.text);
     const conversations = await lookup();
     await stable();
-    const view = {
-      refreshed: targets.ready(),
-      selected: await originalSelected(page, original),
-      messages: await messages(page),
-      guidance: await hasGuidance(page),
-      sameDocument: await documentHandle.evaluate(node => node === document).catch(() => false),
-      conversations, deliveries: evidence.onHosts(),
-    };
-    const { editable, enabled, draft } = await controls();
-    return lostService({ ...view, disabled: sendingUnavailable(editable, enabled, draft),
-      attempts: count('message.send') }, original, expected);
+    return { conversations, deliveries: evidence.onHosts() };
   };
+  const deadline = performance.now() + 8500;
+  const sample = () => serviceSample({
+    targets, original, expected, inspect, snapshot, attempts: () => count('message.send'),
+    fill: text => fill(text, Math.max(1, Math.min(1500, deadline - performance.now()))),
+  });
   try {
-    await waitFor(() => targets.confirm(sample), 'same refresh with original message, service notice and disabled send', 8500);
+    await waitFor(async () => await sample() && performance.now() <= deadline,
+      'same refresh with original message, service notice and disabled send', 8500);
   } finally {
     assert.equal(count('message.send'), 1);
     for (const method of writes) assert.equal(count(method), 0);

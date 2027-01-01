@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 export function deliveries(db, id, text) {
   return db.prepare(`
     WITH received AS (
@@ -49,7 +51,8 @@ export function originalBubble(messages, expected) {
 
 export function lostService(view, original, expected) {
   const matches = view.conversations.filter(row => row.conversationId === original);
-  return Boolean(original) && view.refreshed === true && view.selected && view.guidance && view.disabled && view.sameDocument &&
+  return Boolean(original) && view.mounted === true && view.refreshed === true &&
+    view.selected && view.guidance && view.disabled && view.sameDocument &&
     originalBubble(view.messages, expected) && view.attempts === 1 && matches.length === 1 && matches[0].peer === expected.peer &&
     matches[0].legacyConversationId === expected.legacy && onlyDelivery(view.deliveries, expected);
 }
@@ -60,6 +63,42 @@ export function sendingUnavailable(editable, enabled, draft) {
   if (editable.includes(true) && draft !== probeText) return false;
   if (editable.length > 1 || enabled.length > 1) return false;
   return enabled.length ? enabled[0] === false : !editable.includes(true);
+}
+
+function serviceView(frame, original, expected) {
+  return frame.mounted === true && frame.sameDocument && sameConversation(frame.selected, original) &&
+    originalBubble(frame.messages, expected) && adviceVisible(frame.notices);
+}
+
+export async function serviceSample({ targets, expected, original, snapshot, fill, inspect, attempts }) {
+  return targets.confirm(async (_, current) => {
+    const first = await snapshot();
+    if (!serviceView(first, original, expected) || !current()) return false;
+    const writable = first.editable.length === 1 && first.editable[0];
+    let timeout;
+    if (writable && first.draft !== probeText) {
+      try {
+        await fill(probeText);
+      } catch (error) {
+        if (error.name !== 'TimeoutError') throw error;
+        timeout = error;
+      }
+    }
+    const { conversations, deliveries } = await inspect();
+    assert.ok(onlyDelivery(deliveries, expected));
+    const frame = await snapshot();
+    const sends = attempts();
+    assert.equal(sends, 1);
+    const same = serviceView(frame, original, expected);
+    const readOnly = same && frame.editable.length <= 1 && !frame.editable.includes(true);
+    if (timeout && current() && !readOnly) throw timeout;
+    if (!same || timeout || (writable && readOnly)) return false;
+    return lostService({
+      ...frame, conversations, deliveries, attempts: sends, refreshed: current(),
+      selected: sameConversation(frame.selected, original), guidance: adviceVisible(frame.notices),
+      disabled: sendingUnavailable(frame.editable, frame.enabled, frame.draft),
+    }, original, expected);
+  });
 }
 
 export function targetRefresh(namesake, departed, org) {
@@ -82,7 +121,7 @@ export function targetRefresh(namesake, departed, org) {
   async function confirm(sample) {
     const request = current;
     if (!request?.ready) return false;
-    const matches = await sample(request);
+    const matches = await sample(request, () => request === current && request.ready);
     return request === current && request.ready && matches === true;
   }
   return { begin, reset, ready: () => current?.ready === true, confirm };

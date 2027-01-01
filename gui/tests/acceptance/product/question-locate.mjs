@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chatPage, recentConversation } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import { bar, button } from './journey.mjs';
-import { awaitMountedReply, landed, messageRows, olderQuestions, pagePadding, quotedExchange } from './dialogue-evidence.mjs';
+import { awaitMountedReply, landed, chatSnapshot, olderQuestions, pagePadding, quotedExchange } from './dialogue-evidence.mjs';
 
 export async function fillPage(ipc, { inbox, target, thread }) {
   const ids = new Map();
@@ -84,7 +84,7 @@ async function locate(page, id, item, cold) {
   if (cold) assert.equal(await target.count(), 0);
   assert.equal(await target.and(marked).count(), 0);
   await quote.click();
-  await waitFor(async () => landed(await marked.evaluateAll(messageRows), item),
+  await waitFor(async () => landed((await page.evaluate(chatSnapshot, { highlighted: true })).messages, item),
     'highlight on the original question in the chat viewport', 8500);
   assert.equal(await target.count(), 1);
   await selected(page, id);

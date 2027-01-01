@@ -72,8 +72,13 @@ export function pagePadding(actors, rows, padding) {
   });
 }
 
-export function messageRows(nodes) {
-  return nodes.map(node => {
+export function chatSnapshot({ owner, highlighted = false } = {}) {
+  const chats = document.querySelectorAll('section[data-page="chat"]');
+  const [chat] = chats;
+  if (chats.length !== 1) return { mounted: false, messages: [] };
+  const rows = chat.querySelectorAll(highlighted ? '.chat-message--highlight[data-message-id]' :
+    '.chat-stream [data-message-id]');
+  const messages = Array.from(rows, node => {
     const bubbles = node.querySelectorAll('.chat-message__bubble');
     const [bubble] = bubbles;
     const stream = node.closest('.chat-stream');
@@ -90,4 +95,35 @@ export function messageRows(nodes) {
         bubble.contains(hit),
     };
   });
+  const visible = node => node.isConnected && node.getClientRects().length > 0 &&
+    node.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  const streams = chat.querySelectorAll('.chat-stream');
+  if (!owner || !visible(chat) || streams.length !== 1 || !visible(streams[0])) {
+    return { mounted: false, messages };
+  }
+  const active = document.querySelectorAll('nav[aria-label="最近对话"] [data-conversation-id] [aria-current="true"]');
+  const selected = Array.from(active, node => ({
+    id: node.closest('[data-conversation-id]')?.dataset.conversationId,
+    visible: visible(node),
+  }));
+  const notices = Array.from(chat.querySelectorAll('[role="alert"],[role="status"],[role="note"]'), node => ({
+    text: node.innerText, notice: true, visible: visible(node),
+    inContent: Boolean(node.closest('[data-message-id],textarea,[contenteditable="true"],.chat-quote-chip')),
+  }));
+  const controls = selector => Array.from(chat.querySelectorAll(selector))
+    .filter(node => visible(node) && !node.closest('[data-message-id]'));
+  const inputs = controls('textarea,[role="textbox"],[contenteditable="true"],input[aria-label="发消息"]');
+  const buttons = controls('button,[role="button"],input[type="submit"]').filter(node => {
+    const labels = node.getAttribute('aria-labelledby')?.split(/\s+/u)
+      .map(id => document.getElementById(id)?.textContent).join(' ');
+    const name = node.getAttribute('aria-label') || labels || node.value || node.innerText;
+    return node.matches('.chat-composer-float__send') || name?.trim() === '发送';
+  });
+  const disabled = node => node.matches(':disabled') || Boolean(node.closest('[aria-disabled="true"]'));
+  return {
+    mounted: true, sameDocument: document === owner, selected, messages, notices,
+    editable: inputs.map(node => !disabled(node) && !node.readOnly && node.getAttribute('aria-readonly') !== 'true'),
+    draft: inputs[0]?.value ?? inputs[0]?.innerText,
+    enabled: buttons.map(node => !disabled(node)),
+  };
 }
