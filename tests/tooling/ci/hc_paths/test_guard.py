@@ -20,7 +20,10 @@ FACTORY_PINNED = GUARD_API['FACTORY_TRANSITIONS']
 CORE = 'src/mobe/core/'
 API = CORE + 'edge/api/'
 PI = CORE + 'edge/adapters/harness/pi/resources/'
-CLI = 'src/mobe/cli/runtime/'
+CLI = 'src/mobe/cli/'
+REGISTRATION = CLI + 'runtime/registration.py'
+AGENT_MODEL = CLI + 'commands/agent/model/__init__.py'
+ORG_COMMANDS = CLI + 'commands/org/commands.py'
 OPENAPI = 'contract/daemon-request/openapi.json'
 DECLARATIONS = 'src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json'
 MOCK = 'gui/src/dev/contract-mock/contract.generated.json'
@@ -52,7 +55,8 @@ def closed(properties: dict) -> dict:
 
 def mirror(root: Path) -> None:
     files = {
-        CLI + 'registration.py': '''from mobe.cli.commands.agent.admin import agent_app
+        REGISTRATION: '''import argparse
+from mobe.cli.commands.agent.admin import agent_app
 from mobe.cli.commands.agent.tui import tui_app
 alias = agent_app
 def build_app(runtime):
@@ -129,7 +133,9 @@ kernel_package("agent.start", dict(name="worker"), socket_path=endpoint)
 kernel_once("message.echo", "agent.attach", socket_path=endpoint)
 ''',
         PI + 'pi_local_ipc.ts': 'export function connectLocalIpc() {}\n',
-        'contract/e2e/current.py': '''def start():
+        'contract/e2e/current.py': '''from _daemon_runner import IsolatedDaemon
+
+def start(cli: IsolatedDaemon):
     browser.launch(headless=True)
     cli.command('agent', 'start', 'agy', '--args', '--mode', 'fast')
     cli.command('message', 'history', '--mode', 'tail')
@@ -175,7 +181,7 @@ export interface AgentModelConfigureParams {
     files[MOCK] = json.dumps({'methods': {
         name: {'path': f'/daemon/request/{name}', 'paramsSchema': shape} for name, shape in params.items()
     }}, indent=2)
-    live_sources = {TRANSPORT, LAUNCHER, STORE, STORE_IO, MEMBER, SERVICE, LIFECYCLE, START}
+    live_sources = {TRANSPORT, LAUNCHER, STORE, STORE_IO, MEMBER, SERVICE, LIFECYCLE, START, AGENT_MODEL, ORG_COMMANDS}
     sources = live_sources | {path for path, _ in PINNED} | {row[0] for row in FACTORY_PINNED}
     for path in sources - files.keys():
         files[path] = (ROOT / path).read_text(encoding='utf-8')
@@ -213,10 +219,12 @@ class TestGuard(unittest.TestCase):
             (PYTHON_FIXTURE, 'daemon_request("agent.start", {"name": "worker"},',
              'daemon_request("agent.model.configure", params=dict(configuration=dict(mode="old")),',
              'legacy agent.model.configure parameter mode'),
-            (PYTHON_FIXTURE, 'Audit().invoke(history)', 'terminal.run(history)', 'legacy agent attach argv'),
-            (PYTHON_FIXTURE, 'Audit().invoke(history)', 'import subprocess as command\ncommand.run(history)', 'legacy agent attach argv'),
+            (PYTHON_FIXTURE, 'Audit().invoke(history)', 'terminal.run(["mobe", *history])', 'legacy agent attach argv'),
+            (PYTHON_FIXTURE, 'Audit().invoke(history)', 'import subprocess as command\ncommand.run(["mobe", *history])',
+             'legacy agent attach argv'),
             (PYTHON_FIXTURE, 'Audit().invoke(history)',
-             'from typer.testing import CliRunner as Runner\nrunner = Runner()\nrunner.invoke(cli, args=history)',
+             'from typer.testing import CliRunner as Runner\nfrom mobe.cli.commands.common.root import app\n'
+             'runner = Runner()\nrunner.invoke(app, args=history)',
              'legacy agent attach argv'),
             (PI + 'ordinary.ts', 'ipc("identity.whoami", {});', 'ipc("agent.attach", {});', 'retired RPC agent.attach'),
             (PI + 'ordinary.ts', 'daemon.callDaemon("identity.whoami", {});', 'daemon.callDaemon(chooseMethod(), {});',
@@ -227,9 +235,9 @@ class TestGuard(unittest.TestCase):
             (LAUNCHER, '        self._python_worker_uses_observer =',
              '        if worker_channel_factory is not None:\n            (_, python_worker_factory) = choice\n'
              '        self._python_worker_uses_observer =', 'original python_worker_factory parameter'),
-            (CLI + 'registration.py', "runtime.add_family(tui_app", "runtime.add_family(alternate_app",
+            (REGISTRATION, "runtime.add_family(tui_app", "runtime.add_family(alternate_app",
              'missing effective agent tui registration'),
-            (CLI + 'registration.py', 'pass', 'pass\nagent_parser.add_parser("tui", aliases=["attach"])',
+            (REGISTRATION, 'pass', 'pass\nagent_parser.add_parser("tui", aliases=["attach"])',
              'legacy CLI parser attach'),
             (LIFECYCLE, 'AGENT_START = "agent.start"', 'AGENT_START = "agent.attach"',
              'AGENT_START must resolve to agent.start'),
@@ -289,13 +297,13 @@ class TestGuard(unittest.TestCase):
             (MEMBER, '    if (trusted_message_origin',
              '    if True: raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "alternate")\n    if (trusted_message_origin',
              'missing the verified external connector refusal'),
-            (CLI + 'registration.py', 'pass', 'pass\nalias.add_typer(tui_app, name="at" + "tach")',
+            (REGISTRATION, 'pass', 'pass\nalias.add_typer(tui_app, name="at" + "tach")',
              'legacy agent CLI registration attach'),
-            (CLI + 'registration.py', 'pass', 'pass\nalias.command()(attach)', 'legacy agent CLI registration attach'),
-            (CLI + 'registration.py', 'pass', 'pass\nalias.command()(choose_handler())', 'unresolved agent CLI registration'),
-            (CLI + 'registration.py', 'pass', 'pass\nparser.add_argument("--" + "headless")', 'legacy agent CLI option --headless'),
-            (CLI + 'commands/agent/model/fixture.py', '', 'parser.add_argument("--mode")\n',
-             'legacy agent CLI option --mode'),
+            (REGISTRATION, 'pass', 'pass\nalias.command()(attach)', 'legacy agent CLI registration attach'),
+            (REGISTRATION, 'pass', 'pass\nalias.command()(choose_handler())', 'unresolved agent CLI registration'),
+            (REGISTRATION, 'pass', 'pass\nagent_parser.add_parser("start").add_argument("--" + "headless")',
+             'legacy agent CLI option --headless'),
+            (AGENT_MODEL, 'typer.Option(..., "--model"', 'typer.Option(..., "--mode"', 'legacy agent CLI option --mode'),
             (ROUTER, '        if method == "agent.attach":',
              '        if method == "agent." + "detach": return bypass()\n        if method == "agent.attach":',
              'retired RPC agent.detach'),
@@ -491,7 +499,7 @@ class TestGuard(unittest.TestCase):
             put(root, PYTHON_FIXTURE, original + call)
             result = self.run_guard(root)
             self.assertEqual(result.returncode, 0, result.stdout)
-            put(root, PYTHON_FIXTURE, original + call.replace('["mobe", "agent", "start"]', 'history'))
+            put(root, PYTHON_FIXTURE, original + call.replace('["mobe", "agent", "start"]', '["mobe", *history]'))
             result = self.run_guard(root)
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn('legacy agent attach argv', result.stdout)
@@ -538,7 +546,10 @@ class TestGuard(unittest.TestCase):
             original = (root / path).read_text(encoding='utf-8')
             declarations = ('const renderer = { invoke(n: number) { return n; } };\n'
                             'renderer.invoke(42);\n'
-                            'class Renderer { public invoke<T>(value: T): T { return value; } }\n')
+                            'class Renderer { public invoke<T>(value: T): T { return value; } }\n'
+                            'interface Invoker { invoke<T>(method: string): Promise<T> }\n'
+                            'type InvokerShape = { invoke(method: string): void };\n'
+                            'abstract class Base { abstract invoke(method: string): void }\n')
             put(root, path, original + declarations)
             result = self.run_guard(root)
             self.assertEqual(result.returncode, 0, result.stdout)
@@ -552,6 +563,199 @@ class TestGuard(unittest.TestCase):
                     line = (original + declarations).count('\n') + 1
                     self.assertIn(f'{path}:{line}: unresolved Pi tool invocation', result.stdout)
                     self.assertIn('1 findings', result.stdout)
+
+    def assert_source_findings(self, path: str, source: str, expected: list[tuple[int, str]]) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            mirror(root)
+            target = root / path
+            existing = target.read_text(encoding='utf-8') if target.exists() else ''
+            put(root, path, existing + source)
+            result = self.run_guard(root)
+        self.assertEqual(result.returncode, int(bool(expected)), result.stdout)
+        diagnostics = [line.split(' → ')[0] for line in result.stdout.splitlines()[:-1]]
+        offset = existing.count('\n')
+        self.assertEqual(diagnostics, [f'{path}:{offset + line}: {message}' for line, message in expected], result.stdout)
+
+    def test_python_captures_request_values_before_rebinding(self) -> None:
+        for first, second in [('agent.attach', 'agent.start'), ('agent.start', 'agent.attach')]:
+            with self.subTest(first=first):
+                source = (
+                    f'method = {first!r}\n'
+                    'captured = method\n'
+                    'client.request(captured, {})\n'
+                    f'method = {second!r}\n'
+                    'client.request(captured, {})\n'
+                    'client.request(method, {})\n'
+                    'field = "headless"\n'
+                    'payload = {field: True}\n'
+                    'alias_payload = payload\n'
+                    'field = "name"\n'
+                    'payload = {field: "worker"}\n'
+                    'client.request("agent.start", alias_payload)\n'
+                    'client.request("agent.start", payload)\n'
+                    'if enabled:\n'
+                    '    method = "agent.attach"\n'
+                    'else:\n'
+                    '    method = "agent.start"\n'
+                    'client.request(method, {})\n'
+                    'if enabled:\n'
+                    '    method = "agent.attach"\n'
+                    'else:\n'
+                    '    method = "agent.attach"\n'
+                    'client.request(method, {})\n'
+                    'field = "headless"\n'
+                    'payload = {}\n'
+                    'alias_payload = payload\n'
+                    'alias_payload[field] = True\n'
+                    'client.request("agent.start", payload)\n'
+                    'del alias_payload[field]\n'
+                    'client.request("agent.start", payload)\n'
+                )
+                retired = 'retired RPC agent.attach'
+                sites = [(3, retired), (5, retired)] if first == 'agent.attach' else [(6, retired)]
+                legacy = 'legacy agent.start parameter headless'
+                self.assert_source_findings(PYTHON_FIXTURE, source, [*sites, (12, legacy), (23, retired), (28, legacy)])
+
+    def test_python_argv_checks_the_command_owner_and_expands_arguments(self) -> None:
+        source = '''import asyncio
+import os
+import subprocess
+from typer.testing import CliRunner
+from mobe.cli.commands.common.root import app as mobe_app
+from _daemon_runner import IsolatedDaemon
+prefix = ("agent",)
+flag = "--headless"
+argv = ["mobe", *prefix, "start", flag]
+flag = "--json"
+runner = CliRunner()
+isolated = IsolatedDaemon(path)
+subprocess.run(["mobe", "agent", "start", "--headless"])
+subprocess.run(args=argv)
+asyncio.create_subprocess_exec("mobe", *prefix, "start", "--headless")
+os.execv("/bin/mobe", ["process-label", *prefix, "start", "--headless"])
+runner.invoke(mobe_app, [*prefix, "start", "--headless"])
+isolated.command(*prefix, "start", "--headless")
+subprocess.run(["other", *prefix, "start", "--headless"])
+subprocess.run(["mobe", "message", "send", "agent", "start", "--headless"])
+subprocess.run(["mobe", "agent", "start", ["--headless"]])
+subprocess.run(["mobe", "agent", "start", "--", "--headless"])
+subprocess.run(["mobe", "agent", "start", flag])
+os.execv("/bin/other", ["mobe", *prefix, "start", "--headless"])
+runner.invoke(other_app, [*prefix, "start", "--headless"])
+other.command(*prefix, "start", "--headless")
+subprocess.run(["mobe", "agent", "start", *options, "--headless"])
+subprocess.run(["python3", "-m", "mobe", *prefix, "start", "--headless"])
+subprocess.run(["python3", "-m", "other", *prefix, "start", "--headless"])
+subprocess.run(["other", *prefix, "start", "--headless"], executable="mobe")
+subprocess.run(["mobe", *prefix, "start", "--headless"], executable="other")
+prefix_list = ["mobe", "agent", "start"]
+list_alias = prefix_list
+list_alias.append("--headless")
+subprocess.run(prefix_list)
+list_alias[-1] = "--json"
+subprocess.run(prefix_list)
+captured_argv = (*prefix_list,)
+list_alias += ["--headless"]
+subprocess.run(captured_argv)
+subprocess.run(prefix_list)
+'''
+        diagnostic = 'legacy agent start flag --headless'
+        sites = (*range(13, 19), 28, 30, 35, 41)
+        self.assert_source_findings('contract/e2e/argv_fixture.py', source, [(line, diagnostic) for line in sites])
+
+    def test_only_agent_subparsers_and_typer_options_are_guarded(self) -> None:
+        source = '''other = parser.add_subparsers().add_parser("other")
+other.add_argument("--headless")
+other.add_subparsers().add_parser("attach")
+agent_parser.add_parser("model").add_argument("--mode")
+agent_parser.add_parser("start").add_argument("--replace-interactive")
+'''
+        self.assert_source_findings(REGISTRATION, source, [(4, 'legacy agent CLI option --mode'),
+                                                            (5, 'legacy agent CLI option --replace-interactive')])
+        self.assert_source_findings(ORG_COMMANDS, '\nimport typer\nmode = typer.Option(None, "--mode", "--headless")\n', [])
+
+    def test_typescript_tool_aliases_and_object_spread(self) -> None:
+        source = '''const fixture = {name: "harness_read"};
+const currentAlias = fixture;
+pi.registerTool(currentAlias);
+const retired = {name: "harness_route"};
+const retiredAlias = retired;
+pi.registerTool({name: "harness_route"});
+pi.registerTool(retiredAlias);
+pi.registerTool({...retiredAlias});
+pi.registerTool({...retiredAlias, ...currentAlias});
+pi.registerTool({...currentAlias, ...retiredAlias});
+const changed = {name: "harness_read"};
+const changedAlias = changed;
+changedAlias.name = "harness_route";
+pi.registerTool(changed);
+'''
+        retired = 'retired Pi tool harness_route'
+        self.assert_source_findings(PI + 'pi_mobe.ts', source, [
+            *((line, retired) for line in (6, 7, 8, 10)), (14, 'unresolved Pi tool registration'),
+        ])
+        source = '''const old = {headless: true};
+const legacy = {mode: "old"};
+const settings = {configuration: {...legacy}};
+transport.invoke("agent.start", {headless: true});
+transport.invoke("agent.start", {...old});
+transport.invoke("agent.model.configure", {configuration: {mode: "old"}});
+transport.invoke("agent.model.configure", {...settings});
+transport.invoke("agent.model.configure", {...settings, configuration: {model: "current"}});
+transport.invoke("agent.model.configure", {configuration: {...legacy, model: "current"}, ...{configuration: {}}});
+'''
+        self.assert_source_findings(GUI, source, [
+            (4, 'legacy agent.start parameter headless'), (5, 'legacy agent.start parameter headless'),
+            (6, 'legacy agent.model.configure parameter mode'), (7, 'legacy agent.model.configure parameter mode'),
+        ])
+
+    def test_contract_diagnostics_locate_each_openapi_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            mirror(root)
+            path = root / OPENAPI
+            original = path.read_text(encoding='utf-8')
+            for http, catalog in ((True, False), (False, True), (True, True)):
+                with self.subTest(http=http, catalog=catalog):
+                    doc = json.loads(original)
+                    http_schema = doc['paths']['/daemon/request/agent.start']['post']['requestBody']['content']
+                    http_schema = http_schema['application/json']['schema']
+                    catalog_schema = doc['x-mobe-methods'][0]['paramsSchema']
+                    http_schema['additionalProperties'] = http
+                    catalog_schema['additionalProperties'] = catalog
+                    text = json.dumps(doc, indent=2)
+                    put(root, OPENAPI, text)
+                    result = self.run_guard(root)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    lines = [line for line, text_line in enumerate(text.splitlines(), 1)
+                             if '"additionalProperties": true' in text_line]
+                    expected = [f'{OPENAPI}:{line}: agent.start parameters must be closed' for line in lines]
+                    self.assertEqual([line.split(' → ')[0] for line in result.stdout.splitlines()[:-1]], expected)
+                    if http and catalog:
+                        put(root, OPENAPI, json.dumps(doc))
+                        compact = self.run_guard(root)
+                        self.assertEqual(compact.returncode, 1, compact.stdout)
+                        self.assertEqual(compact.stdout.count(f'{OPENAPI}:1: agent.start parameters must be closed'), 2,
+                                         compact.stdout)
+                        self.assertIn('2 findings', compact.stdout)
+
+    def test_diagnostics_do_not_echo_raw_exception_or_import_location(self) -> None:
+        sentinel = 'private-location-sentinel'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            mirror(root)
+            put(root, DECLARATIONS, json.dumps({'methods': [{'name': {sentinel: True}}]}))
+            path = PI + 'ordinary.ts'
+            text = (root / path).read_text(encoding='utf-8')
+            put(root, path, text + f'import {{old}} from "./{sentinel}/pi_inbox_watch.ts";\n')
+            put(root, PYTHON_FIXTURE, '\x00')
+            result = self.run_guard(root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertNotIn(sentinel, result.stdout)
+        self.assertIn('incomplete request contract →', result.stdout)
+        self.assertIn('retired Pi resource reference pi_inbox_watch.ts', result.stdout)
+        self.assertIn('cannot parse Python →', result.stdout)
 
     def test_declared_factory_must_forward_the_original_parameter(self) -> None:
         for change, diagnostic in [
@@ -592,7 +796,7 @@ class TestGuard(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             mirror(root)
-            path = CLI + 'registration.py'
+            path = REGISTRATION
             text = (ROOT / path).read_text(encoding='utf-8')
             positive = text.replace('runtime.add_family(tui_app,', 'runtime.add_family(family=tui_app,', 1)
             self.assertNotEqual(text, positive)
@@ -645,7 +849,7 @@ class TestGuard(unittest.TestCase):
 
     def test_required_files_must_have_effective_entry_points(self) -> None:
         for path, message in [
-            (CLI + 'registration.py', 'agent tui registration'), (ROUTER, 'catalog dispatch'),
+            (REGISTRATION, 'agent tui registration'), (ROUTER, 'catalog dispatch'),
             (REGISTRY, 'catalog assembly'), (PI + 'pi_mobe.ts', 'Pi tool registration'),
             (PI + 'pi_daemon_ipc.ts', 'daemon IPC connection'),
         ]:
@@ -680,7 +884,7 @@ class TestGuard(unittest.TestCase):
 
     def test_removed_and_malformed_inputs_fail_closed(self) -> None:
         for path, invalid, message in [
-            (CLI + 'registration.py', 'def broken(', 'cannot parse Python'),
+            (REGISTRATION, 'def broken(', 'cannot parse Python'),
             (MOCK, '{', 'invalid JSON contract'),
             (MEMBER, None, 'cannot read required source'),
         ]:

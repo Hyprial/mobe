@@ -27,12 +27,12 @@ from mobe.kernel import DECLARED_HARNESSES as DECLARED_HARNESSES, HarnessLaunchS
 
 PLUGIN_KINDS = frozenset({"mcp", "skill", "pi-extension", "claude-plugin"})
 
-WHOLE_SESSION_SOURCES = frozenset({"claude-channel", "pi-extension"})
-"""Installed-producer session sources whose observations cover the whole turn.
+WHOLE_SESSION_SOURCES = frozenset({"claude-channel"})
+"""Current session sources whose observations cover the whole turn.
 
-Only the Claude channel and the Pi extension install real producers today, so
-only those sources make a cell's contact scope ``whole-session``; every other
-source counts carrier deliveries only.
+The session contract still recognizes ``pi-extension`` on historical records.
+The current Pi extension registers tools for explicit calls and installs no
+turn observer or event handlers.
 """
 
 
@@ -107,24 +107,18 @@ _DECLARATIONS: dict[str, dict[Capability, CapabilitySupport]] = {
         ),
     },
     "pi": {
-        Capability.INTERACTIVE_ATTACH: _native("extension"),
-        Capability.WAKE_PUSH: _native(
-            "extension"
-        ),  # carrier polls and injects sendUserMessage(followUp)
-        Capability.PROACTIVE_SEND: _native(
-            "extension"
-        ),  # harness_send via the bundled bridge toolset
-        Capability.SESSION_LIFECYCLE: _native(
-            "extension"
-        ),  # the launcher owns --session-id (sanitized at the boundary)
-        Capability.TOOL_INJECTION: _native(
-            "extension"
+        Capability.INTERACTIVE_ATTACH: _native("launch_args"),
+        Capability.WAKE_PUSH: _unsupported(
+            "the terminal host displays a notice; the agent calls harness_read explicitly"
         ),
+        Capability.PROACTIVE_SEND: _native("extension"),
+        Capability.SESSION_LIFECYCLE: _native("launch_args"),
+        Capability.TOOL_INJECTION: _native("extension"),
         Capability.PLUGIN_INJECTION: _native(
             "extension",
             plugin_kinds=frozenset({"skill", "pi-extension"}),
         ),  # --skill / --extension are session-scoped
-        Capability.MODEL_SELECT: _native("extension"),
+        Capability.MODEL_SELECT: _native("launch_args"),
         Capability.PERMISSION_SET: _unsupported(
             "interactive pi policy is operator-owned"
         ),

@@ -42,28 +42,34 @@ def ts_constant(tokens: list[str], bindings: dict[str, list[str]], depth: int = 
     return ts_constant(bindings.get(token, []), bindings, depth + 1)
 
 
-def ts_fields(tokens: list[str]) -> dict[str, list[str]]:
-    if not tokens or tokens[0] != '{' or tokens[-1] != '}':
-        return {}
-    result = {}
-    for item in ts_parts(tokens[1:-1], ','):
-        if len(item) >= 3 and item[1] == ':':
-            result[item[0].strip('"\'')] = item[2:]
-        elif len(item) == 1 and re.fullmatch(r'[\w$]+', item[0]):
-            result[item[0]] = item
-    return result
+@dataclass
+class ObjectValue:
+    fields: dict[str, str | ObjectValue | None] = field(default_factory=dict)
+    unknown_keys: bool = False
+    mutated: bool = False
+
+    def obscure_fields(self) -> None:
+        self.fields = dict.fromkeys(self.fields)
+        self.unknown_keys = True
 
 
-def ts_tool_name(tokens: list[str], visible: dict[str, list[str]]) -> str | None:
-    if tokens[:1] != ['{'] or tokens[-1:] != ['}']:
-        return None
-    name = None
-    for item in ts_parts(tokens[1:-1], ','):
-        if item[:3] == ['.', '.', '.'] or item[:1] == ['[']:
-            name = None
-        elif item and item[0].strip('"\'') == 'name':
-            name = ts_constant(ts_fields(['{', *item, '}']).get('name', []), visible)
-    return name
+def declaration_openings(tokens: list[str]) -> set[int]:
+    openings = set()
+    for index, token in enumerate(tokens[:-2]):
+        if token not in {'interface', 'type'} or not re.fullmatch(r'[\w$]+', tokens[index + 1]):
+            continue
+        depth = 0
+        for start in range(index + 2, len(tokens)):
+            part = tokens[start]
+            if part == '>' and tokens[start - 1] == '=':
+                continue
+            depth += (part == '<') - (part == '>')
+            if depth == 0 and part in {'=', '{', '(', ';', ',', '}', 'from'}:
+                opening = start if token == 'interface' and part == '{' else start + 1
+                if (token == 'interface' and part == '{' or token == 'type' and part == '=') and tokens[opening:opening + 1] == ['{']:
+                    openings.add(opening)
+                break
+    return openings
 
 
 def ts_dependencies(path: str, tokens: list[str]) -> set[str]:
@@ -98,7 +104,8 @@ class Binding:
     value: list[str] = field(default_factory=list)
     uncertain: bool = False
     reassigned: bool = False
-    tool_name: str | None = None
+    object_value: ObjectValue | None = None
+    property_write: bool = False
     parameter: bool = False
 
 
@@ -113,6 +120,8 @@ class Bindings:
         self.functions: set[int] = set()
         self.forwarders: set[int] = set()
         self.invoke_methods: set[int] = set()
+        self.type_scopes: set[int] = set()
+        type_openings = declaration_openings(tokens)
         self.block: list[int] = []
         self.initializers: dict[int, tuple[Binding, int | None]] = {}
         self.writes: dict[int, tuple[Binding, int | None]] = {}
@@ -126,6 +135,7 @@ class Bindings:
         scope = 0
         expressions: list[tuple[int, int]] = []
         member_scopes: set[int] = set()
+        class_scopes: set[int] = set()
         class_headers: set[int] = set()
         for index, token in enumerate(tokens):
             while expressions and index >= expressions[-1][0]:
@@ -139,6 +149,10 @@ class Bindings:
             elif token == 'class' and index + 1 < len(tokens) and tokens[index - 1:index] != ['.']:
                 if tokens[index + 1] == '{' or re.fullmatch(r'[\w$]+', tokens[index + 1]):
                     class_headers.add(scope)
+            elif token == '(' and scope in class_scopes:
+                method = self.invoke_method(index)
+                if method is not None:
+                    self.invoke_methods.add(method)
             elif token == '{':
                 arrow_body = tokens[max(0, index - 2):index] == ['=', '>']
                 names, function, start = self.parameters(index - 2 if arrow_body else index, parentheses, arrow=arrow_body)
@@ -146,11 +160,17 @@ class Bindings:
                     method = self.invoke_method(start)
                     if method is not None:
                         self.invoke_methods.add(method)
-                members = scope in class_headers or self.object_start(index, scope in member_scopes)
+                class_body = scope in class_headers
+                members = class_body or self.object_start(index, scope in member_scopes)
                 class_headers.discard(scope)
+                is_type = index in type_openings or scope in self.type_scopes
                 scope = self.add_scope(scope, names)
+                if is_type:
+                    self.type_scopes.add(scope)
                 if members:
                     member_scopes.add(scope)
+                if class_body:
+                    class_scopes.add(scope)
                 if function == 'invoke':
                     self.forwarders.add(scope)
             elif token == '}':
@@ -184,10 +204,11 @@ class Bindings:
             owner, binding = found
             operator = ''.join(tokens[index + 1:index + 3])
             plain = tokens[index + 1:index + 2] == ['='] and operator not in {'==', '=>'}
-            property_write = tokens[index + 1:index + 4] == ['.', 'name', '='] and tokens[index + 4:index + 5] != ['=']
-            property_write |= tokens[index + 1:index + 2] == ['['] and tokens[index + 3:index + 5] == [']', '=']
-            if property_write:
-                binding.uncertain = True
+            dot_write = tokens[index + 1:index + 2] == ['.'] and tokens[index + 3:index + 4] == ['=']
+            bracket_write = tokens[index + 1:index + 2] == ['['] and tokens[index + 3:index + 5] == [']', '=']
+            if (dot_write and tokens[index + 4:index + 5] not in (['='], ['>'])
+                    or bracket_write and tokens[index + 5:index + 6] not in (['='], ['>'])):
+                binding.property_write = True
             modified = operator in {'+=', '-=', '*=', '/=', '%=', '++', '--', '&=', '|=', '^='}
             modified |= tokens[index + 1:index + 4] in (['?', '?', '='], ['|', '|', '='], ['&', '&', '='])
             previous = tokens[index - 1] if index else ';'
@@ -217,6 +238,8 @@ class Bindings:
                 or previous == 'return' and self.lines[index - 1] == self.lines[index])
 
     def invoke_method(self, start: int) -> int | None:
+        if not start:
+            return None
         name = start - 1
         if self.tokens[name] == '>':
             level = 1
@@ -225,7 +248,7 @@ class Bindings:
                 token = self.tokens[name]
                 level += (token == '>') - (token == '<')
                 name -= 1
-        modifiers = {'async', 'static', 'public', 'protected', 'private', 'override', 'get', 'set', '*', '#'}
+        modifiers = {'abstract', 'declare', 'async', 'static', 'public', 'protected', 'private', 'override', 'get', 'set', '*', '#'}
         prefix = name - 1
         while prefix >= 0 and self.tokens[prefix] in modifiers:
             prefix -= 1
@@ -304,13 +327,40 @@ class Bindings:
                 return values
             scope = self.parent[scope]
 
-    def tool_name(self, target: list[str], index: int, visible: dict[str, list[str]]) -> str | None:
-        if len(target) == 1:
-            match = self.lookup(index, target[0])
-            if match and self.known(index, *match):
-                return match[1].tool_name
+    def object_value(self, tokens: list[str], index: int, visible: dict[str, list[str]],
+                     depth: int = 0) -> ObjectValue | None:
+        if depth > 12:
             return None
-        return ts_tool_name(target, visible)
+        if tokens[-2:] == ['as', 'const']:
+            tokens = tokens[:-2]
+        if tokens[:1] == ['('] and tokens[-1:] == [')']:
+            return self.object_value(tokens[1:-1], index, visible, depth + 1)
+        if len(tokens) == 1:
+            match = self.lookup(index, tokens[0])
+            if match and self.known(index, *match):
+                return match[1].object_value
+        if tokens[:1] != ['{'] or tokens[-1:] != ['}']:
+            return None
+        result = ObjectValue()
+        for item in ts_parts(tokens[1:-1], ','):
+            if item[:3] == ['.', '.', '.']:
+                spread = self.object_value(item[3:], index, visible, depth + 1)
+                if spread is None or spread.mutated or spread.unknown_keys:
+                    result.obscure_fields()
+                if spread is not None and not spread.mutated:
+                    result.fields.update(spread.fields)
+                continue
+            if len(item) >= 3 and item[1] == ':':
+                name, expression = item[0].strip('"\''), item[2:]
+            elif len(item) == 1 and re.fullmatch(r'[\w$]+', item[0]):
+                name, expression = item[0], item
+            else:
+                if item[:1] == ['[']:
+                    result.obscure_fields()
+                continue
+            value = ts_constant(expression, visible)
+            result.fields[name] = value if value is not None else self.object_value(expression, index, visible, depth + 1)
+        return result
 
     def statement_end(self, start: int) -> int:
         stack: list[str] = []
@@ -334,22 +384,19 @@ class Bindings:
         if event is None:
             return
         binding, start = event
-        binding.tool_name = None
         if start is None:
             binding.value = []
+            binding.object_value = None
             return
         expression = self.tokens[start:self.statement_end(start)]
         if expression[-2:] == ['as', 'const']:
             expression = expression[:-2]
         visible = self.visible(index)
         value = ts_constant(expression, visible)
-        if value is not None:
-            binding.value = [repr(value)]
-        elif expression[:1] == ['{'] and expression[-1:] == ['}']:
-            binding.value = expression
-            binding.tool_name = ts_tool_name(expression, visible)
-        else:
-            binding.value = visible.get(expression[0], []) if len(expression) == 1 else []
+        binding.value = [repr(value)] if value is not None else []
+        binding.object_value = self.object_value(expression, index, visible)
+        if binding.property_write and binding.object_value is not None:
+            binding.object_value.mutated = True
 
 
 def pi_dependencies(sources: dict[str, str], findings: list[Finding]) -> set[str]:
@@ -414,8 +461,8 @@ def typescript_file(path: str, text: str, findings: list[Finding], *, pi_depende
                 if export:
                     live[export] += 1
         if token.startswith(('"', "'")) and prefix[-1:] in (['from'], ['import']):
-            resource = token[1:-1]
-            if PurePosixPath(resource).name in PI_FILES:
+            resource = PurePosixPath(token[1:-1]).name
+            if resource in PI_FILES:
                 report(index, f'retired Pi resource reference {resource}', PI_ENTRY)
         registration = pi_dependency and token == 'registerTool' and prefix[-1:] == ['.']
         bare = not prefix or prefix[-1] not in {'.', 'function'}
@@ -423,7 +470,7 @@ def typescript_file(path: str, text: str, findings: list[Finding], *, pi_depende
             token == 'callDaemon' and len(prefix) >= 2 and prefix[-1] == '.' and prefix[-2] in ipc_namespaces
             and bindings.lookup(index, prefix[-2]) is None
         )
-        pi_invoke = pi_dependency and (
+        pi_invoke = pi_dependency and bindings.block[index] not in bindings.type_scopes and (
             path == PI_EXTENSION and bare and token == 'invoke' and index not in bindings.invoke_methods or ipc_call
         )
         gui_invoke = path.startswith('gui/src/') and token == 'invoke' and prefix[-2:] == ['transport', '.']
@@ -432,9 +479,13 @@ def typescript_file(path: str, text: str, findings: list[Finding], *, pi_depende
         args = ts_argument_lists(tokens, index + 1)
         target = args[0] if args else []
         visible = bindings.visible(index)
-        name = bindings.tool_name(target, index, visible) if registration else ts_constant(target, visible)
+        if registration:
+            tool = bindings.object_value(target, index, visible)
+            name = tool.fields.get('name') if tool is not None and not tool.mutated else None
+        else:
+            name = ts_constant(target, visible)
         entry = 'Pi tool registration' if registration else 'Pi tool invocation'
-        if name is None:
+        if not isinstance(name, str):
             if ipc_call and path == PI_EXTENSION and bindings.forwards_method(index, target):
                 continue
             if registration or pi_invoke:
@@ -448,9 +499,13 @@ def typescript_file(path: str, text: str, findings: list[Finding], *, pi_depende
         else:
             live[entry] += 1
         if method in REQUESTS and len(args) >= 2:
-            payload = ts_fields(visible.get(''.join(args[1]), args[1]))
-            config = payload.get('configuration', [])
-            keys = payload.keys() | ts_fields(visible.get(''.join(config), config)).keys()
+            payload = bindings.object_value(args[1], index, visible)
+            if payload is None or payload.mutated:
+                continue
+            keys = set(payload.fields)
+            config = payload.fields.get('configuration')
+            if method == 'agent.model.configure' and isinstance(config, ObjectValue) and not config.mutated:
+                keys.update(config.fields)
             for name in sorted(keys & OLD_FIELDS):
                 report(index, f'legacy {method} parameter {name}', REQUEST_ENTRY)
     check_entry_counts(path, live, findings)

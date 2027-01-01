@@ -236,6 +236,7 @@ def rig(tmp_path: Path):
         invoke.stream = stream
         invoke.restart_daemon = restart
         try:
+            invoke.endpoint = endpoint
             yield daemon, invoke
         finally:
             daemon.close()
@@ -439,11 +440,16 @@ def test_read_returns_daemon_batch_without_rendering(rig) -> None:  # type: igno
 
 def test_batch_uses_the_daemon_sender_rendering_only(rig, monkeypatch):
     daemon, invoke = rig
-    batch_text = "[daemon sender: ambiguous between users guest-a, guest-b]"
+    origin = {
+        "via": "adapter:lark:fixture",
+        "sender": {"kind": "user", "platformId": "ou_fixture", "displayName": "Fixture Guest"},
+    }
+    batch_text = "origin: sender=Fixture Guest (via adapter:lark:fixture, account ou_fixture)\n" + BATCH_TEXT
 
     def respond(frame):
         answer = _respond(frame)
         if frame["method"] == "message.pending.batch":
+            answer["result"]["items"][0]["origin"] = origin
             answer["result"]["delivery"]["text"] = batch_text
         return answer
 
@@ -537,12 +543,29 @@ def test_unmanaged_session_fails_closed(rig) -> None:  # type: ignore[no-untyped
 
 def test_daemon_down_is_a_clean_tool_error_then_an_explicit_call_reconnects(rig):
     daemon, invoke = rig
+    published_endpoint = invoke.endpoint.read_bytes() if sys.platform == "win32" else None
     assert daemon.frames == []
     daemon.close()
+    invoke.endpoint.unlink(missing_ok=True)
     with invoke.stream() as exchange:
-        result = exchange("harness_send", {"to": "hq-adjutant", "summary": "hi", "message": "hi"})
+        send = {"to": "hq-adjutant", "summary": "hi", "message": "hi"}
+        message = "DAEMON_UNAVAILABLE: Harness daemon is not reachable"
+        result = exchange("harness_send", send)
         assert result.get("isError") is True
-        assert "DAEMON_UNAVAILABLE" in _result_text(result)
+        assert _result_text(result) == message
+        assert result["details"]["error"] == message
+        if published_endpoint is not None:
+            invoke.endpoint.write_bytes(published_endpoint)
+            try:
+                disconnected = exchange("harness_send", send)
+                assert disconnected == result
+                invoke.endpoint.write_text("private-endpoint-sentinel", encoding="utf-8")
+                malformed = exchange("harness_send", send)
+                assert malformed.get("isError") is True
+                assert _result_text(malformed) == "IPC_INVALID_ENDPOINT: invalid local daemon IPC endpoint"
+                assert malformed["details"]["error"] == _result_text(malformed)
+            finally:
+                invoke.endpoint.unlink(missing_ok=True)
         assert daemon.frames == []
         with invoke.restart_daemon() as replacement:
             assert replacement.frames == []

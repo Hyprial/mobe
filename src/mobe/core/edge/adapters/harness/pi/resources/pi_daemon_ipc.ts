@@ -51,6 +51,10 @@ export class DaemonIpcError extends Error {
   }
 }
 
+export class DaemonTransportError extends Error {}
+
+const DAEMON_UNAVAILABLE = "DAEMON_UNAVAILABLE: Harness daemon is not reachable";
+
 function sessionRefFromFile(path: string): string | null {
   let descriptor: number | null = null;
   try {
@@ -104,13 +108,23 @@ export function callDaemon(
       method,
       params,
     };
-    const socket = connectLocalIpc(daemonSocketPath());
+    let socket: ReturnType<typeof connectLocalIpc>;
+    try {
+      const endpoint = daemonSocketPath();
+      socket = connectLocalIpc(endpoint);
+    } catch (error) {
+      const message = error instanceof Error && "code" in error
+        ? DAEMON_UNAVAILABLE
+        : "IPC_INVALID_ENDPOINT: invalid local daemon IPC endpoint";
+      reject(new DaemonTransportError(message));
+      return;
+    }
     let buffer = Buffer.alloc(0);
     let settled = false;
     const timer = setTimeout(() => {
       finish(() =>
         reject(
-          new Error(`IPC_TIMEOUT: timed out waiting for daemon method ${method}`),
+          new DaemonTransportError("IPC_TIMEOUT: timed out waiting for the daemon"),
         ),
       );
     }, IPC_TIMEOUT_MS);
@@ -129,7 +143,7 @@ export function callDaemon(
       if (buffer.length > IPC_MAX_BYTES) {
         finish(() =>
           reject(
-            new Error("IPC_RESPONSE_TOO_LARGE: daemon IPC response exceeded 8 MiB"),
+            new DaemonTransportError("IPC_RESPONSE_TOO_LARGE: daemon IPC response exceeded 8 MiB"),
           ),
         );
         return;
@@ -141,11 +155,11 @@ export function callDaemon(
       try {
         document = JSON.parse(line);
       } catch {
-        finish(() => reject(new Error("daemon returned invalid JSON")));
+        finish(() => reject(new DaemonTransportError("daemon returned invalid JSON")));
         return;
       }
       if (!document || document.version !== IPC_VERSION) {
-        finish(() => reject(new Error("daemon returned an invalid IPC envelope")));
+        finish(() => reject(new DaemonTransportError("daemon returned an invalid IPC envelope")));
         return;
       }
       const failure = document.error;
@@ -158,23 +172,17 @@ export function callDaemon(
       }
       const result = document.result;
       if (!result || typeof result !== "object" || Array.isArray(result)) {
-        finish(() => reject(new Error("daemon result must be an object")));
+        finish(() => reject(new DaemonTransportError("daemon result must be an object")));
         return;
       }
       finish(() => resolve(result as DaemonResult));
     });
-    socket.on("error", (error: Error) => {
-      finish(() =>
-        reject(
-          new Error(
-            `DAEMON_UNAVAILABLE: Harness daemon is not reachable (${error.message})`,
-          ),
-        ),
-      );
+    socket.on("error", () => {
+      finish(() => reject(new DaemonTransportError(DAEMON_UNAVAILABLE)));
     });
     socket.on("end", () => {
       finish(() =>
-        reject(new Error("DAEMON_DISCONNECTED: daemon closed IPC before responding")),
+        reject(new DaemonTransportError("DAEMON_DISCONNECTED: daemon closed IPC before responding")),
       );
     });
   });

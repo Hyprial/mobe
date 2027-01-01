@@ -29,58 +29,101 @@ def go_file(path: str, text: str, findings: list[Finding]) -> None:
                 findings.append(Finding(path, line_at(text, case.start(1)), f'retired Go dispatch {value}', REQUEST_ENTRY))
 
 
-def json_contract(path: str, text: str, findings: list[Finding]) -> None:
-    def report(method: str, problem: str) -> None:
-        location = text.find(f'"{method}"')
-        if location < 0:
-            location = text.find(f'"/daemon/request/{method}"')
-        findings.append(Finding(path, line_at(text, location), problem, REQUEST_ENTRY))
+JsonPath = tuple[str | int, ...]
+JSON_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|[{}\[\]:,]|[^{}\[\]:,\s"]+')
 
-    def check_schema(method: str, schema: dict) -> None:
+
+def json_locations(text: str) -> dict[JsonPath, int]:
+    """Index object keys and array entries in a validated JSON document."""
+    tokens = iter(JSON_TOKEN.finditer(text))
+    locations: dict[JsonPath, int] = {}
+
+    def walk(token: re.Match[str], location: JsonPath, offset: int) -> None:
+        locations[location] = offset
+        if token[0] == '{':
+            key = next(tokens)
+            while key[0] != '}':
+                next(tokens)
+                walk(next(tokens), (*location, json.loads(key[0])), key.start())
+                separator = next(tokens)
+                key = next(tokens) if separator[0] == ',' else separator
+        elif token[0] == '[':
+            index = 0
+            item = next(tokens)
+            while item[0] != ']':
+                walk(item, (*location, index), item.start())
+                index += 1
+                separator = next(tokens)
+                item = next(tokens) if separator[0] == ',' else separator
+
+    start = next(tokens)
+    walk(start, (), start.start())
+    return locations
+
+
+def json_contract(path: str, text: str, findings: list[Finding]) -> None:
+    def report(location: JsonPath, problem: str) -> None:
+        while location not in locations:
+            location = location[:-1]
+        offset = locations[location]
+        findings.append(Finding(path, line_at(text, offset), problem, REQUEST_ENTRY, offset))
+
+    def check_schema(method: str, location: JsonPath, schema: dict) -> None:
+        if schema.get('additionalProperties') is not False:
+            report((*location, 'additionalProperties'), f'{method} parameters must be closed')
+        for name in sorted(OLD_FIELDS & schema['properties'].keys()):
+            report((*location, 'properties', name), f'legacy {method} parameter {name}')
+
+    def check_parameters(method: str, location: JsonPath, schema: dict) -> None:
+        check_schema(method, location, schema)
         if method == 'agent.model.configure':
-            shapes = (schema, schema['properties']['configuration'])
-        else:
-            shapes = (schema,)
-        for shape in shapes:
-            if shape.get('additionalProperties') is not False:
-                report(method, f'{method} parameters must be closed')
-            for name in sorted(OLD_FIELDS & shape['properties'].keys()):
-                report(method, f'legacy {method} parameter {name}')
+            check_schema(method, (*location, 'properties', 'configuration'), schema['properties']['configuration'])
 
     try:
         doc = json.loads(text)
-        rows = doc['x-mobe-methods' if path == OPENAPI else 'methods']
+        locations = json_locations(text)
+        section = 'x-mobe-methods' if path == OPENAPI else 'methods'
+        rows = doc[section]
         if path == MOCK:
-            methods = rows
+            methods = {name: (row, (section, name)) for name, row in rows.items()}
         else:
-            methods = {row['name']: row for row in rows}
+            methods = {row['name']: (row, (section, index)) for index, row in enumerate(rows)}
             if len(methods) != len(rows):
                 raise ValueError('duplicate methods')
         for method in sorted(RETIRED_METHODS & methods.keys()):
-            report(method, f'retired RPC {method} is declared')
+            _, location = methods[method]
+            report(location if path == MOCK else (*location, 'name'), f'retired RPC {method} is declared')
         for method in REQUESTS:
-            check_schema(method, methods[method]['paramsSchema'])
+            row, location = methods[method]
+            check_parameters(method, (*location, 'paramsSchema'), row['paramsSchema'])
         if path == OPENAPI:
             paths = doc['paths']
             for route, verbs in paths.items():
-                for op in verbs.values():
+                for verb, op in verbs.items():
                     if not isinstance(op, dict):
                         continue
-                    for method in {route.removeprefix('/daemon/request/'), op.get('operationId')} & RETIRED_METHODS:
-                        report(method, f'retired RPC {method} is exposed by HTTP')
+                    route_method = route.removeprefix('/daemon/request/')
+                    operation = op.get('operationId')
+                    for method in {route_method, operation} & RETIRED_METHODS:
+                        location = ('paths', route, verb, 'operationId') if method == operation else ('paths', route, verb)
+                        report(location, f'retired RPC {method} is exposed by HTTP')
             for method in REQUESTS:
-                op = paths['/daemon/request/' + method]['post']
+                route = '/daemon/request/' + method
+                op = paths[route]['post']
+                location = ('paths', route, 'post')
                 if op['operationId'] != method:
-                    report(method, f'wrong HTTP operation for {method}')
-                check_schema(method, op['requestBody']['content']['application/json']['schema'])
+                    report((*location, 'operationId'), f'wrong HTTP operation for {method}')
+                check_parameters(method, (*location, 'requestBody', 'content', 'application/json', 'schema'),
+                                 op['requestBody']['content']['application/json']['schema'])
         if path == MOCK:
-            for method, row in methods.items():
-                if row['path'].removeprefix('/daemon/request/') in RETIRED_METHODS:
-                    report(method, f'retired RPC exposed in mock path {row["path"]}')
+            for row, location in methods.values():
+                method = row['path'].removeprefix('/daemon/request/')
+                if method in RETIRED_METHODS:
+                    report((*location, 'path'), f'retired RPC {method} is exposed by mock path')
     except json.JSONDecodeError as error:
         findings.append(Finding(path, error.lineno, 'invalid JSON contract', 'regenerate the request contract'))
-    except (KeyError, ValueError, TypeError, AttributeError) as error:
-        findings.append(Finding(path, 1, f'incomplete request contract ({error})', 'regenerate the request contract'))
+    except (KeyError, ValueError, TypeError, AttributeError, RecursionError):
+        findings.append(Finding(path, 1, 'incomplete request contract', 'regenerate the request contract'))
 
 
 def client_shape(path: str, text: str, findings: list[Finding]) -> None:

@@ -6,7 +6,9 @@ import ast
 import hashlib
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from itertools import takewhile
+from pathlib import PureWindowsPath
 
 CORE = 'src/mobe/core/'
 API = CORE + 'edge/api/'
@@ -34,6 +36,7 @@ RETIRED_METHODS = frozenset({
 })
 OLD_FIELDS = {'mode', 'headless', 'replaceInteractive', 'replace_interactive'}
 OLD_FLAGS = {'--headless', '--replace-interactive'}
+UNKNOWN_SPREAD = object()
 PI_FILES = {'pi_harness_attach.ts', 'pi_inbox_watch.ts'}
 CLAUDE_COMMANDS = {'claude-channel', 'claude-channel-recover'}
 CODEX_MODULE = 'mobe.core.edge.adapters.harness.codex.'
@@ -84,6 +87,7 @@ class Finding:
     line: int
     problem: str
     alternative: str
+    offset: int = field(default=0, repr=False)
 
     def __str__(self) -> str:
         return f'{self.path}:{self.line}: {self.problem} → {self.alternative}'
@@ -102,7 +106,18 @@ def argument(call: ast.Call, index: int, name: str) -> ast.expr | None:
                 call.args[index] if index < len(call.args) else None)
 
 
-def literal(node: ast.AST | None, names: dict[str, ast.AST], depth: int = 0) -> object:
+def expanded_args(nodes: list[ast.expr], resolve) -> tuple:
+    values = []
+    for node in nodes:
+        value = resolve(node)
+        if isinstance(node, ast.Starred):
+            values.extend(value if isinstance(value, (tuple, str)) else (UNKNOWN_SPREAD,))
+        else:
+            values.append(value)
+    return tuple(values)
+
+
+def literal(node: ast.AST | None, names: dict[str, object], depth: int = 0) -> object:
     if depth > 12:
         return None
 
@@ -111,12 +126,17 @@ def literal(node: ast.AST | None, names: dict[str, ast.AST], depth: int = 0) -> 
 
     if isinstance(node, ast.Constant):
         return node.value
-    if isinstance(node, ast.Name) and node.id in names:
-        return resolve(names[node.id])
+    if isinstance(node, ast.Name):
+        value = names.get(node.id)
+        return resolve(value) if isinstance(value, ast.AST) else value
     if isinstance(node, (ast.List, ast.Set, ast.Tuple)):
-        return tuple(resolve(item) for item in node.elts)
+        return expanded_args(node.elts, resolve)
     if isinstance(node, (ast.Starred, ast.FormattedValue, ast.keyword)):
         return resolve(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        operand = resolve(node.operand)
+        if type(operand) is int:
+            return -operand if isinstance(node.op, ast.USub) else operand
     if isinstance(node, ast.IfExp):
         condition = resolve(node.test)
         if isinstance(condition, bool):
@@ -156,23 +176,40 @@ def strings(value: object):
             yield from strings(item)
 
 
+def mobe_executable(value: object) -> bool:
+    return isinstance(value, str) and PureWindowsPath(value).name.lower() in {'mobe', 'mobe.exe'}
+
+
+def mobe_argv(values: object) -> tuple:
+    if not isinstance(values, tuple) or not values:
+        return ()
+    program, *args = values
+    if mobe_executable(program):
+        return tuple(args)
+    if isinstance(program, str) and re.fullmatch(r'pythonw?(?:\d+(?:\.\d+)?)?(?:\.exe)?',
+                                                 PureWindowsPath(program).name.lower()):
+        if args[:2] == ['-m', 'mobe'] or args[:2] == ['-m', 'mobe.cli']:
+            return tuple(args[2:])
+    return ()
+
+
 def terminal_argv(values: object):
-    if not isinstance(values, tuple):
+    if not isinstance(values, tuple) or len(values) < 2:
         return
-    if any(part in values for part in ('claude-channel', 'claude-channel-recover')) and 'mcp' in values:
+    family, command, *args = values
+    if family == 'mcp' and command in ('claude-channel', 'claude-channel-recover'):
         yield 'legacy Claude machine argv', AGENT_ENTRY
-    for index in range(len(values) - 1):
-        if values[index] != 'agent':
-            continue
-        command = values[index + 1]
-        if command in ('attach', 'detach'):
-            yield f'legacy agent {command} argv', AGENT_ENTRY
-        flags = {item.split('=', 1)[0] for item in strings(values[index + 2:])}
-        if command == 'start':
-            for flag in sorted(flags & OLD_FLAGS):
-                yield f'legacy agent start flag {flag}', AGENT_ENTRY
-        if command == 'model' and '--mode' in flags:
-            yield 'legacy agent model --mode argv', AGENT_ENTRY
+    if family != 'agent':
+        return
+    if command in ('attach', 'detach'):
+        yield f'legacy agent {command} argv', AGENT_ENTRY
+    options = takewhile(lambda item: item not in ('--', '--args', UNKNOWN_SPREAD), args)
+    flags = {item.split('=', 1)[0] for item in options if isinstance(item, str)}
+    if command == 'start':
+        for flag in sorted(flags & OLD_FLAGS):
+            yield f'legacy agent start flag {flag}', AGENT_ENTRY
+    if command == 'model' and '--mode' in flags:
+        yield 'legacy agent model --mode argv', AGENT_ENTRY
 
 
 def fingerprint(node: ast.AST) -> str:

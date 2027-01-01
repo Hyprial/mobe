@@ -12,6 +12,7 @@ import importlib
 import pytest
 
 from mobe.core.runtime.harness.capabilities import (
+    WHOLE_SESSION_SOURCES,
     CapabilitySupport,
     declare,
     support,
@@ -51,6 +52,7 @@ MECHANISM_IMPLEMENTATIONS = {
     "launch_args": [
         ("mobe.core.edge.adapters.harness.claude.terminal", "prepare_claude_terminal"),
         ("mobe.core.edge.adapters.harness.agy.interface", "prepare_agy_terminal"),
+        ("mobe.core.edge.adapters.harness.pi.interface", "prepare_pi_terminal"),
     ],
 }
 
@@ -125,8 +127,6 @@ def test_golden_cc_interactive_attach_is_channel() -> None:
 @pytest.mark.parametrize(
     "capability",
     [
-        Capability.INTERACTIVE_ATTACH,
-        Capability.WAKE_PUSH,
         Capability.PROACTIVE_SEND,
         Capability.TOOL_INJECTION,
     ],
@@ -142,11 +142,29 @@ def test_golden_pi_interactive_attach_capabilities_are_extension(
     assert entry.mechanism == "extension"
 
 
-def test_golden_pi_interactive_session_lifecycle_is_extension() -> None:
-    entry = support("pi", capability=Capability.SESSION_LIFECYCLE)
+@pytest.mark.parametrize("capability", [
+    Capability.INTERACTIVE_ATTACH, Capability.SESSION_LIFECYCLE, Capability.MODEL_SELECT,
+])
+def test_pi_terminal_lifecycle_uses_launch_arguments(capability: Capability) -> None:
+    entry = support("pi", capability=capability)
     assert entry is not None
-    assert entry.level is SupportLevel.NATIVE
-    assert entry.mechanism == "extension"
+    assert (entry.level, entry.mechanism) == (SupportLevel.NATIVE, "launch_args")
+
+
+def test_pi_uses_a_host_notice_and_explicit_reads() -> None:
+    entry = support("pi", capability=Capability.WAKE_PUSH)
+    assert entry is not None
+    assert (entry.level, entry.mechanism) == (SupportLevel.UNSUPPORTED, None)
+    assert entry.note is not None
+    assert "terminal host" in entry.note
+    assert "harness_read" in entry.note
+
+
+def test_historical_pi_carrier_source_does_not_imply_whole_session_coverage() -> None:
+    from mobe.kernel import SESSION_CARRIER_SOURCES
+
+    assert "pi-extension" in SESSION_CARRIER_SOURCES
+    assert WHOLE_SESSION_SOURCES == {"claude-channel"}
 
 
 def test_golden_cc_interactive_permission_set_is_launch_args() -> None:
@@ -248,7 +266,7 @@ def test_golden_codex_interactive_session_lifecycle_survives_daemon_restart() ->
     assert "Windows console" in entry.note
 
 
-def test_golden_cc_managed_pi_and_codex_can_coordinate() -> None:
+def test_golden_claude_and_codex_declare_native_coordination() -> None:
     """Coordinator = attach plus wake/send/tools, all native."""
 
     def can_coordinate(harness: str) -> bool:
@@ -267,4 +285,4 @@ def test_golden_cc_managed_pi_and_codex_can_coordinate() -> None:
             )
         )
 
-    assert {harness for harness in EXPECTED_ROWS if can_coordinate(harness)} == {"claude", "pi", "codex"}
+    assert {harness for harness in EXPECTED_ROWS if can_coordinate(harness)} == {"claude", "codex"}

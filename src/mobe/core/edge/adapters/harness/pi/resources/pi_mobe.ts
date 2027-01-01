@@ -30,7 +30,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
-  callDaemon, DaemonIpcError, identityFromEnv, type DaemonResult,
+  callDaemon, DaemonIpcError, DaemonTransportError, identityFromEnv, type DaemonResult,
 } from "./pi_daemon_ipc.ts";
 
 function textResult(value: DaemonResult) {
@@ -41,8 +41,8 @@ function textResult(value: DaemonResult) {
   };
 }
 
-function errorResult(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
+function errorResult(error: string | DaemonIpcError | DaemonTransportError) {
+  const message = typeof error === "string" ? error : error.message;
   const details = {
     error: message,
     ...(error instanceof DaemonIpcError ? {
@@ -83,9 +83,9 @@ export default function (pi: ExtensionAPI) {
     params: Record<string, unknown>,
     mutation: boolean,
   ) {
-    const identity = identityFromEnv();
-    if (identity === null) return errorResult(UNMANAGED);
     try {
+      const identity = identityFromEnv();
+      if (identity === null) return errorResult(UNMANAGED);
       const result = await callDaemon(
         method,
         { actor: identity.actor, sessionRef: identity.sessionRef, ...params },
@@ -93,7 +93,10 @@ export default function (pi: ExtensionAPI) {
       );
       return textResult(result);
     } catch (error) {
-      return errorResult(error);
+      if (error instanceof DaemonIpcError || error instanceof DaemonTransportError) {
+        return errorResult(error);
+      }
+      return errorResult("IPC_FAILED: daemon request could not be completed");
     }
   }
 
