@@ -22,11 +22,12 @@ export interface DevicesPopoverViewProps {
   readonly onReadOthers?: () => void;
   readonly onConnectPhone?: () => void;
   readonly model: DevicesViewModel | null;
+  readonly localDeviceId?: string | null;
   readonly actions: DevicesActions;
   readonly hostLink?: { readonly snapshot: HostLinkSnapshot; readonly actions: HostLinkActions } | null;
 }
 
-export function DevicesPopoverView({ model, actions, onReadOthers, onConnectPhone, hostLink }: DevicesPopoverViewProps) {
+export function DevicesPopoverView({ model, actions, onReadOthers, onConnectPhone, hostLink, localDeviceId }: DevicesPopoverViewProps) {
   return (
     <PopoverFrame label={model?.heading ?? '电脑'}>
       <div className="device-popover">
@@ -48,6 +49,9 @@ export function DevicesPopoverView({ model, actions, onReadOthers, onConnectPhon
                   subtitle={row.subtitle || undefined}
                   trailing={<IconButton icon="gear" label={row.settingsLabel} onClick={() => actions.onOpenDevice(row.current ? null : row.deviceId)} />}
                 />
+                {localDeviceId && row.current && (row.deviceId === null || row.deviceId === localDeviceId) ? (
+                  <div className="device-row__identity">本机标识 <bdi dir="ltr">{localDeviceId}</bdi></div>
+                ) : null}
               </li>
             ))}
           </ul>

@@ -101,6 +101,7 @@ describe('daemon proxy shared dialog', () => {
     const { rerender } = renderWithNotifications(
       <LoginRequiredPage page="chat" confirmed onLogin={onLogin} onRefresh={onRefresh} />,
     );
+    await user.click(screen.getByRole('button', { name: '立即加入' }));
     await user.click(screen.getByRole('button', { name: '网络代理' }));
     expect(await screen.findByRole('dialog', { name: '网络代理' })).toBeInTheDocument();
     expect(onLogin).not.toHaveBeenCalled();
@@ -152,6 +153,7 @@ describe('daemon proxy shared dialog', () => {
     renderWithNotifications(
       <LoginRequiredPage page="chat" confirmed onLogin={vi.fn()} onRefresh={vi.fn()} />,
     );
+    await user.click(screen.getByRole('button', { name: '立即加入' }));
     await user.click(screen.getByRole('button', { name: '网络代理' }));
     const dialog = await screen.findByRole('dialog', { name: '网络代理' });
 
@@ -177,6 +179,7 @@ describe('daemon proxy shared dialog', () => {
     renderWithNotifications(
       <LoginRequiredPage page="chat" confirmed onLogin={vi.fn()} onRefresh={vi.fn()} />,
     );
+    await user.click(screen.getByRole('button', { name: '立即加入' }));
     await user.click(screen.getByRole('button', { name: '网络代理' }));
     const dialog = await screen.findByRole('dialog', { name: '网络代理' });
 
@@ -228,6 +231,8 @@ describe('daemon proxy N6 wired controller and dialog behavior', () => {
   const device = (daemonProxy?: DaemonProxyApi) =>
     renderWithNotifications(<DevicePageView model={deviceModel('current')} actions={stubActions()} daemonProxy={daemonProxy} />);
   const openDlg = async (user: ReturnType<typeof userEvent.setup>, trigger: string | RegExp = '网络代理') => {
+    const welcome = screen.queryByRole('button', { name: '立即加入' });
+    if (welcome) await user.click(welcome);
     await user.click(await screen.findByRole('button', { name: trigger }));
     return screen.findByRole('dialog', { name: '网络代理' });
   };

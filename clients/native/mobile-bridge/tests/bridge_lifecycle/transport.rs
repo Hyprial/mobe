@@ -207,7 +207,7 @@ fn single_host_confirmation_rotates_scope_even_for_same_host_and_owner() {
 }
 
 #[test]
-fn default_phone_connection_omits_binding_scope() {
+fn default_phone_exposes_binding_scope_only_after_handshake() {
     let dir = TempDir::new().unwrap();
     let transport = ScriptedTransport::default();
     let vault = InMemoryVault::new();
@@ -218,11 +218,21 @@ fn default_phone_connection_omits_binding_scope() {
         MobileControllerConfig::default(),
     )
     .unwrap();
+    assert_no_scope(ctrl.shell_state(), "unpaired");
     let (host, sp, intro) = intro_json("u:owner-phone", 5, "tcPhone");
     ctrl.import_intro(&intro, None).unwrap();
     vault.store_bearer(&host, &"P".repeat(43)).unwrap();
     push_hello(&transport, &sp, "u:owner-phone", 1, false);
-    assert_no_scope(ctrl.connect_host(&host).unwrap(), "connected");
+    let scope = connected_scope(ctrl.connect_host(&host).unwrap());
+    assert_eq!(connected_scope(ctrl.shell_state()), scope);
+    assert_no_scope(ctrl.disconnect_host().unwrap(), "disconnected");
+    vault.delete_bearer(&host).unwrap();
+    let err = ctrl.connect_host(&host).unwrap_err();
+    assert_eq!(err.code, "PAIRING_REQUIRED");
+    assert_no_scope(ctrl.shell_state(), "unpaired");
+    vault.store_bearer(&host, &"P".repeat(43)).unwrap();
+    push_hello(&transport, &sp, "u:owner-phone", 1, false);
+    assert_ne!(connected_scope(ctrl.connect_host(&host).unwrap()), scope);
 }
 
 #[test]

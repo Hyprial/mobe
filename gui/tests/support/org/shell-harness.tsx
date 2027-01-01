@@ -113,6 +113,27 @@ function space(spaceId: string, name: string) {
   return { spaceId, name, owner: 'user:me', createdAt: '2026-12-09T09:30:00Z' };
 }
 
+export function acmeOwnerRead(method: string, params: Record<string, unknown>) {
+  const owner = 'user:test@example.invalid';
+  const spaceId = 'space-group-acme';
+  const created = '2026-12-09T09:30:00Z';
+  if (method === 'org.network' && params.org === 'group-acme') {
+    const self = { deviceId: 'dev-a', owner };
+    return {
+      orgs: ['group-acme'], unavailableOrgs: [], dataProblems: [], self,
+      paneStatus: { directory: { available: true }, mappedPeers: { available: false }, sidecar: { available: false } },
+      directory: { 'group-acme': [{ ...self, presence: 'online', updatedAt: created }] },
+    };
+  }
+  if (method === 'orgfs.spaces') return { spaces: [{ space_id: spaceId, name: 'acme', owner, created_at: created }] };
+  if (method === 'orgfs.members' && params.spaceId === spaceId) {
+    return { members: [{
+      space_id: spaceId, user: owner, mode: 'rw', added_by: owner, added_at: created, uidRef: 'u.ou_cccccccccccccccc',
+    }] };
+  }
+  return notServed(method);
+}
+
 export const CREATE_SPACE_ID = '11111111-1111-4111-8111-111111111111';
 export const CREATE_ACL_SPACE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 export const JOIN_SPACE_ID = '22222222-2222-4222-8222-222222222222';
@@ -238,7 +259,9 @@ export function mountOrgShell(port: OrgPortDouble, options: OrgShellOptions = {}
     });
     routeNow = state.route ?? null;
     viewedNow = state.shell?.currentOrgId ?? null;
-    return <AppShell state={state} dispatch={dispatch} registry={registry} hiddenPages={new Set(['settings', ...(options.hiddenPages ?? [])])} />;
+    const hidden = new Set<GuiPage>(options.hiddenPages);
+    if (!registry.pages.settings) hidden.add('settings');
+    return <AppShell state={state} dispatch={dispatch} registry={registry} hiddenPages={hidden} />;
   };
   const view = render(
     <GuiCapabilitiesProvider value={capabilities}>

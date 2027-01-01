@@ -54,15 +54,16 @@
  *   organisation pill) can state `aria-expanded`; opening and closing still go through openPopover/closePopover
  *   (GUI rework line ruling, 2026-12-09).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, type Dispatch, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type Dispatch, type ReactNode } from 'react';
 import { accessRefusal } from '../../client';
+import { localUserAddress } from '../../lib/user-address';
 import { Button, Dialog, IconButton, type MenuItem } from '../../components/primitives';
 import { NotificationsProvider, unavailableNotice } from '../../components/notifications';
 import { ObjectOrgPillContext, ShellLayoutContext } from '../../components/shell';
 import { ToastHost } from '../../components/ToastHost';
 import '../../components/notification.css';
 import { AccountProgressPanel, useAccountSettings } from '../../features/account';
-import { OrgDialogScreen, OrgDomainProvider, UNWIRED_SOURCE, useCurrentInviteOrg, useOrgDomain } from '../../features/org';
+import { OrgDialogScreen, OrgDomainProvider, UNWIRED_SOURCE, resolveViewedOrgId, useCurrentInviteOrg, useOrgDomain } from '../../features/org';
 import { createInviteLogin, useInviteLogin, type InviteLogin } from './invite-login';
 import { canOpenServices, createDaemonProxyApi } from '../../features/settings';
 import {
@@ -79,6 +80,7 @@ import {
   type ShellPopover,
 } from '../../state/routes';
 import type { AppAction, AppState } from '../../state/types';
+import { appReducer } from '../../state/appReducer';
 import { useLoginLanding } from './use-login-landing';
 import { useGuiCapabilities } from '../capabilities';
 import { LoginRequiredPage } from '../LoginRequiredPage';
@@ -135,11 +137,13 @@ function AccountAndDomain(props: AppShellProps) {
     : accountStatus.status === 'unauthenticated' || account.logoutState?.status === 'logged-out' ? null : undefined;
   useLayoutEffect(() => {
     const drafts = capabilities.chatDrafts;
-    if (drafts && (sessionIdentity === null || (sessionIdentity && sessionIdentity !== drafts.owner))) {
+    if (drafts?.store.verifyOnResume && sessionIdentity !== null) {
+      drafts.store.confirmOwner(methodAccess?.('onboarding.status').available ? localUserAddress(sessionIdentity) : undefined);
+    } else if (drafts && (sessionIdentity === null || (sessionIdentity && sessionIdentity !== drafts.owner))) {
       drafts.store.retire(true);
     }
     if (sessionIdentity !== undefined) dispatch({ type: 'session-identity', identity: sessionIdentity });
-  }, [sessionIdentity, dispatch, capabilities.chatDrafts]);
+  }, [sessionIdentity, dispatch, capabilities.chatDrafts, methodAccess]);
   const orgSource = capabilities.orgSource ?? UNWIRED_SOURCE;
   const body = (
     <ShellBody
@@ -148,7 +152,8 @@ function AccountAndDomain(props: AppShellProps) {
       account={account}
       authenticated={authenticated}
       loginConfirmed={accountStatus.status === 'unauthenticated'
-        || (accountStatus.status === 'failed' && accountStatus.loginEnding === 'start-failed')}
+        || (accountStatus.status === 'failed' && (accountStatus.loginEnding === 'start-failed'
+          || accountStatus.loginEnding === 'denied' || accountStatus.loginEnding === 'expired'))}
       onRefreshAccount={() => void account.run('read')}
     />
   );
@@ -177,8 +182,8 @@ function ShellBody({
   agentSeed,
   hiddenPages: composedHidden,
   registry = ROUTE_REGISTRY,
-  state: committedState,
-  dispatch,
+  state: hostState,
+  dispatch: hostDispatch,
   account,
   authenticated,
   loginConfirmed,
@@ -221,11 +226,35 @@ function ShellBody({
   }
   const can = (page: GuiPage) => registry.pages[page] !== undefined && !hidden.has(page);
 
+  const org = useOrgDomain();
+  const selected = hostState.shell?.currentOrgId ?? null;
+  const viewed = resolveViewedOrgId(selected, org.snapshot);
+  const space = org.snapshot.orgs?.find(row => row.id === viewed)?.spaceId;
+  const previous = useRef({ selected, viewed, space, generation: 0 });
+  const last = previous.current;
+  const replaced = org.snapshot.status === 'ready' && last.selected === selected && last.viewed !== null
+    && (last.viewed !== viewed || last.space !== space);
+  const generation = last.generation + Number(replaced);
+  const reset = replaced ? { type: 'shell-current-org', orgId: selected === viewed ? selected : null, scopeChanged: true } as const : null;
+  const committedState = reset ? appReducer(hostState, reset) : hostState;
+  useLayoutEffect(() => {
+    if (org.snapshot.status !== 'ready') return;
+    previous.current = { selected: committedState.shell?.currentOrgId ?? null, viewed, space, generation };
+    if (reset) hostDispatch(reset);
+  }, [org.snapshot.status, committedState.shell?.currentOrgId, viewed, space, generation, reset, hostDispatch]);
   const committedRoute: GuiRoute = committedState.route ?? landingRoute(committedState.page);
   const fallbackPage: GuiPage = FALLBACK_ORDER.find(can) ?? 'settings';
   const route: GuiRoute = committedRoute.page === 'chat' || can(committedRoute.page) ? committedRoute : pageRoute(fallbackPage);
   const state: AppState = route === committedRoute ? committedState : { ...committedState, page: route.page, route };
   const shellState = committedState.shell ?? INITIAL_SHELL_STATE;
+  const scope = useMemo(() => ({ active: true }), [committedState.sessionIdentity, shellState.currentOrgId, generation]);
+  useLayoutEffect(() => {
+    scope.active = true;
+    return () => { scope.active = false; };
+  }, [scope]);
+  const dispatch = useCallback<Dispatch<AppAction>>((action) => {
+    if (scope.active) hostDispatch(action);
+  }, [scope, hostDispatch]);
 
   const drafts = useMemo(() => new Map<string, AvatarDraft>(), [committedState.sessionIdentity]);
   const feedAvailable = can('feed');
@@ -243,12 +272,16 @@ function ShellBody({
   const openPanel = useCallback((subject: ObjectPanelSubject | null) => dispatch({ type: 'shell-panel', subject }), [dispatch]);
   const notify = useCallback((input: Parameters<ShellApi['notify']>[0]) => dispatch({ type: 'push-notice', ...input }), [dispatch]);
 
+  const lookupScope = JSON.stringify([viewed, space, generation]);
+  const lookupMemory = useMemo(() => ({ scopeKey: lookupScope }), [lookupScope, scope, capabilities.chatSession?.actor,
+    capabilities.chatSession?.generation, capabilities.account]);
   const shell = useMemo<ShellApi>(() => ({
     route,
     navigate,
     moveChat,
     backToChat: () => navigate(backToChatRoute(shellState.lastChat)),
     lastChat: shellState.lastChat,
+    lookupMemory,
     openPanel,
     openPopover: (popover) => openPopover(popover),
     closePopover,
@@ -264,7 +297,7 @@ function ShellBody({
     currentOrgId: shellState.currentOrgId,
     setCurrentOrgId: (orgId) => dispatch({ type: 'shell-current-org', orgId }),
     ...(capabilities.beginTransition ? { beginTransition: capabilities.beginTransition } : {}),
-  }), [route, navigate, moveChat, shellState.lastChat, shellState.currentOrgId, shellState.popover, openPanel, openPopover, closePopover, compact, notify, dispatch, capabilities.beginTransition, drafts]);
+  }), [route, navigate, moveChat, lookupMemory, shellState.lastChat, shellState.currentOrgId, shellState.popover, openPanel, openPopover, closePopover, compact, notify, dispatch, capabilities.beginTransition, drafts]);
 
   const contextFor = (module: RouteModule): RouteContext => ({
     shell,
@@ -286,7 +319,7 @@ function ShellBody({
     const fn = module?.sidebar?.[name];
     return module && fn ? { module, fn } : null;
   };
-  const value = <T,>(name: 'accountOrgLine' | 'accountIdentity' | 'notificationsUnread' | 'feedUnread' | 'deviceLabel', fallback: T): T => {
+  const value = <T,>(name: 'accountOrgLine' | 'accountIdentity' | 'notificationsUnread' | 'pairingUnread' | 'feedUnread' | 'deviceLabel', fallback: T): T => {
     const slot = sidebarSlot(name);
     return slot ? (slot.fn as (ctx: RouteContext) => T)(contextFor(slot.module)) : fallback;
   };
@@ -299,13 +332,14 @@ function ShellBody({
 
   const accountOrgLine = value<string | null>('accountOrgLine', null);
   const identity = value<ReturnType<NonNullable<NonNullable<RouteModule['sidebar']>['accountIdentity']>>>('accountIdentity', null);
-  const notificationsUnread = value<number | boolean>('notificationsUnread', 0);
+  const ordinaryUnread = value<number | boolean>('notificationsUnread', 0);
+  const pairingUnread = value<boolean>('pairingUnread', false);
+  const notificationsUnread = pairingUnread && can('device') ? Number(ordinaryUnread) + 1 : ordinaryUnread;
   const feedUnread = value<number | boolean>('feedUnread', 0);
   const deviceLabel = value<string | null>('deviceLabel', null);
 
   const hiddenKey = [...hidden].sort().join(',');
   const localInviteLogin = useMemo(createInviteLogin, []);
-  const org = useOrgDomain();
   const invitation = useInviteLogin(inviteLogin ?? localInviteLogin, account, committedRoute.page,
     capabilities.orgSource !== undefined && capabilities.orgSource !== UNWIRED_SOURCE && org.refusal('joinByLink') === null, notify);
   const hasPopover = useCallback(
@@ -353,9 +387,11 @@ function ShellBody({
   }, [pillModule, capabilities, route, state, shellState, authenticated, agentSeed, dispatch, shell, canCall]);
 
   const session = account.snapshot.account;
-  const accountName = session.status === 'authenticated' ? session.username?.trim() || session.owner?.trim() || null : null;
+  const accountOwner = session.status === 'authenticated' && !session.loginExpired ? session.owner?.trim() || null : null;
+  const accountName = session.status === 'authenticated' && accountOwner ? session.username?.trim() || accountOwner : null;
   const modal = invitation.owner !== null
-    ? <OrgDialogScreen initialMode="join" accountName={accountName} deviceReady={account.snapshot.device.status === 'ready'}
+    ? <OrgDialogScreen initialMode="join" accountName={accountName} accountOwner={invitation.owner}
+        deviceReady={account.snapshot.device.status === 'ready'}
         held={{ ask: invitation.asking, markShown: invitation.markShown, take: invitation.take }} shell={{ ...shell, closePopover: invitation.close }} />
     : invitation.unavailable
       ? <Dialog open title="登录后加入组织" onClose={invitation.close}>
@@ -407,11 +443,12 @@ function ShellBody({
   const pageModule = owner(registry.pages, route.page);
   const pageRender = pageModule?.pages[route.page] as ((ctx: RouteContext & { route: GuiRoute }) => ReactNode) | undefined;
   const loginRequired = !authenticated && !LOGIN_FREE_PAGES.includes(route.page);
+  const pageKey = route.page === 'chat' ? JSON.stringify([route.page, shellState.currentOrgId, generation]) : route.page;
   const page = loginRequired
     ? <LoginRequiredPage key={route.page} page={route.page} confirmed={loginConfirmed}
         onLogin={() => navigate({ page: 'settings' })} onRefresh={onRefreshAccount}
         daemonProxy={daemonProxy} onInvite={inviteLogin && invitation.mayStart ? invitation.start : undefined} />
-    : pageModule && pageRender ? <Slot key={route.page} render={() => pageRender({ ...contextFor(pageModule), route })} /> : null;
+    : pageModule && pageRender ? <Slot key={pageKey} render={() => pageRender({ ...contextFor(pageModule), route })} /> : null;
 
   const chatLanding = route.page === 'chat' && !route.conversationId && !route.targetUri;
   const home = compact && chatLanding;

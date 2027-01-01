@@ -2,7 +2,7 @@
 # 00:00 UTC is 08:00 Asia/Shanghai. A missing scheduled run can be dispatched on dev.
 # The controller stays on the event commit. Only the selected gate-tested worktree
 # supplies product bytes. This workflow cannot sign, tag, promote or publish.
-# Only opted-in manual runs reserve the private pair together.
+# A reserved daily pair and a manual diagnostic share the same private slot.
 name: project-release
 run-name: project-release ${{ inputs.suite || 'all' }} · ${{ inputs.sha || 'latest green dev' }}${{ inputs.managed_pair && ' · Mac + Linux' || '' }}
 
@@ -35,19 +35,25 @@ permissions:
 
 env:
   PAIR_MANAGED: ${{ inputs.managed_pair && 'true' || 'false' }}
+  MOBE_PRODUCT_DAILY_PAIR: ${{ vars.MOBE_PRODUCT_DAILY_PAIR }}
+  MOBE_PRODUCT_PAIR_READY_AT: ${{ vars.MOBE_PRODUCT_PAIR_READY_AT }}
 
 concurrency:
-  group: project-release-${{ inputs.managed_pair && 'managed' || github.run_id }}
+  group: project-release-${{ (inputs.managed_pair || (github.event_name == 'schedule' && vars.MOBE_PRODUCT_DAILY_PAIR == 'enabled')) && 'managed' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   pair-admission:
-    if: github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch' && inputs.managed_pair
+    if: >-
+      github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.managed_pair) ||
+      (github.event_name == 'schedule' && vars.MOBE_PRODUCT_DAILY_PAIR == 'enabled'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       sha: ${{ steps.scope.outputs.sha }}
       version: ${{ steps.scope.outputs.version }}
+      published: ${{ steps.scope.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -61,9 +67,10 @@ jobs:
         id: scope
         env:
           GH_TOKEN: ${{ github.token }}
+          PAIR_MANAGED: 'true'
           MOBE_PRODUCT_MANAGED_PAIR: ${{ vars.MOBE_PRODUCT_MANAGED_PAIR }}
           TARGET_SHA: ${{ inputs.sha }}
-          PRODUCT_SUITE: ${{ inputs.suite }}
+          PRODUCT_SUITE: ${{ inputs.suite || 'all' }}
           PRODUCT_MANIFEST: ${{ inputs.manifest }}
         run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.managed admit
 
@@ -71,8 +78,11 @@ jobs:
     needs: pair-admission
     if: >-
       github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' &&
-      github.event_name == 'workflow_dispatch' && inputs.managed_pair && !inputs.manifest &&
-      needs.pair-admission.result == 'success'
+      ((github.event_name == 'workflow_dispatch' && inputs.managed_pair && !inputs.manifest) ||
+      (github.event_name == 'schedule' && vars.MOBE_PRODUCT_DAILY_PAIR == 'enabled' &&
+      github.run_attempt == '1')) &&
+      needs.pair-admission.result == 'success' && needs.pair-admission.outputs.sha != '' &&
+      needs.pair-admission.outputs.published == ''
     uses: ./.github/workflows/wheel-build.yml
     with:
       source_sha: ${{ needs.pair-admission.outputs.sha }}
@@ -90,7 +100,14 @@ jobs:
     outputs:
       plan: ${{ steps.handoff.outputs.artifact-id }}
       digest: ${{ steps.devices.outputs.digest }}
+      managed: ${{ steps.devices.outputs.managed }}
     env:
+      PAIR_MANAGED: >-
+        ${{ (inputs.managed_pair || (github.event_name == 'schedule' &&
+        vars.MOBE_PRODUCT_DAILY_PAIR == 'enabled' && needs.pair-admission.result == 'success' &&
+        needs.pair-admission.outputs.sha == github.sha &&
+        (needs.pair-admission.outputs.published != '' || needs.pair-build.result == 'success'))) &&
+        'true' || 'false' }}
       UV_PYTHON: '3.12'
       RUSTUP_TOOLCHAIN: '1.93.1'
       MOBE_NETWORK_ISOLATED: '1'
@@ -110,7 +127,8 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          TARGET_SHA: ${{ inputs.sha }}
+          TARGET_SHA: ${{ inputs.sha || (env.PAIR_MANAGED == 'true' && needs.pair-admission.outputs.sha) || '' }}
+          PAIR_PUBLICATION: ${{ needs.pair-admission.outputs.published }}
           PRODUCT_SUITE: ${{ inputs.suite || 'all' }}
           PRODUCT_MANIFEST: ${{ inputs.manifest }}
         run: uv run --no-project --python 3.12 python -m scripts.ci.project_release plan
@@ -190,7 +208,9 @@ jobs:
             go build -mod=readonly -trimpath -o "$dest" ./cmd/mobe-tailcat-labrelay
           fi
       - name: Install the test harness in the disposable package area
-        if: hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != '' || inputs.suite == 'all' || github.event_name == 'schedule' || inputs.suite == '3175'
+        if: >-
+          hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != '' ||
+          inputs.suite == 'all' || github.event_name == 'schedule' || inputs.suite == '3175' || inputs.suite == '3180'
         run: npm install -g --prefix "$RUNNER_TEMP/product-release/tools" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0
       - name: Run registered product tests with four parallel workers
         id: product
@@ -247,7 +267,9 @@ jobs:
     needs: acceptance
     if: >-
       github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' && !cancelled() &&
-      !inputs.managed_pair && needs.acceptance.result == 'success' && needs.acceptance.outputs.plan != ''
+      !inputs.managed_pair && needs.acceptance.outputs.managed != 'true' &&
+      !(github.event_name == 'schedule' && vars.MOBE_PRODUCT_DAILY_PAIR == 'enabled') &&
+      needs.acceptance.result == 'success' && needs.acceptance.outputs.plan != ''
     strategy:
       fail-fast: false
       matrix:
@@ -272,7 +294,7 @@ jobs:
           version: '0.11.7'
           enable-cache: false
       - name: Verify native runner and local lab mapping
-        if: inputs.managed_pair
+        if: env.PAIR_MANAGED == 'true'
         env:
           PAIR_RUNNER: ${{ runner.environment }}
         run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.managed configure
@@ -342,13 +364,19 @@ jobs:
     needs: acceptance
     if: &managed-condition >-
       github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' && !cancelled() &&
-      github.event_name == 'workflow_dispatch' && inputs.managed_pair &&
-      vars.MOBE_PRODUCT_MANAGED_PAIR == 'enabled' && needs.acceptance.result == 'success' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.managed_pair &&
+      vars.MOBE_PRODUCT_MANAGED_PAIR == 'enabled') ||
+      (github.event_name == 'schedule' && vars.MOBE_PRODUCT_DAILY_PAIR == 'enabled' &&
+      github.run_attempt == '1')) &&
+      needs.acceptance.result == 'success' && needs.acceptance.outputs.managed == 'true' &&
       needs.acceptance.outputs.plan != ''
-    runs-on: product-pair-macos
+    runs-on:
+      group: product-pair
+      labels: product-pair-macos
     timeout-minutes: 110
     env:
       PAIR_ROLE: A
+      PAIR_MANAGED: 'true'
       PAIR_PLAN_DIGEST: ${{ needs.acceptance.outputs.digest }}
       MOBE_NETWORK_ISOLATED: '1'
       MOBE_SERVICE_AUTOINSTALL: '0'
@@ -359,10 +387,13 @@ jobs:
     name: managed (B)
     needs: acceptance
     if: *managed-condition
-    runs-on: product-pair-linux
+    runs-on:
+      group: product-pair
+      labels: product-pair-linux
     timeout-minutes: 110
     env:
       PAIR_ROLE: B
+      PAIR_MANAGED: 'true'
       PAIR_PLAN_DIGEST: ${{ needs.acceptance.outputs.digest }}
       MOBE_NETWORK_ISOLATED: '1'
       MOBE_SERVICE_AUTOINSTALL: '0'
@@ -376,8 +407,9 @@ jobs:
     timeout-minutes: 10
     env:
       PAIR_PLAN_DIGEST: ${{ needs.acceptance.outputs.digest }}
+      PAIR_MANAGED: ${{ needs.acceptance.outputs.managed || 'false' }}
       PAIR_JOBS_RESULT: >-
-        ${{ inputs.managed_pair &&
+        ${{ needs.acceptance.outputs.managed == 'true' &&
         (needs.managed-macos.result == 'success' && needs.managed-linux.result == 'success' && 'success' || 'failure') ||
         needs.devices.result }}
     steps:

@@ -255,7 +255,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
                     );
                     if still_same {
                         self.purge_revoked_host_locked(&mut guard, target_host, mapped.clone())?;
-                    } else if self.config.single_host {
+                    } else {
                         return Err(BridgeError::not_dispatched(
                             "BACKEND_CONNECTION_RETIRED",
                             "backend connection changed while opening stream",
@@ -281,12 +281,10 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
                 "backend connection changed while opening stream",
             ));
         }
-        if self.config.single_host {
-            if let Err(error) = self.session_bearer(&mut guard, target_host) {
-                drop(guard);
-                event_stream.close();
-                return Err(error);
-            }
+        if let Err(error) = self.session_bearer(&mut guard, target_host) {
+            drop(guard);
+            event_stream.close();
+            return Err(error);
         }
         let mut streams = self.lock_streams();
         match streams.insert_single(open_epoch, event_stream) {

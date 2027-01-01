@@ -30,8 +30,8 @@ Decision notes (plan slice RM1, R13, R15):
   the queue rows of the cell the record lacks (``merged_read``); the cell's
   thread key and legacy id come from the queue head, else from the record.
   ``conversations.list`` folds record heads into the queue heads
-  (``merge_head_sets``).  Both publish ``recordAvailable``: false when the
-  record could not be read and the answer is the queue alone.
+  (``merge_head_sets``). Both publish ``recordAvailable`` as false when
+  a record read fails. The list still includes heads from readable cells.
 - ``conversations.history`` entries carry ``messageClass`` in every mode,
   the no-mode page included (``classed``).
 - (plan slice S2) A record placeholder whose body the queue no longer

@@ -53,7 +53,7 @@ export async function openRail(user: ReturnType<typeof userEvent.setup>, name: s
   const switcher = screen.getByRole('group', { name: '切换组织' });
   const current = within(switcher).getAllByRole('listitem').find(row => row.querySelector('[aria-current="true"]'));
   if (!current) throw new Error('No selected organization');
-  await user.click(within(current).getByRole('button', { name: /^组织名册/ }));
+  await user.click(within(current).getByRole('button', { name: /^(?:组织名册 · |查看 )/ }));
   await waitFor(() => expect(switcher).not.toBeInTheDocument());
   await user.click(await screen.findByRole('tab', { name: '概览' }));
 }

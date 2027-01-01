@@ -199,6 +199,9 @@ fn successful_call_with_closed_session_publishes_bridge_transport_error() {
         skew_notice: None,
         last_reconcile: None,
     };
+    let snapshot = json!(super::snapshot_state(&guard));
+    assert_eq!(snapshot["status"], "connected");
+    assert!(snapshot.get("bindingScope").is_none());
 
     controller
         .sync_after_success_locked(&mut guard, target_host, 1, 0)

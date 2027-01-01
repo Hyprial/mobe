@@ -54,6 +54,10 @@
   border-radius: var(--ui-radius-xs);
 }
 
+.first-use-welcome__tagline {
+  font-weight: var(--ui-weight-regular);
+}
+
 .first-use-welcome__tagline,
 .first-use-welcome__body,
 .first-use-welcome__cue,

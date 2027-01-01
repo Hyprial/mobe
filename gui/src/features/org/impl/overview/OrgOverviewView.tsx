@@ -41,10 +41,13 @@ function Title({ org }: { readonly org: OverviewOrg }) {
 
 function TabBody({ controller }: { readonly controller: OrgOverviewController }) {
   const { model, avatars } = controller;
+  if (model.status === 'revoked') return null;
   switch (model.tab) {
     case 'members':
       return (
         <MembersTab
+          key={model.org?.id}
+          orgName={model.org?.name ?? ''}
           people={model.people ?? []}
           avatars={avatars}
           onMessage={controller.onMessage}
@@ -62,6 +65,10 @@ function TabBody({ controller }: { readonly controller: OrgOverviewController })
       return model.invite && model.org ? (
         <InvitesTab key={controller.currentOrgId} invite={model.invite} orgId={model.org.id} orgName={model.org.name}
           onManageRequests={controller.onManageRequests} />
+      ) : controller.identityIssue ? (
+        <Notice tone="warning" action={{ label: '重新读取', onClick: controller.onRetry }}>
+          {controller.identityIssue}
+        </Notice>
       ) : null;
     default:
       return (
@@ -121,12 +128,11 @@ function Body({ controller }: { readonly controller: OrgOverviewController }): R
             className="org-overview__tabs"
           />
           <section className="org-overview__panel" role="tabpanel" aria-label={ORG_TAB_LABELS[model.tab]} data-org-section={model.tab}>
-            {controller.onMessage && (model.tab === 'overview' || model.tab === 'members') &&
-              (model.people?.some(person => person.target === undefined) ||
-                (model.people === null && controller.identityIssue)) && (
+            {(model.tab === 'overview' || model.tab === 'members') &&
+              (controller.identityIssue || (controller.onMessage && model.people?.some(person => person.target === undefined))) && (
                 <MemberChatRecovery
                   state={controller.identityRetry}
-                  issue={controller.identityIssue}
+                  issue={controller.identityIssue && model.people ? `旧名单，仅供查看。${controller.identityIssue}` : controller.identityIssue}
                   onRetry={controller.onRetry}
                 />
               )}
@@ -145,21 +151,23 @@ export interface OrgOverviewViewProps {
 export function OrgOverviewView({ controller, notice }: OrgOverviewViewProps) {
   const { model } = controller;
   const org = model.org;
+  const headerInvite = model.tab === 'members' ? undefined : controller.onInvite;
   return (
     <ShellPage
       title={org ? <Title org={org} /> : '组织'}
-      actions={(model.tab === 'overview' && controller.onManage) || controller.onInvite ? (
+      actions={(model.tab === 'overview' && controller.onManage) || headerInvite ? (
         <>
           {model.tab === 'overview' && controller.onManage ? (
             <Button variant="secondary" size="sm" onClick={controller.onManage}>编辑组织</Button>
           ) : null}
-          {controller.onInvite ? <Button variant="primary" size="sm" onClick={controller.onInvite}>邀请成员</Button> : null}
+          {headerInvite ? <Button variant="primary" size="sm" onClick={headerInvite}>邀请成员</Button> : null}
         </>
       ) : undefined}
       className="org-overview"
     >
-      <div className="org-overview__body" data-page="org">
-        {notice}
+      {controller.checking ? <LoadingState title="正在核对组织成员资格" /> : null}
+      <div className="org-overview__body" data-page="org" hidden={controller.checking} inert={controller.checking}>
+        {model.status === 'revoked' ? null : notice}
         <Body controller={controller} />
       </div>
     </ShellPage>
