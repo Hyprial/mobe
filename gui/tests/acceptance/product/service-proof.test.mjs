@@ -420,3 +420,27 @@ test('a newly present send control is read with the current message, even after 
   });
   assert.deepEqual(result.enabled, [true]);
 });
+
+const voice = '<button aria-label="语音模式" class="chat-composer-float__send"></button>';
+for (const [kind, controls, states, safe] of [
+  ['voice only', voice, [], true],
+  ['disabled text send with voice', voice + '<button aria-label="发送" disabled></button>', [false], true],
+  ['text send with voice', voice + '<button aria-label="发送"></button>', [true], false],
+  ['sending in progress', '<button aria-label="发送中"></button>', [true], false],
+  ['unnamed send affordance', '<button class="chat-composer-float__send"></button>', [true], false],
+  ['continuation action', '<button aria-label="继续发送" class="chat-composer-float__send"></button>', [true], false],
+  ['text send with name from label', '<span id="send">发送</span><button aria-labelledby="send"></button>', [true], false],
+]) test('a read-only message field distinguishes voice mode and text actions: ' + kind, () => {
+  const result = renderChat(conversation + '<textarea aria-label="发消息" readonly></textarea>' +
+    controls + '</section>');
+  assert.equal(result.mounted, true);
+  assert.deepEqual(result.editable, [false]);
+  assert.deepEqual(result.enabled, states);
+  assert.equal(sendingUnavailable(result.editable, result.enabled, result.draft), safe);
+});
+
+test('voice mode alone cannot certify an editable composer as disabled', () => {
+  const result = renderChat(conversation + '<textarea aria-label="发消息"></textarea>' + voice + '</section>');
+  assert.deepEqual(result.enabled, []);
+  assert.equal(sendingUnavailable(result.editable, result.enabled, probeText), false);
+});

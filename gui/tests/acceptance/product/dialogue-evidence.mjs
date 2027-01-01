@@ -116,8 +116,9 @@ export function chatSnapshot({ owner, highlighted = false } = {}) {
   const buttons = controls('button,[role="button"],input[type="submit"]').filter(node => {
     const labels = node.getAttribute('aria-labelledby')?.split(/\s+/u)
       .map(id => document.getElementById(id)?.textContent).join(' ');
-    const name = node.getAttribute('aria-label') || labels || node.value || node.innerText;
-    return node.matches('.chat-composer-float__send') || name?.trim() === '发送';
+    const name = (node.getAttribute('aria-label') || labels || node.value || node.innerText)?.trim();
+    if (name === '语音模式') return false;
+    return node.matches('.chat-composer-float__send') || name === '发送' || name === '发送中';
   });
   const disabled = node => node.matches(':disabled') || Boolean(node.closest('[aria-disabled="true"]'));
   return {
