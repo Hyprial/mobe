@@ -11,6 +11,30 @@ const protocols: ReadonlyArray<{ value: Custom['protocol']; label: string }> = [
   { value: 'decide', label: 'System One' },
 ];
 
+function endpointError(value: string): string {
+  const host = '请在协议后补全域名或 IP 地址。';
+  const format = '请填写 HTTPS 地址或本机回环服务地址。';
+  if (!value) return host;
+  if (!/^https?:\/\//i.test(value)) return format;
+  const authority = value.slice(value.indexOf('//') + 2).split(/[/?#]/, 1)[0];
+  if (!authority || authority.startsWith(':')) return host;
+  if (/[?#@\\\s]/.test(value) || authority.includes('%')) return '请移除地址中的账号、空格、查询参数或片段。';
+  const suffix = authority.startsWith('[') ? authority.slice(authority.indexOf(']') + 1) : authority;
+  const colon = suffix.indexOf(':');
+  if (colon >= 0) {
+    const port = suffix.slice(colon + 1);
+    if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) return '端口必须是 1 到 65535 的整数。';
+  }
+  try {
+    const url = new URL(value);
+    if (!url.hostname) return host;
+    if (url.protocol === 'https:' || url.hostname === '[::1]') return '';
+    return /^127(?:\.\d{1,3}){3}$/.test(url.hostname) && authority.split(':')[0] === url.hostname ? '' : format;
+  } catch {
+    return host;
+  }
+}
+
 export function CustomProvider({ configured, onClose, onSubmit }: {
   readonly configured: ReadonlySet<string>;
   readonly onClose: () => void;
@@ -19,6 +43,7 @@ export function CustomProvider({ configured, onClose, onSubmit }: {
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const [addressError, setAddressError] = useState('');
   const [error, setError] = useState('');
   const [protocol, setProtocol] = useState<Custom['protocol']>('chat');
   const close = () => {
@@ -41,8 +66,11 @@ export function CustomProvider({ configured, onClose, onSubmit }: {
       setError('此 ID 已存在，请改用其他 ID。');
       return;
     }
-    if (!/^https?:\/\//.test(baseUrl) || /[?#@\\\s]/.test(baseUrl)) {
-      setError('请填写 HTTPS 地址或本机回环服务地址，移除账号、查询参数和片段。');
+    const problem = endpointError(baseUrl);
+    setAddressError(problem);
+    if (problem) {
+      form.current.querySelector<HTMLInputElement>('[name=baseUrl]')?.focus();
+      setError('');
       return;
     }
     const secret = input.current.value.trim();
@@ -63,8 +91,8 @@ export function CustomProvider({ configured, onClose, onSubmit }: {
           <Select id={id + '-api'} value={protocol} options={protocols}
             onValueChange={(value) => { const option = protocols.find((p) => p.value === value); if (option) setProtocol(option.value); }} />
         </Field>
-        <Field label="Base URL" htmlFor={id + '-base'} hint="仅限 HTTPS 或本机回环地址。请先确认这是可信的模型服务，再输入密钥。">
-          <input id={id + '-base'} name="baseUrl" className="ui-input" autoComplete="off" spellCheck={false} maxLength={512} />
+        <Field label="Base URL" error={addressError} htmlFor={id + '-base'} hint="仅限 HTTPS 或本机回环地址。请先确认这是可信的模型服务，再输入密钥。">
+          <input id={id + '-base'} name="baseUrl" onChange={() => setAddressError('')} className="ui-input" autoComplete="off" spellCheck={false} maxLength={512} />
         </Field>
         <Field label="API 密钥" htmlFor={id + '-secret'} hint="本地服务可不填。">
           <input id={id + '-secret'} ref={input} className="ui-input" type="password" autoComplete="new-password" />

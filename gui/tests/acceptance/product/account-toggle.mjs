@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
-import { available, monitorOriginal, waitKeyResult, disabledOutcome, fixture, keyForLabel, recheckDisabled, verifyAgentSend, verifyNoResend, verifyReadOnly, writes } from './support/agent-coverage.mjs';
+import { reviewDisable, monitorOriginal, waitKeyResult, disabledOutcome, fixture, keyForLabel, recheckDisabled, verifyAgentSend, verifyNoResend, verifyReadOnly, writes } from './support/agent-coverage.mjs';
 import { question, state, verifyBinding } from './support/agents.mjs';
 import { button, submit, token } from './support/chat.mjs';
 import { receipt, run, Unavailable } from './support/runtime.mjs';
@@ -25,11 +25,17 @@ async function directory(page) {
   await keys(page).first().waitFor();
 }
 
-async function change(view, control, item, scope, enabled) {
+async function change(view, control, item, scope, enabled, keyId) {
   const since = view.calls.length;
   assert.equal(await item.isChecked(), !enabled);
-  await item.click();
-  const { params } = await receipt(view.calls, 'user.provider.setEnabled', since);
+  let params;
+  if (enabled) {
+    await item.click();
+    ({ params } = await receipt(view.calls, 'user.provider.setEnabled', since));
+    assert.equal(params.impactVersion, undefined);
+  } else {
+    params = await reviewDisable(view, item, { provider, scope, ...(keyId ? { keyId } : {}) });
+  }
   assert.equal(params.provider, provider);
   assert.equal(params.scope, scope);
   assert.equal(params.enabled, enabled);
@@ -55,21 +61,36 @@ await run({
     assert.equal(new Set(original.keys.map(k => k.keyId)).size, 2);
     assert.ok(original.keys.every(k => k.enabled));
     await probe('dependencies', async () => {
-      const list = await available(button(page, '使用此账号的 Agent').first());
-      await list.click();
-      await page.getByText('Code', { exact: true }).first().waitFor();
-      await page.reload();
-      await directory(page);
+      const before = view.calls.length;
+      const labels = page.locator('.model-credential').filter({ has: keys(page) }).locator('.model-credential__id');
+      const originalLabels = await labels.allInnerTexts();
+      assert.equal(originalLabels.length, 2);
+      await reviewDisable(view, toggle(page), { provider, scope: 'provider' }, async (dialog, result) => {
+        const model = binding.binding.configuration.model;
+        assert.ok(result.affected.some(row => row.agentId === agent.agentId &&
+          row.member === binding.member && row.model === model));
+        await dialog.getByRole('listitem').filter({ hasText: [agent.agentId, binding.member, model].join(' · ') }).waitFor();
+      });
+      await keys(page).first().waitFor();
+      assert.deepEqual(await labels.allInnerTexts(), originalLabels);
+      assert.equal(await toggle(page).isChecked(), true);
+      assert.deepEqual(await read(control), original);
+      verifyReadOnly(view.calls.slice(before));
     });
     await probe('last-key', async () => {
-      const disabled = await change(view, control, keys(page).first(), 'key', false);
+      const first = page.locator('.model-credential').filter({ has: keys(page) }).first();
+      const keyId = keyForLabel(original.keys, await first.locator('.model-credential__id').innerText());
+      const disabled = await change(view, control, first.getByRole('switch'), 'key', false, keyId);
       try {
         const remaining = page.getByRole('switch', { name: /切换 mobe-e2e-local Key/, checked: true });
-        await remaining.waitFor();
+        await waitFor(async () => await remaining.count() === 1, 'one enabled Key after refresh');
         assert.equal(await remaining.count(), 1);
         if (!await remaining.isDisabled()) {
-          await remaining.click();
-          await page.getByText(/最后一|正在使用|仍在使用/).first().waitFor();
+          const other = original.keys.find(key => key.keyId !== disabled);
+          await reviewDisable(view, remaining, { provider, scope: 'key', keyId: other.keyId }, async (dialog, result) => {
+            assert.equal(result.lastEnabled, 'yes');
+            await dialog.getByText('这是该服务商最后一个启用的凭据。', { exact: true }).waitFor();
+          });
         }
         const current = await read(control);
         assert.deepEqual(current.keys.filter(k => k.enabled).map(k => k.keyId),

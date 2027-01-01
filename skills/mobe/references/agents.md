@@ -10,10 +10,25 @@ Two kinds of model access exist. A **device model account** is a provider accoun
 mobe provider list --json
 mobe provider login PROVIDER --subscription
 mobe provider login PROVIDER --stdin --json
-mobe provider logout PROVIDER --key-id KEY_REF --yes --json
+mobe provider disable PROVIDER --key-id KEY_REF --dry-run --json
+mobe provider logout PROVIDER --key-id KEY_REF --dry-run --json
 ```
 
 `list` shows the configured providers and the references used by `logout`. With `--subscription`, mobe shows a link and a code; the user completes the sign-in in the browser. With `--stdin`, the user pipes one key line from a non-interactive source; never put a key in argv, chat or terminal history. For a subscription account, use `--account-id ACCOUNT_REF` with `logout` instead of `--key-id`. The provider names come from the device, not from this skill; use the names `list` and `login --help` show. `mobe provider` is not `mobe agent provider` (below).
+
+## Check local Agent impact before changing access
+
+Use the exact target from `list`. To disable an entire provider, replace `--key-id KEY_REF` with `--provider-wide`. For subscription logout use `--account-id ACCOUNT_REF`. Never broaden the target when disabling one subscription is unsupported.
+
+Run the matching dry run first. Explain `affected` and `possible` separately, including members and models. Flag the last enabled entry and any incomplete results. If the main Agent appears, warn that it may stop answering and the user may need to switch its model manually. Stop on a refusal. Ask for explicit consent before making a change. Keep the action, target and exact `impactVersion` from that preview.
+
+```text
+mobe provider disable PROVIDER --key-id KEY_REF --impact-version VERSION --yes --json
+mobe provider logout PROVIDER --key-id KEY_REF --impact-version VERSION --yes --json
+mobe provider enable PROVIDER --key-id KEY_REF --yes --json
+```
+
+Enable only after describing the scope and obtaining consent. Enabling has no preview. For `PREVIEW_STALE`, preview again and ask again. Never retry a write without its version. On `SUBMIT_OUTCOME_UNKNOWN`, verify current state before taking further action. Report newly unavailable models or an unknown follow-up separately from the write outcome.
 
 ## Create or find the agent
 

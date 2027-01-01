@@ -133,6 +133,11 @@ class _WiringServicesMixin:
             membership_migration=membership_migration,
         )
 
+    def model_impact_members(self):
+        from mobe.core.app.application.model_binding.diagnostics import model_impact_members
+
+        return model_impact_members(self)
+
     def dispatch_model_action(self, action: str, params: Mapping[str, Any]) -> Any:
         from mobe.core.app.application.model_binding.configure.service import handle as operate
 

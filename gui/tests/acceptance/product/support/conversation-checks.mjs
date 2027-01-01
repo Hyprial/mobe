@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { historyId } from '../../../../scripts/user-dm-acceptance.mjs';
+import { waitFor } from '../../support/home.mjs';
 
 export function checkPosted(info, expected, { params, result }, row) {
   assert.equal(params.conversationId, info.group);
@@ -20,6 +21,16 @@ export function checkPosted(info, expected, { params, result }, row) {
 export function quoteRow(item) {
   const shown = node => Boolean(node?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
     node.getBoundingClientRect().width && node.getBoundingClientRect().height);
+  const stream = item.closest('.chat-stream');
+  const visibleMention = node => {
+    if (!stream || !shown(node)) return false;
+    const rect = node.getBoundingClientRect();
+    const box = stream.getBoundingClientRect();
+    const left = box.left + stream.clientLeft;
+    const top = box.top + stream.clientTop;
+    return Math.max(rect.left, left, 0) < Math.min(rect.right, left + stream.clientWidth, innerWidth) &&
+      Math.max(rect.top, top, 0) < Math.min(rect.bottom, top + stream.clientHeight, innerHeight);
+  };
   const body = item.querySelector('.chat-message__bubble');
   const buttons = [...item.querySelectorAll('.chat-message__quote')];
   const author = node => node.querySelector('.chat-message__quote-author');
@@ -27,6 +38,8 @@ export function quoteRow(item) {
   return {
     rendered: {
       body: shown(body) ? body.innerText : null,
+      mentions: [...item.querySelectorAll('.chat-message__bubble > .chat-message__mention')]
+        .map(node => visibleMention(node) ? node.textContent : null),
       button: buttons.every(shown),
       author: buttons.every(node => shown(author(node))),
       excerpt: buttons.every(node => shown(excerpt(node))),
@@ -37,8 +50,9 @@ export function quoteRow(item) {
   };
 }
 
-export function checkQuotePreview(previews, quote, name, rendered, text) {
+export function checkQuotePreview(previews, quote, name, rendered, text, mentions = []) {
   assert.equal(rendered.body, text);
+  assert.deepEqual(rendered.mentions ?? [], mentions);
   if (quote) assert.ok(rendered.button && rendered.author && rendered.excerpt);
   assert.deepEqual(previews, quote
     ? [{ id: quote.messageId, name, excerpt: quote.excerpt }]
@@ -62,6 +76,10 @@ export function receivedPage(info, side, calls, receipt) {
 const marks = (calls, group, id) => calls.filter(c => c.method === 'conversations.read.mark' &&
   c.params.conversationId === group && c.params.throughMessageId === id);
 
+export function unreadCount(badge) {
+  return badge.querySelector(':scope > [aria-hidden="true"]')?.textContent.trim();
+}
+
 export function beforeOpen(calls, group, id) {
   assert.equal(marks(calls, group, id).length, 0);
   return calls.length;
@@ -69,6 +87,27 @@ export function beforeOpen(calls, group, id) {
 
 export function watchRead(button, { group, id }) {
   const events = [];
+  const only = (root, selector) => {
+    const all = root?.querySelectorAll(selector);
+    return all?.length === 1 ? all[0] : null;
+  };
+  const visible = () => {
+    const selected = only(document, 'nav[data-recents="ready"] [data-conversation-id] button[aria-current="true"]');
+    if (selected?.closest('[data-conversation-id]')?.dataset.conversationId !== group) return false;
+    const chat = only(document, 'section[data-page="chat"]');
+    if (chat?.dataset.chatKind !== 'group') return false;
+    const stream = only(chat, '.chat-stream');
+    const row = only(chat, 'li[data-message-id="' + CSS.escape(id) + '"]');
+    if (!row || !stream?.contains(row)) return false;
+    const bubble = only(row, '.chat-message__bubble');
+    if (!bubble?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const rect = bubble.getBoundingClientRect();
+    const box = stream.getBoundingClientRect();
+    const left = box.left + stream.clientLeft;
+    const top = box.top + stream.clientTop;
+    return Math.max(rect.left, left, 0) < Math.min(rect.right, left + stream.clientWidth, innerWidth) &&
+      Math.max(rect.top, top, 0) < Math.min(rect.bottom, top + stream.clientHeight, innerHeight);
+  };
   const click = event => {
     if (event.isTrusted && event.composedPath().includes(button)) events.push('click');
   };
@@ -79,12 +118,7 @@ export function watchRead(button, { group, id }) {
       init?.method === 'POST' && typeof init.body === 'string') {
       const params = JSON.parse(init.body);
       if (params.conversationId === group && params.throughMessageId === id) {
-        const bubble = document.querySelector('section[data-page="chat"] li[data-message-id="' +
-          CSS.escape(id) + '"] .chat-message__bubble');
-        const rect = bubble?.getBoundingClientRect();
-        if (bubble?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
-          rect.width && rect.height && rect.bottom > 0 && rect.top < innerHeight &&
-          rect.right > 0 && rect.left < innerWidth) events.push('visible');
+        if (visible()) events.push('visible');
         events.push('request');
       }
     }
@@ -99,6 +133,12 @@ export function watchRead(button, { group, id }) {
       if (window.fetch === observe) window.fetch = original;
     },
   };
+}
+
+export async function finishRead(confirmed, waitForBadgeRemoval) {
+  await waitFor(confirmed, 'read through visible message');
+  await waitForBadgeRemoval();
+  assert.equal(await confirmed(), true);
 }
 
 export function readConfirmed(calls, group, id, since, events) {

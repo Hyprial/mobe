@@ -209,14 +209,12 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 - 缺口：AC-G14（mobe 让 GUI 打开指定页面）
 
 ### AC-17 停用或删除账号（旧 M5、M6）
-- mobe：删除 `mobe provider logout <服务商> --key-id <编号> | --account-id <编号> --yes`；停用缺命令
-- 确认：先列出受影响的 Agent
-- daemon：`user.provider.setEnabled`、`user.provider.logout`
-- 错误：最后一把正在使用的 Key 不能停用
-- GUI：账号行开关与删除
-- CLI：同 mobe 的命令
-- 手机：不适用
-- 缺口：AC-G10（启用与停用）、AC-G15（删除前列出受影响的 Agent）
+- mobe：`mobe provider disable|enable <服务商>` 必选 `--key-id <编号>` 或 `--provider-wide`。退出用 `mobe provider logout <服务商>`，指定一把密钥或一个订阅账号。
+- 确认：停用或退出先用 `--dry-run` 列出确定失去选择和可能受影响的本机成员，提示主 Agent 和未核实部分。明确同意后用 `--impact-version <版本> --yes` 提交。启用单独确认。
+- daemon：`user.provider.impact`、`user.provider.setEnabled`、`user.provider.logout`。预览变化拒绝写入，成功后区分新失去的模型与无法复查。
+- GUI：点击停用、删除 Key 或退出账号先显示两类成员清单和未核实部分。取消后保持原账号，确认时提交已展示的版本。版本变化需重新核对。
+- 手机：遵循有效配对设备与页面同权的裁定。旧版手机不新增方法。
+- 缺口：AC-G10、AC-G15 的真实安装包复验。
 
 ## 缺口
 
@@ -231,11 +229,11 @@ t1rd 2026-12-20 对实现的裁定（#1517，实现 #1518，决策 [d-main-agent
 | AC-G7 | 换入口只能写 cell JSON | `mobe agent entry set <Agent> <harness 名>` |
 | AC-G8 | 删除前没有预览 | `mobe agent destroy <名字> --dry-run`，同意后 `--operation-id <编号> --yes`，重置相同，见[设计](../../cli-model-select-and-preview-2026-12-22.md) |
 | AC-G9 | 没有按账号检查状态的命令 | `mobe provider check [<服务商>]` |
-| AC-G10 | 没有启用与停用账号的命令 | `mobe provider enable\|disable`，见[设计](../../provider-account-impact-2026-12-22.md) |
+| AC-G10 | 命令已接入，待实机复验 | `mobe provider enable\|disable`，见[设计](../../provider-account-impact-2026-12-22.md) |
 | AC-G11 | 没有按主 Agent 标记找到 mobe 的写法 | 本线做 `mobe agent list --main`（`agent.list` 行的 `main`）。**仍是缺口**：`main` 作为 Agent 选择符不做（会改变名为 main 的已有 Agent），作为后续可选项 |
 | AC-G12 | 没有重置命令；`destroy` 不识别主 Agent | `mobe agent reset <名字>`（经 `agent.reset.preview` / `agent.reset`，任何普通 Agent 可用）；`destroy` 对主 Agent 返回 `MAIN_AGENT_UNDELETABLE` |
 | AC-G14 | mobe 完成操作后不能让 GUI 打开指定对象或页面 | 新增，供 AC-5、AC-16 使用 |
-| AC-G15 | 删除或停用账号前不能列出受影响的 Agent | daemon 提供预览，GUI 与 CLI 共用，见[设计](../../provider-account-impact-2026-12-22.md) |
+| AC-G15 | 影响清单已接入，待实机复验 | daemon 提供预览，GUI 与 CLI 共用，见[设计](../../provider-account-impact-2026-12-22.md) |
 | AC-N1 | CLI 用 `--member`，GUI 用「附加 harness」 | 帮助文本写「附加 harness 的名字」，新命令用 `harness` |
 | AC-N2 | `agent start` 的参数叫 `harness_kind`，`agent create` 叫 `--preferred-harness` | 帮助文本统一说「harness」 |
 | AC-N3 | `agent create --provider/--model` 只是偏好 | 帮助文本说明模型以 `agent model configure` 为准 |

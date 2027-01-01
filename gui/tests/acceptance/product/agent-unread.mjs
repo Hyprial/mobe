@@ -29,7 +29,7 @@ async function existingChat(ipc) {
   return { direct, sender, owner, legacy: first.conversationId, other, anchor: anchor.messageId };
 }
 
-async function watchForeground(page, visit) {
+export async function watchForeground(page, visit) {
   const focus = await page.context().newCDPSession(page);
   try {
     await focus.send('Emulation.setFocusEmulationEnabled', { enabled: false });

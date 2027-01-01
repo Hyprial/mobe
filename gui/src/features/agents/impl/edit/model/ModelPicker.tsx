@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Icon } from '../../../../../components/primitives';
 import type { UserProviderModelsResult } from '../../../../../client/generated/types';
-import { GatewayConsent, ProviderIcon, useGatewayConsent, type ProviderAccountsApi } from '../../../../model';
-import { INVALID_CATALOG, describeCatalogFailure } from './failure';
+import {
+  GatewayConsent, INVALID_CATALOG, ProviderIcon, describeCatalogFailure, useGatewayConsent, type ProviderAccountsApi,
+} from '../../../../model';
 import type { AgentModelHarness, HarnessModelPorts } from '../../api/model-binding';
 import './model-picker.css';
 
@@ -125,6 +126,7 @@ export function ModelPicker({ harness, current, read, tools, onPick, onConfigure
               : models === null ? <p role="alert">模型目录读取失败：{failure}。</p>
                 : models.length === 0 ? <p>当前引擎没有可用模型。</p> : (
                 <>
+                  <p role="note">目录不代表模型服务在线。更换接入或重启服务后，请刷新模型并试用。</p>
                   {partial && <p role="status">部分服务商或模型的数据格式不符，已跳过。</p>}
                   {current && !models.some((item) => item.id === current) && <p>当前选择已不在可用目录中，请重新选择。</p>}
                   <div className="member-model__body">

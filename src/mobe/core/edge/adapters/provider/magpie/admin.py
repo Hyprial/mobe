@@ -52,11 +52,13 @@ def _new(path: Path) -> dict[str, str]:
     return record
 
 
-def _load(path: Path) -> dict[str, str]:
+def _load(path: Path, *, create: bool = True) -> dict[str, str]:
     try:
         data, _ = read_private_file(path, max_bytes=2048)
         record = json.loads(data)
     except FileNotFoundError:
+        if not create:
+            raise ModelProviderError("management_unavailable") from None
         return _new(path)
     except (ValueError, RecursionError):
         raise ModelProviderError("private_state_invalid") from None
@@ -117,6 +119,16 @@ class ManagementSession:
 class MagpieManagement:
     def __init__(self, provider: MagpieProvider) -> None:
         self._provider = provider
+
+    def existing_session(self) -> ManagementSession:
+        """Verify the current authority without registering a service or repairing any key."""
+        gateway, visible_models = self._provider.ready(connect_only=True)
+        record = _load(self._provider.directory / "admin.json", create=False)
+        if record["phase"] != "active":
+            raise ModelProviderError("management_unavailable")
+        pinned, _ = _verified_gateway(gateway)
+        verified, version = _verify_admin(pinned, record["secret"])
+        return ManagementSession(verified, record["secret"], version, visible_models)
 
     def ensure_admin(self) -> None:
         self._session()

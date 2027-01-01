@@ -3,7 +3,7 @@ import { openFromPlus } from '../../support/browser.mjs';
 import { waitFor } from '../../support/home.mjs';
 import { panel } from './agents.mjs';
 import { button } from './chat.mjs';
-import { fixtureFor, Unavailable } from './runtime.mjs';
+import { fixtureFor, receipt, Unavailable } from './runtime.mjs';
 
 const mutations = [
   'agent.create', 'agent.start', 'agent.stop', 'agent.cell.update', 'agent.destroy', 'agent.rename',
@@ -14,7 +14,7 @@ const mutations = [
 
 export const { fixture, connect } = fixtureFor('3330', [
   ...mutations, 'agent.destroy.preview', 'conversations.history', 'conversations.list',
-  'user.provider.models', 'agent.list',
+  'user.provider.models', 'user.provider.impact', 'agent.list',
 ]);
 export const field = (region, name) => region.getByRole('textbox', { name, exact: true });
 export const tab = (region, name) => region.getByRole('tab', { name, exact: true }).click();
@@ -310,6 +310,38 @@ export async function waitEvidence(predicate, label, timeout) {
   } catch (error) {
     if (error.message === 'timed out waiting for ' + label) throw new Unavailable(label);
     throw error;
+  }
+}
+
+export async function reviewDisable(view, item, target, inspect) {
+  const since = view.calls.length;
+  const dialog = view.page.getByRole('dialog', { name: '停用前核对影响', exact: true });
+  await item.click();
+  await dialog.waitFor();
+  try {
+    const { params, result } = await receipt(view.calls, 'user.provider.impact', since);
+    assert.deepEqual(params, { ...target, action: 'disable' });
+    for (const [field, value] of Object.entries(params)) assert.equal(result[field], value);
+    assert.equal(result.keyId, target.keyId);
+    assert.equal(result.accountId, undefined);
+    assert.equal(result.change, 'write');
+    assert.match(result.impactVersion, /^[a-f0-9]{64}$/);
+    verifyReadOnly(view.calls.slice(since));
+    if (inspect) {
+      await inspect(dialog, result);
+      return;
+    }
+    assert.equal(result.refusal, undefined);
+    await button(dialog, '确认停用').click();
+    const write = await receipt(view.calls, 'user.provider.setEnabled', since);
+    assert.deepEqual(write.params, { ...target, enabled: false, impactVersion: result.impactVersion });
+    return write.params;
+  } finally {
+    if (inspect) {
+      await button(dialog, '取消').click();
+      await dialog.waitFor({ state: 'hidden' });
+      verifyReadOnly(view.calls.slice(since));
+    }
   }
 }
 
