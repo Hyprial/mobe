@@ -495,3 +495,57 @@ for (const main of ['若要更改工作目录，请先停止 Agent', 'Agent 运�
     }
   }
 }
+
+for (const [sentence, expected] of [
+  ['当前 Agent 必须仍在运行中', false], ['当前 Agent 必须处于运行状态', false],
+  ['请保持当前 Agent 运行', false], ['当前 Agent 必须继续运行', false], ['当前 Agent 可以不停', false],
+  ['其他服务正在运行', true], ['当前 Agent 仍在运行中', true], ['其他服务无需先停止', true],
+]) for (const reversed of [true, false]) {
+  test('line wrapping preserves the whole instruction: ' + sentence + reversed, () => {
+    for (let index = 1; index < sentence.length; index++) {
+      const split = sentence.slice(0, index) + '<br>' + sentence.slice(index);
+      for (const separator of ['。', '<br>', '']) {
+        const main = '若要更改工作目录，请先停止 Agent';
+        const parts = reversed ? [split, main] : [main, split];
+        const html = directoryList + '<div role="status">' + parts.join(separator) + '</div>';
+        assert.equal(stoppedGuide(readInstructions(html, true)), expected, parts.join(separator));
+      }
+    }
+  });
+}
+
+for (const [target, permitted] of [
+  ['其他进程', false], ['其他服务', false], ['其他 Agent', false], ['别的 Agent', false],
+  ['其他进程运行', false], ['其他服务运行', false], ['其他 Agent 运行', false],
+  ['当前 Agent', true], ['当前 Agent 运行', true], ['本 Agent', true], ['Agent', true],
+]) for (const instruction of [
+  `请先停止${target}，再修改工作目录。`, `请先停止${target}后再修改工作目录。`,
+  `若要更改工作目录，请先停止${target}。`,
+]) test('the stop action applies to the current Agent: ' + instruction, () => {
+  assert.equal(stoppedGuide(instruction), permitted);
+  const marked = instruction.replace('先停止', '先停止<br>');
+  assert.equal(stoppedGuide(readInstructions(marked)), permitted);
+});
+
+for (const side of ['其他服务无需停止', '无需停止其他服务', '其他服务无需先停止', '其他服务可以继续运行', '当前 Agent 仍在运行中']) {
+  for (const main of ['请先停止 Agent 后再修改工作目录', '若要更改工作目录，请先停止 Agent']) {
+    for (const pair of [[main, side], [side, main]]) {
+      test('adjacent full statements: ' + pair.join(' / '), () => {
+        for (const separator of ['', '<br>', '。<br>']) {
+          assert.equal(stoppedGuide(readInstructions(pair.join(separator))), true);
+        }
+      });
+    }
+  }
+}
+
+for (const state of ['其他服务运行中', '其他进程运行中', '运行中', '运行期间', '运行时，工作目录只读']) {
+  const instruction = '若要更改工作目录，请先停止 Agent';
+  for (const pair of [[instruction, state], [state, instruction]]) {
+    test('complete status next to a conditional stop: ' + pair.join(' / '), () => {
+      for (const separator of ['', '<br>', '。', '，']) {
+        assert.equal(stoppedGuide(readInstructions(pair.join(separator))), true);
+      }
+    });
+  }
+}

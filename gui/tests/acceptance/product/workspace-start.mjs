@@ -39,38 +39,36 @@ export function savedWorkspace(agent, cwd, rows, running) {
     : row.status === 'offline' && row.harness === null;
 }
 
-const stopInstruction = /先\s*停止|停止\s*(?:运行\s*)?(?:Agent\s*)?[之以]?后/u;
-
+const currentAgent = '(?:(?:(?:当前|本|此|本机)的?)?Agent)';
 const anotherService = '(?:其他|其它|其余|别的)(?:服务|进程|Agent)';
-const optionalStop = '(?:无需|无须|不必|不用|不需要?|(?:可(?:以)?)?不)';
-const stopVerb = '(?:先)?停(?:止|掉|下)?';
-const unrelatedStop = new RegExp(
-  '^(?:' + optionalStop + stopVerb + anotherService + '|' + anotherService + optionalStop + stopVerb + ')$', 'iu',
+const directory = '(?:(?:当前|新的?|此|原有)?(?:工作)?(?:目录|路径))';
+const change = '(?:修改|更改|编辑|调整|切换|选择)';
+const precondition = '(?:请您?|需(?:要)?|必须|只有|仅在|在|应当?|须)?';
+const stopTarget = `(?:${currentAgent}(?:的?运行(?!中|时|期间))?|运行(?:${currentAgent})?)`;
+const afterStop = new RegExp(
+  `^${precondition}(?:先停止${stopTarget}?(?:[之以]?后)?|停止${stopTarget}?[之以]?后)` +
+  '[，,；;]?(?:然后)?请?(?:才|就|仍|方|即)?(?:能(?:够)?|可(?:以)?|允许)?再?(?:直接)?' +
+  `${change}${directory}?`, 'iu',
+);
+const beforeChange = new RegExp(
+  `^(?:若要|若需|如需|如果要|如果需要|要|想要)${change}${directory}[，,；;]?${precondition}` +
+  `先停止(?:${stopTarget}|(?=[，,。；;！!]|$))`, 'iu',
 );
 
-const otherRunning = new RegExp(
-  '^' + anotherService + '(?:也|仍)?(?:可(?:以)?|允许|能|必须|需要?|应当?|须)?(?:继续|保持|照常)?运行(?:即可)?$', 'iu',
+const optionalStop = '(?:无需|无须|不必|不用|不需要?|(?:可(?:以)?)?不)(?:先)?(?:停(?:止|掉|下)?|重启)';
+const otherServiceAdvice = new RegExp(
+  `^(?:${optionalStop}${anotherService}|${anotherService}${optionalStop}|` +
+  `${anotherService}(?:也|仍)?(?:可(?:以)?|允许|能|必须|需要?|应当?|须)?(?:继续|保持|照常)?运行(?:即可)?)`, 'iu',
 );
 const runningState = new RegExp(
-  '^(?:(?:当前|本)?Agent|' + anotherService + ')?(?:当前|目前)?' +
-  '(?:运行(?:中|时|期间)|(?:还|仍|正|已|已经)?在运行中?|(?:正|仍|还)?处于运行(?:中|状态))$', 'iu',
+  `^(?:${currentAgent}|${anotherService})?(?:当前|目前)?` +
+  '(?:运行(?:中|时|期间)|(?:还|仍|正|已|已经)?在运行中?|(?:正|仍|还)?处于运行(?:中|状态))', 'iu',
 );
-
-function conflictingAdvice(part) {
-  if (unrelatedStop.test(part) || otherRunning.test(part) || runningState.test(part)) return false;
-  return /停|运行/u.test(part);
-}
-
-const readOnlyState = /^(?:(?:当前|本)?Agent)?(?:运行[中时]|运行期间)?(?:当前)?(?:工作)?(?:目录|路径)(?:为?只读|不可编辑)$/iu;
-const deniedChange = /^(?:(?:当前|本)?Agent)?(?:运行[中时]|运行期间)(?:不能|无法|不可以?|不允许|未允许|无权|禁止|不支持)(?:直接|立即|马上)?(?:修改|更改|编辑|调整|切换|选择)(?:当前)?(?:工作)?(?:目录|路径)$/iu;
-const requestedChange = /^(?:若要|若需|如需|如果要|如果需要|要|想要)(?:修改|更改|编辑|调整|切换|选择)(?:当前)?(?:工作)?(?:目录|路径)$/u;
-
-function reversesChange(sentence) {
-  const state = sentence.replace(/[，,]/gu, '');
-  if (readOnlyState.test(state) || deniedChange.test(state)) return false;
-  return sentence.split(/[，,]/u).some(part => !readOnlyState.test(part) && !deniedChange.test(part) &&
-    (conflictingAdvice(part) || /目录|路径|修改|更改|编辑|调整|切换|选择/u.test(part)));
-}
+const readOnly = new RegExp(`^${directory}(?:为?只读|不可编辑)`, 'u');
+const deniedChange = new RegExp(
+  `^${currentAgent}?(?:运行[中时]|运行期间)[，,]?(?:不能|无法|不可以?|不允许|未允许|无权|禁止|不支持)` +
+  `(?:直接|立即|马上)?${change}${directory}`, 'iu',
+);
 
 export function workspaceGuidance(region) {
   const shown = node => node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
@@ -89,7 +87,7 @@ export function workspaceGuidance(region) {
       return box?.checkVisibility({ checkOpacity: true }) ? node.textContent : '';
     }
     if (node.nodeType !== 1) return '';
-    if (node.matches('br')) return shown(node) ? '。' : '';
+    if (node.matches('br')) return shown(node) ? '\n' : '';
     if (getComputedStyle(node).display !== 'contents') {
       if (!node.checkVisibility({ checkOpacity: true })) return '';
       const rect = node.getBoundingClientRect();
@@ -114,61 +112,23 @@ export function workspaceGuidance(region) {
   return description.map(text).join('');
 }
 
-function independentState(clause) {
-  const state = clause.replace(/[，,]/gu, '');
-  return runningState.test(clause) || otherRunning.test(clause) || unrelatedStop.test(clause) ||
-    readOnlyState.test(state) || deniedChange.test(state);
-}
-
-function separateState(sentence) {
-  const stop = stopInstruction.exec(sentence);
-  if (!stop || unrelatedStop.test(sentence)) return sentence;
-  let first = 0;
-  let last = sentence.length;
-  for (let i = stop.index; i > 0; i--) {
-    if (independentState(sentence.slice(0, i))) {
-      first = i;
-      break;
-    }
-  }
-  for (let i = stop.index + stop[0].length; i < sentence.length; i++) {
-    if (independentState(sentence.slice(i))) {
-      last = i;
-      break;
-    }
-  }
-  const main = sentence.slice(first, last).replace(/^[，,]+|[，,]+$/gu, '');
-  return [sentence.slice(0, first), main, sentence.slice(last)].filter(Boolean).join('。');
-}
-
 export function stoppedGuide(text) {
-  const value = text?.replace(/\s+/gu, '').replace(/[^。；;！!]+/gu, separateState).replace(/。+/gu, '。');
-  if (!value || !/(?:目录|路径)/u.test(value)) return false;
-  const target = value.replace(/[^，,。；;！!]+/gu, part => unrelatedStop.test(part) ? ' '.repeat(part.length) : part);
-  const stop = stopInstruction.exec(target);
-  if (!stop) return false;
-  const before = value.slice(0, stop.index);
-  const prefix = before.split(/[。；;！!]/u);
-  const lead = prefix.pop();
-  const parts = lead.split(/[，,]/u);
-  const context = parts.pop();
-  if (!/^(?:请您?|需(?:要)?|必须|只有|仅在|在|应当?|须|Agent|工作目录只读)?$/u.test(context) &&
-    !requestedChange.test(context)) return false;
-  if (requestedChange.test(parts.at(-1))) parts.pop();
-  if (prefix.some(reversesChange) || reversesChange(parts.join('，'))) return false;
-  const next = value.slice(stop.index + stop[0].length);
-  const [actionClause, ...rest] = next.split(/[。！!]/u);
-  if (rest.some(reversesChange)) return false;
-  const step = actionClause.split(/[，,；;]/u).filter(part => !independentState(part)).join('，');
-  if (/^(?:运行)?(?:Agent)?$/u.test(step)) {
-    const clause = before.replace(/(?:请您?|需要?|必须)?$/u, '').replace(/[，,；;]$/u, '').split(/[，,。；;！!]/u).at(-1);
-    return requestedChange.test(clause);
+  let rest = text?.replace(/\s+/gu, '');
+  if (!rest || !/(?:目录|路径)/u.test(rest)) return false;
+  let instructed = false;
+  while (rest) {
+    const instruction = afterStop.exec(rest) ?? beforeChange.exec(rest);
+    if (instruction) {
+      instructed = true;
+      rest = rest.slice(instruction[0].length);
+      continue;
+    }
+    const context = /^[，,。；;！!]+/u.exec(rest) ?? deniedChange.exec(rest) ?? readOnly.exec(rest) ??
+      runningState.exec(rest) ?? otherServiceAdvice.exec(rest);
+    if (!context) return false;
+    rest = rest.slice(context[0].length);
   }
-  const instruction = step
-    .replace(/^(?:运行)?(?:Agent)?(?:[之以]?后)?[，,；;]?(?:然后)?(?:请)?/u, '')
-    .replace(/^(?:才|就|仍|方|即)?(?:能(?:够)?|可(?:以)?|允许)?(?:再)?(?:直接)?/u, '');
-  const action = /^(?:修改|更改|编辑|调整|切换|选择)((?:当前|新的?|此|原有)?(?:工作)?(?:目录|路径))?$/u.exec(instruction);
-  return !!action && (!!action[1] || /(?:目录|路径)/u.test(before));
+  return instructed;
 }
 
 async function request(ipc, method, params) {
