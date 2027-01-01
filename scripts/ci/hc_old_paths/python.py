@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import re
+import warnings
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -44,12 +46,13 @@ UNTYPED_E2E_COMMANDS = {
 }
 HISTORICAL_ARGV = 'contract/e2e/_upgrade_continuity/channel_probe.py'
 AGENT_CLI = CLI + 'commands/agent/'
+UNKNOWN_ITEM = ast.Name()
 
 
 class Container:
     """Identity of a mutable value independently of its current contents."""
 
-    def __init__(self, kind: type[tuple] | type[MappingValue] | None):
+    def __init__(self, kind: type[ast.Tuple] | type[tuple] | type[MappingValue] | None):
         self.kind = kind
 
 
@@ -72,12 +75,26 @@ class MappingValue:
 Contents = tuple | MappingValue | None
 
 
+def common_reference(left: Reference, right: Reference) -> Reference:
+    if left is right or (isinstance(left, ast.Constant) and isinstance(right, ast.Constant)
+                         and type(left.value) is type(right.value) and left.value == right.value):
+        return left
+    if isinstance(left, ast.Name) and isinstance(right, ast.Name) and left.id == right.id:
+        return left
+    return None
+
+
 def common_contents(left: Contents, right: Contents, join_reference) -> Contents:
     if isinstance(left, MappingValue) and isinstance(right, MappingValue):
         fields = {key: join_reference(left.fields[key], right.fields[key]) for key in left.fields.keys() & right.fields.keys()}
         return MappingValue(fields, left.unknown_keys or right.unknown_keys or left.fields.keys() != right.fields.keys())
-    if isinstance(left, tuple) and isinstance(right, tuple) and len(left) == len(right):
-        return tuple(a if a == b else None for a, b in zip(left, right, strict=True))
+    if isinstance(left, tuple) and isinstance(right, tuple):
+        common = []
+        for a, b in zip(left, right):
+            if a is UNKNOWN_ITEM or b is UNKNOWN_ITEM:
+                return (*common, UNKNOWN_ITEM)
+            common.append(join_reference(a, b))
+        return tuple(common) if len(left) == len(right) else (*common, UNKNOWN_ITEM)
     return None
 
 
@@ -110,12 +127,27 @@ class PythonSurface(ast.NodeVisitor):
         self.live['agent tui registration'] = len(self.agent_roots & self.agent_tuis)
 
     def value(self, node: ast.AST | None) -> object:
+        if isinstance(node, ast.Subscript):
+            return self.resolved(self.dereference(node))
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return self.resolved(self.reference(node))
+        if isinstance(node, ast.Name) and isinstance(reference := self.dereference(node), Container):
+            return self.resolved(reference)
         names = {}
         for frame in self.values:
             for name, (reference, value) in frame.items():
                 contents = self.contents.get(reference) if isinstance(reference, Container) else None
-                names[name] = contents if isinstance(contents, tuple) else value
+                names[name] = self.resolved(reference) if isinstance(contents, tuple) else value
         return literal(node, names)
+
+    def annotation_name(self, node: ast.AST | None) -> str:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            text = node.value.strip()
+            if re.fullmatch(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*', text):
+                first, sep, rest = text.partition('.')
+                return self.aliases.get(first, first) + sep + rest
+        return self.name(node)
+
     def name(self, node: ast.AST | None) -> str:
         name = dotted(node)
         first, sep, rest = name.partition('.')
@@ -152,11 +184,11 @@ class PythonSurface(ast.NodeVisitor):
         annotations: dict[str, dict[str, ast.AnnAssign]] = defaultdict(dict)
         for statement in body:
             if isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
-                annotations[statement.target.id][self.name(statement.annotation)] = statement
+                annotations[statement.target.id][self.annotation_name(statement.annotation)] = statement
             elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)) and (receiver := self.instance_receiver(statement)):
                 for item in local_nodes(statement.body):
                     if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Attribute) and dotted(item.target.value) == receiver:
-                        annotations[item.target.attr][self.name(item.annotation)] = item
+                        annotations[item.target.attr][self.annotation_name(item.annotation)] = item
         fields = {}
         for name, types in annotations.items():
             if len(types) == 1 and (annotation := next(iter(types))) in E2E_DAEMONS:
@@ -190,7 +222,7 @@ class PythonSurface(ast.NodeVisitor):
         for parameter in parameters:
             if parameter is not None:
                 inputs[parameter.arg] = (parameter, None)
-                self.instances[parameter] = self.name(parameter.annotation)
+                self.instances[parameter] = self.annotation_name(parameter.annotation)
         outer = self.snapshot()
         self.aliases.update({name: name for name in inputs})
         self.values.append(inputs)
@@ -205,6 +237,15 @@ class PythonSurface(ast.NodeVisitor):
         if isinstance(target, (ast.Name, ast.Attribute)):
             name = dotted(target)
             return next((frame[name][0] for frame in reversed(self.values) if name in frame), None)
+        if isinstance(target, ast.Subscript):
+            base = self.dereference(target.value)
+            items = self.contents.get(base) if isinstance(base, Container) else None
+            key = self.value(target.slice)
+            if isinstance(items, MappingValue) and isinstance(key, str):
+                return items.fields.get(key)
+            if isinstance(items, tuple) and (index := self.sequence_index(items, key)) is not None:
+                return items[index]
+            return None
         if isinstance(target, ast.IfExp) and isinstance(condition := self.value(target.test), bool):
             return self.dereference(target.body if condition else target.orelse)
         if isinstance(target, ast.AST):
@@ -213,9 +254,68 @@ class PythonSurface(ast.NodeVisitor):
                 return origin
         return target
 
-    def allocate(self, node: ast.AST, contents: Contents) -> None:
-        origin = self.origins.setdefault(node, Container(MappingValue if isinstance(node, (ast.Dict, ast.Call)) else tuple))
+    @staticmethod
+    def sequence_index(items: tuple, key: object) -> int | None:
+        if type(key) is not int or not -len(items) <= key < len(items):
+            return None
+        if UNKNOWN_ITEM in items and (key < 0 or key >= items.index(UNKNOWN_ITEM)):
+            return None
+        return key % len(items)
+
+    def reference(self, node: ast.AST | None) -> Reference:
+        origin = self.dereference(node)
+        if isinstance(origin, (Container, ast.Constant)) or isinstance(origin, ast.Name) and self.name(origin) in MOBE_CLI_APPS:
+            return origin
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return self.allocate(node, self.expand(node.elts))
+        if isinstance(node, ast.Dict) or isinstance(node, ast.Call) and self.name(node.func) in {'dict', 'builtins.dict'}:
+            return self.allocate(node, self.mapping_value(node))
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left, right = self.reference(node.left), self.reference(node.right)
+            if isinstance(left, Container) and isinstance(right, Container) and left.kind is right.kind:
+                first, second = self.contents[left], self.contents[right]
+                if isinstance(first, tuple) and isinstance(second, tuple):
+                    kind = ast.Tuple if left.kind is ast.Tuple else tuple
+                    return self.allocate(node, first + second, kind=kind)
+        name = self.name(node.func if isinstance(node, ast.Call) else node)
+        if name in MOBE_CLI_APPS:
+            return ast.Name(id=name)
+        value = self.value(node)
+        return ast.Constant(value) if value is not None else None
+
+    def expand(self, nodes: list[ast.expr]) -> tuple:
+        items = []
+        for node in nodes:
+            if isinstance(node, ast.Starred):
+                reference = self.reference(node.value)
+                contents = self.contents.get(reference) if isinstance(reference, Container) else None
+                if isinstance(contents, tuple):
+                    items.extend(contents)
+                elif isinstance(reference, ast.Constant) and isinstance(reference.value, str):
+                    items.extend(ast.Constant(char) for char in reference.value)
+                else:
+                    items.append(UNKNOWN_ITEM)
+            else:
+                items.append(self.reference(node))
+        return tuple(items)
+
+    def resolved(self, reference: Reference, depth: int = 0) -> object:
+        if reference is UNKNOWN_ITEM:
+            return UNKNOWN_SPREAD
+        if isinstance(reference, ast.Constant):
+            return reference.value
+        if isinstance(reference, Container) and depth < 12:
+            items = self.contents.get(reference)
+            if isinstance(items, tuple):
+                return tuple(self.resolved(item, depth + 1) for item in items)
+        return None
+
+    def allocate(self, node: ast.AST, contents: Contents, *, kind=None) -> Container:
+        if kind is None:
+            kind = ast.Tuple if isinstance(node, ast.Tuple) else tuple if isinstance(node, ast.List) else MappingValue
+        origin = self.origins.setdefault(node, Container(kind))
         self.contents[origin] = contents
+        return origin
 
     def state(self):
         return self.values, self.aliases, self.contents, self.possible_aliases
@@ -233,9 +333,11 @@ class PythonSurface(ast.NodeVisitor):
         left_groups: dict[Container, set[Container]] = defaultdict(set)
         right_groups: dict[Container, set[Container]] = defaultdict(set)
 
+        pending: list[tuple[Container, Reference, Reference]] = []
+
         def join(left: Reference, right: Reference) -> Reference:
             if not isinstance(left, Container) and not isinstance(right, Container):
-                return left if left is right else None
+                return common_reference(left, right)
             pair = (left, right)
             if pair in joined:
                 return joined[pair]
@@ -243,13 +345,11 @@ class PythonSurface(ast.NodeVisitor):
             kind = kinds.pop() if len(kinds) == 1 else None
             origin = left if left is right and isinstance(left, Container) else Container(kind)
             joined[pair] = origin
-            left_value = contents.get(left) if isinstance(left, Container) else None
-            right_value = self.contents.get(right) if isinstance(right, Container) else None
+            pending.append((origin, left, right))
             if isinstance(left, Container):
                 left_groups[left].add(origin)
             if isinstance(right, Container):
                 right_groups[right].add(origin)
-            heap[origin] = common_contents(left_value, right_value, join)
             return origin
 
         for alternative, current in zip(values, self.values, strict=True):
@@ -257,6 +357,11 @@ class PythonSurface(ast.NodeVisitor):
                 left, left_value = alternative.get(name, (None, None))
                 right, right_value = current.get(name, (None, None))
                 current[name] = (join(left, right), left_value if left_value == right_value else None)
+        while pending:
+            origin, left, right = pending.pop()
+            left_value = contents.get(left) if isinstance(left, Container) else None
+            right_value = self.contents.get(right) if isinstance(right, Container) else None
+            heap[origin] = common_contents(left_value, right_value, join)
         self.aliases = {name: value for name, value in self.aliases.items() if aliases.get(name) == value}
         self.contents = heap
         right_aliases = self.possible_aliases
@@ -273,12 +378,12 @@ class PythonSurface(ast.NodeVisitor):
         self.contents[origin] = transform(self.contents.get(origin))
         for alias in self.possible_aliases.get(origin, ()):
             current = self.contents.get(alias)
-            self.contents[alias] = common_contents(current, transform(current), lambda a, b: a if a is b else None)
+            self.contents[alias] = common_contents(current, transform(current), common_reference)
 
     def write_subscript(self, target: ast.Subscript, value: ast.AST | None) -> None:
         key = self.value(target.slice)
-        reference = self.dereference(value)
-        replacement = () if value is None else (self.value(value),)
+        reference = self.reference(value)
+        replacement = () if value is None else (reference,)
 
         def write(items: Contents) -> Contents:
             if isinstance(items, MappingValue):
@@ -290,8 +395,7 @@ class PythonSurface(ast.NodeVisitor):
                 else:
                     fields[key] = reference
                 return MappingValue(fields, items.unknown_keys)
-            if isinstance(items, tuple) and type(key) is int and -len(items) <= key < len(items):
-                index = key % len(items)
+            if isinstance(items, tuple) and (index := self.sequence_index(items, key)) is not None:
                 return (*items[:index], *replacement, *items[index + 1:])
             return (None,) * len(items) if isinstance(items, tuple) and value is not None and not isinstance(target.slice, ast.Slice) else None
 
@@ -337,14 +441,15 @@ class PythonSurface(ast.NodeVisitor):
 
     def visit_List(self, node: ast.List) -> None:
         self.generic_visit(node)
-        items = self.value(node)
-        self.allocate(node, items if isinstance(items, tuple) else None)
+        self.reference(node)
+
+    visit_Tuple = visit_List
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         self.generic_visit(node)
         if node.value is not None:
             self.remember(node.target, node.value)
-        annotation = self.name(node.annotation)
+        annotation = self.annotation_name(node.annotation)
         if self.path.startswith('contract/e2e/') and annotation in E2E_DAEMONS and (name := dotted(node.target)):
             self.instances[node] = annotation
             self.values[-1][name] = (node, None)
@@ -358,16 +463,17 @@ class PythonSurface(ast.NodeVisitor):
         self.generic_visit(node)
         origin = self.dereference(node.target)
         expression = ast.BinOp(left=node.target, op=node.op, right=node.value)
-        if isinstance(origin, Container):
-            source = self.value(node.value)
+        if isinstance(origin, Container) and origin.kind is not ast.Tuple:
+            source = self.expand([ast.Starred(value=node.value)])
             if isinstance(node.op, ast.BitOr):
                 self.update_mapping(origin, [node.value], [])
             else:
                 self.mutate(origin, lambda items: (*items, *source) if isinstance(items, tuple)
-                            and isinstance(source, (tuple, str)) and isinstance(node.op, ast.Add) else None)
+                            and isinstance(node.op, ast.Add) else None)
         elif isinstance(node.target, ast.Subscript):
             self.write_subscript(node.target, expression)
         elif isinstance(node.target, (ast.Name, ast.Attribute)):
+            self.reference(expression)
             self.remember(node.target, expression)
 
     def visit_Import(self, node: ast.Import) -> None:
@@ -434,10 +540,7 @@ class PythonSurface(ast.NodeVisitor):
         self.check_value(node)
         self.generic_visit(node)
         if isinstance(node.op, ast.Add):
-            left, right = self.dereference(node.left), self.dereference(node.right)
-            if all(isinstance(operand, Container) and operand.kind is tuple for operand in (left, right)):
-                items = self.value(node)
-                self.allocate(node, items if isinstance(items, tuple) else None)
+            self.reference(node)
 
     def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
         self.check_value(node)
@@ -480,12 +583,19 @@ class PythonSurface(ast.NodeVisitor):
             option = self.name(node.func) if self.path.startswith(AGENT_CLI) else ''
             if option in {'typer.Option', 'click.option'} or (group and group[0] == 'agent'):
                 args = expanded_args(node.args, self.value)
-                if option == 'typer.Option':
+                if option == 'typer.Option' and not self.annotated_option(node):
                     args = () if args[:1] == (UNKNOWN_SPREAD,) else args[1:]
-                flags = {flag for flag in args if isinstance(flag, str)}
+                flags = {part for flag in args if isinstance(flag, str)
+                         for part in (flag.split('/') if option and flag.startswith('--') else (flag,))}
                 model = self.path.startswith(AGENT_CLI + 'model/') or bool(group and group[1:2] == ('model',))
                 for flag in sorted(flags & (OLD_FLAGS | ({'--mode'} if model else set()))):
                     self.emit(node, f'legacy agent CLI option {flag}', AGENT_ENTRY)
+
+    def annotated_option(self, node: ast.Call) -> bool:
+        metadata = self.parents.get(node)
+        annotation = self.parents.get(metadata)
+        return (isinstance(metadata, ast.Tuple) and node in metadata.elts[1:] and isinstance(annotation, ast.Subscript)
+                and annotation.slice is metadata and self.name(annotation.value) in {'typing.Annotated', 'typing_extensions.Annotated'})
 
     def argparse_group(self, expression: ast.AST | None, depth: int = 0) -> tuple[str, ...] | None:
         parser = self.dereference(expression)
@@ -518,19 +628,27 @@ class PythonSurface(ast.NodeVisitor):
 
     def command_argv(self, node: ast.Call, call: str, subscript: object) -> object:
         operation = call.rsplit('.', 1)[-1]
-        args = expanded_args(node.args, self.value)
+        positional = self.expand(node.args)
+        args = tuple(self.resolved(item) for item in positional)
+        keywords = self.mapping_updates(MappingValue(), [], node.keywords)
+
+        def actual(index: int, key: str, default: Reference = None) -> Reference:
+            if UNKNOWN_ITEM in positional[:index + 1]:
+                return None
+            if index < len(positional):
+                return positional[index]
+            return keywords.fields.get(key, None if keywords.unknown_keys else default)
+
         if operation in TERMINAL_ARGV_METHODS or call in {'terminal.run', 'terminal.spawn'}:
-            argv = next((self.value(kw.value) for kw in node.keywords if kw.arg == 'argv'), args[0] if args else None)
-            return mobe_argv(argv)
+            return mobe_argv(self.resolved(actual(0, 'argv')))
         if call in PROCESS_SINKS:
-            shell = next((self.value(kw.value) for kw in node.keywords if kw.arg == 'shell'),
-                         args[8] if len(args) > 8 else False)
-            if shell is not False:
+            shell = actual(8, 'shell', ast.Constant(False))
+            if not self.false_value(shell):
                 return ()
-            argv = self.value(next((kw.value for kw in node.keywords if kw.arg == 'args'), None)) if not args else args[0]
-            executable = next((kw.value for kw in node.keywords if kw.arg == 'executable'), ast.Constant(None))
+            argv = self.resolved(actual(0, 'args'))
+            executable = actual(2, 'executable', ast.Constant(None))
             if not isinstance(executable, ast.Constant) or executable.value is not None:
-                return mobe_argv((self.value(executable), *argv[1:])) if isinstance(argv, tuple) else ()
+                return mobe_argv((self.resolved(executable), *argv[1:])) if isinstance(argv, tuple) else ()
             return mobe_argv(argv)
         if call in EXEC_SINKS:
             return mobe_argv((args[0], *args[1][1:])) if len(args) > 1 and isinstance(args[1], tuple) else ()
@@ -542,10 +660,8 @@ class PythonSurface(ast.NodeVisitor):
             if owner is None and isinstance(receiver, ast.Call):
                 owner = self.name(receiver.func)
             if node.func.attr == 'invoke' and owner in CLI_RUNNERS:
-                cli = argument(node, 0, 'cli')
-                if self.name(cli.func if isinstance(cli, ast.Call) else cli) in MOBE_CLI_APPS:
-                    return next((self.value(kw.value) for kw in node.keywords if kw.arg == 'args'),
-                                args[1] if len(args) > 1 else None)
+                if self.name(actual(0, 'cli')) in MOBE_CLI_APPS:
+                    return self.resolved(actual(1, 'args'))
             if self.path.startswith('contract/e2e/') and node.func.attr == 'command':
                 site = (self.path, '.'.join(self.scope), call)
                 if owner in E2E_DAEMONS or (isinstance(receiver, ast.arg) and site in UNTYPED_E2E_COMMANDS):
@@ -554,6 +670,14 @@ class PythonSurface(ast.NodeVisitor):
             if dotted(node.func.value) == '_entry' and len(args) > 1:
                 return args[1]
         return ()
+
+    def false_value(self, reference: Reference) -> bool:
+        if isinstance(reference, ast.Constant):
+            return not reference.value
+        if isinstance(reference, Container):
+            contents = self.contents.get(reference)
+            return contents == () or isinstance(contents, MappingValue) and not (contents.fields or contents.unknown_keys)
+        return False
 
     def visit_Call(self, node: ast.Call) -> None:
         if isinstance(node.func, ast.Call) and self.name(node.func.func).endswith('.command'):
@@ -627,7 +751,7 @@ class PythonSurface(ast.NodeVisitor):
         elif operation in {'append', 'extend', 'insert', 'pop', 'popitem', 'remove', 'reverse', 'sort',
                            'setdefault', '__setitem__', '__delitem__'}:
             arg = self.value(node.args[0]) if node.args else None
-            reference = self.dereference(node.args[1]) if len(node.args) > 1 else None
+            reference = self.reference(node.args[1]) if len(node.args) > 1 else None
 
             def change(items: Contents) -> Contents:
                 if isinstance(items, MappingValue):
@@ -646,9 +770,9 @@ class PythonSurface(ast.NodeVisitor):
                     return MappingValue(fields, items.unknown_keys)
                 if isinstance(items, tuple):
                     if operation == 'append' and len(node.args) == 1:
-                        return (*items, arg)
-                    if operation == 'extend' and isinstance(arg, (tuple, str)):
-                        return (*items, *arg)
+                        return (*items, self.reference(node.args[0]))
+                    if operation == 'extend' and len(node.args) == 1:
+                        return (*items, *self.expand([ast.Starred(value=node.args[0])]))
                     if operation == 'reverse':
                         return items[::-1]
                 return None
@@ -682,7 +806,7 @@ class PythonSurface(ast.NodeVisitor):
                     current = current.overlay(self.mapping_value(value, depth + 1))
                 else:
                     name = self.value(key)
-                    current = current.overlay(MappingValue({name: self.dereference(value)}) if isinstance(name, str) else None)
+                    current = current.overlay(MappingValue({name: self.reference(value)}) if isinstance(name, str) else None)
             return current
         return None
 
@@ -694,7 +818,7 @@ class PythonSurface(ast.NodeVisitor):
                     return None
                 key, value = pair.elts
                 name = self.value(key)
-                current = current.overlay(MappingValue({name: self.dereference(value)}) if isinstance(name, str) else None)
+                current = current.overlay(MappingValue({name: self.reference(value)}) if isinstance(name, str) else None)
             return current
         pairs = self.value(source)
         if isinstance(pairs, tuple) and all(isinstance(pair, tuple) and len(pair) == 2 and isinstance(pair[0], str) for pair in pairs):
@@ -707,7 +831,7 @@ class PythonSurface(ast.NodeVisitor):
             incoming = self.mapping_value(source, depth) or self.mapping_pairs(source)
             current = current.overlay(incoming)
         for kw in keywords:
-            incoming = MappingValue({kw.arg: self.dereference(kw.value)}) if kw.arg is not None else self.mapping_value(kw.value, depth)
+            incoming = MappingValue({kw.arg: self.reference(kw.value)}) if kw.arg is not None else self.mapping_value(kw.value, depth)
             current = current.overlay(incoming)
         return current
 
@@ -778,9 +902,15 @@ class PythonSurface(ast.NodeVisitor):
     visit_For = visit_AsyncFor = visit_While = visit_loop
 
 
+def parse_python(path: str, text: str) -> ast.Module:
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', SyntaxWarning)
+        return ast.parse(text, filename=path)
+
+
 def python_file(path: str, text: str, findings: list[Finding]) -> None:
     try:
-        tree = ast.parse(text, filename=path)
+        tree = parse_python(path, text)
     except SyntaxError as error:
         findings.append(Finding(path, error.lineno or 1, 'cannot parse Python', 'restore valid syntax'))
         return

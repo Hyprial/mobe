@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -190,18 +191,30 @@ export interface AgentModelConfigureParams {
 
 
 class TestGuard(unittest.TestCase):
-    def run_guard(self, root: Path) -> subprocess.CompletedProcess[str]:
-        result = subprocess.run(
-            [sys.executable, '-I', '-S', '-B', str(GUARD), '--root', str(root)],
-            capture_output=True, text=True, check=False, timeout=30,
-        )
-        self.assertEqual(result.stderr, '')
-        return result
-
-    def test_live_surface_and_exact_history_pass(self) -> None:
+    @contextmanager
+    def mirrored_root(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             mirror(root)
+            yield root
+
+    def run_guard(self, root: Path, status: int | None = None) -> subprocess.CompletedProcess[str]:
+        entry = "import runpy, sys\ndel sys.argv[0]\ntry: runpy.run_path(sys.argv[0], run_name='__main__')\n" \
+                "finally: assert not any(n == 'mobe' or n.startswith('mobe.') for n in sys.modules)"
+        command = [sys.executable, '-I', '-S', '-B', '-c', entry, str(GUARD), '--root', str(root)]
+        result = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False, timeout=30)
+        self.assertEqual(result.stderr, '')
+        if status is not None:
+            self.assertEqual(result.returncode, status, result.stdout)
+        return result
+
+    def assert_one_finding(self, result: subprocess.CompletedProcess[str], diagnostic: str) -> None:
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(diagnostic, result.stdout)
+        self.assertIn('1 findings', result.stdout)
+
+    def test_live_surface_and_exact_history_pass(self) -> None:
+        with self.mirrored_root() as root:
             result = self.run_guard(root)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertRegex(result.stdout, r'^hc-old-paths PASS \([1-9]\d* files checked, 0 findings\)\n$')
@@ -399,17 +412,14 @@ class TestGuard(unittest.TestCase):
              'legacy generated AgentStartParams parameter replaceInteractive'),
         ]
         for path, old, new, message in cases:
-            with self.subTest(path=path, message=message), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                mirror(root)
+            with self.subTest(path=path, message=message), self.mirrored_root() as root:
                 if old:
                     original = (root / path).read_text(encoding='utf-8')
                     self.assertIn(old, original)
                     put(root, path, original.replace(old, new, 1))
                 else:
                     put(root, path, new)
-                result = self.run_guard(root)
-                self.assertEqual(result.returncode, 1, result.stdout)
+                result = self.run_guard(root, 1)
                 self.assertEqual(len(result.stdout.splitlines()), 2, result.stdout)
                 diagnostic, summary = result.stdout.splitlines()
                 self.assertTrue(diagnostic.startswith(f'{path}:'), diagnostic)
@@ -423,45 +433,33 @@ class TestGuard(unittest.TestCase):
             ('(_spec(choose_method()), _handle),', 'unresolved MethodSpec target'),
             ('*((_spec(name), _handle) for name in ("service.list", "agent.detach")),', 'retired RPC agent.detach'),
         ]:
-            with self.subTest(source=source), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                mirror(root)
+            with self.subTest(source=source), self.mirrored_root() as root:
                 target = root / SERVICE
                 original = target.read_text(encoding='utf-8')
                 anchor = 'SERVICE_BINDINGS = (\n'
                 self.assertIn(anchor, original)
                 line = original[:original.index(anchor)].count('\n') + 2
                 put(root, SERVICE, original.replace(anchor, f'{anchor}    {source}\n', 1))
-                result = self.run_guard(root)
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn(f'{SERVICE}:{line}: {expected}', result.stdout)
-                self.assertIn('1 findings', result.stdout)
+                self.assert_one_finding(self.run_guard(root), f'{SERVICE}:{line}: {expected}')
 
     def test_forwarding_allowance_is_consumed_once_and_checks_imported_callers(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            mirror(root)
+        with self.mirrored_root() as root:
             path = DECLARED_FACTORY
             text = (root / path).read_text(encoding='utf-8')
             start = text.index('    return MethodSpec(')
             end = text.index('\n    )', start) + len('\n    )')
             put(root, path, text[:end] + '\n' + text[start:end] + text[end:])
-            copied = self.run_guard(root)
-            self.assertEqual(copied.returncode, 1, copied.stdout)
-            self.assertIn('unresolved MethodSpec target', copied.stdout)
-            self.assertIn('1 findings', copied.stdout)
+            self.assert_one_finding(self.run_guard(root), 'unresolved MethodSpec target')
 
             put(root, path, text[:start] + '    return another(name)' + text[end:])
-            unused = self.run_guard(root)
-            self.assertEqual(unused.returncode, 1, unused.stdout)
+            unused = self.run_guard(root, 1)
             self.assertIn('unused factory compatibility allowance in declared_spec', unused.stdout)
 
             put(root, path, text)
             put(root, 'src/mobe/new_binding.py',
                 'from mobe.core.edge.api.request_catalog.daemon.declared import declared_spec as factory\n'
                 'factory(choose_method())\n')
-            imported = self.run_guard(root)
-            self.assertEqual(imported.returncode, 1, imported.stdout)
+            imported = self.run_guard(root, 1)
             self.assertIn('src/mobe/new_binding.py:2: unresolved MethodSpec target', imported.stdout)
 
     def test_terminal_and_e2e_argv_at_real_call_sites(self) -> None:
@@ -479,35 +477,23 @@ class TestGuard(unittest.TestCase):
              'invoke(cli.app, ["help", "--json"])', 'invoke(cli.app, ["agent", "attach"])'),
         )
         for path, current, retired in cases:
-            with self.subTest(path=path, current=current), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                mirror(root)
+            with self.subTest(path=path, current=current), self.mirrored_root() as root:
                 original = (ROOT / path).read_text(encoding='utf-8')
                 self.assertIn(current, original)
                 put(root, path, original)
-                result = self.run_guard(root)
-                self.assertEqual(result.returncode, 0, result.stdout)
+                self.run_guard(root, 0)
                 line = original[:original.index(current)].count('\n') + 1
                 put(root, path, original.replace(current, retired, 1))
-                result = self.run_guard(root)
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn(f'{path}:{line}: legacy agent attach argv', result.stdout)
-                self.assertIn('1 findings', result.stdout)
+                self.assert_one_finding(self.run_guard(root), f'{path}:{line}: legacy agent attach argv')
 
     def test_terminal_checks_only_argv(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            mirror(root)
+        with self.mirrored_root() as root:
             original = (root / PYTHON_FIXTURE).read_text(encoding='utf-8')
             call = 'client.run_terminal(argv=["mobe", "agent", "start"], labels=history, command=history)\n'
             put(root, PYTHON_FIXTURE, original + call)
-            result = self.run_guard(root)
-            self.assertEqual(result.returncode, 0, result.stdout)
+            self.run_guard(root, 0)
             put(root, PYTHON_FIXTURE, original + call.replace('["mobe", "agent", "start"]', '["mobe", *history]'))
-            result = self.run_guard(root)
-            self.assertEqual(result.returncode, 1, result.stdout)
-            self.assertIn('legacy agent attach argv', result.stdout)
-            self.assertIn('1 findings', result.stdout)
+            self.assert_one_finding(self.run_guard(root), 'legacy agent attach argv')
 
     def test_service_factory_reviews_unprovable_iterable_writes(self) -> None:
         cases = (
@@ -528,59 +514,47 @@ class TestGuard(unittest.TestCase):
             ('names = []\nselected = names\nif enabled:\n    selected = []\nelse:\n    selected.append("agent.attach")', True),
         )
         for setup, rejected in cases:
-            with self.subTest(setup=setup), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                mirror(root)
+            with self.subTest(setup=setup), self.mirrored_root() as root:
                 original = (root / SERVICE).read_text(encoding='utf-8')
                 anchor = 'SERVICE_BINDINGS = (\n'
                 call = '    *((_spec(name), _handle) for name in names),'
                 line = original[:original.index(anchor)].count('\n') + setup.count('\n') + 3
                 put(root, SERVICE, original.replace(anchor, f'{setup}\n{anchor}{call}\n', 1))
-                result = self.run_guard(root)
-                self.assertEqual(result.returncode, int(rejected), result.stdout)
+                result = self.run_guard(root, int(rejected))
                 if rejected:
                     self.assertIn(f'{SERVICE}:{line}: unresolved MethodSpec target', result.stdout)
                     self.assertIn('1 findings', result.stdout)
 
     def test_pi_invoke_method_declarations_and_bare_calls(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            mirror(root)
-            path = PI + 'pi_mobe.ts'
-            original = (root / path).read_text(encoding='utf-8')
-            declarations = ('const renderer = { invoke(n: number) { return n; } };\n'
-                            'renderer.invoke(42);\n'
-                            'class Renderer { public invoke<T>(value: T): T { return value; } }\n'
-                            'interface Invoker { invoke<T>(method: string): Promise<T> }\n'
-                            'type InvokerShape = { invoke(method: string): void };\n'
-                            'abstract class Base { abstract invoke(method: string): void }\n'
-                            'interface A {} interface B {} interface Port extends A, B { invoke(x: string): void }\n'
-                            'type Mix = First & { id: string } & { invoke(x: string): void };\n'
-                            'class Worker { value = 1\n public invoke(x: string): void {} }\n'
-                            'class Current { value = [1, invoke("identity.whoami", {}, false)] }\n')
-            put(root, path, original + declarations)
-            result = self.run_guard(root)
-            self.assertEqual(result.returncode, 0, result.stdout)
-            for call in ('invoke(chooseMethod(), {});\n', 'invoke(chooseMethod(), {})\n{ render(); }\n',
-                         'if (enabled) invoke(chooseMethod(), {})\n{ render(); }\n',
-                         'const nested = { invoke(n: number) { return invoke(chooseMethod(), {}); } };\n'):
-                with self.subTest(call=call):
-                    put(root, path, original + declarations + call)
-                    result = self.run_guard(root)
-                    self.assertEqual(result.returncode, 1, result.stdout)
-                    line = (original + declarations).count('\n') + 1
-                    self.assertIn(f'{path}:{line}: unresolved Pi tool invocation', result.stdout)
-                    self.assertIn('1 findings', result.stdout)
+        path = PI + "pi_mobe.ts"
+        declarations = ('const renderer = { invoke(n: number) { return n; } };\n'
+                        'renderer.invoke(42);\n'
+                        'class Renderer { public invoke<T>(value: T): T { return value; } }\n'
+                        'interface Invoker { invoke<T>(method: string): Promise<T> }\n'
+                        'type InvokerShape = { invoke(method: string): void };\n'
+                        'abstract class Base { abstract invoke(method: string): void }\n'
+                        'interface A {} interface B {} interface Port extends A, B { invoke(x: string): void }\n'
+                        'type Mix = First & { id: string } & { invoke(x: string): void };\n'
+                        'class Worker { value = 1\n public invoke(x: string): void {} }\n'
+                        'class W { field!: {id:string} & {invoke(x:string):void} }\n'
+                        'class Text { value = `invoke("agent.attach", {})` }\n'
+                        'class Current { value = [1, invoke("identity.whoami", {}, false)] }\n')
+        self.assert_source_findings(path, declarations, [])
+        for call in ('invoke(chooseMethod(), {});\n', 'invoke(chooseMethod(), {})\n{ render(); }\n',
+                     'if (enabled) invoke(chooseMethod(), {})\n{ render(); }\n',
+                     'const nested = { invoke(n: number) { return invoke(chooseMethod(), {}); } };\n'):
+            with self.subTest(call=call):
+                expected = [(declarations.count('\n') + 1, 'unresolved Pi tool invocation')]
+                self.assert_source_findings(path, declarations + call, expected)
 
     def assert_source_findings(self, path: str, source: str, expected: list[tuple[int, str]]) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            mirror(root)
+        with self.mirrored_root() as root:
             target = root / path
             existing = target.read_text(encoding='utf-8') if target.exists() else ''
             put(root, path, existing + source)
             result = self.run_guard(root)
         self.assertEqual(result.returncode, int(bool(expected)), result.stdout)
+        self.assertIn(f'{len(expected)} findings', result.stdout.splitlines()[-1])
         diagnostics = [line.split(' → ')[0] for line in result.stdout.splitlines()[:-1]]
         offset = existing.count('\n')
         self.assertEqual(diagnostics, [f'{path}:{offset + line}: {message}' for line, message in expected], result.stdout)
@@ -588,38 +562,37 @@ class TestGuard(unittest.TestCase):
     def test_python_captures_request_values_before_rebinding(self) -> None:
         for first, second in [('agent.attach', 'agent.start'), ('agent.start', 'agent.attach')]:
             with self.subTest(first=first):
-                source = (
-                    f'method = {first!r}\n'
-                    'captured = method\n'
-                    'client.request(captured, {})\n'
-                    f'method = {second!r}\n'
-                    'client.request(captured, {})\n'
-                    'client.request(method, {})\n'
-                    'field = "headless"\n'
-                    'payload = {field: True}\n'
-                    'alias_payload = payload\n'
-                    'field = "name"\n'
-                    'payload = {field: "worker"}\n'
-                    'client.request("agent.start", alias_payload)\n'
-                    'client.request("agent.start", payload)\n'
-                    'if enabled:\n'
-                    '    method = "agent.attach"\n'
-                    'else:\n'
-                    '    method = "agent.start"\n'
-                    'client.request(method, {})\n'
-                    'if enabled:\n'
-                    '    method = "agent.attach"\n'
-                    'else:\n'
-                    '    method = "agent.attach"\n'
-                    'client.request(method, {})\n'
-                    'field = "headless"\n'
-                    'payload = {}\n'
-                    'alias_payload = payload\n'
-                    'alias_payload[field] = True\n'
-                    'client.request("agent.start", payload)\n'
-                    'del alias_payload[field]\n'
-                    'client.request("agent.start", payload)\n'
-                )
+                source = f'''method = {first!r}
+captured = method
+client.request(captured, {{}})
+method = {second!r}
+client.request(captured, {{}})
+client.request(method, {{}})
+field = "headless"
+payload = {{field: True}}
+alias_payload = payload
+field = "name"
+payload = {{field: "worker"}}
+client.request("agent.start", alias_payload)
+client.request("agent.start", payload)
+if enabled:
+    method = "agent.attach"
+else:
+    method = "agent.start"
+client.request(method, {{}})
+if enabled:
+    method = "agent.attach"
+else:
+    method = "agent.attach"
+client.request(method, {{}})
+field = "headless"
+payload = {{}}
+alias_payload = payload
+alias_payload[field] = True
+client.request("agent.start", payload)
+del alias_payload[field]
+client.request("agent.start", payload)
+'''
                 retired = 'retired RPC agent.attach'
                 sites = [(3, retired), (5, retired)] if first == 'agent.attach' else [(6, retired)]
                 legacy = 'legacy agent.start parameter headless'
@@ -699,6 +672,39 @@ client.request("agent.model.configure", p)
         model = 'legacy agent.model.configure parameter mode'
         self.assert_source_findings(PYTHON_FIXTURE, source, [(7, model), (9, 'legacy agent.start parameter headless'), (13, model)])
 
+    def test_python_nested_references_and_unequal_lists(self) -> None:
+        source = '''import subprocess
+cfg = {}
+if choice: p = {"configuration": cfg}; argv = ["mobe", "agent", "list"]
+else: p = {"configuration": cfg}; argv = ["mobe", "agent", "list", "--json"]
+p["configuration"]["mode"] = "old"
+client.request("agent.model.configure", p)
+p["configuration"].clear()
+client.request("agent.model.configure", p)
+q = p["configuration"]
+q["mode"] = "old"
+client.request("agent.model.configure", p)
+argv[2] = "attach"
+subprocess.run(argv)
+'''
+        model = 'legacy agent.model.configure parameter mode'
+        self.assert_source_findings(PYTHON_FIXTURE, source, [(6, model), (11, model), (13, 'legacy agent attach argv')])
+
+    def test_deep_merge_preserves_cycles_and_continues_scanning(self) -> None:
+        start = 'legacy agent.start parameter headless'
+        with self.mirrored_root() as root:
+            path = 'src/mobe/long_chain.py'
+            setup = 'p = {"headless": True}; p["self"] = p; leaf = p\n'
+            chain = 'p = {"child": p, "headless": True}\n' * 600
+            put(root, path, setup + chain + 'if choice: pass\nclient.request("agent.start", p)\n'
+                'leaf["self"].clear()\nclient.request("agent.start", leaf)\n')
+            put(root, 'src/mobe/next_file.py', 'client.request("agent.attach", {})\n')
+            result = self.run_guard(root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f'{path}:603: {start}', result.stdout)
+        self.assertIn('src/mobe/next_file.py:1: retired RPC agent.attach', result.stdout)
+        self.assertIn('2 findings', result.stdout)
+
     def test_python_expands_runner_argv_and_distinguishes_shell_execution(self) -> None:
         source = '''import subprocess
 from typer.testing import CliRunner
@@ -720,9 +726,23 @@ class Real:
     def run(self):
         self.daemon.command(*argv)
         self.daemon.command("agent", "list")
+CliRunner().invoke(*(app, argv))
+CliRunner().invoke(*(other, argv))
+subprocess.run(["mobe", *argv], shell=0)
+subprocess.run(["mobe", *argv], **{"shell": True})
+subprocess.run(**{"args": ["mobe", *argv], "shell": None})
+subprocess.run(["mobe", *argv], shell=dynamic)
+packed = (argv,); captured = (*argv,); argv[1] = "list"
+CliRunner().invoke(app, *packed)
+CliRunner().invoke(app, captured)
+argv[1] = "attach"
+CliRunner().invoke(app, *packed)
+def forward(daemon: "IsolatedDaemon", other: "OtherDaemon"):
+    daemon.command(*argv)
+    other.command(*argv)
 '''
         self.assert_source_findings('contract/e2e/argv_fixture.py', source, [(line, 'legacy agent attach argv')
-                                                                           for line in (7, 9, 19)])
+                                                                           for line in (7, 9, 19, 21, 23, 25, 29, 31, 33)])
 
     def test_only_agent_subparsers_and_typer_options_are_guarded(self) -> None:
         source = '''other = parser.add_subparsers().add_parser("other")
@@ -739,8 +759,12 @@ other.add_argument_group("startup").add_mutually_exclusive_group().add_argument(
                                                             (5, 'legacy agent CLI option --replace-interactive'),
                                                             *((line, 'legacy agent CLI option --headless') for line in (7, 8))])
         self.assert_source_findings(AGENT_MODEL, 'import click\na = typer.Option("--mode", "--model")\n'
-                                    'b = typer.Option("--model", "--mode")\nclick.option("--mode", default="--model")\n',
-                                    [(line, 'legacy agent CLI option --mode') for line in (3, 4)])
+                                    'b = typer.Option("--model", "--mode")\nclick.option("--mode", default="--model")\n'
+                                    'from typing import Annotated as A\nM = A[str, typer.Option("--mode")]\n'
+                                    'typer.Option(False, "--headless/--no-headless")\n'
+                                    'click.option("--headless/--no-headless")\n',
+                                    [(line, 'legacy agent CLI option --mode') for line in (3, 4, 6)]
+                                    + [(line, 'legacy agent CLI option --headless') for line in (7, 8)])
         self.assert_source_findings(ORG_COMMANDS, '\nimport typer\nmode = typer.Option(None, "--mode", "--headless")\n', [])
 
     def test_typescript_tool_aliases_and_object_spread(self) -> None:
@@ -767,10 +791,14 @@ pi.registerTool({...changed});
 changedAlias.name = "harness_read";
 pi.registerTool(changed);
 class Retired { value = [1, invoke("agent.attach", {}, false)] }
+function unused() { changed.name = "harness_route"; pi.registerTool(changed); }
+pi.registerTool(changed);
+class Template { value = `${invoke("agent.attach", {}, false)}`; nested = `outer ${`inner ${invoke("agent.attach", {})}`}` }
 '''
         retired = 'retired Pi tool harness_route'
         self.assert_source_findings(PI + 'pi_mobe.ts', source, [
-            *((line, retired) for line in (6, 7, 8, 10, 20)), (23, 'retired RPC agent.attach'),
+            *((line, retired) for line in (6, 7, 8, 10, 20)), (23, 'retired RPC agent.attach'), (24, retired),
+            (26, 'retired RPC agent.attach'), (26, 'retired RPC agent.attach'),
         ])
         source = '''const old = {headless: true};
 const legacy = {mode: "old"};
@@ -790,16 +818,24 @@ transport.invoke("agent.model.configure", copy);
 transport.invoke("agent.model.configure", {...settings, ["configuration"]: {mode: "old"}});
 transport.invoke("agent.model.configure", {...copy, ["configuration"]: {model: "current"}});
 const nested = {...copy}; delete copy.configuration.mode; transport.invoke("agent.model.configure", nested);
+function unused() { delete old.headless; }
+if (false) { delete old.headless; old.name = "late"; }
+if (false) delete old[unknown];
+transport.invoke("agent.start", {...old});
+const shared = {configuration: {mode: "old"}}; const snap = {...shared};
+const dead = () => delete shared.configuration.mode;
+let rebound = {headless: true}; function unusedRebind() { rebound = {}; }
+transport.invoke("agent.model.configure", snap); transport.invoke("agent.start", rebound);
+if (false) { old.headless = true; } else { delete old.headless; }
+transport.invoke("agent.start", {...old});
 '''
         start = 'legacy agent.start parameter headless'
         configure = 'legacy agent.model.configure parameter mode'
         self.assert_source_findings(GUI, source, [(4, start), (5, start), (6, configure), (7, configure),
-                                                  (11, start), (15, configure), (16, configure)])
+                                                  (11, start), (15, configure), (16, configure), (22, start), (26, configure), (26, start)])
 
     def test_contract_diagnostics_locate_each_openapi_schema(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            mirror(root)
+        with self.mirrored_root() as root:
             path = root / OPENAPI
             original = path.read_text(encoding='utf-8')
             for http, catalog in ((True, False), (False, True), (True, True)):
@@ -812,25 +848,21 @@ const nested = {...copy}; delete copy.configuration.mode; transport.invoke("agen
                     catalog_schema['additionalProperties'] = catalog
                     text = json.dumps(doc, indent=2)
                     put(root, OPENAPI, text)
-                    result = self.run_guard(root)
-                    self.assertEqual(result.returncode, 1, result.stdout)
+                    result = self.run_guard(root, 1)
                     lines = [line for line, text_line in enumerate(text.splitlines(), 1)
                              if '"additionalProperties": true' in text_line]
                     expected = [f'{OPENAPI}:{line}: agent.start parameters must be closed' for line in lines]
                     self.assertEqual([line.split(' → ')[0] for line in result.stdout.splitlines()[:-1]], expected)
                     if http and catalog:
                         put(root, OPENAPI, json.dumps(doc))
-                        compact = self.run_guard(root)
-                        self.assertEqual(compact.returncode, 1, compact.stdout)
+                        compact = self.run_guard(root, 1)
                         self.assertEqual(compact.stdout.count(f'{OPENAPI}:1: agent.start parameters must be closed'), 2,
                                          compact.stdout)
                         self.assertIn('2 findings', compact.stdout)
 
     def test_diagnostics_do_not_echo_raw_exception_or_import_location(self) -> None:
         sentinel = 'private-location-sentinel'
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            mirror(root)
+        with self.mirrored_root() as root:
             put(root, DECLARATIONS, json.dumps({'methods': [{'name': {sentinel: True}}]}))
             path = PI + 'ordinary.ts'
             text = (root / path).read_text(encoding='utf-8')
@@ -841,12 +873,16 @@ const nested = {...copy}; delete copy.configuration.mode; transport.invoke("agen
                 f'ref = "mobe.core.edge.adapters.harness.codex.process./{sentinel}"\n'
                 f'from {module_sentinel}.fake_pi_rpc import start\n'
                 f'from {module_sentinel} import CodexInteractiveAppServer\n')
+            put(root, LIFECYCLE, (root / LIFECYCLE).read_text(encoding='utf-8') + f'\nref = "\\p{sentinel}"\n')
+            put(root, 'src/mobe/warning_fixture.py', f'ref = "mobe.core.edge.adapters.harness.codex.process.\\p{sentinel}"\n')
             result = self.run_guard(root)
         self.assertEqual(result.returncode, 1, result.stdout)
-        for private in (sentinel, module_sentinel, directory):
+        for private in (sentinel, module_sentinel, str(root)):
             self.assertNotIn(private, result.stdout)
             self.assertNotIn(private, result.stderr)
-        self.assertIn('legacy Codex import/export mobe.core.edge.adapters.harness.codex.process →', result.stdout)
+        prefix = 'legacy Codex import/export mobe.core.edge.adapters.harness.codex.process →'
+        self.assertIn(f'src/mobe/warning_fixture.py:1: {prefix}', result.stdout)
+        self.assertEqual(result.stdout.count(prefix), 2, result.stdout)
         self.assertIn('legacy Codex import/export CodexInteractiveAppServer →', result.stdout)
         self.assertIn('legacy harness fixture imported by production: fake_pi_rpc →', result.stdout)
         self.assertIn('incomplete request contract →', result.stdout)
@@ -858,13 +894,10 @@ const nested = {...copy}; delete copy.configuration.mode; transport.invoke("agen
             ('    if name == "user.device.list":\n        name = "agent.attach"\n', 'unresolved MethodSpec target'),
             ('    name = "agent.attach"\n', 'retired RPC agent.attach'),
         ]:
-            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                mirror(root)
+            with self.subTest(change=change), self.mirrored_root() as root:
                 original = (root / DECLARED_FACTORY).read_text(encoding='utf-8')
                 put(root, DECLARED_FACTORY, original.replace('    return MethodSpec(', change + '    return MethodSpec(', 1))
-                result = self.run_guard(root)
-                self.assertEqual(result.returncode, 1, result.stdout)
+                result = self.run_guard(root, 1)
                 self.assertIn(diagnostic, result.stdout)
                 self.assertIn('unused factory compatibility allowance in declared_spec', result.stdout)
                 self.assertIn('2 findings', result.stdout)
@@ -877,28 +910,18 @@ const nested = {...copy}; delete copy.configuration.mode; transport.invoke("agen
             ('name', 'harness_read', 'const register = name => pi.registerTool({name});', 'registration'),
         ):
             for shadow in ('', f'const {parameter} = "{outer}";\n'):
-                with self.subTest(source=source, shadow=bool(shadow)), tempfile.TemporaryDirectory() as directory:
-                    root = Path(directory)
-                    mirror(root)
-                    path = PI + 'pi_mobe.ts'
-                    original = (root / path).read_text(encoding='utf-8')
-                    put(root, path, original + shadow + source + '\n')
-                    result = self.run_guard(root)
-                    self.assertEqual(result.returncode, 1, result.stdout)
-                    self.assertIn(f'unresolved Pi tool {finding}', result.stdout)
-                    self.assertIn('1 findings', result.stdout)
+                with self.subTest(source=source, shadow=bool(shadow)):
+                    diagnostic = f'unresolved Pi tool {finding}'
+                    self.assert_source_findings(PI + 'pi_mobe.ts', shadow + source + '\n', [(1 + bool(shadow), diagnostic)])
 
     def test_real_cli_family_keyword_needs_the_matching_agent_root(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            mirror(root)
+        with self.mirrored_root() as root:
             path = REGISTRATION
             text = (ROOT / path).read_text(encoding='utf-8')
             positive = text.replace('runtime.add_family(tui_app,', 'runtime.add_family(family=tui_app,', 1)
             self.assertNotEqual(text, positive)
             put(root, path, positive)
-            result = self.run_guard(root)
-            self.assertEqual(result.returncode, 0, result.stdout)
+            self.run_guard(root, 0)
             for replacement in ('runtime.add_family(agent_app, name="operators")',
                                 'other_runtime.add_family(agent_app, name="agent")',
                                 'runtime.add_family(agent_app, name="agent", parent=org_app)'):
@@ -906,42 +929,25 @@ const nested = {...copy}; delete copy.configuration.mode; transport.invoke("agen
                     altered = positive.replace('runtime.add_family(agent_app, name="agent")', replacement, 1)
                     self.assertNotEqual(positive, altered)
                     put(root, path, altered)
-                    result = self.run_guard(root)
-                    self.assertEqual(result.returncode, 1, result.stdout)
-                    self.assertIn('missing effective agent tui registration', result.stdout)
-                    self.assertIn('1 findings', result.stdout)
+                    self.assert_one_finding(self.run_guard(root), 'missing effective agent tui registration')
 
     def test_exact_retained_statement_cannot_be_copied(self) -> None:
-        path = 'contract/e2e/product/participants.py'
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            mirror(root)
-            text = (root / path).read_text(encoding='utf-8')
-            put(root, path, text + text.split('\n', 1)[1])
-            result = self.run_guard(root)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(f'{path}:4: legacy agent start flag --headless', result.stdout)
-        self.assertIn('1 findings', result.stdout)
+        with self.mirrored_root() as root:
+            text = (root / PARTICIPANTS).read_text(encoding='utf-8')
+            put(root, PARTICIPANTS, text + text.split('\n', 1)[1])
+            self.assert_one_finding(self.run_guard(root), f'{PARTICIPANTS}:4: legacy agent start flag --headless')
 
     def test_removed_allowance_cannot_be_reintroduced_later(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            mirror(root)
+        with self.mirrored_root() as root:
             put(root, PARTICIPANTS, 'def start_worker(peer, name, *, create=True): pass\n')
-            result = self.run_guard(root)
-        self.assertEqual(result.returncode, 1, result.stdout)
+            result = self.run_guard(root, 1)
         self.assertIn('unused compatibility allowance in start_worker', result.stdout)
 
     def test_renamed_watch_is_detected_through_a_live_reexport(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            mirror(root)
+        with self.mirrored_root() as root:
             put(root, PI + 'ordinary.ts', 'export { InboxWatch as current } from "./watch.js";\n')
             put(root, PI + 'watch.ts', 'export class InboxWatch {}\n')
-            result = self.run_guard(root)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(f'{PI}watch.ts:1: retired Pi inbox-watch export', result.stdout)
-        self.assertIn('1 findings', result.stdout)
+            self.assert_one_finding(self.run_guard(root), f'{PI}watch.ts:1: retired Pi inbox-watch export')
 
     def test_required_files_must_have_effective_entry_points(self) -> None:
         for path, message in [
@@ -949,16 +955,12 @@ const nested = {...copy}; delete copy.configuration.mode; transport.invoke("agen
             (REGISTRY, 'catalog assembly'), (PI + 'pi_mobe.ts', 'Pi tool registration'),
             (PI + 'pi_daemon_ipc.ts', 'daemon IPC connection'),
         ]:
-            with self.subTest(path=path), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                mirror(root)
+            with self.subTest(path=path), self.mirrored_root() as root:
                 put(root, path, '')
-                empty = self.run_guard(root)
-                self.assertEqual(empty.returncode, 1, empty.stdout)
+                empty = self.run_guard(root, 1)
                 self.assertIn(f'{path}:1: empty required source', empty.stdout)
                 put(root, path, '// Historical entry.\n' if path.endswith('.ts') else '# Historical entry.\n')
-                comments = self.run_guard(root)
-                self.assertEqual(comments.returncode, 1, comments.stdout)
+                comments = self.run_guard(root, 1)
                 self.assertIn(f'{path}:1: missing effective {message}', comments.stdout)
 
     def test_walk_errors_fail_closed(self) -> None:
@@ -970,9 +972,7 @@ const nested = {...copy}; delete copy.configuration.mode; transport.invoke("agen
                 onerror(PermissionError(13, 'permission denied', path / 'private'))
             yield from walk(path, onerror=onerror)
 
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            mirror(root)
+        with self.mirrored_root() as root:
             with patch.object(os, 'walk', partially_unreadable):
                 findings, _ = scan(root)
         self.assertEqual(len(findings), 1)
@@ -984,15 +984,12 @@ const nested = {...copy}; delete copy.configuration.mode; transport.invoke("agen
             (MOCK, '{', 'invalid JSON contract'),
             (MEMBER, None, 'cannot read required source'),
         ]:
-            with self.subTest(path=path), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                mirror(root)
+            with self.subTest(path=path), self.mirrored_root() as root:
                 if invalid is None:
                     (root / path).unlink()
                 else:
                     put(root, path, invalid)
-                result = self.run_guard(root)
-                self.assertEqual(result.returncode, 1, result.stdout)
+                result = self.run_guard(root, 1)
                 self.assertIn(message, result.stdout)
 
 

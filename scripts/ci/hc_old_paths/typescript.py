@@ -10,9 +10,56 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from .rules import (
-    MEMBER_CONFIG, OLD_FIELDS, PI, PI_ENTRY, PI_EXTENSION, PI_FILES, REQUEST_ENTRY, REQUESTS, RETIRED_METHODS,
+    MEMBER_CONFIG, OLD_FIELDS, PI, PI_ENTRY, PI_EXTENSION, PI_FILES, REQUEST_ENTRY, REQUESTS, RETIRED_METHODS, TOKEN,
     Finding, check_entry_counts, line_at, source_tokens, ts_argument_lists, ts_parts,
 )
+
+TEMPLATE_BOUNDARY = re.compile(r'\\[\s\S]|\$\{|`')
+
+
+def typescript_tokens(text: str):
+    """Group template segments and interpolation code without exposing text as code."""
+    position = 0
+    modes: list[int | None] = [0]
+    while position < len(text):
+        depth = modes[-1]
+        if depth is None:
+            start = position
+            while (match := TEMPLATE_BOUNDARY.search(text, position)) and match[0].startswith('\\'):
+                position = match.end()
+            if match is None:
+                return
+            position = match.end()
+            yield repr(text[start:match.start()]), start
+            if match[0] == '`':
+                modes.pop()
+                yield ')', match.start()
+            else:
+                modes.append(0)
+                yield ',', match.start()
+                yield '(', match.start()
+            continue
+        match = TOKEN.search(text, position)
+        if match is None:
+            return
+        token, offset = match[0], match.start()
+        position = match.end()
+        if token.startswith(('//', '/*')):
+            continue
+        if token.startswith('`'):
+            modes.append(None)
+            position = offset + 1
+            yield '(', offset
+            yield '${', offset
+        elif token == '}' and len(modes) > 1 and depth == 0:
+            modes.pop()
+            yield ')', offset
+            yield ',', offset
+        else:
+            if len(modes) > 1:
+                modes[-1] += (token == '{') - (token == '}')
+            yield token, offset
+
 
 def ts_constant(tokens: list[str], bindings: dict[str, list[str]], depth: int = 0) -> str | None:
     if not tokens or depth > 12:
@@ -22,6 +69,9 @@ def ts_constant(tokens: list[str], bindings: dict[str, list[str]], depth: int = 
         values = [ts_constant(part, bindings, depth + 1) for part in parts]
         return ''.join(value for value in values if value is not None) if None not in values else None
     if tokens[0] == '(' and tokens[-1] == ')':
+        if tokens[1:2] == ['${']:
+            values = [ts_constant(part, bindings, depth + 1) for part in ts_parts(tokens[2:-1], ',')]
+            return ''.join(value for value in values if value is not None) if None not in values else None
         return ts_constant(tokens[1:-1], bindings, depth + 1)
     if len(tokens) != 1:
         return None
@@ -31,14 +81,6 @@ def ts_constant(tokens: list[str], bindings: dict[str, list[str]], depth: int = 
             return ast.literal_eval(token)
         except (ValueError, SyntaxError):
             return None
-    if token.startswith('`'):
-        segments = re.split(r'\$\{([^{}]*)\}', token[1:-1])
-        for index in range(1, len(segments), 2):
-            part = ts_constant([value for value, _ in source_tokens(segments[index])], bindings, depth + 1)
-            if part is None:
-                return None
-            segments[index] = part
-        return ''.join(segments) if all('${' not in part for part in segments) else None
     return ts_constant(bindings.get(token, []), bindings, depth + 1)
 
 
@@ -155,7 +197,7 @@ def pi_ipc_imports(path: str, tokens: list[str]) -> tuple[set[str], set[str]]:
     return functions, namespaces
 
 
-@dataclass
+@dataclass(eq=False)
 class Binding:
     value: list[str] = field(default_factory=list)
     uncertain: bool = False
@@ -181,16 +223,21 @@ class Bindings:
         self.lines = lines
         self.scopes: list[dict[str, Binding]] = [{}]
         self.parent = [0]
-        self.functions: set[int] = set()
+        self.function_owner = [0]
+        self.function_stack: list[int] = []
+        self.object_changes: list[dict[ObjectValue, tuple[dict[str, str | ObjectValue | None], bool]]] = []
+        self.binding_changes: list[dict[Binding, tuple[list[str], ObjectValue | None, bool]]] = []
         self.forwarders: set[int] = set()
         self.invoke_methods: set[int] = set()
         self.type_scopes: set[int] = set()
         self.conditional_scopes: set[int] = set()
         ends = group_ends(tokens)
+        branches, self.dead = self.literal_branches(ends)
         type_openings = declaration_openings(tokens, self.statement_end)
         self.block: list[int] = []
         self.initializers: dict[int, tuple[Binding, int | None]] = {}
         self.writes: dict[int, tuple[Binding, int | None]] = {}
+        self.outer_writes: set[int] = set()
         self.property_writes: dict[int, list[PropertyWrite]] = defaultdict(list)
         parentheses = {end: start for start, end in ends.items() if tokens[start] == '('}
         scope = 0
@@ -211,11 +258,11 @@ class Bindings:
                 opening = self.class_opening(index + 1, ends)
                 if opening is not None:
                     class_openings.add(opening)
-                    self.invoke_methods.update(self.class_invokes(opening, ends))
+                    self.invoke_methods.update(self.class_invokes(opening, ends, type_openings))
             elif token == '{':
                 arrow_body = tokens[max(0, index - 2):index] == ['=', '>']
                 names, function, start = self.parameters(index - 2 if arrow_body else index, parentheses, arrow=arrow_body)
-                if not arrow_body and scope in member_scopes - class_scopes and start is not None:
+                if not arrow_body and scope in member_scopes and scope not in class_scopes and start is not None:
                     method = self.invoke_method(start)
                     if method is not None:
                         self.invoke_methods.add(method)
@@ -224,7 +271,8 @@ class Bindings:
                 is_type = index in type_openings or scope in self.type_scopes
                 preceding = parentheses.get(index - 1, index)
                 scope = self.add_scope(scope, names)
-                if self.control_at(preceding - 1) or tokens[index - 1:index] in (['else'], ['try'], ['finally'], ['do']):
+                if index not in branches and (self.control_at(preceding - 1)
+                        or tokens[index - 1:index] in (['else'], ['try'], ['finally'], ['do'])):
                     self.conditional_scopes.add(scope)
                 if is_type:
                     self.type_scopes.add(scope)
@@ -255,7 +303,7 @@ class Bindings:
             binding = self.scopes[scope].setdefault(name, Binding())
             self.initializers[index] = binding, initializer
         for index, token in enumerate(tokens):
-            if not re.fullmatch(r'[\w$]+', token):
+            if self.dead[index] or not re.fullmatch(r'[\w$]+', token):
                 continue
             if index and tokens[index - 1] in {'.', 'const', 'let', 'var'}:
                 continue
@@ -266,7 +314,9 @@ class Bindings:
             keys, end = property_path(tokens, index + 1, ends)
             operator = assignment_at(tokens, end)
             previous = tokens[index - 1] if index else ';'
-            conditional = previous in {'else', ')', ':', '?', '&', '|'} or self.control_at(parentheses.get(index - 1, 0) - 1)
+            site = index - (previous == 'delete')
+            before = tokens[site - 1] if site else ';'
+            conditional = site not in branches and before in {'else', ')', ':', '?', '&', '|'}
             if keys:
                 if previous == 'delete':
                     self.property_writes[end].append(PropertyWrite(index, keys, 'delete', [], conditional))
@@ -274,11 +324,51 @@ class Bindings:
                     start = end + len(operator)
                     finish = start if operator in {'++', '--'} else self.statement_end(start)
                     self.property_writes[finish].append(PropertyWrite(index, keys, operator, tokens[start:finish], conditional))
-            elif operator == '=' and self.block[index] == owner and not conditional:
-                binding.reassigned = True
-                self.writes[index] = binding, end + 1
             elif operator:
-                binding.uncertain = True
+                scope = self.block[index]
+                if self.function_owner[scope] != self.function_owner[owner]:
+                    self.outer_writes.add(index)
+                    conditional |= self.within_conditional(scope, owner)
+                    self.writes[index] = binding, end + 1 if operator == '=' and not conditional else None
+                elif operator == '=' and scope == owner and not conditional:
+                    binding.reassigned = True
+                    self.writes[index] = binding, end + 1
+                else:
+                    binding.uncertain = True
+
+    def literal_branches(self, ends: dict[int, int]) -> tuple[set[int], list[bool]]:
+        tokens = self.tokens
+        branches = set()
+        changes = Counter()
+
+        def branch(start: int, live: bool) -> int:
+            end = ends[start] + 1 if tokens[start:start + 1] == ['{'] and start in ends else self.statement_end(start)
+            branches.add(start)
+            if not live:
+                changes[start] += 1
+                changes[end] -= 1
+            if tokens[end:end + 1] == [';']:
+                end += 1
+            return end
+
+        for index, token in enumerate(tokens):
+            if token != 'if' or tokens[index - 1:index] == ['.'] or ends.get(index + 1) != index + 3:
+                continue
+            condition = tokens[index + 2:index + 3]
+            if tokens[index + 1] != '(' or condition not in (['true'], ['false']):
+                continue
+            live = condition == ['true']
+            end = branch(index + 4, live)
+            if tokens[end:end + 1] == ['else']:
+                branch(end + 1, not live)
+        if not branches:
+            return branches, [False] * len(tokens)
+        dead = []
+        depth = 0
+        for index in range(len(tokens)):
+            depth += changes[index]
+            dead.append(depth > 0)
+        return branches, dead
 
     def control_at(self, index: int) -> bool:
         return index >= 0 and self.tokens[index] in {'if', 'for', 'while', 'with', 'switch', 'catch'}
@@ -297,7 +387,7 @@ class Bindings:
                 start = ends.get(start, start) + 1
         return None
 
-    def class_invokes(self, opening: int, ends: dict[int, int]):
+    def class_invokes(self, opening: int, ends: dict[int, int], type_openings: set[int]):
         tokens = self.tokens
         limit = ends.get(opening, opening)
         index = opening + 1
@@ -317,7 +407,7 @@ class Bindings:
                     after = generic_end(tokens, after)
                 if tokens[after:after + 1] == ['(']:
                     yield name
-            initializer = False
+            initializer = annotation = False
             while index < limit:
                 token, previous = tokens[index], tokens[index - 1]
                 if index > name and self.lines[index] > self.lines[index - 1] and re.fullmatch(r'[\w$]+|[#*]', token):
@@ -326,19 +416,26 @@ class Bindings:
                         break
                 if token == '=' and tokens[index + 1:index + 2] != ['>']:
                     initializer = True
+                if token == ':' and not initializer:
+                    annotation = True
                 if token == '<' and not initializer and (after_generic := generic_end(tokens, index)) > index:
+                    if annotation:
+                        type_openings.update(i for i in range(index, after_generic) if tokens[i] == '{')
                     index = after_generic
                     continue
-                index = ends.get(index, index) + 1
-                if token == ';' or token == '{' and not initializer and previous not in {':', '|', '&'}:
+                end = ends.get(index, index) + 1
+                type_group = annotation and not initializer and (token in {'(', '['} or token == '{' and previous in {':', '|', '&'})
+                if type_group:
+                    type_openings.update(i for i in range(index, end) if tokens[i] == '{')
+                index = end
+                if token == ';' or token == '{' and not (initializer or type_group):
                     break
 
     def add_scope(self, parent: int, parameters: set[str] | None) -> int:
         scope = len(self.scopes)
         self.parent.append(parent)
         self.scopes.append({name: Binding(parameter=True) for name in parameters or ()})
-        if parameters is not None:
-            self.functions.add(scope)
+        self.function_owner.append(scope if parameters is not None else self.function_owner[parent])
         return scope
 
     def object_start(self, index: int, in_members: bool) -> bool:
@@ -385,7 +482,7 @@ class Bindings:
             if arrow and close >= 0 and re.fullmatch(r'[\w$]+', tokens[close]):
                 return {tokens[close]}, '', None
             return None, '', None
-        if start and tokens[start - 1] in {'if', 'for', 'while', 'switch', 'with'}:
+        if self.control_at(start - 1):
             return None, '', None
         names = set()
         for part in ts_parts(tokens[start + 1:close], ','):
@@ -422,7 +519,7 @@ class Bindings:
         if binding.reassigned:
             scope = self.block[index]
             while scope != owner:
-                if scope in self.functions:
+                if scope == self.function_owner[scope]:
                     return False
                 scope = self.parent[scope]
         return True
@@ -488,26 +585,39 @@ class Bindings:
             value = value.fields.get(prop)
         return value if isinstance(value, ObjectValue) else None
 
+    def within_conditional(self, scope: int, owner: int) -> bool:
+        function = self.function_owner[scope]
+        while scope and scope != owner and self.function_owner[scope] == function:
+            if scope in self.conditional_scopes:
+                return True
+            scope = self.parent[scope]
+        return False
+
     def apply_property(self, write: PropertyWrite) -> None:
         index = write.site
         visible = self.visible(index)
         target = self.object_at(index, self.tokens[index], write.keys[:-1], visible)
         if target is None:
             return
+        scope = self.block[index]
+        uncertain = write.conditional or self.within_conditional(scope, target.scope)
+        function = self.function_owner[scope]
+        if function and function != self.function_owner[target.scope]:
+            changes = self.object_changes[-1]
+            if target not in changes:
+                changes[target] = target.fields.copy(), target.unknown_keys
         key = ts_constant(write.keys[-1], visible)
         if key is None:
-            if write.operator == 'delete':
+            if write.operator == 'delete' and not uncertain:
                 target.fields.clear()
             target.obscure_fields()
             return
         if write.operator == 'delete':
-            target.fields.pop(key, None)
+            if not uncertain:
+                target.fields.pop(key, None)
+            elif key in target.fields:
+                target.fields[key] = None
             return
-        scope = self.block[index]
-        uncertain = write.conditional
-        while scope and scope != target.scope:
-            uncertain |= scope in self.conditional_scopes or scope in self.functions
-            scope = self.parent[scope]
         old = target.fields.get(key)
         value = ts_constant(write.expression, visible)
         if write.operator == '=':
@@ -541,13 +651,37 @@ class Bindings:
                 stack.append(closing[token])
         return len(self.tokens)
 
+    def enter_function(self, function: int) -> None:
+        pending = []
+        active = self.function_stack[-1] if self.function_stack else 0
+        while function > active:
+            pending.append(function)
+            function = self.function_owner[self.parent[function]]
+        while self.function_stack and self.function_stack[-1] != function:
+            self.function_stack.pop()
+            for target, (fields, unknown_keys) in self.object_changes.pop().items():
+                target.fields, target.unknown_keys = fields, unknown_keys
+            for binding, state in self.binding_changes.pop().items():
+                binding.value, binding.object_value, binding.reassigned = state
+        for scope in reversed(pending):
+            self.function_stack.append(scope)
+            self.object_changes.append({})
+            self.binding_changes.append({})
+
     def update(self, index: int) -> None:
         for write in self.property_writes.get(index, ()):
+            self.enter_function(self.function_owner[self.block[write.site]])
             self.apply_property(write)
+        self.enter_function(self.function_owner[self.block[index]])
+        if self.dead[index]:
+            return
         event = self.initializers.get(index) or self.writes.get(index)
         if event is None:
             return
         binding, start = event
+        if index in self.outer_writes:
+            self.binding_changes[-1].setdefault(binding, (binding.value, binding.object_value, binding.reassigned))
+            binding.reassigned = False
         if start is None:
             binding.value = []
             binding.object_value = None
@@ -590,7 +724,7 @@ def typescript_file(path: str, text: str, findings: list[Finding], *, pi_depende
     pi_source = path.startswith(PI) or pi_dependency
     if not pi_source and not re.search(r'agent|session|transport|harness_|pi_', text):
         return
-    lexed = list(source_tokens(text))
+    lexed = list(typescript_tokens(text))
     tokens = [token for token, _ in lexed]
     lines = []
     line, last = 1, 0

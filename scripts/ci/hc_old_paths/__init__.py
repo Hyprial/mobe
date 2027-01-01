@@ -11,7 +11,7 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 
 from .compatibility import FACTORY_TRANSITIONS, TRANSITIONS
-from .python import python_file
+from .python import parse_python, python_file
 from .rules import (
     CLIENT, CRITICAL, DECLARATIONS, GUARD, LIFECYCLE, MACHINE, MOCK, OLD_FIELDS, OPENAPI, PI_ENTRY, PI_FILES,
     PROTECTED_SIGNATURES, REQUEST_ENTRY, REQUESTS, RETIRED_METHODS, SCAN_ROOTS, SKIP_DIRS, SKIP_PATHS, TYPES, Finding,
@@ -146,7 +146,7 @@ def client_shape(path: str, text: str, findings: list[Finding]) -> None:
 
 def check_agent_start(text: str, findings: list[Finding]) -> None:
     try:
-        tree = ast.parse(text, filename=LIFECYCLE)
+        tree = parse_python(LIFECYCLE, text)
     except SyntaxError:
         return
     name = 'AGENT_START'
