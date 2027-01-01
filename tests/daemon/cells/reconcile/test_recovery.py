@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+import sqlite3
+import threading
 import uuid
+from dataclasses import replace
+from queue import SimpleQueue
+from unittest.mock import Mock
+
+import pytest
 
 from mobe.core.domain.cells.model import Cell, CellBinding, CellMember, CellScope
 from mobe.core.domain.cells.reconcile import (
@@ -18,7 +25,7 @@ from mobe.core.domain.cells.reconcile import (
     ReconcileFence,
     ReconcileMemberPhase,
 )
-from mobe.kernel import create_actor_host, subject_cell_id
+from mobe.kernel import AdmissionResult, create_actor_host, subject_cell_id
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.runtime.cell_runtime_support import authority_for
 
@@ -384,7 +391,7 @@ def test_same_revision_conflict_never_overwrites_restart_recovery_source_and_kee
                 assert host.shutdown()
 
 
-def test_actor_host_request_unexpected_exception_fails_closed(caplog: object) -> None:
+def test_actor_host_request_unexpected_exception_fails_closed(caplog, monkeypatch) -> None:
     aid = _agent_id()
     facts = DictLocalMemberFacts({(aid, "w1"): _facts(aid, "w1")})
     effects = _RecordingEffects()
@@ -411,26 +418,22 @@ def test_actor_host_request_unexpected_exception_fails_closed(caplog: object) ->
 
         actor = coordinator._actors[rev1.cell_id]
 
-        class _ExplodingActor:
-            def tell(self, _command: object) -> object:
+        tell = type(actor).tell
+        reached = []
+
+        def explode(target, request):
+            if target.handle == actor.handle:
+                reached.append(type(request.command).__name__)
                 raise RuntimeError("unexpected actor failure")
+            return tell(target, request)
 
-            def stop(self, _timeout: float) -> None:
-                return None
-
-        coordinator._actors[rev1.cell_id] = _ExplodingActor()  # type: ignore[assignment]
-        try:
-            rev2 = _agent_cell(
-                aid,
-                cell_members={"w1": {"kind": "claude", "model": "opus"}},
-                revision=2,
-            )
-            assert coordinator.reconcile_cell(rev2) is None
-            assert coordinator.begin_work(rev1.cell_id, "w1", "work-1") is False
-            assert coordinator.finish_work(rev1.cell_id, "w1", "work-1") is False
-            assert "unexpected actor failure" in getattr(caplog, "text", "")
-        finally:
-            coordinator._actors[rev1.cell_id] = actor
+        monkeypatch.setattr(type(actor), "tell", explode)
+        rev2 = _agent_cell(aid, cell_members={"w1": {"kind": "claude", "model": "opus"}}, revision=2)
+        assert coordinator.reconcile_cell(rev2) is None
+        assert coordinator.begin_work(rev1.cell_id, "w1", "work-1") is False
+        assert coordinator.finish_work(rev1.cell_id, "w1", "work-1") is False
+        assert "unexpected actor failure" in caplog.text
+        assert reached == ["ReconcileDocCommand", "BeginWorkCommand", "FinishWorkCommand"]
     finally:
         coordinator.close()
         assert host.shutdown()
@@ -555,3 +558,343 @@ def test_a_member_kept_after_a_failed_ensure_stays_degraded_until_a_recheck_ackn
     snapshot = coordinator.snapshot(rev2.cell_id)
     assert snapshot is not None and snapshot.reason == "no-entry"
     assert all(member.admitting_work and member.last_error is None for member in snapshot.members)
+
+
+@pytest.fixture
+def readiness_only(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    connect = Mock(side_effect=AssertionError("readiness reached SQLite"))
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    facts = Mock(spec=DictLocalMemberFacts)
+    effects = Mock(spec=_RecordingEffects)
+    host = create_actor_host()
+    observer = SimpleQueue()
+    coordinator = CellReconcileCoordinator(facts_port=facts, effects_port=effects, actor_host=host)
+    try:
+        monkeypatch.setattr(coordinator, "_readiness_observer", observer, raising=False)
+        yield host, coordinator, observer
+    finally:
+        coordinator.close()
+        assert host.shutdown()
+        assert effects.mock_calls == []
+        assert facts.mock_calls == []
+        connect.assert_not_called()
+        assert list(tmp_path.iterdir()) == []
+        assert coordinator._last_cells == {}
+
+
+def _readiness_probe(cell: Cell):
+    from mobe.core.domain.cells.reconcile.requests import ActorReadinessProbe
+
+    return ActorReadinessProbe(
+        cell_id=cell.cell_id,
+        agent_id=cell.binding.value,
+        entity_token="entity-1",
+        route_epoch=1,
+        request_id="request-1",
+        held_digest="held-1",
+        members=frozenset(member.ref for member in cell.members),
+    )
+
+
+@pytest.mark.parametrize("restart, confirm_before_close", [("explicit", True), ("supervised", False)])
+def test_native_readiness_reconfirms_without_renotifying_members_and_fences_close(
+    readiness_only, monkeypatch: pytest.MonkeyPatch, restart: str, confirm_before_close: bool
+) -> None:
+    from mobe.core.domain.cells.reconcile.actor import _CellReconcileHandler
+
+    host, coordinator, observer = readiness_only
+    cell = _agent_cell(_agent_id(), members=(("w1", "harness"), ("w2", "harness")))
+    probe = _readiness_probe(cell)
+    poison = object()
+    receipts = SimpleQueue()
+    accept_receipt = coordinator._accept_actor_readiness
+    dispatch = _CellReconcileHandler._dispatch
+
+    def controlled_dispatch(handler, command):
+        if command is poison:
+            raise RuntimeError("restart the readiness handler")
+        return dispatch(handler, command)
+
+    monkeypatch.setattr(_CellReconcileHandler, "_dispatch", controlled_dispatch)
+    monkeypatch.setattr(coordinator, "_accept_actor_readiness", receipts.put_nowait)
+    assert coordinator._probe_actor_readiness(probe) is AdmissionResult.ACCEPTED
+    old = receipts.get(timeout=5.0)
+    assert old.probe == probe and observer.empty()
+    accept_receipt(old)
+    for member in ("w1", "w2"):
+        notice = observer.get_nowait()
+        assert (notice.receipt, notice.member) == (old, member)
+    assert coordinator._actor_readiness_receipt(cell.cell_id) == old
+    assert observer.empty()
+    if restart == "explicit":
+        assert coordinator.restart_cell_actor(cell.cell_id) is not None
+    else:
+        actor = host.find("cell-reconcile", cell.cell_id)
+        assert actor is not None and actor.tell(poison) is AdmissionResult.ACCEPTED
+
+    current = receipts.get(timeout=5.0)
+    assert current.probe == probe and current.actor_epoch != old.actor_epoch
+    accept_receipt(old)
+    other = _agent_cell(_agent_id("b"))
+    for mismatch in (
+        {"request_id": "other-request"}, {"route_epoch": 2},
+        {"entity_token": "other-entity"}, {"held_digest": "other-hold"},
+        {"agent_id": other.binding.value}, {"cell_id": other.cell_id},
+        {"members": frozenset({"w1"})},
+    ):
+        accept_receipt(replace(current, probe=replace(probe, **mismatch)))
+    for mismatch in ({"agent_id": other.binding.value}, {"cell_id": other.cell_id}):
+        bad_entry = replace(probe, route_epoch=2, **mismatch)
+        assert coordinator._probe_actor_readiness(bad_entry) is AdmissionResult.CLOSED
+    assert host.find("cell-reconcile", other.cell_id) is None
+    assert coordinator._probe_actor_readiness(probe) is AdmissionResult.ACCEPTED
+    assert coordinator._actor_readiness_receipt(cell.cell_id) is None
+    assert observer.empty()
+
+    accept_receipt(current)
+    assert coordinator._actor_readiness_receipt(cell.cell_id) == current
+    accept_receipt(current)
+    assert observer.empty()
+
+    replacement = replace(probe, route_epoch=2, request_id="request-2", entity_token="entity-2")
+    assert coordinator._probe_actor_readiness(replacement) is AdmissionResult.ACCEPTED
+    receipt_at_close = receipts.get(timeout=5.0)
+    assert receipt_at_close.probe == replacement
+    accept_receipt(current)
+    assert coordinator._probe_actor_readiness(probe) is AdmissionResult.CLOSED
+    assert coordinator._actor_readiness_receipt(cell.cell_id) is None and observer.empty()
+    if confirm_before_close:
+        accept_receipt(receipt_at_close)
+        assert coordinator._actor_readiness_receipt(cell.cell_id) == receipt_at_close
+        for member in ("w1", "w2"):
+            notice = observer.get_nowait()
+            assert (notice.receipt, notice.member) == (receipt_at_close, member)
+    else:
+        assert coordinator._readiness[cell.cell_id].pending_members == probe.members
+    coordinator.close()
+    accept_receipt(receipt_at_close)
+    assert coordinator._probe_actor_readiness(replacement) is AdmissionResult.CLOSED
+    assert coordinator._actor_readiness_receipt(cell.cell_id) is None
+    assert coordinator.snapshot(cell.cell_id) is None
+    assert observer.empty()
+
+
+@pytest.mark.parametrize("stop_times_out", [True, False])
+def test_native_readiness_resolves_explicit_stop_on_same_probe_retry(
+    readiness_only, monkeypatch: pytest.MonkeyPatch, stop_times_out: bool
+) -> None:
+    from mobe.core.domain.cells.reconcile.actor import _CellReconcileHandler
+
+    host, coordinator, observer = readiness_only
+    cell = _agent_cell(_agent_id(), members=(("w1", "harness"), ("w2", "harness")))
+    probe = _readiness_probe(cell)
+    park = object()
+    parked = SimpleQueue()
+    release_turn = threading.Event()
+    stop_entered = threading.Event()
+    allow_stop = threading.Event()
+    stop_results = SimpleQueue()
+    restart_results = SimpleQueue()
+    dispatch = _CellReconcileHandler._dispatch
+
+    def hold_turn(handler, command):
+        if command is park:
+            parked.put_nowait(handler.epoch)
+            assert release_turn.wait(5.0)
+            return None
+        return dispatch(handler, command)
+
+    monkeypatch.setattr(_CellReconcileHandler, "_dispatch", hold_turn)
+    actor = coordinator._ensure_actor(cell.cell_id)
+    assert actor is not None
+    stop = type(actor).stop
+
+    def controlled_stop(target, timeout=1.0):
+        if target.handle != actor.handle:
+            return stop(target, timeout)
+        stop_entered.set()
+        assert allow_stop.wait(5.0)
+        stopped = stop(target, 0.0 if stop_times_out else 5.0)
+        stop_results.put_nowait(stopped)
+        return stopped
+
+    monkeypatch.setattr(type(actor), "stop", controlled_stop)
+    worker = threading.Thread(
+        target=lambda: restart_results.put_nowait(coordinator.restart_cell_actor(cell.cell_id)),
+        daemon=True,
+    )
+    try:
+        assert actor.tell(park) is AdmissionResult.ACCEPTED
+        old_epoch = parked.get(timeout=5.0)
+        assert coordinator._probe_actor_readiness(probe) is AdmissionResult.ACCEPTED
+        assert actor.snapshot().queued == 1 and observer.empty()
+        worker.start()
+        assert stop_entered.wait(5.0)
+        assert coordinator.restart_cell_actor(cell.cell_id) is None
+        if stop_times_out:
+            allow_stop.set()
+            assert stop_results.get(timeout=5.0) is False
+            assert restart_results.get(timeout=5.0) is None
+            assert host.find("cell-reconcile", cell.cell_id).handle == actor.handle
+            assert coordinator._probe_actor_readiness(
+                replace(probe, held_digest="conflict")
+            ) is AdmissionResult.CLOSED
+            assert stop_results.empty()
+            assert coordinator._probe_actor_readiness(probe) is AdmissionResult.CLOSED
+        else:
+            allow_stop.set()
+            wait_until(lambda: actor.snapshot().state.value == "stopping")
+        assert actor.snapshot().queued == 1
+        assert coordinator._actor_readiness_receipt(cell.cell_id) is None and observer.empty()
+        release_turn.set()
+        if stop_times_out:
+            wait_until(lambda: actor.snapshot().state.value == "stopped")
+            assert coordinator._probe_actor_readiness(probe) is AdmissionResult.ACCEPTED
+            _assert_new_readiness(coordinator, observer, probe, old_epoch)
+        else:
+            assert stop_results.get(timeout=5.0) is True
+            rebuilt = restart_results.get(timeout=5.0)
+            receipt = _assert_new_readiness(coordinator, observer, probe, old_epoch)
+            assert rebuilt is not None and rebuilt.epoch == receipt.actor_epoch
+            assert coordinator._probe_actor_readiness(probe) is AdmissionResult.ACCEPTED
+            assert observer.empty()
+        assert host.find("cell-reconcile", cell.cell_id).handle != actor.handle
+    finally:
+        allow_stop.set()
+        release_turn.set()
+        if worker.ident is not None:
+            worker.join(5.0)
+            assert not worker.is_alive()
+
+
+@pytest.mark.parametrize("consume_before_timeout", [False, True])
+@pytest.mark.parametrize("external_stop", [False, True], ids=["explicit-rebuild", "external-stop"])
+def test_native_readiness_confirms_stop_after_blocked_supervision_factory(
+    readiness_only, monkeypatch: pytest.MonkeyPatch, consume_before_timeout: bool, external_stop: bool
+) -> None:
+    from mobe.core.domain.cells.reconcile.actor import _CellReconcileHandler
+
+    host, coordinator, observer = readiness_only
+    cell = _agent_cell(_agent_id(), members=(("w1", "harness"), ("w2", "harness")))
+    probe = _readiness_probe(cell)
+    poison = object()
+    constructing = threading.Event()
+    finish_factory = threading.Event()
+    supervised_built = threading.Event()
+    receipts = SimpleQueue()
+    stop_results = []
+    make_factory = coordinator._make_factory
+    dispatch = _CellReconcileHandler._dispatch
+    accept_receipt = coordinator._accept_actor_readiness
+
+    def wrap_factory(*args):
+        build = make_factory(*args)
+        first = True
+
+        def factory():
+            nonlocal first
+            if first:
+                first = False
+                return build()
+            constructing.set()
+            assert finish_factory.wait(5.0)
+            handler = build()
+            supervised_built.set()
+            return handler
+
+        return factory
+
+    def fail_turn(handler, command):
+        if command is poison:
+            raise RuntimeError("restart while the supervision factory is parked")
+        return dispatch(handler, command)
+
+    monkeypatch.setattr(coordinator, "_make_factory", wrap_factory)
+    monkeypatch.setattr(coordinator, "_accept_actor_readiness", receipts.put_nowait)
+    monkeypatch.setattr(_CellReconcileHandler, "_dispatch", fail_turn)
+    assert coordinator._probe_actor_readiness(probe) is AdmissionResult.ACCEPTED
+    old = receipts.get(timeout=5.0)
+    actor = host.find("cell-reconcile", cell.cell_id)
+    assert actor is not None
+    stop = type(actor).stop
+
+    def time_out_first_stop(target, timeout=1.0):
+        if target.handle != actor.handle:
+            return stop(target, timeout)
+        stopped = stop(target, timeout if stop_results else 0.0)
+        stop_results.append(stopped)
+        return stopped
+
+    monkeypatch.setattr(type(actor), "stop", time_out_first_stop)
+    try:
+        if consume_before_timeout:
+            accept_receipt(old)
+            assert [(n.receipt, n.member) for n in (observer.get_nowait(), observer.get_nowait())] == [
+                (old, "w1"), (old, "w2"),
+            ]
+        assert observer.empty() and actor.tell(poison) is AdmissionResult.ACCEPTED
+        assert constructing.wait(5.0)
+        if external_stop:
+            assert actor.stop(0.0) is False
+        else:
+            assert coordinator.restart_cell_actor(cell.cell_id) is None
+        assert stop_results == [False] and actor.snapshot().state.value == "stopping"
+        assert host.find("cell-reconcile", cell.cell_id).handle == actor.handle
+        assert coordinator._probe_actor_readiness(replace(probe, held_digest="conflict")) is AdmissionResult.CLOSED
+        assert stop_results == [False] and coordinator._actor_readiness_receipt(cell.cell_id) is None
+
+        finish_factory.set()
+        assert supervised_built.wait(5.0)
+        assert coordinator._probe_actor_readiness(probe) is AdmissionResult.ACCEPTED
+        assert stop_results == [False, True] and actor.snapshot().state.value == "stopped"
+        assert host.find("cell-reconcile", cell.cell_id).handle != actor.handle
+        current = receipts.get(timeout=5.0)
+        assert current.probe == probe and current.actor_epoch != old.actor_epoch
+        accept_receipt(old)
+        assert coordinator._actor_readiness_receipt(cell.cell_id) is None and observer.empty()
+        accept_receipt(current)
+        assert coordinator._actor_readiness_receipt(cell.cell_id) == current
+        if not consume_before_timeout:
+            _assert_new_readiness(coordinator, observer, probe, old.actor_epoch)
+        assert observer.empty()
+    finally:
+        finish_factory.set()
+
+
+def test_native_readiness_recovers_after_external_stop(readiness_only) -> None:
+    host, coordinator, observer = readiness_only
+    cell = _agent_cell(_agent_id(), members=(("w1", "harness"), ("w2", "harness")))
+    probe = _readiness_probe(cell)
+    assert coordinator._probe_actor_readiness(probe) is AdmissionResult.ACCEPTED
+    first, second = observer.get(timeout=5.0), observer.get(timeout=5.0)
+    assert (first.member, second.member) == ("w1", "w2") and first.receipt == second.receipt
+    actor = host.find("cell-reconcile", cell.cell_id)
+    assert actor is not None and actor.stop()
+    assert coordinator._actor_readiness_receipt(cell.cell_id) is None
+    assert coordinator._probe_actor_readiness(probe) is AdmissionResult.ACCEPTED
+    wait_until(lambda: coordinator._actor_readiness_receipt(cell.cell_id) is not None)
+    current = coordinator._actor_readiness_receipt(cell.cell_id)
+    assert current.probe == probe and current.actor_epoch != first.receipt.actor_epoch
+    assert host.find("cell-reconcile", cell.cell_id).handle != actor.handle and observer.empty()
+
+
+def _assert_new_readiness(coordinator, observer, probe, old_epoch):
+    first = observer.get(timeout=5.0)
+    second = observer.get(timeout=5.0)
+    assert (first.member, second.member) == ("w1", "w2")
+    assert first.receipt == second.receipt == coordinator._actor_readiness_receipt(probe.cell_id)
+    assert first.receipt.probe == probe and first.receipt.actor_epoch != old_epoch
+    assert observer.empty()
+    return first.receipt
+
+
+def test_native_readiness_confirms_zero_members_without_launch_or_notice(readiness_only) -> None:
+    _, coordinator, observer = readiness_only
+    cell = _agent_cell(_agent_id(), members=())
+    probe = _readiness_probe(cell)
+    assert coordinator._probe_actor_readiness(probe) is AdmissionResult.ACCEPTED
+    wait_until(lambda: coordinator._actor_readiness_receipt(cell.cell_id) is not None)
+    assert coordinator._actor_readiness_receipt(cell.cell_id).probe == probe
+    assert coordinator.snapshot(cell.cell_id) is None
+    assert observer.empty()
