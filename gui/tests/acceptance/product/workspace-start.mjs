@@ -51,7 +51,10 @@ const unrelatedStop = new RegExp(
 const otherRunning = new RegExp(
   '^' + anotherService + '(?:也|仍)?(?:可(?:以)?|允许|能|必须|需要?|应当?|须)?(?:继续|保持|照常)?运行(?:即可)?$', 'iu',
 );
-const runningState = /^(?:(?:当前|本)?Agent)?(?:当前|目前)?(?:运行[中时]|运行期间|正在运行中?|仍在运行|在运行|已(?:经)?在运行|处于运行(?:中|状态))$/iu;
+const runningState = new RegExp(
+  '^(?:(?:当前|本)?Agent|' + anotherService + ')?(?:当前|目前)?' +
+  '(?:运行(?:中|时|期间)|(?:还|仍|正|已|已经)?在运行中?|(?:正|仍|还)?处于运行(?:中|状态))$', 'iu',
+);
 
 function conflictingAdvice(part) {
   if (unrelatedStop.test(part) || otherRunning.test(part) || runningState.test(part)) return false;
@@ -92,36 +95,54 @@ export function workspaceGuidance(region) {
       const rect = node.getBoundingClientRect();
       if (!rect.width || !rect.height) return '';
     }
-    const value = Array.from(node.childNodes, text).filter(Boolean).join('\n').trim();
+    const value = Array.from(node.childNodes, text).join('').trim();
     return value && node.matches('p,li,div') ? '。' + value + '。' : value;
   };
   if (!label) {
     const related = /目录|路径|运行|停|修改|更改|编辑|调整|切换|选择/u;
-    return Array.from(region.children, text).filter(part => related.test(part)).join('\n。\n');
+    return Array.from(region.childNodes, text).join('').split(/(?<=。)/u).filter(part => related.test(part)).join('');
   }
   const description = [];
   const value = label.nextElementSibling;
   for (let start = label; start !== region; start = start.parentElement) {
-    for (let node = start.nextElementSibling; node; node = node.nextElementSibling) {
+    for (let node = start.nextSibling; node; node = node.nextSibling) {
       if (node === value && node.matches('dd')) {
         description.push(...node.querySelectorAll(':scope > p,:scope > [role="status"],:scope > [role="note"]'));
       } else description.push(node);
     }
   }
-  return description.map(text).filter(Boolean).join('\n。\n');
+  return description.map(text).join('');
+}
+
+function independentState(clause) {
+  const state = clause.replace(/[，,]/gu, '');
+  return runningState.test(clause) || otherRunning.test(clause) || unrelatedStop.test(clause) ||
+    readOnlyState.test(state) || deniedChange.test(state);
+}
+
+function separateState(sentence) {
+  const stop = stopInstruction.exec(sentence);
+  if (!stop || unrelatedStop.test(sentence)) return sentence;
+  let first = 0;
+  let last = sentence.length;
+  for (let i = stop.index; i > 0; i--) {
+    if (independentState(sentence.slice(0, i))) {
+      first = i;
+      break;
+    }
+  }
+  for (let i = stop.index + stop[0].length; i < sentence.length; i++) {
+    if (independentState(sentence.slice(i))) {
+      last = i;
+      break;
+    }
+  }
+  const main = sentence.slice(first, last).replace(/^[，,]+|[，,]+$/gu, '');
+  return [sentence.slice(0, first), main, sentence.slice(last)].filter(Boolean).join('。');
 }
 
 export function stoppedGuide(text) {
-  const value = text?.split(/\n+/u).map(line => {
-    const fragment = line.replace(/\s+/gu, '');
-    const clause = fragment.replace(/^。+|。+$/gu, '');
-    const state = clause.replace(/[，,]/gu, '');
-    if (otherRunning.test(clause) || unrelatedStop.test(clause) || runningState.test(clause) ||
-        readOnlyState.test(state) || deniedChange.test(state)) {
-      return '。' + clause + '。';
-    }
-    return fragment;
-  }).join('').replace(/。+/gu, '。');
+  const value = text?.replace(/\s+/gu, '').replace(/[^。；;！!]+/gu, separateState).replace(/。+/gu, '。');
   if (!value || !/(?:目录|路径)/u.test(value)) return false;
   const target = value.replace(/[^，,。；;！!]+/gu, part => unrelatedStop.test(part) ? ' '.repeat(part.length) : part);
   const stop = stopInstruction.exec(target);
@@ -138,7 +159,7 @@ export function stoppedGuide(text) {
   const next = value.slice(stop.index + stop[0].length);
   const [actionClause, ...rest] = next.split(/[。！!]/u);
   if (rest.some(reversesChange)) return false;
-  const step = actionClause.split(/[，,；;]/u).filter(part => !unrelatedStop.test(part) && !otherRunning.test(part)).join('，');
+  const step = actionClause.split(/[，,；;]/u).filter(part => !independentState(part)).join('，');
   if (/^(?:运行)?(?:Agent)?$/u.test(step)) {
     const clause = before.replace(/(?:请您?|需要?|必须)?$/u, '').replace(/[，,；;]$/u, '').split(/[，,。；;！!]/u).at(-1);
     return requestedChange.test(clause);

@@ -271,7 +271,7 @@ function readInstructions(markup, field = false) {
   region.append(status);
   if (field) region.innerHTML = markup;
   else status.innerHTML = markup;
-  for (const node of region.querySelectorAll('*')) {
+  for (const node of [region, ...region.querySelectorAll('*')]) {
     node.checkVisibility = () => !node.hidden && node.style.display !== 'contents';
     node.getBoundingClientRect = () => ({ width: node.matches('br') ? 0 : 160, height: 24 });
   }
@@ -440,4 +440,58 @@ for (const boundary of ['<label>凭据<input></label>', '<h3>凭据</h3>', '<div
     assert.ok(!detail.includes('凭据') && !detail.includes('下一字段'));
     assert.equal(stoppedGuide(detail), !conflictFirst);
   });
+}
+
+const directoryList = '<dl class="agent-edit__facts"><div><dt>工作目录</dt><dd class="agent-edit__mono">/work</dd></div></dl>';
+const stopParagraph = '<p role="status">' + changeIfStopped + '</p>';
+for (const [description, expected] of [
+  ['当前 Agent 必须处于运行状态', false], ['当前 Agent 需要处于运行状态', false],
+  ['当前 Agent 必须继续运行', false], ['必须仍在运行中', false], ['本 Agent 必须正在运行', false],
+  ['当前 Agent 处于运行状态', true], ['当前 Agent 仍在运行中', true],
+  ['其他服务正在运行', true], ['其他进程仍在运行中', true], ['其他服务可以继续运行', true],
+]) {
+  for (const reversed of [false, true]) test('inline emphasis preserves the full clause ' + description + reversed, () => {
+    const sentence = description + '。';
+    const ordered = (extra, instruction) => reversed ? instruction + extra : extra + instruction;
+    assert.equal(stoppedGuide(ordered(sentence, changeIfStopped)), expected);
+    for (const tag of ['strong', 'em', 'span']) {
+      for (let cut = 0; cut < description.length; cut++) {
+        const emphasis = description.slice(0, cut) + '<' + tag + '>' + description.slice(cut) + '</' + tag + '>。';
+        const guide = readInstructions(directoryList + ordered('<p>' + emphasis + '</p>', stopParagraph), true);
+        assert.equal(stoppedGuide(guide), expected, tag + ' at ' + cut + ' in ' + description);
+      }
+    }
+  });
+}
+
+for (const wrapper of [false, true]) {
+  const conflict = '当前 Agent 必须<strong>处于运行状态</strong>。';
+  for (const [name, content, ok] of [
+    ['only instruction in text', changeIfStopped, true],
+    ['direct conflict before status', '当前 Agent 必须继续运行。' + stopParagraph, false],
+    ['direct conflict after status', stopParagraph + '当前 Agent 必须继续运行。', false],
+    ['mixed emphasis', stopParagraph + conflict, false],
+    ['text before next field', stopParagraph + conflict + '<label>凭据<input></label>', false],
+    ['text after next field', stopParagraph + '<label>凭据<input></label>' + conflict, true],
+    ['next term in a list', stopParagraph + '<dl><dt>凭据</dt><dd>下一项</dd></dl>' + conflict, true],
+  ]) test('directory text up to the next field: ' + name + ' wrapped=' + wrapper, () => {
+    const html = directoryList + (wrapper ? '<div>' + content + '</div>' : content);
+    const guidance = readInstructions(html, true);
+    assert.ok(!guidance.includes('下一项') && !guidance.includes('/work'));
+    assert.equal(stoppedGuide(guidance), ok);
+  });
+}
+
+for (const main of ['若要更改工作目录，请先停止 Agent', 'Agent 运行中，工作目录只读。请先停止 Agent 后再修改']) {
+  for (const [extra, valid] of [
+    ['当前 Agent 必须处于运行状态', false], ['当前 Agent 必须继续运行', false],
+    ['其他服务可以继续运行', true], ['其他服务正在运行', true], ['当前 Agent 仍在运行中', true],
+  ]) for (const separator of ['。', '，', '；', ',', ';']) {
+    for (const clauses of [[main, extra], [extra, main]]) {
+      const text = clauses.join(separator) + '。';
+      test('a complete side clause is independent of punctuation: ' + text, () => {
+        assert.equal(stoppedGuide(text), valid);
+      });
+    }
+  }
 }
