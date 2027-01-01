@@ -29,7 +29,7 @@ export function DeviceSettings({ api, children }: { api: ProviderAccountsApi; ch
       <section className="user-settings__group" aria-label="本机">
         <h2 className="user-settings__heading">本机</h2>
         <ul className="user-settings__rows">
-          <li><ListRow title="本机模型账号" trailing={end('账号和 Key')} onClick={() => setPage('accounts')} /></li>
+          <li><ListRow title="接入 AI" trailing={end('本机模型账号')} onClick={() => setPage('accounts')} /></li>
           <li><ListRow title="第三方依赖" onClick={() => setPage('tools')}
             trailing={end(count === undefined ? '按需检测' : count === null ? '检测未完成' : `${count} 项已安装`)} /></li>
         </ul>
