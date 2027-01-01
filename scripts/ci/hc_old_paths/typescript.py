@@ -119,6 +119,21 @@ class ObjectValue:
         self.unknown_keys = True
 
 
+def merge_objects(before: str | ObjectValue | None, after: str | ObjectValue | None,
+                  scope: int, depth: int = 0) -> ObjectValue | None:
+    if before is after:
+        return before if isinstance(before, ObjectValue) else None
+    if depth > 12 or not any(isinstance(value, ObjectValue) for value in (before, after)):
+        return None
+    left, right = (value if isinstance(value, ObjectValue) else ObjectValue(unknown_keys=True)
+                   for value in (before, after))
+    fields = {}
+    for key in left.fields.keys() | right.fields.keys():
+        old, new = left.fields.get(key), right.fields.get(key)
+        fields[key] = old if old == new else merge_objects(old, new, scope, depth + 1)
+    return ObjectValue(fields, left.unknown_keys or right.unknown_keys, scope)
+
+
 def group_ends(tokens: list[str]) -> dict[int, int]:
     ends = {}
     stack: list[tuple[int, str]] = []
@@ -248,6 +263,11 @@ class Bindings:
         self.scopes: list[dict[str, Binding]] = [{}]
         self.parent = [0]
         self.isolation_owner = [0]
+        self.function_owner = [0]
+        self.isolation_parent: dict[int, int] = {}
+        self.suspensions: dict[int, int] = {}
+        self.possible_awaits: dict[int, int] = {}
+        self.execution: list[int] = []
         self.isolation_stack: list[int] = []
         self.object_changes: list[dict[ObjectValue, tuple[dict[str, str | ObjectValue | None], bool]]] = []
         self.binding_changes: list[dict[Binding, tuple[list[str], ObjectValue | None, bool]]] = []
@@ -264,6 +284,7 @@ class Bindings:
         self.initializers: dict[int, tuple[Binding, int | None]] = {}
         self.writes: dict[int, tuple[Binding, int | None]] = {}
         self.outer_writes: set[int] = set()
+        self.conditional_writes: set[int] = set()
         self.property_writes: dict[int, list[PropertyWrite]] = defaultdict(list)
         openings = {end: start for start, end in ends.items()}
         scope = 0
@@ -271,32 +292,37 @@ class Bindings:
         member_scopes: set[int] = set()
         class_scopes: set[int] = set()
         class_openings: set[int] = set()
-        async_bodies: dict[int, int] = {}
+        async_bodies, optional_blocks = set(), set()
         for index, token in enumerate(tokens):
             while regions and index >= regions[-1][0]:
                 scope = self.parent[regions.pop()[1]]
             if (branch_end := branches.get(index)) is not None:
                 scope = self.add_scope(scope, None, isolated=True)
                 regions.append((branch_end, scope))
-            if token == 'await' and scope in async_bodies and tokens[index - 1:index] != ['.']:
-                end = async_bodies.pop(scope)
-                scope = self.add_scope(scope, None, isolated=True)
-                self.ordered_scopes.add(scope)
-                regions.append((end, scope))
+            if (token == 'await' and scope not in self.type_scopes
+                    and tokens[index - 1] != '.' and tokens[index + 1:index + 2] != [':']):
+                owner = self.function_owner[scope]
+                if owner in async_bodies and self.execution_scope(scope) == self.isolation_owner[owner]:
+                    start = index
+                    while start and tokens[start - 1] == '(':
+                        start -= 1
+                    live = self.call_reachability(start, openings, branches)
+                    block = scope
+                    while block != owner and block not in optional_blocks:
+                        block = self.parent[block]
+                    if live is not False and (live is None or block != owner):
+                        self.possible_awaits.setdefault(owner, index)
+                    elif live:
+                        self.suspensions[owner] = self.add_scope(scope, None, isolated=True)
             self.block.append(scope)
+            self.execution.append(self.execution_scope(scope))
+            call = None
             arrow = tokens[max(0, index - 1):index + 1] == ['=', '>']
             if arrow and scope not in self.type_scopes and tokens[index + 1:index + 2] != ['{']:
                 end = self.statement_end(index + 1)
                 names, _, start = self.parameters(index - 1, openings, type_openings, arrow=True)
                 call = self.immediately_called(end, start if start is not None else index - 2, openings, branches, True)
-                live = False if call is None else self.call_reachability(call, openings, branches)
-                scope = self.add_scope(scope, names or set(), isolated=live is False)
-                if call is None:
-                    self.closures.add(scope)
-                else:
-                    self.ordered_scopes.add(scope)
-                    if live is None:
-                        self.conditional_scopes.add(scope)
+                scope = self.call_scope(scope, names or set(), call, openings, branches)
                 regions.append((end, scope))
             elif token == 'class' and tokens[index - 1:index] != ['.']:
                 opening = self.class_opening(index + 1, ends)
@@ -321,21 +347,13 @@ class Bindings:
                 if start is None and arrow_body and names:
                     start = index - 3
                 call = None if start is None else self.immediately_called(end + 1, start, openings, branches, arrow_body)
-                live = False if call is None else self.call_reachability(call, openings, branches)
-                scope = self.add_scope(scope, names, isolated=names is not None and live is False)
-                if names is not None and call is None:
-                    self.closures.add(scope)
-                if index in branches or call is not None:
+                scope = self.call_scope(scope, names, call, openings, branches)
+                if index in branches:
                     self.ordered_scopes.add(scope)
-                if live is None or index not in branches and (self.control_at(preceding - 1)
-                        or tokens[index - 1:index] in (['else'], ['try'], ['finally'], ['do'])):
+                elif self.control_at(preceding - 1) or tokens[index - 1] in {'else', 'try', 'finally', 'do'}:
                     self.conditional_scopes.add(scope)
-                if call is not None and live is not False:
-                    head = call + 1
-                    while tokens[head] == '(' and head != start:
-                        head += 1
-                    if tokens[head] == 'async':
-                        async_bodies[scope] = end
+                    if tokens[index - 1] != 'try':
+                        optional_blocks.add(scope)
                 if is_type:
                     self.type_scopes.add(scope)
                 if members:
@@ -346,6 +364,8 @@ class Bindings:
                     self.forwarders.add(scope)
             elif token == '}':
                 scope = self.parent[scope]
+            if call is not None and call[1] and scope not in self.isolation_parent:
+                async_bodies.add(scope)
         self.type_scopes.update(self.block[opening + 1] for opening in type_openings if opening + 1 < len(tokens))
         for index, token in enumerate(tokens):
             if token not in {'const', 'let', 'var'} or index + 1 >= len(tokens):
@@ -389,18 +409,19 @@ class Bindings:
                     self.property_writes[finish].append(PropertyWrite(index, keys, operator, tokens[start:finish], conditional))
             elif operator:
                 scope = self.block[index]
-                if self.isolation_owner[scope] != self.isolation_owner[owner]:
+                conditional |= self.within_conditional(index, owner)
+                if self.execution[index] != self.isolation_owner[owner]:
                     self.outer_writes.add(index)
-                    conditional |= self.within_conditional(scope, owner)
-                    self.writes[index] = binding, end + 1 if operator == '=' and not conditional else None
                 else:
-                    while scope != owner and scope in self.ordered_scopes:
+                    while scope != owner and (scope in self.ordered_scopes or scope in self.conditional_scopes):
                         scope = self.parent[scope]
-                    if operator == '=' and scope == owner and not conditional:
-                        binding.reassigned = True
-                        self.writes[index] = binding, end + 1
-                    else:
+                    if operator != '=' or scope != owner:
                         binding.uncertain = True
+                        continue
+                    binding.reassigned = True
+                self.writes[index] = binding, end + 1 if operator == '=' else None
+                if conditional:
+                    self.conditional_writes.add(index)
 
     def literal_branches(self, ends: dict[int, int]) -> dict[int, int | None]:
         tokens = self.tokens
@@ -487,11 +508,30 @@ class Bindings:
                 if token == ';' or token == '{' and not (initializer or type_group):
                     break
 
+    def execution_scope(self, scope: int) -> int:
+        return max(self.isolation_owner[scope], self.suspensions.get(self.function_owner[scope], 0))
+
     def add_scope(self, parent: int, parameters: set[str] | None, *, isolated: bool = False) -> int:
         scope = len(self.scopes)
         self.parent.append(parent)
         self.scopes.append({name: Binding(parameter=True) for name in parameters or ()})
-        self.isolation_owner.append(scope if isolated else self.isolation_owner[parent])
+        active = self.execution_scope(parent)
+        self.isolation_owner.append(scope if isolated else active)
+        self.function_owner.append(scope if parameters is not None else self.function_owner[parent])
+        if isolated:
+            self.isolation_parent[scope] = active
+        return scope
+
+    def call_scope(self, parent: int, names: set[str] | None, call: tuple[int, bool] | None,
+                   openings: dict[int, int], branches: dict[int, int | None]) -> int:
+        live = False if call is None else self.call_reachability(call[0], openings, branches)
+        scope = self.add_scope(parent, names, isolated=names is not None and live is False)
+        if call is not None:
+            self.ordered_scopes.add(scope)
+            if live is None:
+                self.conditional_scopes.add(scope)
+        elif names is not None:
+            self.closures.add(scope)
         return scope
 
     def object_start(self, index: int, in_members: bool) -> bool:
@@ -568,7 +608,7 @@ class Bindings:
         return names, function, start
 
     def immediately_called(self, after: int, start: int, openings: dict[int, int],
-                           branches: dict[int, int | None], arrow: bool) -> int | None:
+                           branches: dict[int, int | None], arrow: bool) -> tuple[int, bool] | None:
         tokens = self.tokens
         if not arrow:
             if tokens[start - 1:start] == ['function']:
@@ -577,8 +617,8 @@ class Bindings:
                 start -= 2
             else:
                 return None
-        if tokens[start - 1:start] == ['async']:
-            start -= 1
+        is_async = tokens[start - 1:start] == ['async']
+        start -= is_async
         wrapper = start
         while wrapper > 0 and openings.get(after) == wrapper - 1 and tokens[after:after + 1] == [')']:
             wrapper -= 1
@@ -589,11 +629,13 @@ class Bindings:
         if (wrapper in branches or previous in {'}', 'else'} or tokens[wrapper - 2:wrapper] == ['=', '>']
                 or previous in REGEX_PREFIX and previous not in {'!', '>'} and tokens[wrapper - 2:wrapper - 1] != ['.']
                 or previous == ')' and self.control_at(openings.get(wrapper - 1, 0) - 1)):
-            return wrapper
+            return wrapper, is_async
         return None
 
     def call_reachability(self, start: int, openings: dict[int, int], branches: dict[int, int | None]) -> bool | None:
         tokens = self.tokens
+        while start and tokens[start - 1] == 'void':
+            start -= 1
         if not start or start in branches:
             return True
         before = tokens[start - 1]
@@ -710,10 +752,11 @@ class Bindings:
             value = value.fields.get(prop)
         return value if isinstance(value, ObjectValue) else None
 
-    def within_conditional(self, scope: int, owner: int) -> bool:
+    def within_conditional(self, index: int, owner: int) -> bool:
+        scope = self.block[index]
         region = self.isolation_owner[scope]
         while scope and scope != owner and self.isolation_owner[scope] == region:
-            if scope in self.conditional_scopes:
+            if scope in self.conditional_scopes or self.possible_awaits.get(scope, index) < index:
                 return True
             scope = self.parent[scope]
         return False
@@ -724,9 +767,8 @@ class Bindings:
         target = self.object_at(index, self.tokens[index], write.keys[:-1], visible)
         if target is None:
             return
-        scope = self.block[index]
-        uncertain = write.conditional or self.within_conditional(scope, target.scope)
-        region = self.isolation_owner[scope]
+        uncertain = write.conditional or self.within_conditional(index, target.scope)
+        region = self.execution[index]
         if region and region != self.isolation_owner[target.scope]:
             changes = self.object_changes[-1]
             if target not in changes:
@@ -781,7 +823,7 @@ class Bindings:
         active = self.isolation_stack[-1] if self.isolation_stack else 0
         while region > active:
             pending.append(region)
-            region = self.isolation_owner[self.parent[region]]
+            region = self.isolation_parent[region]
         while self.isolation_stack and self.isolation_stack[-1] != region:
             self.isolation_stack.pop()
             for target, (fields, unknown_keys) in self.object_changes.pop().items():
@@ -795,9 +837,9 @@ class Bindings:
 
     def update(self, index: int) -> None:
         for write in self.property_writes.get(index, ()):
-            self.enter_isolation(self.isolation_owner[self.block[write.site]])
+            self.enter_isolation(self.execution[write.site])
             self.apply_property(write)
-        self.enter_isolation(self.isolation_owner[self.block[index]])
+        self.enter_isolation(self.execution[index])
         event = self.initializers.get(index) or self.writes.get(index)
         if event is None:
             return
@@ -805,17 +847,17 @@ class Bindings:
         if index in self.outer_writes:
             self.binding_changes[-1].setdefault(binding, (binding.value, binding.object_value, binding.reassigned))
             binding.reassigned = False
-        if start is None:
-            binding.value = []
-            binding.object_value = None
-            return
-        expression = self.tokens[start:self.statement_end(start)]
+        expression = self.tokens[start:self.statement_end(start)] if start is not None else []
         if expression[-2:] == ['as', 'const']:
             expression = expression[:-2]
-        visible = self.visible(index)
-        value = ts_constant(expression, visible)
-        binding.value = [repr(value)] if value is not None else []
-        binding.object_value = self.object_value(expression, index, visible)
+        visible = self.visible(index) if expression else {}
+        constant = ts_constant(expression, visible)
+        value = [repr(constant)] if constant is not None else []
+        obj = self.object_value(expression, index, visible)
+        if index in self.conditional_writes:
+            value = value if value == binding.value else []
+            obj = merge_objects(binding.object_value, obj, self.block[index])
+        binding.value, binding.object_value = value, obj
 
 
 def pi_dependencies(sources: dict[str, str], findings: list[Finding]) -> set[str]:

@@ -772,19 +772,13 @@ class Field { field!: () => {id:string} & {invoke(x:string):void}; real = invoke
         source = '''const old = {headless: true};\nconst legacy = {mode: "old"};
 const settings = {configuration: {...legacy}};\ntransport.invoke("agent.start", {headless: true});
 transport.invoke("agent.start", {...old});\ntransport.invoke("agent.model.configure", {configuration: {mode: "old"}});
-transport.invoke("agent.model.configure", {...settings});
-transport.invoke("agent.model.configure", {...settings, configuration: {model: "current"}});
-transport.invoke("agent.model.configure", {configuration: {...legacy, model: "current"}, ...{configuration: {}}});
+transport.invoke("agent.model.configure", {...settings});\ntransport.invoke("agent.model.configure", {...settings, configuration: {model: "current"}});\ntransport.invoke("agent.model.configure", {configuration: {...legacy, model: "current"}, ...{configuration: {}}});
 old.name = "worker";\ntransport.invoke("agent.start", {...old});
 const copy = {...settings};\nsettings["configuration"] = {model: "current"};
 transport.invoke("agent.model.configure", settings);\ntransport.invoke("agent.model.configure", copy);
-transport.invoke("agent.model.configure", {...settings, ["configuration"]: {mode: "old"}});
-transport.invoke("agent.model.configure", {...copy, ["configuration"]: {model: "current"}});
-const nested = {...copy}; delete copy.configuration.mode; transport.invoke("agent.model.configure", nested);
+transport.invoke("agent.model.configure", {...settings, ["configuration"]: {mode: "old"}});\ntransport.invoke("agent.model.configure", {...copy, ["configuration"]: {model: "current"}});\nconst nested = {...copy}; delete copy.configuration.mode; transport.invoke("agent.model.configure", nested);
 function unused() { delete old.headless; }\nif (false) { delete old.headless; old.name = "late"; }
-if (false) delete old[unknown];
-transport.invoke("agent.start", {...old});
-const shared = {configuration: {mode: "old"}}; const snap = {...shared};
+if (false) delete old[unknown];\ntransport.invoke("agent.start", {...old});\nconst shared = {configuration: {mode: "old"}}; const snap = {...shared};
 const dead = () => delete shared.configuration.mode;
 let rebound = {headless: true}; function unusedRebind() { rebound = {}; }
 transport.invoke("agent.model.configure", snap); transport.invoke("agent.start", rebound);
@@ -805,28 +799,39 @@ if (true) (() => { rebound.headless = true; })(); transport.invoke("agent.start"
                                                   (26, start), (30, start), (32, start), (35, start)])
 
     def test_typescript_immediate_calls_and_reachability(self) -> None:
+        retired, unresolved = 'retired Pi tool harness_route', 'unresolved Pi tool registration'
         for call, runs in (
-            ('(() => p.name = "NEXT")()', True), ('(async () => { p.name = "NEXT"; await tick(); })()', True),
-            ('(async () => { await tick(); p.name = "NEXT"; })()', False),
-            ('call.return(() => { p.name = "NEXT"; })()', False),
-            ('false && (() => { p.name = "NEXT"; })()', False), ('true || (() => { p.name = "NEXT"; })()', False),
-            ('const done = true ? 0 : (() => { p.name = "NEXT"; })()', False),
-            ('const done = false ? (() => p.name = "NEXT")() : 0', False),
-            ('true && (() => p.name = "NEXT")()', True), ('const done = false ? 0 : (() => p.name = "NEXT")()', True),
-            ('maybe && (() => { p.name = "NEXT"; })()', None),
+            ('(() => WRITE)()', True), ('(async () => { WRITE; await tick(); })()', True),
+            ('(async () => { await tick(); WRITE; })()', False), ('call.return(() => { WRITE; })()', False),
+            ('false && (() => { WRITE; })()', False), ('true || (() => { WRITE; })()', False),
+            ('const done = true ? 0 : (() => { WRITE; })()', False), ('const done = false ? (() => WRITE)() : 0', False),
+            ('true && (() => WRITE)()', True), ('const done = false ? 0 : (() => WRITE)()', True),
+            ('(async () => { try { await tick(); } catch {} WRITE; })()', False),
+            ('(async () => await tick() && (WRITE))()', False), ('false && void (async () => { WRITE; })()', False),
+            ('false && (async () => { WRITE; })()', False), ('void (async () => { WRITE; })()', True),
+            ('(async () => { async function inner() { await tick(); } WRITE; })()', True),
+            ('(async () => { if (maybe) { await tick(); } WRITE; })()', None), ('(async () => { if (maybe) await tick(); WRITE; })()', None),
+            ('maybe && (() => { WRITE; })()', None), ('maybe && (() => WRITE)()', None),
+            ('if (maybe) (() => { WRITE; })()', None), ('if (maybe) { WRITE; }', None),
         ):
-            for first, next_name in (('harness_route', 'harness_read'), ('harness_read', 'harness_route')):
-                with self.subTest(call=call, first=first):
-                    source = f'const p = {{name: "{first}"}};\n{call.replace("NEXT", next_name)};\npi.registerTool(p);\n'
-                    problem = 'unresolved Pi tool registration' if runs is None else 'retired Pi tool harness_route'
-                    self.assert_source_findings(PI + 'pi_mobe.ts', source,
-                                                [(3, problem)] if runs is None or (next_name if runs else first) == 'harness_route' else [])
-        for call, found in (('(async () => { p.headless = true; })()', True),
-                            ('call.return(() => { p.headless = true; })()', False),
-                            ('false && (() => { delete p.headless; })()', True), ('(() => { delete p.headless; })()', False)):
+            for target in ('p.name = "NEXT"', 'p = {name: "NEXT"}') if runs is None else ('p.name = "NEXT"',):
+                for first, next_name in (('harness_route', 'harness_read'), ('harness_read', 'harness_route')):
+                    with self.subTest(call=call, target=target, first=first):
+                        write = target.replace('NEXT', next_name)
+                        source = f'let p = {{name: "{first}"}}; pi.registerTool(p);\n{call.replace("WRITE", write)};\npi.registerTool(p);\n'
+                        expected = [(1, retired)] if first == 'harness_route' else []
+                        if runs is None or (next_name if runs else first) == 'harness_route':
+                            expected.append((3, unresolved if runs is None else retired))
+                        self.assert_source_findings(PI + 'pi_mobe.ts', source, expected)
+            for write in ('delete p.headless', 'p = {}') if runs is None else ('delete p.headless',):
+                with self.subTest(call=call, write=write):
+                    request = 'transport.invoke("agent.start", {...p});'
+                    source = f'let p = {{headless: true}}; {request}\n{call.replace("WRITE", write)};\n{request}\n'
+                    self.assert_source_findings(GUI, source, [(line, 'legacy agent.start parameter headless')
+                                                              for line in ([1] if runs else [1, 3])])
+        for call, found in (('(async () => { p.headless = true; })()', True), ('call.return(() => { p.headless = true; })()', False)):
             with self.subTest(call=call):
-                initial = 'headless: true' if 'delete' in call else ''
-                self.assert_source_findings(GUI, f'const p = {{{initial}}};\n{call};\ntransport.invoke("agent.start", {{...p}});\n',
+                self.assert_source_findings(GUI, f'const p = {{}};\n{call};\ntransport.invoke("agent.start", {{...p}});\n',
                                             [(3, 'legacy agent.start parameter headless')] if found else [])
 
     def test_contract_diagnostics_locate_each_openapi_schema(self) -> None:
