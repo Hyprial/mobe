@@ -192,7 +192,7 @@ export interface AgentModelConfigureParams {
 class TestGuard(unittest.TestCase):
     def run_guard(self, root: Path) -> subprocess.CompletedProcess[str]:
         result = subprocess.run(
-            [sys.executable, '-I', '-B', str(GUARD), '--root', str(root)],
+            [sys.executable, '-I', '-S', '-B', str(GUARD), '--root', str(root)],
             capture_output=True, text=True, check=False, timeout=30,
         )
         self.assertEqual(result.stderr, '')
@@ -257,7 +257,7 @@ class TestGuard(unittest.TestCase):
              'let name = "harness_route";\nconst options = {name};\nname = "harness_read";',
              'retired Pi tool harness_route'),
             (PI + 'pi_mobe.ts', 'pi.registerTool(options);', 'options.name = "harness_route";\npi.registerTool(options);',
-             'unresolved Pi tool registration'),
+             'retired Pi tool harness_route'),
             (PI + 'pi_mobe.ts', 'invoke("identity.whoami", {});',
              'const key = "MOBE_PI_" + "MEMBER_CONFIG";\nconst config = process.env[key];', 'retired Pi member config'),
             (PI + 'pi_daemon_ipc.ts', 'export function',
@@ -473,6 +473,10 @@ class TestGuard(unittest.TestCase):
              'daemon_a.command("agent", "create",', 'daemon_a.command("agent", "attach",'),
             ('contract/e2e/run-peer-restart-relearn.py',
              'daemon_b.command("agent", "create",', 'daemon_b.command("agent", "attach",'),
+            ('contract/e2e/_terminal_checks.py',
+             'self.daemon.command("agent", "create",', 'self.daemon.command("agent", "attach",'),
+            ('scripts/verify/check_cli_help_inventory.py',
+             'invoke(cli.app, ["help", "--json"])', 'invoke(cli.app, ["agent", "attach"])'),
         )
         for path, current, retired in cases:
             with self.subTest(path=path, current=current), tempfile.TemporaryDirectory() as directory:
@@ -549,7 +553,11 @@ class TestGuard(unittest.TestCase):
                             'class Renderer { public invoke<T>(value: T): T { return value; } }\n'
                             'interface Invoker { invoke<T>(method: string): Promise<T> }\n'
                             'type InvokerShape = { invoke(method: string): void };\n'
-                            'abstract class Base { abstract invoke(method: string): void }\n')
+                            'abstract class Base { abstract invoke(method: string): void }\n'
+                            'interface A {} interface B {} interface Port extends A, B { invoke(x: string): void }\n'
+                            'type Mix = First & { id: string } & { invoke(x: string): void };\n'
+                            'class Worker { value = 1\n public invoke(x: string): void {} }\n'
+                            'class Current { value = [1, invoke("identity.whoami", {}, false)] }\n')
             put(root, path, original + declarations)
             result = self.run_guard(root)
             self.assertEqual(result.returncode, 0, result.stdout)
@@ -664,15 +672,75 @@ subprocess.run(prefix_list)
         sites = (*range(13, 19), 28, 30, 35, 41)
         self.assert_source_findings('contract/e2e/argv_fixture.py', source, [(line, diagnostic) for line in sites])
 
+    def test_python_container_identity_survives_joins_and_concatenation(self) -> None:
+        legacy = 'legacy agent attach argv'
+        for setup in ('argv = {items} + []\n', 'if choice:\n    argv = {items}\nelse:\n    argv = {items}\n'):
+            for old, new in (('list', 'attach'), ('attach', 'list')):
+                source = 'import subprocess\n' + setup.format(items=['mobe', 'agent', old])
+                source += f'alias = argv\nalias[2] = {new!r}\nsubprocess.run(argv)\nalias[unknown] = value\nsubprocess.run(argv)\n'
+                with self.subTest(setup=setup, new=new):
+                    self.assert_source_findings(PYTHON_FIXTURE, source, [(source.count('\n') - 2, legacy)] if new == 'attach' else [])
+        source = '''if choice:
+    p = {"configuration": {"mode": "old"}}
+    q = p
+else:
+    q = {"configuration": {"mode": "old", "model": "current"}}
+    p = q
+client.request("agent.model.configure", p)
+q.update(headless=True)
+client.request("agent.start", p)
+p.clear()
+client.request("agent.start", q)
+q.update({"configuration": {"mode": "old"}})
+client.request("agent.model.configure", p)
+q.update(unknown)
+client.request("agent.model.configure", p)
+'''
+        model = 'legacy agent.model.configure parameter mode'
+        self.assert_source_findings(PYTHON_FIXTURE, source, [(7, model), (9, 'legacy agent.start parameter headless'), (13, model)])
+
+    def test_python_expands_runner_argv_and_distinguishes_shell_execution(self) -> None:
+        source = '''import subprocess
+from typer.testing import CliRunner
+from mobe.cli.runtime.entry import app
+from other.runtime.entry import app as other
+from _daemon_runner import IsolatedDaemon
+argv = ["agent", "attach"]
+CliRunner().invoke(app, *(argv,))
+CliRunner().invoke(other, *(argv,))
+subprocess.run(["mobe", *argv])
+subprocess.run(["mobe", *argv], shell=True)
+class Unrelated:
+    daemon: OtherDaemon
+    def run(self):
+        self.daemon.command(*argv)
+class Real:
+    def __init__(self):
+        self.daemon: IsolatedDaemon = get_daemon()
+    def run(self):
+        self.daemon.command(*argv)
+        self.daemon.command("agent", "list")
+'''
+        self.assert_source_findings('contract/e2e/argv_fixture.py', source, [(line, 'legacy agent attach argv')
+                                                                           for line in (7, 9, 19)])
+
     def test_only_agent_subparsers_and_typer_options_are_guarded(self) -> None:
         source = '''other = parser.add_subparsers().add_parser("other")
 other.add_argument("--headless")
 other.add_subparsers().add_parser("attach")
 agent_parser.add_parser("model").add_argument("--mode")
 agent_parser.add_parser("start").add_argument("--replace-interactive")
+start = agent_parser.add_parser("start")
+start.add_argument_group("startup").add_argument("--headless")
+start.add_mutually_exclusive_group().add_argument("--headless")
+other.add_argument_group("startup").add_mutually_exclusive_group().add_argument("--headless")
 '''
         self.assert_source_findings(REGISTRATION, source, [(4, 'legacy agent CLI option --mode'),
-                                                            (5, 'legacy agent CLI option --replace-interactive')])
+                                                            (5, 'legacy agent CLI option --replace-interactive'),
+                                                            *((line, 'legacy agent CLI option --headless') for line in (7, 8))])
+        self.assert_source_findings(AGENT_MODEL, 'import click\na = typer.Option("--mode", "--model")\n'
+                                    'b = typer.Option("--model", "--mode")\nclick.option("--mode", default="--model")\n',
+                                    [(line, 'legacy agent CLI option --mode') for line in (3, 4)])
         self.assert_source_findings(ORG_COMMANDS, '\nimport typer\nmode = typer.Option(None, "--mode", "--headless")\n', [])
 
     def test_typescript_tool_aliases_and_object_spread(self) -> None:
@@ -688,12 +756,21 @@ pi.registerTool({...retiredAlias, ...currentAlias});
 pi.registerTool({...currentAlias, ...retiredAlias});
 const changed = {name: "harness_read"};
 const changedAlias = changed;
-changedAlias.name = "harness_route";
 pi.registerTool(changed);
+const snapshot = {...changedAlias};
+changedAlias.label = "Display name";
+pi.registerTool(changed);
+changedAlias["name"] = "harness_";
+changedAlias.name += "route";
+pi.registerTool(snapshot);
+pi.registerTool({...changed});
+changedAlias.name = "harness_read";
+pi.registerTool(changed);
+class Retired { value = [1, invoke("agent.attach", {}, false)] }
 '''
         retired = 'retired Pi tool harness_route'
         self.assert_source_findings(PI + 'pi_mobe.ts', source, [
-            *((line, retired) for line in (6, 7, 8, 10)), (14, 'unresolved Pi tool registration'),
+            *((line, retired) for line in (6, 7, 8, 10, 20)), (23, 'retired RPC agent.attach'),
         ])
         source = '''const old = {headless: true};
 const legacy = {mode: "old"};
@@ -704,11 +781,20 @@ transport.invoke("agent.model.configure", {configuration: {mode: "old"}});
 transport.invoke("agent.model.configure", {...settings});
 transport.invoke("agent.model.configure", {...settings, configuration: {model: "current"}});
 transport.invoke("agent.model.configure", {configuration: {...legacy, model: "current"}, ...{configuration: {}}});
+old.name = "worker";
+transport.invoke("agent.start", {...old});
+const copy = {...settings};
+settings["configuration"] = {model: "current"};
+transport.invoke("agent.model.configure", settings);
+transport.invoke("agent.model.configure", copy);
+transport.invoke("agent.model.configure", {...settings, ["configuration"]: {mode: "old"}});
+transport.invoke("agent.model.configure", {...copy, ["configuration"]: {model: "current"}});
+const nested = {...copy}; delete copy.configuration.mode; transport.invoke("agent.model.configure", nested);
 '''
-        self.assert_source_findings(GUI, source, [
-            (4, 'legacy agent.start parameter headless'), (5, 'legacy agent.start parameter headless'),
-            (6, 'legacy agent.model.configure parameter mode'), (7, 'legacy agent.model.configure parameter mode'),
-        ])
+        start = 'legacy agent.start parameter headless'
+        configure = 'legacy agent.model.configure parameter mode'
+        self.assert_source_findings(GUI, source, [(4, start), (5, start), (6, configure), (7, configure),
+                                                  (11, start), (15, configure), (16, configure)])
 
     def test_contract_diagnostics_locate_each_openapi_schema(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -750,9 +836,19 @@ transport.invoke("agent.model.configure", {configuration: {...legacy, model: "cu
             text = (root / path).read_text(encoding='utf-8')
             put(root, path, text + f'import {{old}} from "./{sentinel}/pi_inbox_watch.ts";\n')
             put(root, PYTHON_FIXTURE, '\x00')
+            module_sentinel = sentinel.replace('-', '_')
+            put(root, 'src/mobe/diagnostic_fixture.py',
+                f'ref = "mobe.core.edge.adapters.harness.codex.process./{sentinel}"\n'
+                f'from {module_sentinel}.fake_pi_rpc import start\n'
+                f'from {module_sentinel} import CodexInteractiveAppServer\n')
             result = self.run_guard(root)
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertNotIn(sentinel, result.stdout)
+        for private in (sentinel, module_sentinel, directory):
+            self.assertNotIn(private, result.stdout)
+            self.assertNotIn(private, result.stderr)
+        self.assertIn('legacy Codex import/export mobe.core.edge.adapters.harness.codex.process →', result.stdout)
+        self.assertIn('legacy Codex import/export CodexInteractiveAppServer →', result.stdout)
+        self.assertIn('legacy harness fixture imported by production: fake_pi_rpc →', result.stdout)
         self.assertIn('incomplete request contract →', result.stdout)
         self.assertIn('retired Pi resource reference pi_inbox_watch.ts', result.stdout)
         self.assertIn('cannot parse Python →', result.stdout)
