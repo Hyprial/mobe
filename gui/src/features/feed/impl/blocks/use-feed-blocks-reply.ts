@@ -192,9 +192,9 @@ function replyDrafts(scope?: string) {
       const [draft, replyTo, uncertain, storedOperationKey] = stored;
       if (typeof draft !== 'string' || (replyTo !== null && (typeof replyTo?.messageId !== 'string'
         || typeof replyTo?.author !== 'string'))) return { ...EMPTY_COMPOSER, operationKey: pendingOperationKey };
-      const operationKey = pendingOperationKey ?? (typeof storedOperationKey === 'string' ? storedOperationKey : null);
-      if (uncertain && operationKey !== null) REPLY_UNCERTAIN_MESSAGES.set(operationKey, draft);
-      return { draft, replyTo, busy: false, notice: uncertain ? FEED_COPY.replyUnknown : null, operationKey };
+      const restoredOperationKey = pendingOperationKey ?? (typeof storedOperationKey === 'string' ? storedOperationKey : null);
+      if (uncertain && restoredOperationKey !== null) REPLY_UNCERTAIN_MESSAGES.set(restoredOperationKey, draft);
+      return { draft, replyTo, busy: false, notice: uncertain ? FEED_COPY.replyUnknown : null, operationKey: restoredOperationKey };
     },
   };
 }
