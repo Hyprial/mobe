@@ -3,7 +3,7 @@
  * closed `data.reason`; other domain codes and transport failures are named by their code. The text is
  * shown as-is; nothing here retries or chooses a different request.
  */
-import { ClientError, DomainError, TransportError } from '../../../../../client';
+import { ClientError, DomainError, TransportError } from '../../../client';
 
 const REASONS: Readonly<Record<string, string>> = {
   'gateway-timeout': '模型网关未及时响应',

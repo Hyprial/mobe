@@ -78,6 +78,8 @@ export interface LoginDialogModel {
 
 export interface RemoveDialogModel {
   readonly kind: 'remove';
+  readonly displayLabel?: string;
+  readonly returnOnly?: boolean;
   readonly provider: string;
   readonly credential: ProviderCredential;
   readonly impact: string;

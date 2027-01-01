@@ -25,12 +25,7 @@ import { ClientError, methodRefusal } from '../../../client';
 import type { ConversationMessage } from '../../../state/gui-view-model';
 import type { ConnectedChatPort, ConnectedChatEntry, ConnectedChatSnapshot } from './connected-chat-types';
 export type { ConnectedChatPort, ConnectedChatEntry, ConnectedChatSnapshot, ConnectedChatOperation } from './connected-chat-types';
-import {
-  CHAT_SEND_PENDING_NOTICE,
-  CHAT_SEND_UNKNOWN_NOTICE,
-  isCanonicalAgentUri,
-  isChatSendMethodRefused,
-} from './daemon-api';
+import { CHAT_SEND_PENDING_NOTICE, CHAT_SEND_UNKNOWN_NOTICE, isCanonicalAgentUri, isChatSendMethodRefused } from './daemon-api';
 import type { HistoryPage } from './message-read-api';
 import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, HISTORY_RETRY_NOTICE, historyNeedsRetry, rememberOlderRead, TAIL_HISTORY_QUERY, type HistoryQuery } from './history-progress';
 import { HistoryQueue, historyErrorCode, temporaryHistoryError, type HistoryRefresh } from './history-queue';
@@ -799,13 +794,9 @@ export class ConnectedChatController {
     }
   }
 
-  refresh(reload = false): Promise<void> {
-    return this.reads.request(reload ? 'retry' : 'history');
-  }
+  refresh(reload = false): Promise<void> { return this.reads.request(reload ? 'retry' : 'history'); }
 
-  reconcile(): Promise<void> {
-    return this.reads.request('reset');
-  }
+  reconcile(): Promise<void> { return this.reads.request('reset'); }
 
   private async readUpdates(kind: HistoryRefresh): Promise<void> {
     const targetId = this.snapshot.activeTargetId;
@@ -823,6 +814,7 @@ export class ConnectedChatController {
     const fresh = () => this.isReading(targetId, epoch) && this.snapshot.entries[targetId]?.conversationId === conversationId;
     const reset = kind === 'reset' || (kind === 'retry' && !historyNeedsRetry(entry));
     const retry = reset ? 'reset' : 'history';
+    const access = this.reads.observePages(fresh);
     try {
       if (!conversationId) {
         await this.findDirectDocument(targetId, entry, fresh);
@@ -840,7 +832,7 @@ export class ConnectedChatController {
         return;
       }
       const incomplete = await refreshHistory({
-        read: (...query) => history(documentId, ...query),
+        read: (...query) => access.read(() => history(documentId, ...query)),
         current: () => this.snapshot.entries[targetId],
         fresh,
         apply: (query, page) => this.applyPage(targetId, query, page, query[1] === 'older'),
@@ -857,7 +849,7 @@ export class ConnectedChatController {
       if (!incomplete) this.reads.settled();
       else if (!this.reads.retry(retry)) this.entry(targetId, { historyError: HISTORY_RETRY_NOTICE });
     } catch (error) {
-      if (!fresh()) return;
+      if (!fresh() || access.superseded(error)) return;
       const refusal = methodRefusal(error);
       if (refusal !== null) {
         if (kind === 'retry') this.port.reportUnavailable?.('读取消息', refusal);
@@ -900,10 +892,26 @@ export class ConnectedChatController {
     if (older && historyNeedsRetry(this.snapshot.entries[targetId])) this.reads.retry('history');
   }
 
+  observeRecheck(documentId: string) {
+    const { activeTargetId: id } = this.snapshot;
+    const epoch = this.historyEpoch;
+    return this.reads.observeRecheck(
+      () => !!id && this.isReading(id, epoch) && this.snapshot.entries[id]?.documentId === documentId,
+      error => {
+        if (!id) return;
+        this.historyReadFailed(id, error, '暂时无法访问对话。');
+        void this.refresh(true);
+      },
+    );
+  }
+
   private historyReadFailed(targetId: string, error: unknown, historyError: string, loadingOlder = false): void {
     const code = historyErrorCode(error);
     const revoked = code === 'CONVERSATION_NOT_FOUND' || code === 'CONVERSATION_NOT_MEMBER';
-    if (revoked) this.reads.clear();
+    if (revoked) {
+      this.historyEpoch++;
+      this.reads.clear();
+    }
     this.entry(targetId, revoked
       ? { ...EMPTY_HISTORY_PROGRESS, historyStatus: 'error', historyRevoked: true, historyError,
         messages: [], pendingMessage: undefined, loadingMore: false }
@@ -985,14 +993,18 @@ export class ConnectedChatController {
       const epoch = this.historyEpoch;
       const { nextCursor, documentId } = this.snapshot.entries[targetId];
       if (!nextCursor || !documentId) return;
+      const access = this.reads.beginAccess();
       const query = [nextCursor, 'older'] as const;
       this.entry(targetId, { loadingMore: true, historyError: undefined });
       try {
         const page = await history(documentId, ...query);
-        if (this.isReading(targetId, epoch)) this.applyPage(targetId, query, page, true);
+        if (!this.isReading(targetId, epoch)) return;
+        if (page.recordAvailable !== false && page.pageCompleteness !== 'syncing') access.granted();
+        this.applyPage(targetId, query, page, true);
       } catch (error) {
         if (!this.isReading(targetId, epoch)) return;
         this.entry(targetId, { loadingMore: false });
+        if (access.superseded(error)) return;
         const refusal = methodRefusal(error);
         if (refusal !== null) this.port.reportUnavailable?.('读取消息', refusal);
         else if (historyErrorCode(error) === 'INVALID_ARGUMENT') void this.reconcile();

@@ -26,6 +26,8 @@ POST_INSTALL = (
 )
 PROVIDER_PATHS = {
     "mobe provider",
+    "mobe provider disable",
+    "mobe provider enable",
     "mobe provider list",
     "mobe provider login",
     "mobe provider logout",

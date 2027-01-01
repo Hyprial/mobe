@@ -7,7 +7,7 @@
  *   housing quota/usage, optional subscription refresh and capability-gated confirmation removal.
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import type { UserProviderSetEnabledParams } from '../../../../../client/generated/types';
+import type { ProviderKeysActions } from '../../use-provider-keys-controller';
 import { IconButton, Menu, Switch, type MenuItem } from '../../../../../components/primitives';
 import type { CredentialRowModel } from '../../provider-keys-view-model';
 import type { ProviderCredential } from '../../provider-accounts-api';
@@ -24,11 +24,11 @@ export interface CredentialRowProps {
   readonly switchDisabled: boolean;
   readonly canSwitch: boolean;
   readonly canRemove: boolean;
-  readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
+  readonly onSetEnabled?: ProviderKeysActions['onSetEnabled'];
   readonly onCheck?: (provider: string, target: ProviderCredential) => void;
   readonly stale?: boolean;
   readonly checkStatus?: string;
-  readonly onAskRemove?: (provider: string, credential: ProviderCredential) => void;
+  readonly onAskRemove?: ProviderKeysActions['onAskRemove'];
   readonly onUnavailable: (subject: string, source: string) => void;
 }
 
@@ -100,7 +100,7 @@ export function CredentialRow({
         scope: 'key',
         keyId: credential.id,
         enabled: nextEnabled,
-      });
+      }, displayLabel);
       return;
     }
     onUnavailable(`切换 ${kindLabel} 状态`, 'user.provider.setEnabled');
@@ -146,7 +146,7 @@ export function CredentialRow({
           onSelect: () => {
             setMenuOpen(false);
             if (canRemove && onAskRemove) {
-              onAskRemove(provider, { kind: credential.kind, id: credential.id });
+              onAskRemove(provider, { kind: credential.kind, id: credential.id }, displayLabel);
             } else {
               onUnavailable('删除账号或 Key', 'user.provider.logout');
             }

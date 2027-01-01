@@ -19,6 +19,15 @@ _WAITING = {
 }
 _DOWNLOAD = {**_OP, "phase": "downloading", "received": 0, "total": 100241570, "reason": ""}
 _EXAMPLES = {
+    "impact": (
+        {"action": "disable", "provider": "example", "scope": "provider"},
+        {
+            "action": "disable", "provider": "example", "scope": "provider",
+            "lastEnabled": "unknown", "change": "write", "impactVersion": _REVISION,
+            "affected": [{"agentId": "example-agent", "member": "Code", "model": "example/demo", "main": False}],
+            "possible": [], "complete": True,
+        },
+    ),
     "tools.inspect": ({"tool": "pi"}, {
         "tool": "pi", "state": "missing", "service": "on-demand", "compatibility": "unknown",
         "version": "", "automatic": False, "platform": "Linux/x86_64",
@@ -232,7 +241,7 @@ def examples(action, params, result):
             {"provider": "example", "action": "remove", "expectedRevision": _REVISION, "confirm": True},
             result={"provider": "example", "action": "remove"},
         ))
-    if action in ("catalog", "login", "logout", "setEnabled", "update"):
+    if action in ("impact", "catalog", "login", "logout", "setEnabled", "update"):
         cases.append(
             MethodExample(
                 "ledger-unavailable",
@@ -259,6 +268,13 @@ def examples(action, params, result):
                 ),
             )
         )
+    if action in ("setEnabled", "logout"):
+        operation = _TOGGLE_KEY if action == "setEnabled" else _REF
+        confirmed = {**operation, "impactVersion": _REVISION}
+        cases.append(MethodExample(
+            "preview-stale", "domain-error", "Review a changed target before committing.",
+            confirmed, error=MethodExampleError(ipc_errors.PREVIEW_STALE, "The impact changed."),
+        ))
     if action == "setEnabled":
         cases.extend(
             (

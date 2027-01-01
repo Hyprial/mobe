@@ -549,13 +549,17 @@ def _flow(row, expected=None):
 
 
 class MagpieAccounts:
-    def __init__(
-        self,
-        management: MagpieManagement,
-        *,
-        policy: "MagpieMutationPolicy",
-        log=None,
-    ):
+    def apply_impact(self, read_members, method, **params):
+        from .impact.change import apply
+
+        return apply(self, read_members, method, **params)
+
+    def impact(self, read_members, **target):
+        from .impact.preview import preview
+
+        return preview(self, read_members, **target)
+
+    def __init__(self, management: MagpieManagement, *, policy: "MagpieMutationPolicy", log=None):
         if policy is None:
             raise TypeError("policy is required")
         self._management = management
@@ -794,52 +798,49 @@ class MagpieAccounts:
     def set_enabled(self, provider, *, scope, enabled, keyId=None):
         if not _valid_id(provider) or type(enabled) is not bool:
             raise ModelProviderError("invalid_target")
-        if scope == "provider":
-            if keyId is not None:
-                raise ModelProviderError("invalid_target")
-        elif scope == "key":
-            if not _valid_text(keyId):
-                raise ModelProviderError("invalid_target")
-        else:
+        if not ((scope == "provider" and keyId is None) or (scope == "key" and _valid_text(keyId))):
             raise ModelProviderError("invalid_target")
         with self._policy.guard():
             self._require_ordinary(provider)
             session = self._management.open_session()
             state = session.request("providers")
-            _require_switch_field(state, provider, scope, keyId)
-            before_providers, _, before_raw = self._project_rows(state)
-            current = _find_target_enabled(before_providers, before_raw, provider, scope, keyId)
-            if current is None:
-                raise ModelProviderError("target_not_found")
-            if current is enabled:
-                return _target_result(provider, scope, current, keyId)
-            if scope == "provider":
-                path = "provider/on" if enabled else "provider/off"
-                body = {"id": provider}
-            else:
-                path = "keys/on" if enabled else "keys/off"
-                body = {"id": provider, "ref": keyId, **({} if enabled else {"hours": 0})}
-            try:
-                reply = _send_change(session, path, body)
-            except ModelProviderError as error:
-                if error.reason == "gateway_response":
-                    raise ModelProviderError("outcome_unknown") from None
-                raise
-            try:
-                _require_switch_field(reply, provider, scope, keyId)
-                reply_providers, _, reply_raw = self._project_rows(reply)
-                observed_reply = _find_target_enabled(reply_providers, reply_raw, provider, scope, keyId)
-                if observed_reply is not enabled:
-                    raise ModelProviderError("outcome_unknown")
-                after = session.request("providers")
-                _require_switch_field(after, provider, scope, keyId)
-                after_providers, _, after_raw = self._project_rows(after)
-                observed_after = _find_target_enabled(after_providers, after_raw, provider, scope, keyId)
-            except ModelProviderError:
+            return self._switch(session, state, provider, scope, enabled, keyId)
+
+    def _switch(self, session, state, provider, scope, enabled, keyId):
+        _require_switch_field(state, provider, scope, keyId)
+        before_providers, _, before_raw = self._project_rows(state)
+        current = _find_target_enabled(before_providers, before_raw, provider, scope, keyId)
+        if current is None:
+            raise ModelProviderError("target_not_found")
+        if current is enabled:
+            return _target_result(provider, scope, current, keyId)
+        if scope == "provider":
+            path = "provider/on" if enabled else "provider/off"
+            body = {"id": provider}
+        else:
+            path = "keys/on" if enabled else "keys/off"
+            body = {"id": provider, "ref": keyId, **({} if enabled else {"hours": 0})}
+        try:
+            reply = _send_change(session, path, body)
+        except ModelProviderError as error:
+            if error.reason == "gateway_response":
                 raise ModelProviderError("outcome_unknown") from None
-            if observed_after is not enabled:
+            raise
+        try:
+            _require_switch_field(reply, provider, scope, keyId)
+            reply_providers, _, reply_raw = self._project_rows(reply)
+            observed_reply = _find_target_enabled(reply_providers, reply_raw, provider, scope, keyId)
+            if observed_reply is not enabled:
                 raise ModelProviderError("outcome_unknown")
-            return _target_result(provider, scope, observed_after, keyId)
+            after = session.request("providers")
+            _require_switch_field(after, provider, scope, keyId)
+            after_providers, _, after_raw = self._project_rows(after)
+            observed_after = _find_target_enabled(after_providers, after_raw, provider, scope, keyId)
+        except ModelProviderError:
+            raise ModelProviderError("outcome_unknown") from None
+        if observed_after is not enabled:
+            raise ModelProviderError("outcome_unknown")
+        return _target_result(provider, scope, observed_after, keyId)
 
     def list_accounts(self, provider=None, *, connect_only=False):
         rows, _ = self._catalog(provider, connect_only=connect_only)
@@ -903,43 +904,37 @@ class MagpieAccounts:
             raise ModelProviderError("invalid_target")
         with self._policy.guard():
             self._require_ordinary(provider)
-            providers, agents, raw_rows = self._project_rows(
-                self._management.request("providers")
-            )
-            if provider in raw_rows and _is_reserved(raw_rows[provider].get("name")):
+            session = self._management
+            return self._remove(session, session.request("providers"), provider, keyId, accountId)
+
+    def _remove(self, session, state, provider, keyId, accountId):
+        providers, agents, raw_rows = self._project_rows(state)
+        if provider in raw_rows and _is_reserved(raw_rows[provider].get("name")):
+            raise ModelProviderError("managed_provider")
+        field, group, ident = (("accountId", "accounts", accountId) if keyId is None
+                               else ("keyId", "keys", keyId))
+
+        def present(rows):
+            return any(row[field] == ident for row in rows.get(provider, {}).get(group, []))
+
+        if not present(providers):
+            raise ModelProviderError("target_not_found")
+        if keyId is not None:
+            session.request("keys/remove", {"id": provider, "ref": keyId})
+        else:
+            agent = agents[provider]
+            if not _valid_id(agent):
+                raise ModelProviderError("gateway_response")
+            self._require_ordinary(agent)
+            if agent in raw_rows and _is_reserved(raw_rows[agent].get("name")):
                 raise ModelProviderError("managed_provider")
-            field, group, ident = (
-                ("accountId", "accounts", accountId)
-                if keyId is None
-                else ("keyId", "keys", keyId)
-            )
-
-            def present(rows):
-                return any(
-                    row[field] == ident
-                    for row in rows.get(provider, {}).get(group, [])
-                )
-
-            if not present(providers):
-                raise ModelProviderError("target_not_found")
-            if keyId is not None:
-                self._management.request("keys/remove", {"id": provider, "ref": keyId})
-            else:
-                agent = agents[provider]
-                if not _valid_id(agent):
-                    raise ModelProviderError("gateway_response")
-                self._require_ordinary(agent)
-                if agent in raw_rows and _is_reserved(raw_rows[agent].get("name")):
-                    raise ModelProviderError("managed_provider")
-                self._management.request(
-                    "login/forget", {"agent": agent, "user": accountId}
-                )
-            try:
-                after, _ = self._catalog(provider)
-            except ModelProviderError:
-                raise ModelProviderError("outcome_unknown") from None
-            if present(after):
-                raise ModelProviderError("outcome_unknown")
+            session.request("login/forget", {"agent": agent, "user": accountId})
+        try:
+            after, _ = self._project(session.request("providers"), provider)
+        except ModelProviderError:
+            raise ModelProviderError("outcome_unknown") from None
+        if present(after):
+            raise ModelProviderError("outcome_unknown")
         return {"provider": provider, field: ident, "state": "removed"}
 
     def begin(self, provider):

@@ -131,13 +131,14 @@ function setupTools(service: 'running' | 'stopped' = 'running', automatic = true
 }
 
 describe('device dependencies and first-use provider authorization', () => {
-  it('opens 本机模型账号 and 第三方依赖 from 本机 without reading accounts on the landing page', async () => {
+  it('F16.01 #3452 opens 接入 AI and 第三方依赖 from 本机 without reading accounts on the landing page', async () => {
     const { user, inspect, missing, list, navigate } = setupTools('running', false);
     const group = await screen.findByRole('region', { name: '本机' });
     expect(inspect).not.toHaveBeenCalled();
     expect(list).not.toHaveBeenCalled();
-    expect(screen.queryByText(/AI 引擎|接入 AI/)).toBeNull();
-    await user.click(within(group).getByRole('button', { name: /本机模型账号/ }));
+    expect(screen.queryByText(/AI 引擎/)).toBeNull();
+    expect(within(group).getByText('接入 AI')).toBeVisible();
+    await user.click(within(group).getByRole('button', { name: /接入 AI.*本机模型账号/ }));
     expect(await screen.findByRole('heading', { name: '本机模型账号', level: 1 })).toBeVisible();
     expect(await screen.findByText('还没有本机模型账号')).toBeVisible();
     expect(list).toHaveBeenCalledTimes(1);
@@ -186,7 +187,7 @@ describe('device dependencies and first-use provider authorization', () => {
     const { user, list, importKey, beginLogin, navigate } = setupTools();
     expect(await screen.findByRole('heading', { name: '本机模型账号', level: 3 })).toBeVisible();
     expect(screen.queryByRole('radiogroup')).toBeNull();
-    expect(screen.queryByText(/为 mobe 配置|AI 引擎|接入 AI/)).toBeNull();
+    expect(within(screen.getByRole('region', { name: '首次设置' })).queryByText(/为 mobe 配置|AI 引擎|接入 AI/)).toBeNull();
     expect(list).not.toHaveBeenCalled();
     const card = screen.getByRole('region', { name: '首次设置' });
     await user.click(within(card).getByRole('button', { name: '添加本机模型账号' }));

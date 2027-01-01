@@ -1,3 +1,5 @@
+import type { HistoryPage } from './message-read-api';
+
 const RETRY_DELAYS = [2_000, 4_000, 8_000];
 
 export type HistoryRefresh = 'history' | 'reset' | 'retry';
@@ -24,6 +26,8 @@ export function temporaryHistoryError(error: unknown): boolean {
 
 export class HistoryQueue {
   private generation = 0;
+  private started = 0;
+  private latestGrant = 0;
   private reading = false;
   private pending?: Completion & { kind: HistoryRefresh };
   private older?: Completion & { task: () => Promise<void> };
@@ -31,6 +35,49 @@ export class HistoryQueue {
   private attempts = 0;
 
   constructor(private readonly read: (kind: HistoryRefresh) => Promise<void>) {}
+
+  beginAccess() {
+    const generation = this.generation;
+    const order = ++this.started;
+    return {
+      granted: () => {
+        if (generation === this.generation) this.latestGrant = Math.max(this.latestGrant, order);
+      },
+      superseded: (error: unknown) => {
+        const code = historyErrorCode(error);
+        return order < this.latestGrant && (code === 'CONVERSATION_NOT_FOUND' || code === 'CONVERSATION_NOT_MEMBER');
+      },
+    };
+  }
+
+  observePages(current: () => boolean) {
+    let last: ReturnType<HistoryQueue['beginAccess']> | undefined;
+    return {
+      read: async (request: () => Promise<HistoryPage>) => {
+        const access = this.beginAccess();
+        last = access;
+        const page = await request();
+        if (current() && page.recordAvailable !== false && page.pageCompleteness !== 'syncing') access.granted();
+        return page;
+      },
+      superseded: (error: unknown) => last?.superseded(error) ?? false,
+    };
+  }
+
+  observeRecheck(current: () => boolean, deny: (error: unknown) => void) {
+    return () => {
+      const access = this.beginAccess();
+      return {
+        current,
+        granted: () => { if (current()) access.granted(); },
+        denied: (error: unknown) => {
+          if (!current() || access.superseded(error)) return false;
+          deny(error);
+          return true;
+        },
+      };
+    };
+  }
 
   clear(): void {
     this.generation += 1;

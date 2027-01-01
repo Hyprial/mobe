@@ -181,9 +181,10 @@ function watchEntry(button, ref) {
   return { result, stop: () => { button.removeEventListener('click', start, true); observer.disconnect(); } };
 }
 
-export async function viewPublication(session, original, route) {
+export async function viewPublication(session, original, route, { writes = 1, code = 'F24.01', beforeOpen } = {}) {
   const { page, count } = session;
   if (route !== 'immediate') await backToPost(page, original);
+  if (beforeOpen) await beforeOpen();
   const toast = page.locator('.toast-host .toast').filter({ has: page.getByText('已发布到动态', { exact: true }) });
   const control = route === 'immediate' ? button(toast, '立即查看')
     : route === 'list' ? feedButton(page) : button(item(page, original.blockId), '查看动态');
@@ -257,12 +258,13 @@ export async function viewPublication(session, original, route) {
       partial: await visible('部分动态尚未同步') > 0,
     };
     assert.ok(confirmsEntry(original, route, reads, notices));
-    assert.equal(count(method), 1);
-    console.log('F24.01 verified entry', route, 'reads', reads.length, 'local', notices.local, 'partial', notices.partial);
+    assert.equal(count(method), writes);
+    console.log(code, 'verified entry', route, 'reads', reads.length, 'local', notices.local, 'partial', notices.partial);
+    return reads;
   } finally {
     page.off('request', record);
     const unsuccessful = reads.filter(read => read?.status !== 200 || read.body?.ok !== true);
-    if (unsuccessful.length) console.log('F24.01 unsuccessful reads', route, unsuccessful.length);
+    if (unsuccessful.length) console.log(code, 'unsuccessful reads', route, unsuccessful.length);
     await warning.evaluate(({ stop }) => stop());
     await warning.dispose();
   }
