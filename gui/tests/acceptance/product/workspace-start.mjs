@@ -67,16 +67,18 @@ function reversesChange(sentence) {
 }
 
 export function workspaceGuidance(region) {
-  const shown = node => {
-    if (!node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
-    const rect = node.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
-  };
+  const shown = node => node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   const text = node => {
     if (node.nodeType === 3) return node.textContent;
-    if (node.nodeType !== 1 || !shown(node)) return '';
-    const value = Array.from(node.childNodes, text).join('').trim();
-    return value && node.matches('p,li,div,br') && !/[，,。；;！!]$/u.test(value) ? value + '。' : value;
+    if (node.nodeType !== 1) return '';
+    if (node.matches('br')) return shown(node) ? '。' : '';
+    if (getComputedStyle(node).display !== 'contents') {
+      if (!shown(node)) return '';
+      const rect = node.getBoundingClientRect();
+      if (!rect.width || !rect.height) return '';
+    }
+    const value = Array.from(node.childNodes, text).filter(Boolean).join('\n').trim();
+    return value && node.matches('p,li,div') ? '。' + value + '。' : value;
   };
   const selector = '[role="status"],[role="note"],[aria-live],.ui-state';
   return Array.from(region.querySelectorAll(selector))
@@ -85,7 +87,15 @@ export function workspaceGuidance(region) {
 }
 
 export function stoppedGuide(text) {
-  const value = text?.replace(/\s+/gu, '');
+  const value = text?.split(/\n+/u).map(line => {
+    const fragment = line.replace(/\s+/gu, '');
+    const clause = fragment.replace(/^。+|。+$/gu, '');
+    const state = clause.replace(/[，,]/gu, '');
+    if (otherRunning.test(clause) || unrelatedStop.test(clause) || readOnlyState.test(state) || deniedChange.test(state)) {
+      return '。' + clause + '。';
+    }
+    return fragment;
+  }).join('').replace(/。+/gu, '。');
   if (!value || !/(?:目录|路径)/u.test(value)) return false;
   const stop = stopInstruction.exec(value);
   if (!stop) return false;
