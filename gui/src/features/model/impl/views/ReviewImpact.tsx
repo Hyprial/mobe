@@ -85,7 +85,8 @@ export function ReviewImpact({ api, target, onConfirm, onCancel, busy, error }: 
           && <p>主 Agent 可能无法继续回答，需要手动更换模型。</p>}
         {!preview.complete && <p>部分选择无法核实，可能还有其他 Agent 受影响。</p>}
         {preview.lastEnabled === 'yes' && <p>这是该服务商最后一个启用的凭据。</p>}
-        {preview.refusal && <p role="alert">受管理或不支持此操作，无法继续。</p>}
+        {preview.refusal === 'managed-account' && <p role="alert">此项受管理，不能在这里{label}。</p>}
+        {preview.refusal === 'change-unsupported' && <p role="alert">当前网关不能执行此操作，请检查网关版本。</p>}
         {preview.change === 'none' && <p>该项已经停用。</p>}
         <p>仅核对本机已保存的模型选择，其他账号和直接使用网关的程序也可能受影响。</p>
       </>}

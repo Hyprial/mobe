@@ -142,7 +142,7 @@ function cleanSecret(value: string): string | null {
 function afterCopy(result: void | AccountChange, text: string) {
   if (result?.impactAfter === 'unknown') return text + ' 写入成功，模型可用性尚未核实。';
   if (result?.unavailable?.length) {
-    return text + ' 新增不可用的模型选择：' + result.unavailable.map(
+    return text + ' 以下成员已失去所选模型，请重新选择。' + result.unavailable.map(
       row => [row.agentId, row.member, row.model].join(' · '),
     ).join('、');
   }

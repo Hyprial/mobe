@@ -684,11 +684,28 @@ it.each(['unsupported', 'mismatch', 'stale'] as const)('F16.05 #3456 refuses unr
   }
 });
 
-it('F16.05 #3456 checks the chosen key before removal and reports uncertain availability', async () => {
+it.each([
+  ['managed-account', '此项受管理，不能在这里停用。'],
+  ['change-unsupported', '当前网关不能执行此操作，请检查网关版本。'],
+] as const)('F16.05 #3456 explains %s without submitting a change', async (refusal, message) => {
+  const api = makeApi({ tools: gatewayTools, impact: vi.fn(async () => ({ ...proposed, refusal })) });
+  renderWithNotifications(<LocalModelAccounts api={api} />);
+  fireEvent.click(await screen.findByRole('switch', { name: '切换 example 启用状态' }));
+  expect(await screen.findByText(message)).toBeVisible();
+  const confirm = screen.getByRole('button', { name: '确认停用' });
+  expect(confirm).toBeDisabled();
+  fireEvent.click(confirm);
+  expect(api.setEnabled).not.toHaveBeenCalled();
+});
+
+it.each([
+  [{ impactAfter: 'unknown' as const }, /模型可用性尚未核实/],
+  [{ unavailable: proposed.affected }, /以下成员已失去所选模型，请重新选择。agent-a · main · example\/demo/],
+] as const)('F16.05 #3456 checks the chosen key before removal and reports %j', async (result, message) => {
   const impact = vi.fn(async () => ({ ...proposed, action: 'logout' as const, scope: 'key' as const,
     keyId: 'sample-key-id', lastEnabled: 'yes' as const }));
   const api = makeApi({ tools: gatewayTools, impact,
-    removeCredential: vi.fn(async () => ({ impactAfter: 'unknown' as const })) });
+    removeCredential: vi.fn(async () => result) });
   renderWithNotifications(<LocalModelAccounts api={api} />);
   fireEvent.click(await screen.findByRole('button', { name: /example(?!-managed)/ }));
   fireEvent.click(screen.getByRole('button', { name: /Key .*操作菜单/ }));
@@ -701,7 +718,7 @@ it('F16.05 #3456 checks the chosen key before removal and reports uncertain avai
   fireEvent.click(screen.getByRole('button', { name: '确认删除 Key' }));
   await waitFor(() => expect(api.removeCredential).toHaveBeenCalledExactlyOnceWith(
     'example', { kind: 'key', id: 'sample-key-id' }, proposed.impactVersion));
-  expect(await screen.findByText(/模型可用性尚未核实/)).toBeVisible();
+  expect(await screen.findByText(message)).toBeVisible();
 });
 
 it('F16.05 #3456 discards the previous connection’s late preview', async () => {
