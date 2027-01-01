@@ -30,7 +30,8 @@ const direct: Row = {
 };
 
 function daemon(input: { readonly refuse?: (params: Row, count: number) => boolean; readonly refusal?: End; readonly methods?: readonly string[]; readonly supervised?: boolean } = {}) {
-  const world = { rows: [direct] as Row[], denied: '', fail: false, available: true, hold: undefined as Promise<void> | undefined };
+  const world = { rows: [direct] as Row[], denied: '', fail: false, available: true,
+    delayedDenial: undefined as Promise<void> | undefined, hold: undefined as Promise<void> | undefined };
   const calls: string[] = [];
   const streams: { params: Row; signal: AbortSignal; emit(type: string, extra?: Row): void; end(reason?: End): void }[] = [];
   const connection = createBackendConnection({
@@ -44,10 +45,13 @@ function daemon(input: { readonly refuse?: (params: Row, count: number) => boole
         return { ok: true, participant: ALICE, conversations: rows, nextCursor: null, recordAvailable: world.available } as T;
       }
       if (method === 'conversations.history') {
-        if (conversationId === world.denied) throw Object.assign(new Error('refused'), { code: 'CONVERSATION_NOT_MEMBER' });
+        if (conversationId === world.denied) {
+          if (world.delayedDenial) await world.delayedDenial;
+          throw Object.assign(new Error('refused'), { code: 'CONVERSATION_NOT_MEMBER' });
+        }
         const entries = conversationId === DIRECT ? [{ kind: 'message', messageId: 'm', conversationId, from: WORKER, to: ALICE,
           intent: 'reply', createdAtMs: 3_000, message: 'open message', origin: {}, messageClass: 'interaction' }] : [];
-        return { ok: true, conversationId, entries, nextCursor: null } as T;
+        return { ok: true, conversationId, entries, nextCursor: null, recordAvailable: true, pageCompleteness: 'complete' } as T;
       }
       if (method === 'conversations.get') {
         return { ok: true, conversationId, groupId: conversationId, kind: 'group', title: 'g', createdBy: ALICE, createdAtMs: 1,
@@ -131,6 +135,132 @@ async function open(input: Parameters<typeof daemon>[0] = {}, conversationId = D
   await pass(3000);
   return { d, view };
 }
+it.each([DIRECT, GROUP])('message recheck disables access on denial before any directory notice for %s', async id => {
+  const { d, view } = await open({}, id, [direct, group(GROUP, 'Open')]);
+  const actions = () => view.result.current.chat.actions;
+  d.calls.length = 0;
+  d.world.denied = id;
+  await act(async () => { await actions().onRecheck!('m', 'open message').catch(() => null); });
+  expect(actions().onRecheck).toBeUndefined();
+  expect(actions().onSend).toBeUndefined();
+  expect(d.count('conversations.history')).toBe(2);
+  d.world.denied = '';
+  await act(async () => { actions().onRetryRead?.(); });
+  await pass(1000);
+  expect(actions().onRecheck).toBeDefined();
+});
+
+it.each([DIRECT, GROUP])('message recheck handles denial after closing details while still in %s', async id => {
+  const { d, view } = await open({}, id, [direct, group(GROUP, 'Open')]);
+  let release!: () => void;
+  const dialog = new AbortController();
+  d.calls.length = 0;
+  d.world.denied = id;
+  d.world.delayedDenial = new Promise<void>(resolve => { release = resolve; });
+  const pending = view.result.current.chat.actions.onRecheck!('m', 'open message', false, dialog.signal);
+  expect(d.count('conversations.history')).toBe(1);
+  dialog.abort();
+  await act(async () => { release(); await pending; });
+  expect(view.result.current.chat.actions.onRecheck).toBeUndefined();
+  expect(view.result.current.chat.actions.onSend).toBeUndefined();
+  expect(d.count('conversations.history')).toBe(2);
+});
+
+it('keeps direct history when both details close before the newer read succeeds', async () => {
+  const { d, view } = await open();
+  const actions = () => view.result.current.chat.actions;
+  const check = actions().onRecheck!;
+  const first = new AbortController();
+  const second = new AbortController();
+  let release!: () => void;
+  d.world.denied = DIRECT;
+  d.world.delayedDenial = new Promise<void>(resolve => { release = resolve; });
+  const old = check('m', 'open message', false, first.signal);
+  first.abort();
+  d.world.denied = '';
+  const latest = check('m', 'open message', false, second.signal);
+  second.abort();
+  expect(await latest).toBeNull();
+  const before = view.result.current.chat.model.items;
+  const count = d.count('conversations.history');
+  await act(async () => { release(); await old; });
+  expect(d.count('conversations.history')).toBe(count);
+  expect(view.result.current.chat.model.items).toEqual(before);
+  expect(actions().onRecheck).toBeDefined();
+  expect(actions().onSend).toBeDefined();
+});
+
+it.each(['reopen', 'refresh', 'older refresh'])('preserves the current direct conversation after successful %s', async order => {
+  const { d, view } = await open();
+  const actions = () => view.result.current.chat.actions;
+  const dialog = new AbortController();
+  let release!: () => void;
+  d.world.denied = DIRECT;
+  d.world.delayedDenial = new Promise<void>(resolve => { release = resolve; });
+  const check = actions().onRecheck!;
+  const pending = order === 'older refresh' ? actions().onRefreshHistory!() : check('m', 'open message', false, dialog.signal);
+  dialog.abort();
+  d.world.denied = '';
+  if (order === 'refresh') {
+    await act(async () => { actions().onRefreshHistory!(); });
+  } else {
+    expect(await check('m', 'open message')).toBe('已写入原对话');
+  }
+  await act(async () => { actions().onDraftChange!('new draft'); });
+  const items = view.result.current.chat.model.items;
+  expect(items.length).toBeGreaterThan(0);
+  const count = d.count('conversations.history');
+  await act(async () => { release(); await pending; });
+  expect(d.count('conversations.history')).toBe(count);
+  expect(view.result.current.chat.model.items).toEqual(items);
+  expect(view.result.current.chat.model.composer.draft).toBe('new draft');
+  expect(actions().onRecheck).toBeDefined();
+  expect(actions().onSend).toBeDefined();
+});
+
+it.each([DIRECT, GROUP])('ignores an old denial after restoring history in the same conversation %s', async id => {
+  const { d, view } = await open({}, id, [direct, group(GROUP, 'Open')]);
+  const actions = () => view.result.current.chat.actions;
+  let release!: () => void;
+  d.world.denied = id;
+  d.world.delayedDenial = new Promise<void>(resolve => { release = resolve; });
+  const pending = actions().onRecheck!('m', 'open message');
+  d.world.delayedDenial = undefined;
+  await act(async () => { actions().onRefreshHistory!(); });
+  await pass(1000);
+  expect(actions().onRecheck).toBeUndefined();
+  d.world.denied = '';
+  await act(async () => { actions().onRetryRead!(); });
+  await pass(1000);
+  expect(actions().onRecheck).toBeDefined();
+  await act(async () => { actions().onDraftChange!('after rejoin'); });
+  const before = view.result.current.chat.model.items;
+  const count = d.count('conversations.history');
+  await act(async () => { release(); await pending; });
+  expect(d.count('conversations.history')).toBe(count);
+  expect(view.result.current.chat.model.items).toEqual(before);
+  expect(view.result.current.chat.model.composer.draft).toBe('after rejoin');
+  expect(actions().onRecheck).toBeDefined();
+  expect(actions().onSend).toBeDefined();
+});
+
+it.each([DIRECT, GROUP])('message recheck ignores a late denial after leaving %s', async id => {
+  const { d, view } = await open({}, id, [direct, group(GROUP, 'Open')]);
+  let release!: () => void;
+  d.world.denied = id;
+  d.world.delayedDenial = new Promise<void>(resolve => { release = resolve; });
+  const dialog = new AbortController();
+  const pending = view.result.current.chat.actions.onRecheck!('m', 'open message', false, dialog.signal);
+  dialog.abort();
+  view.rerender({ route: { page: 'chat', conversationId: id === DIRECT ? GROUP : DIRECT } });
+  await pass(1000);
+  const count = d.count('conversations.history');
+  expect(view.result.current.chat.actions.onRecheck).toBeDefined();
+  await act(async () => { release(); await pending; });
+  expect(d.count('conversations.history')).toBe(count);
+  expect(view.result.current.chat.actions.onRecheck).toBeDefined();
+});
+
 const listed = (view: ReturnType<typeof page>) => view.result.current.recent.rows.map(row => row.title);
 
 it('shows a new group while a private chat stays open, with one read and nothing else changed', async () => {

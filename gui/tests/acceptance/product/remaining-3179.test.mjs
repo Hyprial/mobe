@@ -55,8 +55,18 @@ it('F17.10 runs occupied, cancel, unbind, rebind and reopen through the register
   }
 });
 
-it.each(['late receipt', 'unknown publication', 'wrong member', 'stale revision', 'wrong model', 'wrong operation', 'duplicate'])(
-  'F17.04 verifies the save before reopening with %s', async scenario => {
+it.each([
+  ['late receipt', 'PASS', 'PASS'],
+  ['unknown publication', 'FAIL', 'BLOCKED'],
+  ['wrong member', 'FAIL', 'BLOCKED'],
+  ['stale revision', 'FAIL', 'BLOCKED'],
+  ['wrong model', 'FAIL', 'BLOCKED'],
+  ['wrong operation', 'FAIL', 'BLOCKED'],
+  ['duplicate', 'FAIL', 'BLOCKED'],
+  ['mismatched readback', 'FAIL', 'BLOCKED'],
+  ['editor fails to reopen', 'PASS', 'FAIL'],
+])(
+  'F17.04 verifies the save before reopening with %s', async (scenario, outcome, recovery) => {
     const calls = [];
     const before = { agentId: 'agent', member: 'lead', cell: { cellId: 'cell', revision: 2 }, binding: null };
     const refreshed = { ...before, cell: { ...before.cell, revision: 3 } };
@@ -75,9 +85,16 @@ it.each(['late receipt', 'unknown publication', 'wrong member', 'stale revision'
     let publishes = 0;
     let reopens = 0;
     let confirmed = false;
+    const evidence = [];
     let report;
     const control = async op => {
       if (op === 'advance-revision') { status = refreshed; return 3; }
+      if (op === 'model' && status === saved && !reopens) {
+        evidence.push(confirmed ? 'confirmed readback' : 'premature readback');
+        if (scenario === 'mismatched readback') {
+          return { ...saved, binding: { ...saved.binding, bindingRevision: 2 } };
+        }
+      }
       return status;
     };
     const publish = () => {
@@ -113,14 +130,20 @@ it.each(['late receipt', 'unknown publication', 'wrong member', 'stale revision'
     vi.doMock('./edit-journey.mjs', async () => ({
       ...await vi.importActual('./edit-journey.mjs'),
       fixture: async (_, body) => body({ control, views: [{ page, calls }] }),
-      edit: async () => page,
+      edit: async () => {
+        if (reopens && scenario === 'editor fails to reopen') {
+          evidence.push('editor failed');
+          throw new Error('Unable to load the editor after reload');
+        }
+        return page;
+      },
     }));
     try {
       await import('./agent-model.mjs');
-      const pass = scenario === 'late receipt';
-      expect(report.results['F17.04']).toEqual({ action: 'PASS', cancel: 'PASS', stale: 'PASS',
-        outcome: pass ? 'PASS' : 'FAIL', recovery: pass ? 'PASS' : 'BLOCKED' });
-      expect(reopens).toBe(pass ? 1 : 0);
+      expect(report.results['F17.04']).toEqual({ action: 'PASS', cancel: 'PASS', stale: 'PASS', outcome, recovery });
+      expect(reopens).toBe(outcome === 'PASS' ? 1 : 0);
+      if (scenario === 'mismatched readback') expect(evidence).toEqual(['confirmed readback']);
+      if (scenario === 'editor fails to reopen') expect(evidence).toEqual(['confirmed readback', 'editor failed']);
     } finally {
       vi.doUnmock('./support/runtime.mjs');
       vi.doUnmock('./edit-journey.mjs');

@@ -40,6 +40,9 @@ export function MembersSection({ creating, members, run, readOnlyStructure, acti
       </p>
       <section className="agent-edit__group" aria-labelledby={`${id}-harness`}>
         <h2 id={`${id}-harness`} className="agent-edit__group-title">harness</h2>
+        {creating && <p className="agent-edit__note">
+          可以使用本机已安装的工具和已接入的模型账号。请为新 Agent 单独选择工具和模型，不能直接复用其他 Agent 的 harness 配置或会话。
+        </p>}
         {members.harness.length === 0 ? (
           <p className="agent-edit__empty">
             {creating ? '创建后可为默认 harness 选模型，也可以现在添加附加 harness。' : '还没有 harness'}

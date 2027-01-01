@@ -1,6 +1,7 @@
 """Multi-account conversation setup and membership changes."""
 
 import json
+import subprocess
 from uuid import NAMESPACE_URL, uuid5
 
 from participants import daemon_request, environment, main, membership, paired_group, serve_gui
@@ -58,24 +59,82 @@ def denied_to_observer(observer, uid, document):
     return False
 
 
+def read_progress(reader, info):
+    document = info["group"]
+    result = daemon_request(reader, "conversations.unread.list", {
+        "from": "user:" + info["uidB"], "conversationIds": [document],
+    })
+    rows = result["items"]
+    assert len(rows) <= 1
+    if not rows:
+        return None
+    row, = rows
+    assert row["conversationId"] == document
+    return {"last": row["lastReadMessageId"], "unread": row["unreadCount"],
+            "latest": (row.get("preview") or {}).get("messageId")}
+
+
+def receiver_control(reader, stack):
+    offline = False
+
+    def control(op):
+        nonlocal offline
+        try:
+            if op == "receiver-offline" and not offline:
+                if not all(callable(getattr(reader, name, None)) for name in ("stop", "wait_stopped", "start")):
+                    return None
+                try:
+                    reader.stop()
+                except TimeoutError:
+                    return {"failed": True}
+                except OSError:
+                    return None
+                reader.wait_stopped(60)
+                offline = True
+                return True
+            if op == "receiver-online" and offline:
+                reader.start()
+                offline = False
+                return serve_gui(reader, stack)
+        except (OSError, subprocess.SubprocessError, AssertionError):
+            return {"failed": True}
+        raise ValueError("invalid receiver transition")
+
+    return control
+
+
 def setup(mode, root, stack):
-    assert mode in {"direct", "private", "questions", "membership"}
+    assert mode in {"offline", "direct", "private", "questions", "membership"}
     running = mode in {"questions", "membership"}
     binary, tools, model = environment(stack, needs_harness=running)
     peers, info = paired_group(root, stack, binary, tools, model, running=running, namesake=mode == "private")
     peer = peers[0]
     if mode == "questions":
         membership(peer, info, True)
-    info["urls"] = [serve_gui(p, stack) for p in peers[:2]]
+    receiver = receiver_control(peers[1], stack)
+    visible = peers[:1] if mode == "offline" else peers[:2]
+    info["urls"] = [serve_gui(p, stack) for p in visible]
 
     def control(op):
+        if op == "parking" and mode == "questions":
+            other = peer.command("message", "group", "create", "--title", "临时对照群", "--member", "Code",
+                                 "--json")["conversationId"]
+            assert other != info["group"]
+            membership(peer, {**info, "group": other}, True)
+            return other
+        if op == "read-progress" and mode == "questions":
+            return read_progress(peers[1], info)
         if op.startswith("denied:") and mode == "private":
             return denied_to_observer(peers[2], info["uidC"], op.removeprefix("denied:"))
-        if op == "history" and mode == "direct":
+        if mode == "offline" and op.startswith("receiver-"):
+            return receiver(op)
+        if op == "history" and mode in {"direct", "offline"}:
             try:
                 return history(peer, info)
-            except AssertionError:
+            except (OSError, subprocess.SubprocessError):
                 return None
+            except AssertionError:
+                return {"invalid": True}
         if op.startswith("turns:") and mode in {"questions", "membership"}:
             group, entry = json.loads(op.removeprefix("turns:"))
             return turns(model, group, entry, info["agent"])
@@ -85,6 +144,8 @@ def setup(mode, root, stack):
         if op in ("remove", "add") and mode in {"questions", "membership"}:
             membership(peer, info, op == "add")
             return True
+        if op == "member-denied" and mode == "questions":
+            return denied_to_observer(peers[1], info["uidB"], info["group"])
         if op == "requests":
             return len(model.requests)
         raise ValueError("unknown fixture command")

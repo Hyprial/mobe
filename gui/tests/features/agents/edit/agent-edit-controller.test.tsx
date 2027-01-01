@@ -21,7 +21,7 @@ import {
   type AgentEditPorts,
 } from '../../../../src/features/agents/impl/edit/use-agent-edit-controller';
 import { prepareLaunch } from '../../../../src/features/agents/impl/launch/prepare';
-import { describeCatalogFailure } from '../../../../src/features/agents/impl/edit/model/failure';
+import { describeCatalogFailure } from '../../../../src/features/model';
 import { createAgentPorts } from '../../../../src/features/agents/impl/ports/agent-ports';
 import type { AgentDirectoryRow } from '../../../../src/features/agents/impl/api';
 import type { Selection } from '../../../../src/dev/contract-mock/index';

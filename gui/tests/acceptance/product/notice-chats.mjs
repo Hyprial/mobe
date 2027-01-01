@@ -4,12 +4,13 @@ import { recentConversation } from '../support/browser.mjs';
 import { delay } from '../support/home.mjs';
 import { agentUnread } from './agent-unread.mjs';
 import { from, product } from './journey.mjs';
-import { badge, noticeDesk, snapshot } from './notices.mjs';
+import { memberUnread } from './member-unread.mjs';
+import { badge, joinedAccounts, noticeDesk, snapshot } from './notices.mjs';
 import { chatTotals, seedUnread } from './unread-state.mjs';
 
 const seed = ipc => seedUnread(ipc, { publish: false });
 
-await product('F27.02', async ({ check, block }) => {
+async function localChecks({ check, block }) {
   await noticeDesk(2, async session => {
     const { page, ipc, fixture: { data } } = session;
     const original = await snapshot(ipc);
@@ -38,4 +39,12 @@ await product('F27.02', async ({ check, block }) => {
     });
   }, seed);
   await agentUnread({ check, block });
+}
+
+await product('F27.02', async steps => {
+  try {
+    await localChecks(steps);
+  } finally {
+    await joinedAccounts(steps, memberUnread);
+  }
 });

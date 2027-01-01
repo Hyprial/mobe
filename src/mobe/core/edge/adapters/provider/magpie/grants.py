@@ -190,7 +190,13 @@ def _read_ledger(path: Path) -> set[tuple[str, str, str]] | None:
         data, _ = read_private_file(path, max_bytes=LEDGER_MAX_BYTES)
         record = json.loads(data, object_pairs_hook=_unique_fields)
     except FileNotFoundError:
-        return set()
+        try:
+            for ancestor in path.parents:
+                if ancestor.exists():
+                    return set() if ancestor.is_dir() else None
+        except OSError:
+            return None
+        return None
     except (OSError, PrivateAccessUnsupported, ValueError, RecursionError):
         return None
     if not isinstance(record, dict) or set(record) != {"version", "owned"}:
