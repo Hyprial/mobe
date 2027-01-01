@@ -549,3 +549,40 @@ for (const state of ['其他服务运行中', '其他进程运行中', '运行�
     });
   }
 }
+
+for (const [instruction, allowed] of [
+  ['请先停止编辑工作目录。', false], ['先停止修改工作目录。', false], ['请先停止更改当前目录。', false],
+  ['先停止切换工作目录。', false], ['请先停止调整路径。', false], ['请先停止选择新目录。', false],
+  ['请先停止直接编辑工作目录。', false], ['请先停止，编辑工作目录。', false], ['请先停止可修改工作目录。', false],
+  ['停止后可修改工作目录。', true], ['请先停止 Agent，再修改工作目录。', true], ['请先停止，再编辑工作目录。', true],
+  ['请先停止然后更改工作目录。', true], ['先停止后修改工作目录。', true], ['请先停止才能修改工作目录。', true],
+  ['先停止当前 Agent 之后才能调整工作目录。', true], ['请先停止其他进程运行，再修改工作目录。', false],
+]) test('a directory status requires two ordered actions: ' + instruction, () => {
+  for (const split of ['', '<br>', '<br><br>', '\n']) {
+    const status = '<div role="status">' + instruction.replace('停止', '停止' + split) + '</div>';
+    assert.equal(stoppedGuide(readInstructions(directoryList + status, true)), allowed, status);
+  }
+});
+
+for (const extra of ['其他服务正在运行', '当前 Agent 仍在运行中', '其他进程运行中', '当前 Agent 处于运行状态']) {
+  const main = '若要更改工作目录，请先停止';
+  for (const pair of [[main, extra], [extra, main]]) test('implicit target across a line break: ' + pair.join(' / '), () => {
+    const html = directoryList + '<div role="status">' + pair.join('<br>') + '</div>';
+    assert.equal(stoppedGuide(readInstructions(html, true)), true);
+  });
+}
+
+for (const actor of ['', ' Agent', '当前 Agent']) {
+  for (const connector of ['方能', '方可', '请再', '然后请再', '才能', '才允许', '可以再', '就可以', '即可']) {
+    const text = '先停止' + actor + '，' + connector + '编辑工作目录。';
+    test('preserves explicit order with ' + text, () => assert.ok(stoppedGuide(text)));
+  }
+}
+
+for (const verb of ['编辑', '修改']) {
+  test('an explicit target permits a separate directive to ' + verb, () => {
+    assert.ok(stoppedGuide('请先停止当前 Agent，' + verb + '工作目录。'));
+    assert.equal(stoppedGuide('请先停止，' + verb + '工作目录。'), false);
+    assert.equal(stoppedGuide('请先停止其他进程，' + verb + '工作目录。'), false);
+  });
+}

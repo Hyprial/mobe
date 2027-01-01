@@ -44,25 +44,27 @@ const anotherService = '(?:其他|其它|其余|别的)(?:服务|进程|Agent)';
 const directory = '(?:(?:当前|新的?|此|原有)?(?:工作)?(?:目录|路径))';
 const change = '(?:修改|更改|编辑|调整|切换|选择)';
 const precondition = '(?:请您?|需(?:要)?|必须|只有|仅在|在|应当?|须)?';
-const stopTarget = `(?:${currentAgent}(?:的?运行(?!中|时|期间))?|运行(?:${currentAgent})?)`;
+const runningDescription = `(?:${currentAgent}|${anotherService})?(?:当前|目前)?` +
+  '(?:运行(?:中|时|期间)|(?:还|仍|正|已|已经)?在运行中?|(?:正|仍|还)?处于运行(?:中|状态))';
+const runningState = new RegExp(`^${runningDescription}`, 'iu');
+const stopTarget = `(?:${currentAgent}(?:的?运行(?!中|时|期间))?|运行(?!中|时|期间)(?:${currentAgent})?)`;
+const stopAction = `停止${stopTarget}?`;
+const permission = '(?:能(?:够)?|可(?:以)?|允许)';
+const ordered = `(?=然后|请?(?:才|就|方|即|仍?${permission}?再))`;
 const afterStop = new RegExp(
-  `^${precondition}(?:先停止${stopTarget}?(?:[之以]?后)?|停止${stopTarget}?[之以]?后)` +
-  '[，,；;]?(?:然后)?请?(?:才|就|仍|方|即)?(?:能(?:够)?|可(?:以)?|允许)?再?(?:直接)?' +
-  `${change}${directory}?`, 'iu',
+  `^${precondition}(?:(?:先)?${stopAction}[之以]?后[，,；;]?|` +
+  `先停止${currentAgent}(?:的?运行)?[，,；;]|先${stopAction}[，,；;]?${ordered})` +
+  `(?:然后)?请?(?:才|就|仍|方|即)?${permission}?再?(?:直接)?${change}${directory}?`, 'iu',
 );
 const beforeChange = new RegExp(
   `^(?:若要|若需|如需|如果要|如果需要|要|想要)${change}${directory}[，,；;]?${precondition}` +
-  `先停止(?:${stopTarget}|(?=[，,。；;！!]|$))`, 'iu',
+  `先停止(?:${stopTarget}|(?=[，,。；;！!]|$|${runningDescription}))`, 'iu',
 );
 
 const optionalStop = '(?:无需|无须|不必|不用|不需要?|(?:可(?:以)?)?不)(?:先)?(?:停(?:止|掉|下)?|重启)';
 const otherServiceAdvice = new RegExp(
   `^(?:${optionalStop}${anotherService}|${anotherService}${optionalStop}|` +
   `${anotherService}(?:也|仍)?(?:可(?:以)?|允许|能|必须|需要?|应当?|须)?(?:继续|保持|照常)?运行(?:即可)?)`, 'iu',
-);
-const runningState = new RegExp(
-  `^(?:${currentAgent}|${anotherService})?(?:当前|目前)?` +
-  '(?:运行(?:中|时|期间)|(?:还|仍|正|已|已经)?在运行中?|(?:正|仍|还)?处于运行(?:中|状态))', 'iu',
 );
 const readOnly = new RegExp(`^${directory}(?:为?只读|不可编辑)`, 'u');
 const deniedChange = new RegExp(
