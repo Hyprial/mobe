@@ -170,11 +170,19 @@ def test_win32_call_daemon_connects_to_the_pipe_name(win32_call_rig) -> None:
 def test_win32_call_daemon_rejects_an_invalid_endpoint_file(win32_call_rig) -> None:
     workdir, daemon, endpoint = win32_call_rig
     document = json.loads(endpoint.read_text(encoding="utf-8"))
-    document["transport"] = "unix-socket"
-    endpoint.write_text(json.dumps(document), encoding="utf-8")
+    invalid_transport = "r15-fixture-invalid-transport"
+    document["transport"] = invalid_transport
+    endpoint_contents = json.dumps(document)
+    endpoint.write_text(endpoint_contents, encoding="utf-8")
     payload = _call_whoami(workdir)
     assert payload["ok"] is False, payload
-    assert "invalid local Windows IPC endpoint" in str(payload["error"])
+    error = payload["error"]
+    assert isinstance(error, str)
+    assert error == "Error: IPC_INVALID_ENDPOINT: invalid local daemon IPC endpoint"
+    assert endpoint_contents not in error
+    assert invalid_transport not in error
+    assert str(endpoint) not in error
+    assert f"{endpoint.parent}/{endpoint.name}" not in error
     assert daemon.frames == []
 
 
