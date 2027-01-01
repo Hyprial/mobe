@@ -86,6 +86,116 @@
     "ok": true,
     "state": "unknown"
    }
+  },
+  {
+   "step": 6,
+   "method": "agent.connector.installation",
+   "label": "no-local-operator",
+   "origin": null,
+   "params": {
+    "statement": {
+     "purpose": "mobe.external.installation.v1",
+     "protocol": "mobe.external.v1",
+     "signer": "unapproved",
+     "keyId": "unknown",
+     "host": "test-instance",
+     "hostRelease": {
+      "publisher": "publisher",
+      "package": "sample",
+      "version": "1",
+      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "pluginRelease": {
+      "publisher": "publisher",
+      "package": "sample",
+      "version": "1",
+      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+     "issuer": "example",
+     "account": "operator",
+     "device": "test",
+     "sequence": 1,
+     "issuedAtMs": 1,
+     "expiresAtMs": 2,
+     "state": "active"
+    },
+    "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   "error": {
+    "code": "LOCAL_OPERATOR_REQUIRED",
+    "message": "Communication setup requires local IPC."
+   }
+  },
+  {
+   "step": 7,
+   "method": "agent.connector.installation",
+   "label": "not-approved",
+   "origin": "ipc",
+   "params": {
+    "statement": {
+     "purpose": "mobe.external.installation.v1",
+     "protocol": "mobe.external.v1",
+     "signer": "unapproved",
+     "keyId": "unknown",
+     "host": "test-instance",
+     "hostRelease": {
+      "publisher": "publisher",
+      "package": "sample",
+      "version": "1",
+      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "pluginRelease": {
+      "publisher": "publisher",
+      "package": "sample",
+      "version": "1",
+      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     },
+     "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+     "issuer": "example",
+     "account": "operator",
+     "device": "test",
+     "sequence": 1,
+     "issuedAtMs": 1,
+     "expiresAtMs": 2,
+     "state": "active"
+    },
+    "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   "error": {
+    "code": "CALLER_NOT_AUTHORIZED",
+    "message": "No approved communication route for this member."
+   }
+  },
+  {
+   "step": 8,
+   "method": "agent.connector.assignment",
+   "label": "no-local-operator",
+   "origin": null,
+   "params": {
+    "name": "alpha",
+    "operation": "release",
+    "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "error": {
+    "code": "LOCAL_OPERATOR_REQUIRED",
+    "message": "Communication setup requires local IPC."
+   }
+  },
+  {
+   "step": 9,
+   "method": "agent.connector.assignment",
+   "label": "not-approved",
+   "origin": "ipc",
+   "params": {
+    "name": "alpha",
+    "operation": "release",
+    "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "error": {
+    "code": "CALLER_NOT_AUTHORIZED",
+    "message": "No approved communication route for this member."
+   }
   }
  ]
 }

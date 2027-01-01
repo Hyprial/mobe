@@ -82,6 +82,8 @@ def test_the_two_reads_are_declared_by_exact_name_and_the_family_stays_open() ->
         {
             "agent.list",
             "agent.resolve",
+            "agent.connector.installation",
+            "agent.connector.assignment",
             "agent.connector.prepare",
             "agent.connector.status",
             "agent.connector.release",

@@ -87,7 +87,7 @@ def settings(d):
     return env
 
 
-def child():
+def child(*, signed=False):
     from mobe.core.app.daemon_wiring.onboarding.launch import build_daemon_application
     from mobe.core.app.application.actors.communications import Offers
     from tests.support.org_registry_claim import registry_claim_fixture
@@ -118,9 +118,14 @@ def child():
 
     app.model_provider = StandIn()
     key = (d / "verified").read_bytes()
-    app._communication_offers = Offers(
-        lambda name: {"lab-one": key[:32], "lab-two": key[32:]}.get(name)
-    )
+    if signed:
+        from .installation import trust_test_publisher
+
+        trust_test_publisher(key)
+    else:
+        app._communication_offers = Offers(
+            lambda name: {"lab-one": key[:32], "lab-two": key[32:]}.get(name)
+        )
     marker = d / "interrupt-inventory"
     if marker.is_file():
         from unittest.mock import patch
@@ -154,6 +159,8 @@ def until(f, timeout=20):
 
 
 class Trial:
+    worker = "--worker"
+
     def __init__(self, d, archive):
         self.d = d
         self.hosts = {
@@ -183,7 +190,7 @@ class Trial:
                     sys.executable,
                     "-I",
                     str(Path(__file__).with_name("__main__.py").resolve()),
-                    "--worker",
+                    self.worker,
                 ],
                 cwd=self.d,
                 env=self.env,
@@ -323,9 +330,9 @@ class Trial:
             yield bot
 
 
-def run(f, archive, *, interrupt_inventory=False):
+def run(f, archive, *, interrupt_inventory=False, trial_type=Trial):
     with tempfile.TemporaryDirectory(prefix="e45-", dir=Path("/tmp").resolve()) as tmp:
-        trial = Trial(Path(tmp), archive)
+        trial = trial_type(Path(tmp), archive)
         try:
             if interrupt_inventory:
                 (trial.d / "interrupt-inventory").touch()

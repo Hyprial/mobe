@@ -23,13 +23,14 @@ const declared = new Set(document['x-mobe-methods'].map(method => method.name));
 const httpExposed = new Set(document['x-mobe-methods']
   .filter(method => method.httpExposed === true).map(method => method.name));
 const APPROVED_HTTP_COUNT = 192;
-const APPROVED_METHOD_COUNT = 287;
+const APPROVED_METHOD_COUNT = 289;
 
 describe('daemon request HTTP projection gap', () => {
   // The count pin forces every new HTTP exposure through review: bump it only
   // together with the approved-method list below.
   it('keeps all connector lifecycle calls off HTTP', () => {
-    for (const id of ['agent.connector.prepare', 'agent.connector.status', 'agent.connector.release']) {
+    for (const id of ['agent.connector.prepare', 'agent.connector.status', 'agent.connector.release',
+      'agent.connector.installation', 'agent.connector.assignment']) {
       expect(declared.has(id), id).toBe(true);
       expect(httpExposed.has(id), id).toBe(false);
       expect(ids.has(id), id).toBe(false);

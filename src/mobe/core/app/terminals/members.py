@@ -689,7 +689,7 @@ def _read_member(app, row, token, read, unknown):
 
 def restore_member(app, state, row):
     from mobe.core.app.application.model_binding.waiting import waits_for_model
-    from mobe.core.app.application.actors.communications import native_allowed
+    from mobe.core.app.application.actors.communications import allowed, native_allowed
 
     if row.harness != "external" and not native_allowed(app, row):
         return False
@@ -699,7 +699,7 @@ def restore_member(app, state, row):
     token = launch_resource_token(state, row)
     if agent is None or not token:
         return False
-    if row.harness == "external" and interrupted_connector(app, token):
+    if row.harness == "external" and (interrupted_connector(app, token) or not allowed(app, agent, row)):
         return False
     key = MemberTerminalKey(agent.agent_id, row.member or row.name, "tui")
     if waits_for_model(app, row):

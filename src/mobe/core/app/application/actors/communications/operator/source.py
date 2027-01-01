@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import sqlite3
 
 from mobe.core.app.bootstrap.names import require_agent_name_available
@@ -12,7 +12,7 @@ from mobe.core.app.terminals.supervisor.environment import validate_hc_socket_pa
 from mobe.core.domain.cells.interface import attached_earlier
 from mobe.core.runtime.harness import external_protocol as protocol
 from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, HarnessLaunchSpec, ipc_errors
 
 from ..access import denied, local_subject
 from ..consent import Subject
@@ -120,7 +120,7 @@ def current_launch(app, name, *, for_change=False):
     return row, token
 
 
-def source_for(app, name, *, stopping=None):
+def source_for(app, name, *, stopping=None, releasing=False):
     with terminal_errors():
         validate_hc_socket_paths(app.mobe_home)
     require_agent_name_available(app, name)
@@ -151,11 +151,38 @@ def source_for(app, name, *, stopping=None):
         if not stopping and choice.phase != "external" and not recovering_stop:
             raise denied()
     live = current_terminals(app, agent)
-    if live and (not row or row.headless or row.status != "running" or not token
+    withdrawing = releasing or (stopping is not None and stopping.intent.target == "revoked")
+    failed_connector = withdrawing and row is not None and row.harness == "external" and row.status == "failed"
+    if live and (not row or row.headless or (row.status != "running" and not failed_connector) or not token
                  or row.harness != "codex" and any(r.key.role != "tui" for r in live)):
         raise unavailable()
     return Source(agent, subject, login, version, attached_earlier(agent),
                   row, token, live, _organizations(app, agent))
+
+
+def retired_connector(app, agent, choice, target, live):
+    """Match the precise terminal observed at release, including after a daemon restart."""
+    from mobe.core.app.composition.cells.member_rows.rows import live_member_digest
+
+    subject, login = local_subject(app, app.agents.get(agent.actor))
+    token = dict(target.deactivate_fences).get("harness")
+    if (not token or not target.retire_observed_harness or target.expected_entity_token != agent.entity_token
+            or subject != choice.intent.subject or target.actor != agent.uri or target.agent_name != agent.actor
+            or target.harness.connector_version != choice.intent.previous or len(live) != 1
+            or live[0].key != MemberTerminalKey(agent.agent_id, subject.member, "tui")):
+        raise unavailable()
+    row = HarnessLaunchSpec.from_json(target.harness.to_payload(), "retired connector")
+    digest = live_member_digest(app, agent_id=agent.agent_id, member=agent.uri, live_spec=row,
+                                env_ref=None, policy_digest=None)
+    if live[0].spec_digest != digest:
+        raise unavailable()
+    orgs = _organizations(app, agent)
+    for state in ("running", "failed"):
+        observed = Source(agent, subject, login, choice.intent.previous, False, replace(row, status=state),
+                          token, live, orgs)
+        if observed.key == choice.intent.source:
+            return live[0]
+    raise unavailable()
 
 
 def guarded(call):

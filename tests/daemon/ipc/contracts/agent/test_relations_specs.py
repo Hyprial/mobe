@@ -232,6 +232,8 @@ def test_the_four_reads_are_declared_bound_and_read_only() -> None:
             "agent.harness-args.validate",
             "agent.list",
             "agent.org.add",
+            "agent.connector.installation",
+            "agent.connector.assignment",
             "agent.connector.prepare",
             "agent.connector.status",
             "agent.connector.release",
