@@ -40,14 +40,24 @@ export function sameConversation(rows, id) {
   return Boolean(id) && rows.length === 1 && rows[0].visible && rows[0].id === id;
 }
 
+export function originalBubble(messages, expected) {
+  if (!Array.isArray(messages) || !expected.id || !expected.text) return false;
+  const matches = messages.filter(row => row.id === expected.id || row.text === expected.text);
+  return matches.length === 1 && matches[0].visible === true &&
+    matches[0].id === expected.id && matches[0].text === expected.text;
+}
+
 export function lostService(view, original, expected) {
   const matches = view.conversations.filter(row => row.conversationId === original);
   return Boolean(original) && view.refreshed === true && view.selected && view.guidance && view.disabled && view.sameDocument &&
-    view.attempts === 1 && matches.length === 1 && matches[0].peer === expected.peer &&
+    originalBubble(view.messages, expected) && view.attempts === 1 && matches.length === 1 && matches[0].peer === expected.peer &&
     matches[0].legacyConversationId === expected.legacy && onlyDelivery(view.deliveries, expected);
 }
 
-export function sendingUnavailable(editable, enabled) {
+export const probeText = '只检查发送状态，不发送';
+
+export function sendingUnavailable(editable, enabled, draft) {
+  if (editable.includes(true) && draft !== probeText) return false;
   if (editable.length > 1 || enabled.length > 1) return false;
   return enabled.length ? enabled[0] === false : !editable.includes(true);
 }
@@ -69,5 +79,11 @@ export function targetRefresh(namesake, departed, org) {
         removed.length <= 1 && removed.every(row => row.agentId === departed.id && row.deliverable === false);
     };
   }
-  return { begin, reset, ready: () => current?.ready === true };
+  async function confirm(sample) {
+    const request = current;
+    if (!request?.ready) return false;
+    const matches = await sample(request);
+    return request === current && request.ready && matches === true;
+  }
+  return { begin, reset, ready: () => current?.ready === true, confirm };
 }

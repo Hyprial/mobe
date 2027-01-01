@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { landed, linkedQuestion, olderQuestions, pagePadding, quotedExchange, sameExchange } from './dialogue-evidence.mjs';
+import { awaitMountedReply, landed, linkedQuestion, olderQuestions, pagePadding, quotedExchange, sameExchange } from './dialogue-evidence.mjs';
 
 const actors = { thread: 'dm', inbox: 'user:me', target: 'a.worker' };
 const question = { messageId: 'q', conversationId: 'dm', from: 'user:me', to: 'a.worker', message: '篇幅' };
@@ -136,3 +136,45 @@ test('malformed records are negative evidence and cannot interrupt classificatio
   assert.equal(olderQuestions(answers, [...sent, null], prompts), false);
   assert.equal(pagePadding(actors, [...records, null], expected), false);
 });
+
+const source = { messageId: exchange.mid, excerpt: exchange.question, visible: true };
+const rendered = { id: exchange.reply.id, text: exchange.answer, visible: true, sources: [source] };
+const ready = { selected: ['active'], answers: [rendered] };
+
+async function mountSequence(frames) {
+  let probes = 0;
+  await awaitMountedReply(() => frames[Math.min(probes++, frames.length - 1)], 'active', exchange,
+    async (matches, label, limit) => {
+      assert.ok(Number.isFinite(limit) && limit > 0 && limit <= 30000);
+      for (let attempt = 0; attempt < 5; attempt++) if (await matches()) return;
+      throw new Error('timed out waiting for ' + label);
+    });
+  return probes;
+}
+
+test('a reply can render before its quote, summary and selected conversation', async () => {
+  assert.equal(await mountSequence([ready]), 1);
+  assert.equal(await mountSequence([
+    { ...ready, answers: [] },
+    { ...ready, answers: [{ ...rendered, sources: [] }] },
+    { ...ready, answers: [{ ...rendered, sources: [{ ...source, visible: false }] }] },
+    { ...ready, selected: ['previous'] }, ready,
+  ]), 5);
+});
+
+for (const [why, frame] of Object.entries({
+  selection: { ...ready, selected: [] }, another: { ...ready, selected: ['other'] },
+  duplicateSelection: { ...ready, selected: ['active', 'active'] },
+  duplicateAnswer: { ...ready, answers: [rendered, rendered] },
+  ...Object.fromEntries(Object.entries({
+    absent: { sources: [] }, hidden: { visible: false }, wrongReply: { id: 'other' },
+    incomplete: { text: '' }, duplicate: { sources: [source, source] },
+    hiddenQuote: { sources: [{ ...source, visible: false }] },
+    wrongQuote: { sources: [{ ...source, messageId: 'another' }] },
+    wrongExcerpt: { sources: [{ ...source, excerpt: '其他问题' }] },
+  }).map(([key, change]) => [key, { ...ready, answers: [{ ...rendered, ...change }] }])),
+})) {
+  test('wait for a matching answer and reject persistent ' + why, async () => {
+    await assert.rejects(() => mountSequence([frame]), /timed out waiting for/u);
+  });
+}

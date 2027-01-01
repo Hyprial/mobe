@@ -21,6 +21,16 @@ export function linkedQuestion(sources, exchange) {
   return source.visible === true && source.messageId === exchange.mid && source.excerpt === excerpt(exchange.question);
 }
 
+export async function awaitMountedReply(sample, conversation, item, wait) {
+  await wait(async () => {
+    const { selected, answers } = await sample();
+    if (selected.length !== 1 || selected[0] !== conversation || answers.length !== 1) return false;
+    const [answer] = answers;
+    return answer.id === item.reply.id && answer.visible === true && answer.text === item.answer &&
+      linkedQuestion(answer.sources, item);
+  }, 'answer with its quoted question in the selected conversation', 8500);
+}
+
 function excerpt(text) {
   return Array.from(text).slice(0, 120).join('');
 }
@@ -59,5 +69,25 @@ export function pagePadding(actors, rows, padding) {
     return Number.isSafeInteger(row.createdAtMs) && row.createdAtMs >= 0 && ordered &&
       row.message === padding.get(row.messageId) && row.conversationId === actors.thread &&
       row.from === actors.inbox && row.to === actors.target;
+  });
+}
+
+export function messageRows(nodes) {
+  return nodes.map(node => {
+    const bubbles = node.querySelectorAll('.chat-message__bubble');
+    const [bubble] = bubbles;
+    const stream = node.closest('.chat-stream');
+    if (bubbles.length !== 1 || !stream) return { id: node.dataset.messageId, visible: false };
+    const area = bubble.getBoundingClientRect();
+    const bounds = stream.getBoundingClientRect();
+    const hit = document.elementFromPoint(area.left + area.width / 2, area.top + area.height / 2);
+    return {
+      id: node.dataset.messageId, text: bubble.innerText,
+      visible: bubble.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
+        area.width > 0 && area.height > 0 && area.top >= Math.max(0, bounds.top) - 1 &&
+        area.bottom <= Math.min(innerHeight, bounds.bottom) + 1 &&
+        area.left >= Math.max(0, bounds.left) - 1 && area.right <= Math.min(innerWidth, bounds.right) + 1 &&
+        bubble.contains(hit),
+    };
   });
 }

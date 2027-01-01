@@ -113,7 +113,9 @@ test('after the provider disconnects only the original conversation may be selec
   }
 });
 
+const bubble = { id: original.id, text: original.text, visible: true };
 const lost = {
+  messages: [bubble],
   refreshed: true, selected: true, guidance: true, disabled: true, sameDocument: true, attempts: 1,
   conversations: [{ conversationId: 'recent1', peer: original.peer, legacyConversationId: original.legacy }],
   deliveries: [[], [], [actual]],
@@ -124,6 +126,13 @@ test('leaving the organisation preserves the original disabled conversation with
 });
 
 for (const [reason, fields] of Object.entries({
+  'absent message': { messages: [] },
+  'absent history view': { messages: undefined },
+  'same text under another id': { messages: [{ ...bubble, id: 'wrong' }] },
+  'other text': { messages: [{ ...bubble, text: original.text.slice(1) }] },
+  'not visible': { messages: [{ ...bubble, visible: false }] },
+  'twice under the same id': { messages: [bubble, { ...bubble, text: 'another' }] },
+  'same body on two rows': { messages: [bubble, { ...bubble, id: 'wrong' }] },
   stale: { refreshed: false }, lost: { selected: false }, hidden: { guidance: false }, enabled: { disabled: false },
   reload: { sameDocument: false }, resend: { attempts: 2 }, missing: { conversations: [] },
   duplicate: { conversations: [...lost.conversations, ...lost.conversations] },
@@ -141,7 +150,7 @@ test('the service can be read-only without a composer or with a disabled send bu
   assert.equal(sendingUnavailable([], []), true);
   assert.equal(sendingUnavailable([false], []), true);
   assert.equal(sendingUnavailable([false], [false]), true);
-  assert.equal(sendingUnavailable([true], [false]), true);
+  assert.equal(sendingUnavailable([true], [false], '只检查发送状态，不发送'), true);
   for (const [inputs, buttons] of [[[true], []], [[], [true]], [[false], [true]],
     [[true], [true]], [[true, false], [false]], [[false], [false, true]]]) {
     assert.equal(sendingUnavailable(inputs, buttons), false);
@@ -193,3 +202,50 @@ for (const [key, data] of Object.entries({
     assert.equal(current.ready(), false);
   });
 }
+
+test('clearing the editable draft is not evidence that the unavailable provider disabled sending', () => {
+  for (const draft of [undefined, '', '只检查发送状态', ' ', 'unrelated']) {
+    assert.equal(sendingUnavailable([true], [false], draft), false);
+  }
+  assert.equal(sendingUnavailable([true], [true], '只检查发送状态，不发送'), false);
+});
+
+for (const state of ['ready', 'pending', 'reset', 'failed']) {
+  test('never keep the previous screen across a provider refresh that is ' + state, async () => {
+    const targets = refresh();
+    const good = read([available, departed]);
+    let samples = 0;
+    assert.equal(await targets.confirm(() => { samples++; return true; }), false);
+    targets.begin()(good);
+    let resolve;
+    const first = targets.confirm(async () => {
+      samples++;
+      await Promise.resolve();
+      resolve = targets.begin();
+      if (state === 'ready') resolve(good);
+      if (state === 'failed') resolve(null);
+      if (state === 'reset') targets.reset();
+      return true;
+    });
+    assert.equal(await first, false);
+    assert.equal(samples, 1);
+    if (state !== 'ready') {
+      assert.equal(await targets.confirm(() => { samples++; return true; }), false);
+      assert.equal(samples, 1);
+      if (state === 'pending') resolve(good);
+      else targets.begin()(good);
+    }
+    assert.equal(await targets.confirm(() => false), false);
+    assert.equal(await targets.confirm(() => { samples++; return true; }), true);
+    assert.equal(samples, 2);
+  });
+}
+
+test('a confirmed write during a stale sample still fails', async () => {
+  const targets = refresh();
+  targets.begin()(read([available]));
+  await assert.rejects(() => targets.confirm(async () => {
+    targets.begin()(read([available]));
+    assert.fail('unexpected send');
+  }), /unexpected send/u);
+});

@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
-import { adviceVisible, deliveries, lostService, onlyDelivery, sameConversation, sendingUnavailable, targetRefresh } from './service-proof.mjs';
+import { messageRows } from './dialogue-evidence.mjs';
+import {
+  adviceVisible, deliveries, lostService, onlyDelivery, originalBubble, probeText,
+  sameConversation, sendingUnavailable, targetRefresh,
+} from './service-proof.mjs';
 import { join } from 'node:path';
 import { chatPage, launchBrowser, openContacts, recentConversation } from '../support/browser.mjs';
 import { ipcCall } from '../support/daemon.mjs';
@@ -54,37 +58,58 @@ function observeTargets(page, state) {
   return () => page.off('request', observe);
 }
 
+const messages = page => chatPage(page).locator('.chat-stream [data-message-id]').evaluateAll(messageRows);
+
+function composerState(nodes) {
+  const inputs = nodes.filter(node => node.matches('textarea,input,[role="textbox"],[contenteditable="true"]'));
+  const disabled = node => node.matches(':disabled') || Boolean(node.closest('[aria-disabled="true"]'));
+  return {
+    editable: inputs.map(node => !disabled(node) && !node.readOnly && node.getAttribute('aria-readonly') !== 'true'),
+    draft: inputs[0]?.value ?? inputs[0]?.innerText,
+    enabled: nodes.filter(node => !inputs.includes(node)).map(node => !disabled(node)),
+  };
+}
+
 async function verifyLostService(session, original, documentHandle, evidence, stable, lookup, targets) {
   const { page, count } = session;
   const chat = chatPage(page);
   const box = chat.getByRole('textbox', { name: '发消息', exact: true });
-  const submit = button(chat, '发送');
-  await waitFor(() => targets.ready() && hasGuidance(page), 'updated service list and original account and organisation notice', 8500);
-  assert.ok(await box.count() <= 1);
-  if (await box.count() && await box.isEditable()) await box.fill('只检查发送状态，不发送');
-  await delay(350);
-  const view = {
-    refreshed: targets.ready(),
-    selected: await originalSelected(page, original),
-    guidance: await hasGuidance(page),
-    disabled: sendingUnavailable(
-      await Promise.all((await box.all()).map(node => node.isEditable())),
-      await Promise.all((await submit.all()).map(node => node.isEnabled())),
-    ),
-    sameDocument: await documentHandle.evaluate(node => node === document).catch(() => false),
-    conversations: await lookup(),
-    deliveries: evidence.onHosts(),
-    attempts: count('message.send'),
+  const controls = () => box.or(button(chat, '发送')).evaluateAll(composerState);
+  const { expected } = evidence;
+  let probed;
+  const sample = async request => {
+    if (!await originalSelected(page, original) || !await hasGuidance(page) ||
+        !originalBubble(await messages(page), expected)) return false;
+    const initial = await controls();
+    if (initial.editable.length === 1 && initial.editable[0] && request !== probed) {
+      await box.fill(probeText, { timeout: 1500 });
+      probed = request;
+    }
+    await delay(350);
+    const rows = (await evidence.read()).filter(row => row.messageId === expected.id || row.message === expected.text);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].messageId, expected.id);
+    assert.equal(rows[0].message, expected.text);
+    const conversations = await lookup();
+    await stable();
+    const view = {
+      refreshed: targets.ready(),
+      selected: await originalSelected(page, original),
+      messages: await messages(page),
+      guidance: await hasGuidance(page),
+      sameDocument: await documentHandle.evaluate(node => node === document).catch(() => false),
+      conversations, deliveries: evidence.onHosts(),
+    };
+    const { editable, enabled, draft } = await controls();
+    return lostService({ ...view, disabled: sendingUnavailable(editable, enabled, draft),
+      attempts: count('message.send') }, original, expected);
   };
-  assert.ok(lostService(view, original, evidence.expected));
-  const rows = (await evidence.read()).filter(row => row.messageId === evidence.expected.id ||
-    row.message === evidence.expected.text);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].messageId, evidence.expected.id);
-  assert.equal(rows[0].message, evidence.expected.text);
-  await stable();
-  assert.ok(targets.ready());
-  assert.equal(count('message.send'), 1);
+  try {
+    await waitFor(() => targets.confirm(sample), 'same refresh with original message, service notice and disabled send', 8500);
+  } finally {
+    assert.equal(count('message.send'), 1);
+    for (const method of writes) assert.equal(count(method), 0);
+  }
 }
 
 export async function checkAccess(session, ports) {
@@ -217,7 +242,11 @@ async function exercise(session, fixture, code, { check, block }) {
       r.legacyConversationId === result.conversationId).length, 0);
     await button(bar(page), /^动态/).click();
     await recentConversation(page, original).click();
-    await chat.getByText(text, { exact: true }).first().waitFor();
+    if (code === 'F21.01') {
+      await waitFor(async () => originalBubble(await messages(page), expected), 'original message in the reopened conversation');
+    } else {
+      await chat.getByText(text, { exact: true }).first().waitFor();
+    }
     assert.equal((await read()).filter(r => r.messageId === result.messageId).length, 1);
     assert.ok(await originalSelected(page, original));
     assert.ok(onlyDelivery(onHosts(), expected));
@@ -249,8 +278,10 @@ async function exercise(session, fixture, code, { check, block }) {
       assert.equal(count('message.send'), 1);
       await stable();
       assert.equal((await lookup()).find(item => item.conversationId === original)?.peer, second.uri);
-      assert.ok(await originalSelected(page, original));
-      if (!handle) return;
+      if (!handle) {
+        assert.ok(await originalSelected(page, original));
+        return;
+      }
       const verify = () => verifyLostService(session, original, handle, evidence, stable, lookup, refreshed);
       const reopened = await check('recovery', verify);
       await page.context().setOffline(true);

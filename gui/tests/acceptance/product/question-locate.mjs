@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chatPage, recentConversation } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import { bar, button } from './journey.mjs';
-import { landed, linkedQuestion, olderQuestions, pagePadding, quotedExchange } from './dialogue-evidence.mjs';
+import { awaitMountedReply, landed, messageRows, olderQuestions, pagePadding, quotedExchange } from './dialogue-evidence.mjs';
 
 export async function fillPage(ipc, { inbox, target, thread }) {
   const ids = new Map();
@@ -41,40 +41,39 @@ async function selected(page, id) {
   assert.equal(await active.evaluate(node => node.closest('[data-conversation-id]').dataset.conversationId), id);
 }
 
-function highlights(nodes) {
-  return nodes.map(node => {
-    const bubble = node.querySelector('.chat-message__bubble');
-    const stream = node.closest('.chat-stream');
-    if (!bubble || !stream) return { visible: false };
-    const area = bubble.getBoundingClientRect();
-    const bounds = stream.getBoundingClientRect();
-    const hit = document.elementFromPoint(area.left + area.width / 2, area.top + area.height / 2);
-    return {
-      id: node.dataset.messageId, text: bubble.innerText,
-      visible: bubble.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
-        area.width > 0 && area.height > 0 && area.top >= Math.max(0, bounds.top) - 1 &&
-        area.bottom <= Math.min(innerHeight, bounds.bottom) + 1 &&
-        area.left >= Math.max(0, bounds.left) - 1 && area.right <= Math.min(innerWidth, bounds.right) + 1 &&
-        bubble.contains(hit),
-    };
-  });
+function answerSnapshot(nodes) {
+  const visible = node => node.getClientRects().length > 0 &&
+    node.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  const selected = [];
+  const answers = [];
+  for (const node of nodes) {
+    if (!node.hasAttribute('data-message-id')) {
+      selected.push(visible(node) ? node.closest('[data-conversation-id]').dataset.conversationId : null);
+      continue;
+    }
+    const bubbles = node.querySelectorAll('.chat-message__bubble');
+    const sources = [...node.querySelectorAll('[data-quote-id]')].map(quote => {
+      const labels = quote.querySelectorAll('.chat-message__quote-text');
+      return {
+        messageId: quote.dataset.quoteId,
+        visible: labels.length === 1 && visible(quote) && visible(labels[0]),
+        excerpt: labels[0]?.innerText,
+      };
+    });
+    answers.push({
+      id: node.dataset.messageId, visible: bubbles.length === 1 && visible(bubbles[0]),
+      text: bubbles[0]?.innerText, sources,
+    });
+  }
+  return { selected, answers };
 }
 
 async function quoteFor(page, id, item) {
-  const chat = chatPage(page);
-  const row = mid => chat.locator('[data-message-id="' + mid + '"]');
-  const reply = row(item.reply.id);
-  await reply.getByText(item.answer, { exact: true }).first().waitFor();
-  assert.equal(await reply.count(), 1);
-  const quote = reply.locator('[data-quote-id]');
-  const text = quote.locator('.chat-message__quote-text');
-  assert.equal(await quote.count(), 1);
-  assert.ok(linkedQuestion([{
-    visible: await quote.isVisible() && await text.isVisible(),
-    messageId: await quote.getAttribute('data-quote-id'), excerpt: await text.innerText(),
-  }], item));
-  await selected(page, id);
-  return quote;
+  const active = page.getByRole('navigation', { name: '最近对话' })
+    .locator('[data-conversation-id] [aria-current="true"]');
+  const reply = chatPage(page).locator('[data-message-id="' + item.reply.id + '"]');
+  await awaitMountedReply(() => active.or(reply).evaluateAll(answerSnapshot), id, item, waitFor);
+  return reply.locator('[data-quote-id="' + item.mid + '"]');
 }
 
 async function locate(page, id, item, cold) {
@@ -85,7 +84,7 @@ async function locate(page, id, item, cold) {
   if (cold) assert.equal(await target.count(), 0);
   assert.equal(await target.and(marked).count(), 0);
   await quote.click();
-  await waitFor(async () => landed(await marked.evaluateAll(highlights), item),
+  await waitFor(async () => landed(await marked.evaluateAll(messageRows), item),
     'highlight on the original question in the chat viewport', 8500);
   assert.equal(await target.count(), 1);
   await selected(page, id);
