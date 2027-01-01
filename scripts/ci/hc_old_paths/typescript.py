@@ -1,9 +1,8 @@
 """Token-based checks for Pi and GUI request entry points.
 
-An unshared merge result can reuse its field dictionary. Its known fields and
-incoming keys are the only entries that can change in the next merge. Preserve
-all other keys for spread and presence checks. Discard the reuse index when the
-object can be aliased, mutated through a property, or restored on block exit.
+Invalidate object merge reuse along paths that share or mutate a shape and at
+its first exit snapshot. The object model tracks key presence and conditional
+shallow-spread aliases.
 """
 
 from __future__ import annotations
@@ -20,6 +19,7 @@ from .rules import (
     MEMBER_CONFIG, OLD_FIELDS, PI, PI_ENTRY, PI_EXTENSION, PI_FILES, REQUEST_ENTRY, REQUESTS, RETIRED_METHODS, TOKEN,
     Finding, check_entry_counts, line_at, source_tokens, ts_argument_lists, ts_parts,
 )
+from .ts_analysis.objects import ObjectValue, merge_objects, property_write_targets
 
 TEMPLATE_BOUNDARY = re.compile(r'\\[\s\S]|\$\{|`')
 REGEX_LITERAL = re.compile(r'/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/\\[\r\n])+/[\w$]*')
@@ -112,40 +112,6 @@ def ts_constant(tokens: list[str], bindings: dict[str, list[str]], depth: int = 
         except (ValueError, SyntaxError):
             return None
     return ts_constant(bindings.get(token, []), bindings, depth + 1)
-
-
-@dataclass(eq=False)
-class ObjectValue:
-    fields: dict[str, str | ObjectValue | None] = field(default_factory=dict)
-    unknown_keys: bool = False
-    scope: int = 0
-    known_fields: set[str] | None = None
-
-    def obscure_fields(self) -> None:
-        self.fields = dict.fromkeys(self.fields)
-        self.unknown_keys = True
-
-
-def merge_objects(before: str | ObjectValue | None, after: str | ObjectValue | None,
-                  scope: int, depth: int = 0) -> ObjectValue | None:
-    if before is after:
-        return before if isinstance(before, ObjectValue) else None
-    if depth > 12 or not any(isinstance(value, ObjectValue) for value in (before, after)):
-        return None
-    left, right = (value if isinstance(value, ObjectValue) else ObjectValue(unknown_keys=True)
-                   for value in (before, after))
-    if depth == 0 and left.known_fields is not None:
-        fields, keys = left.fields, left.known_fields
-    else:
-        fields, keys = {}, left.fields.keys()
-    known_fields = set()
-    for key in keys | right.fields.keys():
-        old, new = left.fields.get(key), right.fields.get(key)
-        value = old if old == new else merge_objects(old, new, scope, depth + 1)
-        fields[key] = value
-        if value is not None:
-            known_fields.add(key)
-    return ObjectValue(fields, left.unknown_keys or right.unknown_keys, scope, known_fields)
 
 
 def group_ends(tokens: list[str]) -> dict[int, int]:
@@ -283,7 +249,7 @@ class Bindings:
         self.possible_awaits: dict[int, int] = {}
         self.execution: list[int] = []
         self.isolation_stack: list[int] = []
-        self.object_changes: list[dict[ObjectValue, tuple[dict[str, str | ObjectValue | None], bool]]] = []
+        self.object_changes: list[dict[ObjectValue, tuple[dict[str, str | ObjectValue | None], set[str], bool]]] = []
         self.binding_changes: list[dict[Binding, tuple[list[str], ObjectValue | None, bool]]] = []
         self.forwarders: set[int] = set()
         self.invoke_methods: set[int] = set()
@@ -733,11 +699,7 @@ class Bindings:
         result = ObjectValue(scope=self.block[index])
         for item in ts_parts(tokens[1:-1], ','):
             if item[:3] == ['.', '.', '.']:
-                spread = self.object_value(item[3:], index, visible, depth + 1)
-                if spread is None or spread.unknown_keys:
-                    result.obscure_fields()
-                if spread is not None:
-                    result.fields.update(spread.fields)
+                result.spread(self.object_value(item[3:], index, visible, depth + 1))
                 continue
             if len(item) >= 3 and item[1] == ':':
                 name, expression = item[0].strip('"\''), item[2:]
@@ -753,6 +715,7 @@ class Bindings:
                     continue
             else:
                 continue
+            result.optional_fields.discard(name)
             value = ts_constant(expression, visible)
             result.fields[name] = value if value is not None else self.object_value(expression, index, visible, depth + 1)
         return result
@@ -763,9 +726,10 @@ class Bindings:
         for key in keys:
             if not isinstance(value, ObjectValue) or (prop := ts_constant(key, visible)) is None:
                 return None
+            value.share()
             value = value.fields.get(prop)
         if isinstance(value, ObjectValue):
-            value.known_fields = None
+            value.share()
             return value
         return None
 
@@ -784,36 +748,60 @@ class Bindings:
         target = self.object_at(index, self.tokens[index], write.keys[:-1], visible)
         if target is None:
             return
-        uncertain = write.conditional or self.within_conditional(index, target.scope)
+        key = ts_constant(write.keys[-1], visible)
+        value = ts_constant(write.expression, visible)
+        assigned: str | ObjectValue | None = value
+        if write.operator == '=' and key is not None and value is None:
+            assigned = self.object_value(write.expression, index, visible)
+        targets = property_write_targets(target)
+        if len(targets) > 1 and isinstance(assigned, ObjectValue):
+            assigned.share()
+        for receiver, possible_alias in targets.items():
+            self.write_property(receiver, key, write, value, assigned, possible_alias)
+
+    def write_property(self, target: ObjectValue, key: str | None, write: PropertyWrite,
+                       value: str | None, assigned: str | ObjectValue | None, possible_alias: bool) -> None:
+        index = write.site
+        target.revisit_fields = None
+        uncertain = possible_alias or write.conditional or self.within_conditional(index, target.scope)
         region = self.execution[index]
         if region and region != self.isolation_owner[target.scope]:
             changes = self.object_changes[-1]
             if target not in changes:
-                changes[target] = target.fields.copy(), target.unknown_keys
-        key = ts_constant(write.keys[-1], visible)
+                changes[target] = target.fields.copy(), target.optional_fields.copy(), target.unknown_keys
         if key is None:
-            if write.operator == 'delete' and not uncertain:
-                target.fields.clear()
+            if write.operator == 'delete':
+                if uncertain:
+                    target.optional_fields.update(target.fields)
+                else:
+                    target.fields.clear()
+                    target.optional_fields.clear()
             target.obscure_fields()
             return
         if write.operator == 'delete':
             if not uncertain:
                 target.fields.pop(key, None)
+                target.optional_fields.discard(key)
             elif key in target.fields:
-                target.fields[key] = None
+                target.optional_fields.add(key)
+                target.fields[key] = merge_objects(target.fields[key], None, target.scope, depth=1)
             return
-        old = target.fields.get(key)
-        value = ts_constant(write.expression, visible)
-        if write.operator == '=':
-            assigned = value if value is not None else self.object_value(write.expression, index, visible)
-        elif write.operator == '+=' and isinstance(old, str) and value is not None:
-            assigned = old + value
-        elif isinstance(old, str) and write.operator in {'&&=', '||=', '??='}:
-            assigned = value if write.operator == ('&&=' if old else '||=') else old
+        if uncertain or write.operator == '&&=':
+            if key not in target.fields:
+                target.optional_fields.add(key)
         else:
-            assigned = None
-        if not uncertain or key in target.fields:
-            target.fields[key] = None if uncertain and assigned != old else assigned
+            target.optional_fields.discard(key)
+        old = target.fields.get(key)
+        if write.operator != '=':
+            if write.operator == '+=' and isinstance(old, str) and value is not None:
+                assigned = old + value
+            elif isinstance(old, str) and write.operator in {'&&=', '||=', '??='}:
+                assigned = value if write.operator == ('&&=' if old else '||=') else old
+            else:
+                assigned = None
+        if uncertain and assigned != old:
+            assigned = merge_objects(old, assigned, target.scope, depth=1)
+        target.fields[key] = assigned
 
     def statement_end(self, start: int, *, type_expression: bool = False) -> int:
         stack: list[str] = []
@@ -843,8 +831,8 @@ class Bindings:
             region = self.isolation_parent[region]
         while self.isolation_stack and self.isolation_stack[-1] != region:
             self.isolation_stack.pop()
-            for target, (fields, unknown_keys) in self.object_changes.pop().items():
-                target.fields, target.unknown_keys = fields, unknown_keys
+            for target, state in self.object_changes.pop().items():
+                target.fields, target.optional_fields, target.unknown_keys = state
             for binding, state in self.binding_changes.pop().items():
                 binding.value, binding.object_value, binding.reassigned = state
         for scope in reversed(pending):
@@ -862,9 +850,11 @@ class Bindings:
             return
         binding, start = event
         if index in self.outer_writes:
-            if binding.object_value is not None:
-                binding.object_value.known_fields = None
-            self.binding_changes[-1].setdefault(binding, (binding.value, binding.object_value, binding.reassigned))
+            changes = self.binding_changes[-1]
+            if binding not in changes:
+                if binding.object_value is not None:
+                    binding.object_value.revisit_fields = None
+                changes[binding] = binding.value, binding.object_value, binding.reassigned
             binding.reassigned = False
         expression = self.tokens[start:self.statement_end(start)] if start is not None else []
         if expression[-2:] == ['as', 'const']:

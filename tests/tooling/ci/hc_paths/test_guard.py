@@ -13,6 +13,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
+if __package__:
+    from .typescript_cases import GUI, PI, TypeScriptCases
+else:
+    cases = runpy.run_path(str(Path(__file__).with_name('typescript_cases.py')))
+    GUI, PI, TypeScriptCases = (cases[name] for name in ('GUI', 'PI', 'TypeScriptCases'))
+
 ROOT = Path(__file__).resolve().parents[4]
 GUARD = ROOT / 'scripts/ci/check_hc_old_paths.py'
 GUARD_API = runpy.run_path(str(GUARD))
@@ -20,7 +26,6 @@ PINNED = GUARD_API['TRANSITIONS']
 FACTORY_PINNED = GUARD_API['FACTORY_TRANSITIONS']
 CORE = 'src/mobe/core/'
 API = CORE + 'edge/api/'
-PI = CORE + 'edge/adapters/harness/pi/resources/'
 CLI = 'src/mobe/cli/'
 REGISTRATION = CLI + 'runtime/registration.py'
 AGENT_MODEL = CLI + 'commands/agent/model/__init__.py'
@@ -35,7 +40,6 @@ ROUTER = API + 'ipc/router.py'
 REGISTRY = API + 'request_catalog/registry.py'
 LAUNCHER = CORE + 'runtime/harness/runtime/launcher.py'
 STORE_IO = CORE + 'runtime/agent/desired_state/store_io.py'
-GUI = 'gui/src/client/transport-fixture.ts'
 PARTICIPANTS = 'contract/e2e/product/participants.py'
 SERVICE = API + 'request_catalog/service/__init__.py'
 LIFECYCLE = API + 'request_catalog/agent/lifecycle.py'
@@ -60,11 +64,8 @@ def mirror(root: Path) -> None:
 alias = agent_app\ndef build_app(runtime):\n    runtime.add_family(tui_app, name='tui', parent=alias)\n    runtime.add_family(agent_app, name='agent')
 parser = argparse.ArgumentParser()\nagent_parser = parser.add_subparsers().add_parser('agent').add_subparsers()
 tui_parser = agent_parser.add_parser('tui').add_subparsers()\ntui_parser.add_parser('attach')\n@tui_app.command('attach')\ndef attach():\n    pass\n''',
-        ROUTER: '''class _IpcDispatchMixin:\n    def handle(self, method, params):\n        if method in METHOD_REGISTRY:
-            return METHOD_REGISTRY.invoke(self, method, params)\n        if method == "agent.attach":\n            logger.info("agent.attach")
-            raise ValueError("agent.attach")\n        raise ValueError(f"unknown method: {method}")\n''',
-        REGISTRY: '''def _build_registry():\n    base_bindings = (MethodSpec(name="agent.start"),)
-    registry = MethodRegistry.from_bindings((*base_bindings, relay_binding))\n    return registry\nMETHOD_REGISTRY = _build_registry()\n''',
+        ROUTER: '''class _IpcDispatchMixin:\n    def handle(self, method, params):\n        if method in METHOD_REGISTRY:\n            return METHOD_REGISTRY.invoke(self, method, params)\n        if method == "agent.attach":\n            logger.info("agent.attach")\n            raise ValueError("agent.attach")\n        raise ValueError(f"unknown method: {method}")\n''',
+        REGISTRY: '''def _build_registry():\n    base_bindings = (MethodSpec(name="agent.start"),)\n    registry = MethodRegistry.from_bindings((*base_bindings, relay_binding))\n    return registry\nMETHOD_REGISTRY = _build_registry()\n''',
         PI + 'pi_mobe.ts': '''import { current } from "./ordinary.ts";\nconst qualifier = "read";
 pi.registerTool({label: "Current", name: `harness_${qualifier}`});\npi.registerTool({name: "harness_other"});
 // invoke("agent.member.turn.started") appeared in the old protocol.
@@ -73,55 +74,27 @@ const options = {name: "harness_read"};\npi.registerTool(options);\nconst indepe
 {\n  let independent = "harness_read";\n  independent = "harness_send";\n  pi.registerTool({name: independent});\n}
 export const historical = ["agent.attach", "harness_route"];\n''',
         CORE + 'edge/adapters/harness/pi/__init__.py': 'PI_TERMINAL_EXTENSION = Path("pi_mobe.ts")\n',
-        PI + 'ordinary.ts': '''import {callDaemon as ipc} from "./pi_daemon_ipc.js";
-import * as daemon from "./pi_daemon_ipc.ts";
-const renderer = {invoke: (number: number) => number};
-export const displayed = renderer.invoke(42);
-export const current = "ordinary tool";
-export const BACKOFF_CAP_MS = 2000;
-ipc("identity.whoami", {});
-daemon.callDaemon("identity.whoami", {});
-''',
+        PI + 'ordinary.ts': '''import {callDaemon as ipc} from "./pi_daemon_ipc.js";\nimport * as daemon from "./pi_daemon_ipc.ts";
+const renderer = {invoke: (number: number) => number};\nexport const displayed = renderer.invoke(42);
+export const current = "ordinary tool";\nexport const BACKOFF_CAP_MS = 2000;\nipc("identity.whoami", {});\ndaemon.callDaemon("identity.whoami", {});\n''',
         PI + 'pi_daemon_ipc.ts': 'export function callDaemon() { return connectLocalIpc(daemonSocketPath()); }\n',
         GUI: 'export const rejected = ["agent.attach", "session.heartbeat"];\n',
-        PYTHON_FIXTURE: '''from mobe.kernel import daemon_request, daemon_request_once as once
-from mobe.core.edge.services.orgfs_web.webserver.ipc import daemon_request as orgfs_request
-from mobe.core.edge.services.orgfs_web.webserver import daemon_request as orgfs_package
-from mobe.kernel.impl.ipc import daemon_request as kernel_package, daemon_request_once as kernel_once
+        PYTHON_FIXTURE: '''from mobe.kernel import daemon_request, daemon_request_once as once\nfrom mobe.core.edge.services.orgfs_web.webserver.ipc import daemon_request as orgfs_request
+from mobe.core.edge.services.orgfs_web.webserver import daemon_request as orgfs_package\nfrom mobe.kernel.impl.ipc import daemon_request as kernel_package, daemon_request_once as kernel_once
 historical = {"agent.attach", "session.heartbeat"}\nhistory = ["agent", "attach"]\nclass Audit:\n    def invoke(self, events):\n        return list(events)\nAudit().invoke(history)\nclient.invoke("message.echo", "agent.attach")
 daemon_request("agent.start", {"name": "worker"}, socket_path=endpoint)\nonce("message.echo", "agent.attach", socket_path=endpoint)\norgfs_request("agent.attach", "agent.start", {"name": "worker"})\norgfs_package("agent.attach", "agent.start", dict(name="worker"))\nkernel_package("agent.start", dict(name="worker"), socket_path=endpoint)\nkernel_once("message.echo", "agent.attach", socket_path=endpoint)\n''',
         PI + 'pi_local_ipc.ts': 'export function connectLocalIpc() {}\n',
-        'contract/e2e/current.py': '''from _daemon_runner import IsolatedDaemon
-
-def start(cli: IsolatedDaemon):
-    browser.launch(headless=True)
-    cli.command('agent', 'start', 'agy', '--args', '--mode', 'fast')
-    cli.command('message', 'history', '--mode', 'tail')
-    cli.command('agent', 'start', 'pi', '--name', 'worker', '--detach')
-    terminal.run(['agent-channel'])
-    raise ValueError('The old --headless option is no longer supported.')
-''',
-        PARTICIPANTS: '''def start_worker(peer, name, *, create=True):
-    started = peer.command('agent', 'start', 'pi', '--name', name, '--headless', '--cwd', str(work),
-                           '--provider', PROVIDER, '--model', MODEL, '--approve', '--json', timeout=100)
-''',
+        'contract/e2e/current.py': '''from _daemon_runner import IsolatedDaemon\n\ndef start(cli: IsolatedDaemon):
+    browser.launch(headless=True)\n    cli.command('agent', 'start', 'agy', '--args', '--mode', 'fast')
+    cli.command('message', 'history', '--mode', 'tail')\n    cli.command('agent', 'start', 'pi', '--name', 'worker', '--detach')
+    terminal.run(['agent-channel'])\n    raise ValueError('The old --headless option is no longer supported.')\n''',
+        PARTICIPANTS: '''def start_worker(peer, name, *, create=True):\n    started = peer.command('agent', 'start', 'pi', '--name', name, '--headless', '--cwd', str(work),
+                           '--provider', PROVIDER, '--model', MODEL, '--approve', '--json', timeout=100)\n''',
         'scripts/standalone.py': '"""Historical proof of agent.attach rejection."""\n',
         'sidecar/router.go': 'package main\nfunc route(op string) {\n switch op {\n case "connect": return\n }\n}\n',
-        'gui/src/client/generated/index.ts': '''function start(params: AgentStartParams) {
-  return transport.invoke < AgentStartResult > (
-    'agent.start', params);
-}
-function configure(params: AgentModelConfigureParams) {
-  return transport.invoke<AgentModelConfigureResult>('agent.model.configure', params);
-}
-''',
-        'gui/src/client/generated/types.ts': '''export interface AgentStartParams {
-  name: string;
-}
-export interface AgentModelConfigureParams {
-  configuration: { harness: string; model: string };
-}
-''',
+        'gui/src/client/generated/index.ts': '''function start(params: AgentStartParams) {\n  return transport.invoke < AgentStartResult > (\n    'agent.start', params);\n}
+function configure(params: AgentModelConfigureParams) {\n  return transport.invoke<AgentModelConfigureResult>('agent.model.configure', params);\n}\n''',
+        'gui/src/client/generated/types.ts': '''export interface AgentStartParams {\n  name: string;\n}\nexport interface AgentModelConfigureParams {\n  configuration: { harness: string; model: string };\n}\n''',
     }
     params = {
         'agent.start': closed({'name': {'type': 'string'}}),
@@ -147,7 +120,7 @@ export interface AgentModelConfigureParams {
         put(root, path, content)
 
 
-class TestGuard(unittest.TestCase):
+class TestGuard(TypeScriptCases, unittest.TestCase):
     @contextmanager
     def mirrored_root(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -435,29 +408,6 @@ class TestGuard(unittest.TestCase):
                     self.assertIn(f'{SERVICE}:{line}: unresolved MethodSpec target', result.stdout)
                     self.assertIn('1 findings', result.stdout)
 
-    def test_pi_invoke_method_declarations_and_bare_calls(self) -> None:
-        path = PI + "pi_mobe.ts"
-        declarations = ('const renderer = { invoke(n: number) { return n; } };\n'
-                        'renderer.invoke(42);\n'
-                        'class Renderer { public invoke<T>(value: T): T { return value; } }\n'
-                        'interface Invoker { invoke<T>(method: string): Promise<T> }\n'
-                        'type InvokerShape = { invoke(method: string): void };\n'
-                        'abstract class Base { abstract invoke(method: string): void }\n'
-                        'interface A {} interface B {} interface Port extends A, B { invoke(x: string): void }\n'
-                        'type Mix = First & { id: string } & { invoke(x: string): void };\n'
-                        'class Worker { value = 1\n public invoke(x: string): void {} }\n'
-                        'class W { field!: {id:string} & {invoke(x:string):void} }\n'
-                        'class ArrowField { field!: () => {id:string} & {invoke(x:string):void} }\n'
-                        'class Text { value = `invoke("agent.attach", {})` }\n'
-                        'class Current { value = [1, invoke("identity.whoami", {}, false)] }\n')
-        self.assert_source_findings(path, declarations, [])
-        for call in ('invoke(chooseMethod(), {});\n', 'invoke(chooseMethod(), {})\n{ render(); }\n',
-                     'if (enabled) invoke(chooseMethod(), {})\n{ render(); }\n',
-                     'const nested = { invoke(n: number) { return invoke(chooseMethod(), {}); } };\n'):
-            with self.subTest(call=call):
-                expected = [(declarations.count('\n') + 1, 'unresolved Pi tool invocation')]
-                self.assert_source_findings(path, declarations + call, expected)
-
     def assert_source_findings(self, path: str, source: str, expected: list[tuple[int, str]]) -> None:
         with self.mirrored_root() as root:
             target = root / path
@@ -679,161 +629,6 @@ other.add_argument_group("startup").add_mutually_exclusive_group().add_argument(
             guard.python_file(PYTHON_FIXTURE, "def get(data):\n    value = data" + "['key']" * 16, [])
         self.assertLessEqual(sum(call.args[1].__class__.__name__ == 'Subscript' for call in access.call_args_list), 32)
 
-    def test_typescript_conditional_array_scales_linearly(self) -> None:
-        guard = sys.modules['hc_old_paths.typescript']
-
-        class Tokens(list):
-            reads = 0
-
-            def __getitem__(self, index):
-                self.reads += 1
-                return super().__getitem__(index)
-
-        reads = []
-        for count in (200, 400):
-            text = 'const view = [\n' + '...(n > 0 ? [{agent:n}] : []),\n' * count + '];'
-            tokens = Tokens(token for token, _ in guard.source_tokens(text))
-            guard.Bindings(tokens, [1] * len(tokens))
-            reads.append(tokens.reads)
-        self.assertLessEqual(reads[1], 2.1 * reads[0], reads)
-
-    def test_typescript_tool_aliases_and_object_spread(self) -> None:
-        source = '''const fixture = {name: "harness_read"};\nconst currentAlias = fixture;
-pi.registerTool(currentAlias);\nconst retired = {name: "harness_route"};
-const retiredAlias = retired;\npi.registerTool({name: "harness_route"});
-pi.registerTool(retiredAlias);\npi.registerTool({...retiredAlias});
-pi.registerTool({...retiredAlias, ...currentAlias});\npi.registerTool({...currentAlias, ...retiredAlias});
-const changed = {name: "harness_read"};\nconst changedAlias = changed;
-pi.registerTool(changed);\nconst snapshot = {...changedAlias};
-changedAlias.label = "Display name";\npi.registerTool(changed);
-changedAlias["name"] = "harness_";\nchangedAlias.name += "route";
-pi.registerTool(snapshot);\npi.registerTool({...changed});
-changedAlias.name = "harness_read";\npi.registerTool(changed);
-class Retired { value = [1, invoke("agent.attach", {}, false)] }
-function unused() { changed.name = "harness_route"; pi.registerTool(changed); }\npi.registerTool(changed);
-class Template { value = `${invoke("agent.attach", {}, false)}`; nested = `outer ${`inner ${invoke("agent.attach", {})}`}` }
-function typed(): {ok:boolean} & {id:string} { changed.name = "harness_route"; return {ok:true,id:"a"}; }
-pi.registerTool(changed);\n(() => { changed.name = "harness_route"; })(); pi.registerTool(changed);
-if (false) { const method = "identity.whoami"; invoke(method, {}, false); }
-if (false) { let tool = {name: "harness_send"}; tool = {name: "harness_read"}; pi.registerTool(tool); }
-class Regex { value = `${/[}]/.test("}") ? invoke("agent.attach",{},false) : ""}`; ratio = `${4 / 2}` }
-class Division { value = `${4 / 2 ? invoke("agent.attach",{}) : ""}` }
-class Field { field!: () => {id:string} & {invoke(x:string):void}; real = invoke("agent.attach",{},false); }
-'''
-        retired = 'retired Pi tool harness_route'
-        self.assert_source_findings(PI + 'pi_mobe.ts', source, [
-            *((line, retired) for line in (6, 7, 8, 10, 20)), (23, 'retired RPC agent.attach'), (24, retired),
-            (26, 'retired RPC agent.attach'), (26, 'retired RPC agent.attach'), (29, retired),
-            *((line, 'retired RPC agent.attach') for line in (32, 33, 34)),
-        ])
-        source = '''const old = {headless: true};\nconst legacy = {mode: "old"};
-const settings = {configuration: {...legacy}};\ntransport.invoke("agent.start", {headless: true});
-transport.invoke("agent.start", {...old});\ntransport.invoke("agent.model.configure", {configuration: {mode: "old"}});
-transport.invoke("agent.model.configure", {...settings});\ntransport.invoke("agent.model.configure", {...settings, configuration: {model: "current"}});\ntransport.invoke("agent.model.configure", {configuration: {...legacy, model: "current"}, ...{configuration: {}}});
-old.name = "worker";\ntransport.invoke("agent.start", {...old});
-const copy = {...settings};\nsettings["configuration"] = {model: "current"};
-transport.invoke("agent.model.configure", settings);\ntransport.invoke("agent.model.configure", copy);
-transport.invoke("agent.model.configure", {...settings, ["configuration"]: {mode: "old"}});\ntransport.invoke("agent.model.configure", {...copy, ["configuration"]: {model: "current"}});\nconst nested = {...copy}; delete copy.configuration.mode; transport.invoke("agent.model.configure", nested);
-function unused() { delete old.headless; }\nif (false) { delete old.headless; old.name = "late"; }
-if (false) delete old[unknown];\ntransport.invoke("agent.start", {...old});\nconst shared = {configuration: {mode: "old"}}; const snap = {...shared};
-const dead = () => delete shared.configuration.mode;
-let rebound = {headless: true}; function unusedRebind() { rebound = {}; }
-transport.invoke("agent.model.configure", snap); transport.invoke("agent.start", rebound);
-if (false) { old.headless = true; } else { delete old.headless; }
-transport.invoke("agent.start", {...old});
-function typed(): {ok:boolean} { delete rebound.headless; return {ok:true}; }
-transport.invoke("agent.start", {...rebound});
-(() => { delete rebound.headless; })(); transport.invoke("agent.start", {...rebound});
-if (true) { rebound = {headless:true}; } transport.invoke("agent.start", rebound);
-if (false) {} else { rebound = {}; } transport.invoke("agent.start", rebound);
-if (false) { rebound = {headless: true}; } transport.invoke("agent.start", rebound);
-if (true) (() => { rebound.headless = true; })(); transport.invoke("agent.start", rebound);
-'''
-        start = 'legacy agent.start parameter headless'
-        configure = 'legacy agent.model.configure parameter mode'
-        self.assert_source_findings(GUI, source, [(4, start), (5, start), (6, configure), (7, configure), (11, start),
-                                                  (15, configure), (16, configure), (22, start), (26, configure),
-                                                  (26, start), (30, start), (32, start), (35, start)])
-
-    def test_typescript_immediate_calls_and_reachability(self) -> None:
-        retired, unresolved = 'retired Pi tool harness_route', 'unresolved Pi tool registration'
-        for call, runs in (
-            ('(() => WRITE)()', True), ('(async () => { WRITE; await tick(); })()', True),
-            ('(async () => { await tick(); WRITE; })()', False), ('call.return(() => { WRITE; })()', False),
-            ('false && (() => { WRITE; })()', False), ('true || (() => { WRITE; })()', False),
-            ('const done = true ? 0 : (() => { WRITE; })()', False), ('const done = false ? (() => WRITE)() : 0', False),
-            ('true && (() => WRITE)()', True), ('const done = false ? 0 : (() => WRITE)()', True),
-            ('(async () => { try { await tick(); } catch {} WRITE; })()', False),
-            ('(async () => await tick() && (WRITE))()', False), ('false && void (async () => { WRITE; })()', False),
-            ('false && (async () => { WRITE; })()', False), ('void (async () => { WRITE; })()', True),
-            ('(async () => { async function inner() { await tick(); } WRITE; })()', True),
-            ('(async () => { if (maybe) { await tick(); } WRITE; })()', None), ('(async () => { if (maybe) await tick(); WRITE; })()', None),
-            ('maybe && (() => { WRITE; })()', None), ('maybe && (() => WRITE)()', None),
-            ('if (maybe) (() => { WRITE; })()', None), ('if (maybe) { WRITE; }', None),
-        ):
-            for target in ('p.name = "NEXT"', 'p = {name: "NEXT"}') if runs is None else ('p.name = "NEXT"',):
-                for first, next_name in (('harness_route', 'harness_read'), ('harness_read', 'harness_route')):
-                    with self.subTest(call=call, target=target, first=first):
-                        write = target.replace('NEXT', next_name)
-                        source = f'let p = {{name: "{first}"}}; pi.registerTool(p);\n{call.replace("WRITE", write)};\npi.registerTool(p);\n'
-                        expected = [(1, retired)] if first == 'harness_route' else []
-                        if runs is None or (next_name if runs else first) == 'harness_route':
-                            expected.append((3, unresolved if runs is None else retired))
-                        self.assert_source_findings(PI + 'pi_mobe.ts', source, expected)
-            for write in ('delete p.headless', 'p = {}') if runs is None else ('delete p.headless',):
-                with self.subTest(call=call, write=write):
-                    request = 'transport.invoke("agent.start", {...p});'
-                    source = f'let p = {{headless: true}}; {request}\n{call.replace("WRITE", write)};\n{request}\n'
-                    self.assert_source_findings(GUI, source, [(line, 'legacy agent.start parameter headless')
-                                                              for line in ([1] if runs else [1, 3])])
-        for call, found in (('(async () => { p.headless = true; })()', True), ('call.return(() => { p.headless = true; })()', False)):
-            with self.subTest(call=call):
-                self.assert_source_findings(GUI, f'const p = {{}};\n{call};\ntransport.invoke("agent.start", {{...p}});\n',
-                                            [(3, 'legacy agent.start parameter headless')] if found else [])
-
-    def test_conditional_rebinding_retains_outer_object_fields(self) -> None:
-        for branch in ('if (maybe) { WRITE; }', 'maybe && (() => { WRITE; })()', 'if (maybe) (() => { WRITE; })()'):
-            for path, initial, write, read, diagnostic in (
-                (PI + 'pi_mobe.ts', '{name: "harness_route"}', 'p.name = "harness_read"', 'pi.registerTool({...p});',
-                 'unresolved Pi tool registration'),
-                (GUI, '{headless: true}', 'delete p.headless', 'transport.invoke("agent.start", {...p});',
-                 'legacy agent.start parameter headless'),
-            ):
-                with self.subTest(branch=branch, path=path):
-                    call = branch.replace('WRITE', 'p = {...p}; ' + write)
-                    self.assert_source_findings(path, f'let p = {initial};\n{call};\n{read}\n{write};\n{read}\n', [(3, diagnostic)])
-
-    def test_typescript_conditional_rebinding_scales_linearly(self) -> None:
-        guard = sys.modules['hc_old_paths.typescript']
-        self.assertTrue(hasattr(guard, 'ObjectValue'), 'conditional object merging must be available to measure')
-
-        class Fields(dict):
-            visits = 0
-
-            def get(self, key, default=None):
-                Fields.visits += 1
-                return super().get(key, default)
-
-            def keys(self):
-                Fields.visits += len(self)
-                return super().keys()
-
-        class Object(guard.ObjectValue):
-            def __init__(self, *args, **kwargs):
-                super().__init__(*args, **kwargs)
-                if not isinstance(self.fields, Fields):
-                    self.fields = Fields(self.fields)
-
-        visits = []
-        with patch.object(guard, 'ObjectValue', Object):
-            for count in (1600, 3200):
-                Fields.visits = 0
-                source = 'let p = {};\n' + ''.join(f'if (flags.k{i}) {{ p = {{k{i}: true}}; }}\n' for i in range(count))
-                guard.typescript_file(GUI, source + 'transport.invoke("agent.start", {...p});', [], pi_dependency=False)
-                visits.append(Fields.visits)
-        self.assertGreaterEqual(visits[0], 1600, visits)
-        self.assertLessEqual(visits[1], min(2.1 * visits[0], 6 * 3200), visits)
-
     def test_contract_diagnostics_locate_each_openapi_schema(self) -> None:
         with self.mirrored_root() as root:
             path = root / OPENAPI
@@ -901,18 +696,6 @@ if (true) (() => { rebound.headless = true; })(); transport.invoke("agent.start"
                 self.assertIn(diagnostic, result.stdout)
                 self.assertIn('unused factory compatibility allowance in declared_spec', result.stdout)
                 self.assertIn('2 findings', result.stdout)
-
-    def test_pi_callback_parameters_shadow_outer_literals(self) -> None:
-        for parameter, outer, source, finding in (
-            ('method', 'identity.whoami', 'const send = (method: string) => invoke(method, {}, false);', 'invocation'),
-            ('method', 'identity.whoami',
-             'async function send(method: string): Promise<Result<unknown>> { return invoke(method, {}); }', 'invocation'),
-            ('name', 'harness_read', 'const register = name => pi.registerTool({name});', 'registration'),
-        ):
-            for shadow in ('', f'const {parameter} = "{outer}";\n'):
-                with self.subTest(source=source, shadow=bool(shadow)):
-                    diagnostic = f'unresolved Pi tool {finding}'
-                    self.assert_source_findings(PI + 'pi_mobe.ts', shadow + source + '\n', [(1 + bool(shadow), diagnostic)])
 
     def test_real_cli_family_keyword_needs_the_matching_agent_root(self) -> None:
         with self.mirrored_root() as root:
