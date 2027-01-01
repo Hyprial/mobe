@@ -168,7 +168,9 @@ function replyDrafts(scope?: string) {
         }
       }
       if (!scope) return;
-      writeNavigationValue(key(id), keep ? [value.draft, value.replyTo, value.notice !== null] : undefined);
+      writeNavigationValue(key(id), keep
+        ? [value.draft, value.replyTo, value.notice !== null, value.operationKey]
+        : undefined);
     },
     load(id: string): ComposerState {
       const flight = REPLY_IN_FLIGHT.get(operationKey(id));
@@ -187,10 +189,12 @@ function replyDrafts(scope?: string) {
       if (!scope) return EMPTY_COMPOSER;
       const stored = readNavigationValue(key(id));
       if (!Array.isArray(stored)) return { ...EMPTY_COMPOSER, operationKey: pendingOperationKey };
-      const [draft, replyTo, uncertain] = stored;
+      const [draft, replyTo, uncertain, storedOperationKey] = stored;
       if (typeof draft !== 'string' || (replyTo !== null && (typeof replyTo?.messageId !== 'string'
         || typeof replyTo?.author !== 'string'))) return { ...EMPTY_COMPOSER, operationKey: pendingOperationKey };
-      return { draft, replyTo, busy: false, notice: uncertain ? FEED_COPY.replyUnknown : null, operationKey: pendingOperationKey };
+      const operationKey = pendingOperationKey ?? (typeof storedOperationKey === 'string' ? storedOperationKey : null);
+      if (uncertain && operationKey !== null) REPLY_UNCERTAIN_MESSAGES.set(operationKey, draft);
+      return { draft, replyTo, busy: false, notice: uncertain ? FEED_COPY.replyUnknown : null, operationKey };
     },
   };
 }
