@@ -1,5 +1,7 @@
 """Exercise the authenticated block handlers before their public catalog bindings."""
 
+import pytest
+
 from mobe.core.app.application.messaging.inbox_surface import blocks, groups, history
 from mobe.kernel import ipc_errors
 from tests.daemon.conversations.document.document_support import caller, cell_of, record_daemon
@@ -72,6 +74,40 @@ def test_publish_rejects_a_changed_recap_confirmation(golden_daemon, monkeypatch
     }
     published = blocks.publish_block(boot.app, current, trusted_origin="ipc")
     assert published["published"] is True
+
+
+@pytest.mark.parametrize(
+    ("field", "edit", "expected_patch"),
+    [
+        ("tags", {"message": "first", "tags": ["new"]}, {"expectedTags": ["old"]}),
+        ("editedAtMs", {"message": "changed", "tags": ["old"]}, {"expectedMessage": "changed"}),
+        ("operationKey", {}, {"expectedOperationKey": "Q" * 43}),
+    ],
+)
+def test_publish_reports_each_non_text_confirmation_conflict(
+    golden_daemon, monkeypatch, field, edit, expected_patch,
+):
+    boot = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(boot)
+    operation_key = "P" * 43
+    sent = send(boot, group, "first", key=operation_key, kind="recap", tags=["old"])
+    if edit:
+        blocks.edit_block(
+            boot.app,
+            {
+                **boot.caller(OWNER), "conversationId": group, "blockId": sent["messageId"], **edit,
+            },
+            trusted_origin="ipc",
+        )
+    target = {
+        **boot.caller(OWNER), "conversationId": group, "blockId": sent["messageId"],
+        "published": True, "expectedMessage": "first", "expectedTags": ["old"],
+        "expectedEditedAtMs": None, "expectedOperationKey": operation_key, **expected_patch,
+    }
+    error = refused(boot, "feed.blocks.publish", OWNER, **{k: v for k, v in target.items() if k != "from"})
+    assert error.code == ipc_errors.INVALID_ARGUMENT
+    assert error.data == {"reason": "publish-confirmation-conflict", "field": field}
+    assert messages(boot, group)[0]["published"] is False
 
 
 def test_direct_edit_uses_queue_and_recorded_sources(golden_daemon, monkeypatch):
