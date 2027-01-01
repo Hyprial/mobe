@@ -177,6 +177,7 @@ _PUBLISH_PARAMS["properties"].update({
     "expectedMessage": {**STRING, "maxLength": 4000},
     "expectedTags": {"type": "array", "maxItems": 8, "items": {**STRING, "maxLength": 32}},
     "expectedEditedAtMs": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+    "expectedPublishedAtMs": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
     "expectedOperationKey": {**STRING, "minLength": 22, "maxLength": 128},
 })
 

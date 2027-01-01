@@ -44,6 +44,7 @@ export interface RecapPublishParams {
   readonly expectedMessage?: string;
   readonly expectedTags?: readonly string[];
   readonly expectedEditedAtMs?: number | null;
+  readonly expectedPublishedAtMs?: number | null;
   readonly expectedOperationKey?: string;
 }
 
@@ -84,6 +85,7 @@ export interface RecapActions {
     readonly message: string;
     readonly tags: readonly string[];
     readonly editedAtMs: number | null;
+    readonly publishedAtMs?: number | null;
   }) => void;
   readonly onUnpublishRecap?: (blockId: string) => void;
   readonly onOpenPublication?: (sourceId?: string) => void;

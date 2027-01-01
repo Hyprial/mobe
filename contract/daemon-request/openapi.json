@@ -56184,6 +56184,17 @@
                     "minLength": 22,
                     "type": "string"
                   },
+                  "expectedPublishedAtMs": {
+                    "oneOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "expectedTags": {
                     "items": {
                       "maxLength": 32,
@@ -171928,6 +171939,17 @@
             "maxLength": 128,
             "minLength": 22,
             "type": "string"
+          },
+          "expectedPublishedAtMs": {
+            "oneOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "expectedTags": {
             "items": {

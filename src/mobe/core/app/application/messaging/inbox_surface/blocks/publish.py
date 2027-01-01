@@ -135,6 +135,8 @@ def publish_block(
     expected_tags = params.get("expectedTags")
     expected_edited_at = params.get("expectedEditedAtMs")
     has_expected_edited_at = "expectedEditedAtMs" in params
+    expected_published_at = params.get("expectedPublishedAtMs")
+    has_expected_published_at = "expectedPublishedAtMs" in params
     expected_operation_key = params.get("expectedOperationKey")
 
     ctx = load_member_block(app, conversation_id, block_id, caller_subject=caller_subject, caller_id=caller_id)
@@ -190,6 +192,14 @@ def publish_block(
                 is_owner, joined_at_ms, is_human = caller_id == owner_member_id(app), 0, parse_user_uri(caller_id) is not None
                 live_author_id = live_block.author_id
             live_overlays = merge_overlays((other_overlays, parse_block_overlays(values)))
+            current_publish = live_overlays.publishes.get(block_id)
+            current_published_at = current_publish.published_at_ms if current_publish and current_publish.published else None
+            if has_expected_published_at and current_published_at != expected_published_at:
+                raise DaemonRequestError(
+                    ipc_errors.INVALID_ARGUMENT,
+                    "publish confirmation does not match the current published state",
+                    {"reason": "publish-confirmation-conflict", "field": "publishedAtMs"},
+                )
             if published and (
                 expected_message is not None
                 or expected_tags is not None

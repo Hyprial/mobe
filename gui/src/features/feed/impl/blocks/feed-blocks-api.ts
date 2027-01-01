@@ -91,6 +91,7 @@ export interface FeedPublishRequest {
   readonly expectedMessage?: string;
   readonly expectedTags?: readonly string[];
   readonly expectedEditedAtMs?: number | null;
+  readonly expectedPublishedAtMs?: number | null;
   readonly expectedOperationKey?: string;
 }
 
