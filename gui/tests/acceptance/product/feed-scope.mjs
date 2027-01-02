@@ -113,10 +113,30 @@ async function verifyVisible(page, expected, state) {
   assert.deepEqual(await cards.evaluateAll(rows => rows.map(row => row.dataset.blockKey).sort()), expected);
 }
 
+export function watchOrganization(scopes) {
+  let leaked = false;
+  const sample = () => {
+    const labels = document.querySelectorAll('.app-sidebar .org-pill__name');
+    const name = labels.length === 1 ? labels[0].textContent.trim() : null;
+    const scope = scopes.find(row => row.name === name);
+    const cards = document.querySelectorAll('[data-page="feed"] [data-block-key]');
+    if (Array.from(cards).some(card => !scope?.allowed.includes(card.dataset.blockKey))) leaked = true;
+    return name;
+  };
+  const observer = new MutationObserver(sample);
+  observer.observe(document.body, { attributes: true, childList: true, characterData: true, subtree: true });
+  sample();
+  return { valid: name => sample() === name && !leaked, stop: () => observer.disconnect() };
+}
+
 async function run(page, actor, [first, second], usingTag) {
+  assert.notEqual(first.name, second.name);
+  const scopes = [];
+  for (const { org, name } of [first, second]) scopes.push({ org, name, allowed: await control(actor, { org }) });
+  const watch = await page.evaluateHandle(watchOrganization, scopes);
   let latest;
   const origin = new URL(page.url()).origin;
-  page.on('request', request => {
+  const record = request => {
     const url = new URL(request.url());
     if (request.method() !== 'POST' || request.frame() !== page.mainFrame()) return;
     if (url.origin !== origin || !/^\/daemon\/request\/feed\.blocks\.(recover|list)$/.test(url.pathname)) return;
@@ -127,37 +147,49 @@ async function run(page, actor, [first, second], usingTag) {
     request.response().then(async response => {
       if (response?.status() === 200) read.body = await response.json();
     }).catch(() => {});
-  });
+  };
   const header = page.locator('.app-main > .ui-shell-page');
   const afterRead = async (act, { org, tag, list = 'all' }) => {
     const expected = list === 'liked' ? await likes(actor, org) : await control(actor, { org, tag });
     const before = latest;
     await act();
-    await waitFor(() => latest !== before && latest.body && latest.params.org === org &&
-      latest.params.tag === tag && (latest.params.list ?? 'all') === list &&
-      latest.body.result?.state !== 'syncing', 'organization and filter request', 8000);
-    const { method, body } = latest;
-    assert.ok(body.ok && body.method === method && body.schemaVersion === 1 && body.dispatch === 'dispatched');
-    if (method === 'feed.blocks.recover') assert.ok(['complete', 'unpaired'].includes(body.result.state));
-    assert.ok(!body.result.nextCursor && !body.result.partial && Array.isArray(body.result.items));
-    assert.deepEqual(keys(body.result.items), expected);
-    await verifyVisible(page, expected, body.result.state);
+    const { name } = scopes.find(scope => scope.org === org);
+    await waitFor(async () => {
+      const read = latest;
+      if (read === before || !read.body || read.params.org !== org || read.params.tag !== tag ||
+        (read.params.list ?? 'all') !== list || read.body.result?.state === 'syncing') return false;
+      const { method, body } = read;
+      assert.ok(body.ok && body.method === method && body.schemaVersion === 1 && body.dispatch === 'dispatched');
+      if (method === 'feed.blocks.recover') assert.ok(['complete', 'unpaired'].includes(body.result.state));
+      assert.ok(!body.result.nextCursor && !body.result.partial && Array.isArray(body.result.items));
+      assert.deepEqual(keys(body.result.items), expected);
+      await verifyVisible(page, expected, body.result.state);
+      assert.ok(await watch.evaluate((observer, name) => observer.valid(name), name), 'card outside the active organization');
+      return latest === read;
+    }, 'organization and filter request', 8000);
   };
   const filter = async name => {
     await button(header, '筛选').click();
     await page.getByRole('menuitem', { name, exact: true }).click();
   };
-  await switchOrg(page, first, false);
-  await afterRead(() => button(bar(page), /^动态/).click(), { org: first.org });
-  await afterRead(() => filter('我赞过的'), { org: first.org, list: 'liked' });
-  const scope = usingTag ? { tag } : {};
-  const apply = usingTag ? () => button(feedPage(page), /只看 #范围核对/).click() : () => filter('全部');
-  await afterRead(apply, { org: first.org, ...scope });
-  for (const target of [second, first]) {
-    await afterRead(() => switchOrg(page, target, true), { org: target.org, ...scope });
-  }
-  if (usingTag) {
-    await afterRead(() => button(header, '退出筛选').click(), { org: first.org });
+  page.on('request', record);
+  try {
+    await switchOrg(page, first, false);
+    await afterRead(() => button(bar(page), /^动态/).click(), { org: first.org });
+    await afterRead(() => filter('我赞过的'), { org: first.org, list: 'liked' });
+    const scope = usingTag ? { tag } : {};
+    const apply = usingTag ? () => button(feedPage(page), /只看 #范围核对/).click() : () => filter('全部');
+    await afterRead(apply, { org: first.org, ...scope });
+    for (const target of [second, first]) {
+      await afterRead(() => switchOrg(page, target, true), { org: target.org, ...scope });
+    }
+    if (usingTag) {
+      await afterRead(() => button(header, '退出筛选').click(), { org: first.org });
+    }
+  } finally {
+    page.off('request', record);
+    await watch.evaluate(observer => observer.stop());
+    await watch.dispose();
   }
 }
 
