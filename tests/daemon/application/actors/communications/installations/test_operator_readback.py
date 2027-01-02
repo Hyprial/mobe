@@ -120,6 +120,28 @@ def test_expired_installation_blocks_assignment_but_not_status_and_release(super
     assert invoke(rig, "agent.connector.release", {**query, "operation": "end"})["state"] == "revoked"
 
 
+def test_expired_assignment_cannot_return_after_reopen_and_clock_rollback(supervised, issuer):
+    from mobe.core.app.terminals.members import restore_member
+
+    rig = supervised
+    _, query = begin(rig, issuer)
+    current = rig.app.desired_state.load()
+    (row,) = current.harnesses
+    rig.time = 200
+    with pytest.raises(DaemonRequestError):
+        invoke(rig, ASSIGNMENT, query)
+    del rig.app._communication_offers
+    del rig.app._communication_installations
+    rig.time = 170
+    with pytest.raises(DaemonRequestError) as denied:
+        invoke(rig, ASSIGNMENT, query)
+    assert denied.value.code == "CALLER_NOT_AUTHORIZED"
+    assert not restore_member(rig.app, current, row)
+    assert len(rig.supervisor.launches) == 1
+    assert invoke(rig, "agent.connector.status", {"name": "foo"})["version"] == query["version"]
+    assert release(rig, query["version"])["state"] == "revoked"
+
+
 def test_same_home_relogin_during_assignment_denies_delivery(supervised, issuer, monkeypatch):
     rig = supervised
     _, query = begin(rig, issuer)

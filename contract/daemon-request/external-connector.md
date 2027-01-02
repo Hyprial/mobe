@@ -39,6 +39,8 @@
 
 相同序号和相同规范声明可核对原记录，不延长有效期。较旧或同号冲突的启用声明不能覆盖现有记录。可信撤销即使在过期后送达仍永久停用该实例。冲突的有效撤销也先停用并保留最高序号，再报告拒绝。拒绝结果不能证明授权仍在。正常的同钥同发布物续签可保留会话。发布物变更或授权中断后要重新握手。每个 Bot 的选择与整个安装的有效性分开核对。
 
+daemon 在核验安装时单独持久记录本机已观察到的最高时间。检测到时钟回拨后，即使重启或时钟追平，签发时间早于或等于该界限的旧启用声明也失效。校准时间后，受信组件须取得签发时间晚于该界限、序号更高的新证明。时钟记录无法可靠读取或保存时暂停准入。只读查询只核对现有授权，时钟记录的更新不会改变绑定、声明序号、有效期或收件状态。
+
 **`agent.connector.assignment`** 在本人已批准、`agent.start` 已提交绑定后，按原接入操作号与版本查实际分配。例如 `{"name":"alpha","operation":"first-alpha","version":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`。返回 `ok,issuer,account,owner,device,agent,entity,member,source,host,subject,context,authorization,operation,version,fingerprint`，其中 `source` 是原批准记录中的完整来源摘要。核对当前登录、成员实体、绑定、安装和权限。读回不创建成员、不启动、不续期、不取信。首次固定地址与实体后不得追随同名新成员。当前 `execution` 必须由宿主重新核实。
 
 - `offline` 且原操作与当前 `status` 返回相同版本和可用端点时，核对 `assignment` 后用新挑战 `open`。暂时断开不要求重批。仅浏览名片不能创建初次分配。
