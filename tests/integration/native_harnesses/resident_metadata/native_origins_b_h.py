@@ -858,4 +858,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/composition/cells/member_rows/start_text.py": ("resident", ("new-module: what a cell member is told at its start about its colleagues (#2467)",)),
     "core/edge/adapters/provider/magpie/impact/preview.py": ("resident", ("new-module: preview local model account impact (#1885)",)),
     "core/edge/adapters/provider/magpie/impact/change.py": ("resident", ("new-module: recheck model account impact before mutation (#1885)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/publication/projection.py": ("resident", ("new-module: verify group publication snapshots for the current reader (#3462)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/publication/sync.py": ("resident", ("new-module: renew reader-specific group publication state (#3462)",)),
+    "core/domain/messaging/conversations/groups/publication.py": ("resident", ("new-module: apply published recap revisions to group history (#3462)",)),
 }
