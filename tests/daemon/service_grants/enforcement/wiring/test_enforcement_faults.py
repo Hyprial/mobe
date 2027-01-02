@@ -12,11 +12,11 @@ executed and never be answered; or be executed with its reply lost. The last
 two end for the daemon in its own response timeout. A membership-status can
 be left unanswered, which ends at the roster budget.
 
-Three groups, each holding one rule:
+The following cases exercise failures at each step:
 
-* a push the sidecar did not confirm keeps the set that was in force, is one
-  event, and is pushed again by a later maintenance cycle with no new
-  trigger; the enforcer does not remember a set the sidecar never confirmed;
+* a failed addition can wait for a later maintenance cycle. A failed
+  restriction needs immediate correction. A lost reply leaves the live
+  admission uncertain even if the next desired set matches the last receipt;
 * a directory read that fails tightens the port to nobody and never widens
   it, and the grant stays on disk. It is one ``directory_unavailable`` event
   naming the org and the read that failed, with no grant and no path, and
@@ -36,7 +36,7 @@ case by replacing the resolver and not by a damaged directory: on a real
 directory every read inside that resolver fails silently, so the state
 cannot be made there (measured by a probe that walked each read).
 
-A failed push does not mark the sets stale, so the retry is the next
+For an addition the normal retry is the next
 throttled derivation, thirty seconds on a serving daemon. The push cases
 shorten only that interval, through the enforcer's own attribute: what they
 hold is that the later derivation pushes again, not how soon.
@@ -175,6 +175,60 @@ def test_a_push_that_the_sidecar_did_not_confirm_keeps_the_set_and_a_later_cycle
     assert _admitted(daemon, CAROL_NODE)
     assert _remembered(daemon, PORT) == [BOB_KEY, CAROL_KEY]
     assert daemon.logged(PUSH_REJECTED) == []
+
+
+@pytest.mark.parametrize("mode", ["reject", "drop", "silent"])
+def test_unconfirmed_revocation_stops_only_the_revoked_peer(make_daemon: Any, mode: str) -> None:
+    daemon = make_daemon()
+    grant_id = _grant(daemon, BOB_NODE)
+    _grant(daemon, CAROL_NODE)
+    assert _admitted(daemon, BOB_NODE)
+    assert _admitted(daemon, CAROL_NODE)
+
+    daemon.arm_fault("expose", mode, port=PORT)
+    daemon.events.clear()
+    daemon.app.handle("service.revoke", {"org": ORG, "grantId": grant_id})
+    daemon.settle(timeout=SETTLE)
+
+    assert daemon.logged(PUSH_REJECTED)
+    assert _admitted(daemon, CAROL_NODE)
+    assert not _admitted(daemon, BOB_NODE)
+    assert _remembered(daemon, PORT) == [CAROL_KEY]
+
+
+def test_unacknowledged_addition_is_retracted_even_when_the_last_receipt_matches(make_daemon: Any) -> None:
+    daemon = make_daemon()
+    _grant(daemon, CAROL_NODE)
+    daemon.arm_fault("expose", "silent", port=PORT)
+    grant_id = _grant(daemon, BOB_NODE)
+    assert _admitted(daemon, BOB_NODE)
+    assert _remembered(daemon, PORT) == [CAROL_KEY]
+
+    daemon.app.handle("service.revoke", {"org": ORG, "grantId": grant_id})
+    daemon.settle(timeout=SETTLE)
+
+    assert not _admitted(daemon, BOB_NODE)
+    assert _admitted(daemon, CAROL_NODE)
+    assert _last_keys(daemon) == [CAROL_KEY]
+
+
+def test_rejecting_a_shorter_expiry_retries_the_deadline_with_the_same_keys(make_daemon: Any) -> None:
+    daemon = make_daemon()
+    _grant(daemon, BOB_NODE)
+    _grant(daemon, CAROL_NODE)
+    deadline = int(time.time() * 1000) + 120_000
+    daemon.arm_fault("expose", "reject", port=PORT)
+    daemon.app.handle("service.grant", {
+        "org": ORG, "port": PORT, "device": BOB_NODE.slug, "expiresAtMs": deadline,
+    })
+    daemon.settle(timeout=SETTLE)
+
+    assert daemon.logged(PUSH_REJECTED)
+    confirmed = daemon.app._service_admission_enforcer._pushed[PORT]
+    assert dict(zip(confirmed.keys, confirmed.key_expires_at_ms, strict=True)) == {
+        BOB_KEY: deadline, CAROL_KEY: 0,
+    }
+    assert _admitted(daemon, CAROL_NODE)
 
 
 def _last_keys(daemon: Daemon) -> list[str]:

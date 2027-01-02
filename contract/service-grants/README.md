@@ -82,7 +82,7 @@ may be absent.
 | `recipient.deviceId` | string | identifier |
 | `grantedAtMs` | integer or null | non-negative Unix milliseconds of the first grant; unchanged by in-place updates; null only in a revoked tombstone |
 | `updatedAtMs` | integer or null | non-negative Unix milliseconds of the last in-place update; null when the document was never updated in place |
-| `expiresAtMs` | integer or null | non-negative Unix milliseconds; null means no expiry; later than the grantor's clock when written |
+| `expiresAtMs` | integer or null | Unix milliseconds from 0 through 9223372036854775807. A new deadline must be later than the grantor's clock. Null means no expiry |
 | `revokedAtMs` | integer or null | non-negative Unix milliseconds; null while not revoked |
 | `credential` | object or null | one sealed envelope (see [Sealed credential](#sealed-credential)); always null when `recipient` is `"@members"` and when `revokedAtMs` is set |
 
@@ -102,6 +102,25 @@ Meaning:
 - **Effective**: `revokedAtMs` is null and `expiresAtMs` is null or greater than
   the reader's clock (`expiresAtMs <= now` is expired). Each device judges
   expiry with its own clock.
+- **Expiry on the exposing device**. For each port and admitted device key,
+  the latest deadline among effective grants applies. An indefinite grant for
+  that key keeps it usable. A change to the deadline alone updates the port.
+  The forwarding sidecar enforces the cutoff on new connections and on
+  reads and writes of established connections without waiting for another
+  scan. Bytes already forwarded cannot be recalled. When the sidecar lacks
+  `expose-expiry-v1`, the daemon excludes timed grants before comparing or
+  recording the rules for that sidecar. A stored expiry outside the signed
+  64-bit range invalidates only its own grant. Other grants and revocations
+  on the same listener still take effect.
+- **Admission updates**. Each listener accepts one update at a time. A newer
+  derivation supersedes queued work. The reply must belong to the current
+  sidecar and request. After a lost reply, even a rule identical to the last
+  acknowledged one must be applied again. A failed restriction triggers a
+  fresh roster and grant read for an immediate retry. If the last grant has
+  gone and that retry also fails, the daemon requests withdrawal of this
+  listener. The local exposure record remains available for reconciliation.
+  A shared port with eligible peers stays under individual admission control.
+  An unconfirmed restriction remains an error pending a verified update.
 - **Revoked tombstone**: `revokedAtMs` set and `credential` null. When the
   grantor's own document could not be parsed at revocation, the tombstone keeps
   each field that still validates; `service`, `recipient` and `grantedAtMs` may
@@ -320,7 +339,7 @@ Binding and refusals:
 | Startup check budget | 0.2 s in total | recipient startup check | the answer is "do not start" |
 | New grant ids per grantor per org | refused at 240 documents, after cleanup | `service.grant` | `SERVICE_UNAVAILABLE` with a message naming the count and the way out; in-place updates are not limited |
 | Cleanup age | 7 days after `revokedAtMs` or `expiresAtMs` | the grantor's own documents, on each grant or revoke | — |
-| Admission keys per port | 4096 | exposing side push | the port keeps its previous set |
+| Admission keys per port | 4096 | exposing side push | retain only previously confirmed keys still eligible, using the earlier deadline for each. Log the limit and defer additions and extensions |
 | `service.note` | 512 characters | document | invalid document |
 | Sealed secret | 1..16384 bytes | envelope | refused when sealing |
 

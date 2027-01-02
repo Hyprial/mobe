@@ -175,7 +175,28 @@ def test_an_expired_grant_no_longer_contributes() -> None:
     at_expiry = _derive(grants, roster, now_ms=NOW_MS + 1)
 
     assert before[PORT].admission.keys == (BOB_KEY,)
+    assert before[PORT].admission.key_expires_at_ms == (NOW_MS + 1,)
     assert at_expiry[PORT].admission == EMPTY
+
+
+def test_each_device_keeps_the_latest_effective_deadline_of_all_its_grants() -> None:
+    grants = (
+        _grant("a", ALL_MEMBERS, expires_at_ms=NOW_MS + 3),
+        _grant("b", BOB_NODE, expires_at_ms=NOW_MS + 9),
+        _grant("c", BOB_NODE, expires_at_ms=NOW_MS + 1),
+        _grant("d", CAROL_NODE, expires_at_ms=NOW_MS + 10, revoked_at_ms=NOW_MS),
+    )
+    rosters = {ORG: _roster(_row(CAROL_NODE), _row(BOB_NODE))}
+    expected = {BOB_KEY: NOW_MS + 9, CAROL_KEY: NOW_MS + 3}
+    for ordering in (grants, grants[::-1]):
+        gate = _derive({ORG: ordering}, rosters)[PORT].admission
+        assert dict(zip(gate.keys, gate.key_expires_at_ms, strict=True)) == expected
+        unrestricted = _grant("e", CAROL_NODE)
+        gate = _derive({ORG: (unrestricted, *ordering)}, rosters)[PORT].admission
+        assert dict(zip(gate.keys, gate.key_expires_at_ms, strict=True)) == {**expected, CAROL_KEY: 0}
+        assert _derive({ORG: (*ordering, unrestricted)}, rosters)[PORT].admission == gate
+    permanent = _grant("f", ALL_MEMBERS)
+    assert _derive({ORG: (*grants, permanent)}, rosters)[PORT].admission.key_expires_at_ms == ()
 
 
 def test_a_members_grant_admits_every_member_by_key() -> None:
@@ -452,8 +473,14 @@ def test_the_result_does_not_depend_on_org_or_grant_order() -> None:
     assert _derive(grants, rosters) == _derive(reversed_grants, dict(reversed(list(rosters.items()))))
 
 
+@pytest.mark.parametrize("times", [(None,), ("9",), (True,), (-1,), (1, 2)])
+def test_deadline_metadata_is_one_nonnegative_integer_per_key(times: tuple) -> None:
+    with pytest.raises(ValueError, match="expiry"):
+        AdmissionSet(admission="keys", keys=(BOB_KEY,), key_expires_at_ms=times)
+
+
 def test_projection_types_carry_no_key_outside_the_set() -> None:
-    assert AdmissionSet.__dataclass_fields__.keys() == {"admission", "keys"}
+    assert AdmissionSet.__dataclass_fields__.keys() == {"admission", "keys", "key_expires_at_ms"}
     assert UnresolvedGrant.__dataclass_fields__.keys() == {
         "org",
         "grant_id",

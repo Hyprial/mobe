@@ -50,6 +50,7 @@ class ForwardingExposureControl(Protocol):
         *,
         admission: str,
         keys: Sequence[str] = (),
+        key_expires_at_ms: Sequence[int] = (),
     ) -> dict[str, object]: ...
 
     def ensure_exposure(

@@ -120,6 +120,7 @@ type Command struct {
 	ProxyProtocol    string
 	Admission        string
 	Keys             []string
+	KeyExpiresAtMs   []int64
 	Addr             string
 	ServerPublic     string
 	RemotePort       int
@@ -233,6 +234,7 @@ var Capabilities = []string{
 	"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
 	"mobile-expose-v1", "mobile-local-v1", "invite-preview-v1",
 	"member-signing-key-v1", "org-read-local-v1", "signed-roster-v1",
+	"expose-expiry-v1",
 }
 
 func Hello(sidecar, tailcat string) Event {
@@ -660,7 +662,7 @@ func parseMapPeer(line []byte, raw map[string]json.RawMessage) (Command, error) 
 }
 
 func parseExpose(line []byte, raw map[string]json.RawMessage) (Command, error) {
-	if err := onlyKeys(raw, "v", "op", "requestId", "port", "target", "proxyProtocol", "admission", "keys"); err != nil {
+	if err := onlyKeys(raw, "v", "op", "requestId", "port", "target", "proxyProtocol", "admission", "keys", "keyExpiresAtMs"); err != nil {
 		return Command{}, err
 	}
 	for _, key := range []string{"port", "target", "proxyProtocol", "admission"} {
@@ -669,14 +671,15 @@ func parseExpose(line []byte, raw map[string]json.RawMessage) (Command, error) {
 		}
 	}
 	var wire struct {
-		V             int      `json:"v"`
-		Op            string   `json:"op"`
-		RequestID     string   `json:"requestId,omitempty"`
-		Port          int      `json:"port"`
-		Target        string   `json:"target"`
-		ProxyProtocol string   `json:"proxyProtocol"`
-		Admission     string   `json:"admission"`
-		Keys          []string `json:"keys,omitempty"`
+		V              int      `json:"v"`
+		Op             string   `json:"op"`
+		RequestID      string   `json:"requestId,omitempty"`
+		Port           int      `json:"port"`
+		Target         string   `json:"target"`
+		ProxyProtocol  string   `json:"proxyProtocol"`
+		Admission      string   `json:"admission"`
+		Keys           []string `json:"keys,omitempty"`
+		KeyExpiresAtMs []*int64 `json:"keyExpiresAtMs,omitempty"`
 	}
 	if err := decodeExact(line, &wire); err != nil {
 		return Command{}, ProtocolError("invalid expose fields")
@@ -707,11 +710,23 @@ func parseExpose(line []byte, raw map[string]json.RawMessage) (Command, error) {
 	} else if hasKeys {
 		return Command{}, ProtocolError("keys is only valid with admission keys")
 	}
+	var deadlines []int64
+	if _, present := raw["keyExpiresAtMs"]; present {
+		if !hasKeys || wire.KeyExpiresAtMs == nil || len(wire.KeyExpiresAtMs) != len(wire.Keys) {
+			return Command{}, ProtocolError("keyExpiresAtMs requires one expiry per key")
+		}
+		for _, ms := range wire.KeyExpiresAtMs {
+			if ms == nil || *ms < 0 {
+				return Command{}, ProtocolError("keyExpiresAtMs entries must be nonnegative timestamps")
+			}
+			deadlines = append(deadlines, *ms)
+		}
+	}
 	requestID, err := optionalRequestID(raw)
 	return Command{
 		Op: "expose", RequestID: requestID, Port: wire.Port,
 		Target: wire.Target, ProxyProtocol: wire.ProxyProtocol,
-		Admission: wire.Admission, Keys: wire.Keys,
+		Admission: wire.Admission, Keys: wire.Keys, KeyExpiresAtMs: deadlines,
 	}, err
 }
 

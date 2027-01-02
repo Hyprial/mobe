@@ -71,6 +71,8 @@ class ReplyDispatcher:
                     return
             else:
                 waiter = self._untagged_waiter
+                if waiter and waiter.untagged == "any" and event.get("event") in ("membership-changed", "readiness"):
+                    return
             if waiter is not None and (
                 waiter.untagged in {"any", "all"}
                 or (waiter.untagged == "error" and event.get("event") == "error")

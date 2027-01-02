@@ -123,6 +123,7 @@ func TestLifecycle(t *testing.T) {
 		"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
 		"mobile-expose-v1", "mobile-local-v1", "invite-preview-v1",
 		"member-signing-key-v1", "org-read-local-v1", "signed-roster-v1",
+		"expose-expiry-v1",
 	}
 	got := slices.Clone(hello.Capabilities)
 	slices.Sort(got)

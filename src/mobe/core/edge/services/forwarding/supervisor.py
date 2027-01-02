@@ -122,6 +122,8 @@ class ForwardingSupervisorState:
             admitted = self._cell.tell(command)
             if admitted is not AdmissionResult.ACCEPTED:
                 self._pending.pop(command.operation_id)
+                if admitted is AdmissionResult.CLOSED and action is _SupervisorAction.RELAUNCH_DUE:
+                    return False
                 raise TimeoutError(
                     f"forwarding supervisor state {admitted.value}"
                 )
@@ -325,8 +327,6 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         self._first_happened = False
         self._closed = False
 
-    # -- read side ---------------------------------------------------------
-
     @property
     def state(self) -> str:
         """off / running / degraded / restarting / waiting-network / failed; visible in status/ps.
@@ -400,24 +400,27 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         with self._lock:
             return self._endpoints
 
-    def _exposure_control(self) -> ForwardingExposureControl:
+    def _exposure_control(self, expected: ForwardingEndpointsPort | None = None) -> ForwardingExposureControl:
         backend = self.endpoints()
-        if backend is None or backend.exposure_control is None:
+        if backend is None or backend.exposure_control is None or (expected is not None and backend is not expected):
             raise ForwardingSidecarError(
-                "forwarding sidecar is not running", code="FORWARD_PROTOCOL", cause="sidecar-exited",
+                "forwarding sidecar is not running or was replaced", code="FORWARD_PROTOCOL", cause="sidecar-exited",
             )
         return backend.exposure_control
 
     def expose(
-        self, exposure: Mapping[str, object], *, admission: str, keys: Sequence[str] = ()
+        self, exposure: Mapping[str, object], *, admission: str, keys: Sequence[str] = (),
+        key_expires_at_ms: Sequence[int] = (), expected_backend: ForwardingEndpointsPort | None = None,
     ) -> dict[str, object]:
-        return self._exposure_control().expose(exposure, admission=admission, keys=keys)
+        return self._exposure_control(expected_backend).expose(
+            exposure, admission=admission, keys=keys, key_expires_at_ms=key_expires_at_ms,
+        )
 
     def ensure_exposure(self, exposure: Mapping[str, object]) -> dict[str, object] | None:
         return self._exposure_control().ensure_exposure(exposure)
 
-    def unexpose(self, port: int) -> None:
-        self._exposure_control().unexpose(port)
+    def unexpose(self, port: int, *, expected_backend: ForwardingEndpointsPort | None = None) -> None:
+        self._exposure_control(expected_backend).unexpose(port)
 
     @property
     def invite_preview_capable(self) -> bool:
@@ -522,8 +525,6 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
             )
         backend.controller.unmap_peer(peer)
 
-    # -- write side --------------------------------------------------------
-
     def ensure_started(self) -> ForwardingSidecarError | None:
         """Perform the first start attempt, synchronously, exactly once."""
 
@@ -601,8 +602,6 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         self._scheduler.cancel(_FORWARDING_LAUNCH_KEY)
         if backend is not None:
             backend.close()
-
-    # -- internals ---------------------------------------------------------
 
     def _note_exit(self, code: int, cell: dict[str, Any] | str) -> None:
         """Monitor-thread callback: this cell's child died.

@@ -219,12 +219,16 @@ Properties:
   granted" can be told apart from "granted but no key yet". A roster refresh
   (about every 60 seconds in the sidecar) fills a missing entry; the next
   derivation picks it up.
-- A set larger than 4096 keys is not pushed; the port keeps its previous set and
-  `service.grant.admission_limit` is logged.
+- The [expiry design](agent-directory-and-expiring-services-2026-12-29.md)
+  supersedes the previous overflow rule. Above 4096 keys the daemon logs
+  `service.grant.admission_limit` and revalidates every confirmed key against
+  the full set. Only their intersection is eligible, with the earlier of
+  each key's two deadlines. Additions and extensions await a bounded set.
 - Timing: `service.grant`, `service.revoke`, `network.expose` and a sidecar
   start each trigger an immediate derivation; otherwise the admission
-  derivation runs at most every 30 seconds. A push the sidecar rejected is
-  retried on the next derivation.
+  derivation runs at most every 30 seconds. A rejected restriction is
+  recalculated immediately for one retry on the same sidecar. An outstanding
+  error requires fresh confirmation on the next derivation.
 - `network.unexpose` first waits up to 15 seconds for an in-flight push for
   that port, then removes the port, then revokes the port's grants.
 - The join port 7447 and the daemon's own Zenoh ingress are not user exposures

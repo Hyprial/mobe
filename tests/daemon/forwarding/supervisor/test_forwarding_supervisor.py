@@ -463,6 +463,28 @@ def test_a_relaunch_recomputes_tcp_up_slots(generation_scheduler) -> None:
         supervisor.close()
 
 
+def test_relaunch_already_firing_during_native_state_shutdown(actor_host, generation_scheduler) -> None:
+    factory = _FlakyFactory(failures=0)
+    supervisor = ForwardingSidecarSupervisor(
+        {}, event_log=lambda *_args, **_fields: None,
+        controller_factory=factory, own_io=True,
+        scheduler=generation_scheduler, actor_host=actor_host,
+        slots=_slots, endpoints_factory=ForwardingEndpoints,
+    )
+    state = supervisor._state_owner
+    assert state is not None
+    drain = state.close
+
+    def close_and_fire(timeout: float) -> bool:
+        assert drain(timeout)
+        supervisor._scheduled_relaunch(0)
+        return True
+
+    state.close = close_and_fire
+    supervisor.close()
+    assert factory.calls == 0
+
+
 def test_close_cancels_pending_relaunch_and_is_terminal() -> None:
     events: list[tuple[str, str, dict[str, Any]]] = []
     factory = _FlakyFactory(failures=99)

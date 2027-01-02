@@ -105,9 +105,14 @@ class Rig:
         self.roster_reads = 0
         self.controllers: list[ForwardingSidecarController] = []
         self.installed: Callable[[], None] = lambda: None
+        expiry_supported = roster.pop("expiry_supported", True)
         self.write_roster(**roster)
         self.supervisor = ForwardingSidecarSupervisor(
-            {"FAKE_FORWARD_RECEIPT": str(self.receipt), "FAKE_FORWARD_ROSTER": str(self.roster_path)},
+            {
+                "FAKE_FORWARD_RECEIPT": str(self.receipt),
+                "FAKE_FORWARD_ROSTER": str(self.roster_path),
+                "FAKE_FORWARD_EXPIRY": "1" if expiry_supported else "0",
+            },
             event_log=lambda *_args, **_fields: None,
             controller_factory=self._controller,
             scheduler=scheduler,
@@ -304,12 +309,43 @@ def test_an_unchanged_set_is_not_resent(make_rig: Any) -> None:
     assert len(rig.exposes()) == pushes
 
 
+def test_renewal_replaces_deadline_even_when_keys_do_not_change(make_rig: Any) -> None:
+    rig = make_rig()
+    enforcer = rig.build()
+    now = rig.harness.clock[0]
+    for offset in (9, 15, 5):
+        rig.grant(BOB_NODE.slug, expires_at_ms=now + offset)
+        enforcer.apply_now()
+        assert rig.exposes()[-1]["keys"] == [BOB_KEY]
+        assert rig.exposes()[-1]["keyExpiresAtMs"] == [now + offset]
+    rig.grant(BOB_NODE.slug)
+    enforcer.apply_now()
+    assert rig.exposes()[-1]["keys"] == [BOB_KEY]
+    assert "keyExpiresAtMs" not in rig.exposes()[-1]
+
+
+def test_legacy_sidecar_withholds_timed_keys_but_allows_other_admission(make_rig: Any) -> None:
+    rig = make_rig(expiry_supported=False)
+    enforcer = rig.build()
+    rig.grant(BOB_NODE.slug)
+    enforcer.apply_now()
+    assert rig.exposes()[-1]["keys"] == [BOB_KEY]
+    rig.grant(BOB_NODE.slug, expires_at_ms=rig.harness.clock[0] + 20)
+    enforcer.apply_now()
+    assert rig.exposes()[-1]["keys"] == []
+    rig.grant(CAROL_NODE.slug)
+    enforcer.apply_now()
+    assert rig.exposes()[-1]["keys"] == [CAROL_KEY]
+    assert not any("keyExpiresAtMs" in row for row in rig.exposes())
+
+
 def test_the_periodic_tick_picks_up_expiry(make_rig: Any) -> None:
     rig = make_rig()
     enforcer = rig.build()
     rig.grant(BOB_NODE.slug, expires_at_ms=rig.harness.clock[0] + 1)
     enforcer.apply_now()
     assert rig.exposes()[-1]["keys"] == [BOB_KEY]
+    assert rig.exposes()[-1]["keyExpiresAtMs"] == [rig.harness.clock[0] + 1]
 
     rig.harness.clock[0] += 1
     enforcer.reconcile()
@@ -546,10 +582,10 @@ def test_a_broken_grant_document_contributes_nothing_and_hides_no_other_grant(
     assert rig.logged(KEY_UNAVAILABLE) == []
 
 
-def test_a_set_over_the_sidecar_limit_is_not_pushed_and_the_port_keeps_admitting_the_last_set(
+def test_a_set_over_the_sidecar_limit_cannot_keep_a_revoked_device(
     make_rig: Any,
 ) -> None:
-    """Brief goal 2: over 4096 keys nothing is widened; the last set stays in force."""
+    """The valid set is too large and no longer contains Bob."""
 
     rig = make_rig()
     rig.grant(BOB_NODE.slug)
@@ -563,8 +599,9 @@ def test_a_set_over_the_sidecar_limit_is_not_pushed_and_the_port_keeps_admitting
     )
     over.apply_now()
 
-    assert len(rig.exposes(port=PORT)) == pushes
-    assert rig.connect(BOB_NODE)["admitted"] is True
+    assert len(rig.exposes(port=PORT)) == pushes + 1
+    assert rig.exposes(port=PORT)[-1]["keys"] == []
+    assert rig.connect(BOB_NODE)["admitted"] is False
     assert [(level, fields) for level, fields in rig.logged(LIMIT_EVENT)] == [
         ("warn", {"port": PORT, "count": 4097, "limit": 4096})
     ]

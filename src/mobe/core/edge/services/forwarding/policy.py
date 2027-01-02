@@ -184,7 +184,8 @@ def normalize_admission(admission: object, keys: object) -> tuple[str, list[str]
 
 
 def exposure_wire_request(
-    normalized: Mapping[str, object], admission: str, keys: Sequence[str]
+    normalized: Mapping[str, object], admission: str, keys: Sequence[str],
+    *, key_expires_at_ms: Sequence[int] = (), expiry_capable: bool = False,
 ) -> dict[str, object]:
     """The ``expose`` request for a normalized exposure and its admission."""
 
@@ -192,6 +193,18 @@ def exposure_wire_request(
     wire: dict[str, object] = dict(normalized, admission=mode)
     if wire["proxyProtocol"] == "none":
         wire["proxyProtocol"] = ""
+    if key_expires_at_ms:
+        if (
+            len(key_expires_at_ms) != len(ordered)
+            or any(type(ms) is not int or not 0 <= ms <= 2**63 - 1 for ms in key_expires_at_ms)
+        ):
+            raise ForwardingSidecarError(
+                "invalid key expiry", code="FORWARD_PROTOCOL", cause="invalid-request",
+            )
+        if expiry_capable:
+            wire["keyExpiresAtMs"] = list(key_expires_at_ms)
+        else:
+            ordered = [peer for peer, ms in zip(ordered, key_expires_at_ms, strict=True) if ms == 0]
     if mode == ADMISSION_KEYS:
         wire["keys"] = ordered
     return wire

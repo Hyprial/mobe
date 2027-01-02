@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"go4.org/mem"
 	"tailscale.com/types/key"
@@ -43,6 +44,36 @@ func mustGate(t *testing.T, mode string, keys []string) Gate {
 		t.Fatalf("New(%q, %v): %v", mode, keys, err)
 	}
 	return gate
+}
+
+func TestExpiryBelongsToThePeerAndChangesTheGate(t *testing.T) {
+	a, b := peerKey(t, hexA), peerKey(t, hexB)
+	soon := time.Now().Add(time.Hour).UnixMilli()
+	gate, err := NewWithExpiries(ModeKeys, []string{keyA, keyB}, []int64{1, 0})
+	if err != nil || gate.Admits(true, true, a) || !gate.Admits(true, true, b) {
+		t.Fatalf("expired peer or unaffected peer: %v", err)
+	}
+	if !gate.Deadline(b).IsZero() || gate.Deadline(a).UnixMilli() != 1 {
+		t.Fatal("unexpected connection deadline")
+	}
+	reordered, err := NewWithExpiries(ModeKeys, []string{keyB, keyA}, []int64{0, 1})
+	if err != nil || !gate.SameKeys(reordered) {
+		t.Fatal("same policy after reordering was not recognized")
+	}
+	renewed, err := NewWithExpiries(ModeKeys, []string{keyB, keyA}, []int64{0, soon})
+	if err != nil || gate.SameKeys(renewed) || !renewed.Admits(true, true, a) ||
+		renewed.Admits(false, true, a) || renewed.Admits(true, false, a) {
+		t.Fatalf("renewed admission must remain membership-bound: %v", err)
+	}
+	forever := mustGate(t, ModeKeys, []string{keyA, keyB})
+	if forever.SameKeys(renewed) || !forever.Deadline(a).IsZero() {
+		t.Fatal("removing the deadline must refresh the gate")
+	}
+	for _, times := range [][]int64{{}, {1}, {1, -1}, {1, 2, 3}} {
+		if _, err := NewWithExpiries(ModeKeys, []string{keyA, keyB}, times); !errors.Is(err, ErrBadInput) {
+			t.Fatalf("invalid deadline list %v", times)
+		}
+	}
 }
 
 func TestKeysModeAdmitsOnlyListedMembers(t *testing.T) {

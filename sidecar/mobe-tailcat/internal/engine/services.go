@@ -6,7 +6,9 @@
 //     forwarded to a local target.
 //   - Exposure admission is checked twice on each accepted connection: once
 //     before dialing the local target, and again under e.mu against the
-//     current gate right before registering the connection in exposed.pairs.
+//     current gate before any PROXY header or payload can reach the target.
+//     Register the pending dial under the same lock as the first decision.
+//     Revocation cancels that dial even when the peer is granted access again.
 //     Connections rejected by either check increment deniedCount so shrinking
 //     a key set or revoking a member cannot race a fresh connection past the
 //     gate without accounting.
@@ -370,7 +372,7 @@ func (e *Engine) Expose(ctx context.Context, exposure Exposure) (Exposure, error
 	if mode == "" {
 		mode = exposuregate.ModeAllow
 	}
-	gate, err := exposuregate.New(mode, exposure.Keys)
+	gate, err := exposuregate.NewWithExpiries(mode, exposure.Keys, exposure.KeyExpiresAtMs)
 	if err != nil {
 		msg := strings.TrimPrefix(err.Error(), exposuregate.ErrBadInput.Error()+": ")
 		return Exposure{}, fmt.Errorf("%w: %s", ErrBadInput, msg)
@@ -379,6 +381,7 @@ func (e *Engine) Expose(ctx context.Context, exposure Exposure) (Exposure, error
 	if exposure.Keys != nil {
 		exposure.Keys = append([]string(nil), exposure.Keys...)
 	}
+	exposure.KeyExpiresAtMs = append([]int64(nil), exposure.KeyExpiresAtMs...)
 
 	e.mu.Lock()
 	if !e.up {
@@ -412,10 +415,12 @@ func (e *Engine) Expose(ctx context.Context, exposure Exposure) (Exposure, error
 			e.mu.Unlock()
 			return current, nil
 		}
+		previous := existing.gate
 		existing.exposure = exposure
 		existing.gate = gate
 		for pair := range existing.pairs {
-			if !e.admitsExposureLocked(gate, pair.peerKey, !pair.peerKey.IsZero()) {
+			if !e.admitsExposureLocked(gate, pair.peerKey, !pair.peerKey.IsZero()) ||
+				!pair.applyExpiry(previous, gate) {
 				e.disconnected.Add(1)
 				pair.close()
 			}
@@ -524,60 +529,25 @@ func (e *Engine) acceptExposure(ctx context.Context, exposed *exposedPort) {
 }
 
 func (e *Engine) handleExposure(ctx context.Context, exposed *exposedPort, remote net.Conn) {
+	pub, havePub := e.inboundPeerKey(remote)
+	dialer := net.Dialer{Timeout: dialTimeout}
+	e.forwardExposure(ctx, exposed, remote, pub, havePub, &dialer)
+}
+
+type exposureDialer interface {
+	DialContext(context.Context, string, string) (net.Conn, error)
+}
+
+func (e *Engine) forwardExposure(ctx context.Context, exposed *exposedPort, remote net.Conn, pub key.NodePublic, havePub bool, dialer exposureDialer) {
+	dialCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pair := &connPair{left: remote, peerKey: pub, cancelDial: cancel}
 	e.mu.Lock()
-	if !e.up || e.exposed[exposed.exposure.Port] != exposed {
-		e.mu.Unlock()
-		_ = remote.Close()
-		return
-	}
 	port := exposed.exposure.Port
 	target := exposed.exposure.Target
-	proxyProtocol := exposed.exposure.ProxyProtocol
-	gate := exposed.gate
-	e.mu.Unlock()
-
-	pub, havePub := e.inboundPeerKey(remote)
-	if !e.admitsExposure(gate, pub, havePub) {
-		e.deniedCount.Add(1)
-		_ = remote.Close()
-		return
-	}
-	var peerKeyText string
-	if proxyProtocol == "v2" {
-		if !havePub {
-			_ = remote.Close()
-			return
-		}
-		peerKeyText = pub.String()
-	}
-	network, address := splitTarget(target)
-	dialer := net.Dialer{Timeout: dialTimeout}
-	local, err := dialer.DialContext(ctx, network, address)
-	if err != nil {
-		_ = remote.Close()
-		return
-	}
-	if proxyProtocol == "v2" {
-		header, err := buildProxyV2Header(remote.RemoteAddr(), remote.LocalAddr(), port, peerKeyText)
-		if err != nil {
-			_ = remote.Close()
-			_ = local.Close()
-			return
-		}
-		if _, err := local.Write(header); err != nil {
-			_ = remote.Close()
-			_ = local.Close()
-			return
-		}
-	}
-	pair := &connPair{left: remote, right: local, peerKey: pub}
-	e.mu.Lock()
-	if !e.up || e.exposed[port] != exposed {
-		e.mu.Unlock()
-		pair.close()
-		return
-	}
-	if !e.admitsExposureLocked(exposed.gate, pub, havePub) {
+	proxy := exposed.exposure.ProxyProtocol == "v2"
+	if !e.up || e.exposed[port] != exposed || (proxy && !havePub) ||
+		!e.admitsExposureLocked(exposed.gate, pub, havePub) || !pair.applyExpiry(exposuregate.Gate{}, exposed.gate) {
 		e.mu.Unlock()
 		e.deniedCount.Add(1)
 		pair.close()
@@ -585,11 +555,73 @@ func (e *Engine) handleExposure(ctx context.Context, exposed *exposedPort, remot
 	}
 	exposed.pairs[pair] = struct{}{}
 	e.mu.Unlock()
-	e.splice(pair, func(_ spliceResult) {
+	defer func() {
 		e.mu.Lock()
 		delete(exposed.pairs, pair)
 		e.mu.Unlock()
-	})
+		pair.close()
+	}()
+
+	network, address := splitTarget(target)
+	local, err := dialer.DialContext(dialCtx, network, address)
+	if err != nil {
+		return
+	}
+	e.mu.Lock()
+	if !pair.finishDial(dialCtx, local) {
+		e.mu.Unlock()
+		_ = local.Close()
+		return
+	}
+	admitted := e.up && e.exposed[port] == exposed && e.admitsExposureLocked(exposed.gate, pub, havePub) &&
+		pair.applyExpiry(exposuregate.Gate{}, exposed.gate)
+	e.mu.Unlock()
+	if !admitted {
+		e.deniedCount.Add(1)
+		return
+	}
+	if proxy {
+		header, err := buildProxyV2Header(remote.RemoteAddr(), remote.LocalAddr(), port, pub.String())
+		if err != nil {
+			return
+		}
+		if n, err := local.Write(header); err != nil || n != len(header) {
+			return
+		}
+	}
+	collectSplice(pair, io.Copy)
+}
+
+func (p *connPair) finishDial(ctx context.Context, local net.Conn) bool {
+	if (p.dialExpiry != nil && !p.dialExpiry.Stop()) || ctx.Err() != nil {
+		return false
+	}
+	p.dialExpiry = nil
+	p.cancelDial = nil
+	p.right = local
+	return true
+}
+
+func (p *connPair) applyExpiry(previous, current exposuregate.Gate) bool {
+	before := previous.Deadline(p.peerKey)
+	if !before.IsZero() && !time.Now().Before(before) {
+		return false
+	}
+	deadline := current.Deadline(p.peerKey)
+	if deadline.Equal(before) {
+		return true
+	}
+	if p.right == nil {
+		if p.cancelDial == nil || (p.dialExpiry != nil && !p.dialExpiry.Stop()) {
+			return false
+		}
+		p.dialExpiry = nil
+		if !deadline.IsZero() {
+			p.dialExpiry = time.AfterFunc(time.Until(deadline), p.cancelDial)
+		}
+		return true
+	}
+	return p.left.SetDeadline(deadline) == nil && p.right.SetDeadline(deadline) == nil
 }
 
 var proxyV2Signature = [12]byte{0x0d, 0x0a, 0x0d, 0x0a, 0x00, 0x0d, 0x0a, 0x51, 0x55, 0x49, 0x54, 0x0a}

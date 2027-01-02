@@ -184,6 +184,49 @@ func TestExposureKeysShrinkClosesRemovedKeyOnly(t *testing.T) {
 	}
 }
 
+func TestExposureExpiryStopsActiveAndNewStreamsWithoutAnotherUpdate(t *testing.T) {
+	mesh := joinGrantMesh(t)
+	b, c := shownKey(t, mesh.b, mesh.a), shownKey(t, mesh.c, mesh.a)
+	exposeKeys(t, mesh, b, c)
+	connB := dialGranted(t, mesh, mesh.b)
+	connC := dialGranted(t, mesh, mesh.c)
+	until(t, 30*time.Second, "both streams established", func() bool {
+		return echoOn(t, connB, "b-before", 5*time.Second) == nil &&
+			echoOn(t, connC, "c-before", 5*time.Second) == nil
+	})
+	timed := func(bMs, cMs int64) {
+		t.Helper()
+		_, err := mesh.a.e.Expose(t.Context(), engine.Exposure{
+			Port: grantedPort, Target: mesh.target, Admission: "keys", Keys: []string{b, c},
+			KeyExpiresAtMs: []int64{bMs, cMs},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := time.Now().Add(time.Second).UnixMilli()
+	timed(end, end)
+	timed(end, 0)
+	requireClosed(t, connB)
+	if time.Now().UnixMilli() < end {
+		t.Fatal("connection was cut before its deadline")
+	}
+	if err := echoOn(t, connC, "c-after", 5*time.Second); err != nil {
+		t.Fatalf("permanent grant lost its existing connection: %v", err)
+	}
+	fresh := dialGranted(t, mesh, mesh.b)
+	_, _ = fresh.Write([]byte("b-after"))
+	requireClosed(t, fresh)
+	if got := mesh.accepted.Load(); got != 2 {
+		t.Fatalf("expired connection reached upstream: %d connections", got)
+	}
+	timed(time.Now().Add(time.Minute).UnixMilli(), 0)
+	renewed := dialGranted(t, mesh, mesh.b)
+	if err := echoOn(t, renewed, "b-renewed", 5*time.Second); err != nil {
+		t.Fatalf("renewed peer could not reconnect: %v", err)
+	}
+}
+
 func TestExposureKeysEmptySetRefusesEveryone(t *testing.T) {
 	mesh := joinGrantMesh(t)
 	for _, keys := range [][]string{nil, {}} {
@@ -467,5 +510,62 @@ func TestExposureKeysProxyProtocolV2(t *testing.T) {
 	requireClosed(t, fresh)
 	if got := v2Accepted.Load(); got != 1 {
 		t.Fatalf("v2 backend accepted %d connections, want 1", got)
+	}
+}
+
+func TestExposureExpiryStopsLateReplyWhileAnotherGrantIsRenewed(t *testing.T) {
+	mesh := joinGrantMesh(t)
+	b, c := shownKey(t, mesh.b, mesh.a), shownKey(t, mesh.c, mesh.a)
+	listener, err := net.Listen("unix", filepath.Join(mesh.a.dir, "late-reply"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	mesh.target = "unix:" + listener.Addr().String()
+	exposeKeys(t, mesh, b, c)
+	request := func(member *node) (net.Conn, net.Conn) {
+		t.Helper()
+		client := dialGranted(t, mesh, member)
+		if _, err := client.Write([]byte("ask")); err != nil {
+			t.Fatal(err)
+		}
+		_ = listener.(*net.UnixListener).SetDeadline(time.Now().Add(15 * time.Second))
+		upstream, err := listener.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = upstream.Close() })
+		_ = upstream.SetDeadline(time.Now().Add(30 * time.Second))
+		var data [3]byte
+		if _, err := io.ReadFull(upstream, data[:]); err != nil || string(data[:]) != "ask" {
+			t.Fatalf("request = %q, %v", data, err)
+		}
+		return client, upstream
+	}
+	clientB, upstreamB := request(mesh.b)
+	clientC, upstreamC := request(mesh.c)
+	end := time.Now().Add(time.Second)
+	update := func(bEnd, cEnd time.Time) {
+		t.Helper()
+		if _, err := mesh.a.e.Expose(t.Context(), engine.Exposure{
+			Port: grantedPort, Target: mesh.target, Admission: "keys", Keys: []string{b, c},
+			KeyExpiresAtMs: []int64{bEnd.UnixMilli(), cEnd.UnixMilli()},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update(end.Add(time.Minute), end)
+	update(end, end.Add(time.Minute))
+	time.Sleep(time.Until(end))
+	_, _ = upstreamB.Write([]byte("late"))
+	requireClosed(t, clientB)
+	requireClosed(t, upstreamB)
+	if _, err := upstreamC.Write([]byte("good")); err != nil {
+		t.Fatal(err)
+	}
+	_ = clientC.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var answer [4]byte
+	if _, err := io.ReadFull(clientC, answer[:]); err != nil || string(answer[:]) != "good" {
+		t.Fatalf("renewed connection = %q, %v", answer, err)
 	}
 }

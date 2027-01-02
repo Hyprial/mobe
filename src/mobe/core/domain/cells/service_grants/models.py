@@ -225,6 +225,13 @@ def _optional_non_negative_int(value: object, label: str) -> int | None:
     return _non_negative_int(value, label)
 
 
+def validate_expiry(value: object) -> int:
+    expiry = _non_negative_int(value, "expiresAtMs")
+    if expiry > 2**63 - 1:
+        raise ValueError("expiresAtMs must fit a signed 64-bit timestamp")
+    return expiry
+
+
 def _port(value: object) -> int:
     if type(value) is not int or not (1 <= value <= 65535):
         raise ValueError("service port must be an integer in 1..65535")
@@ -375,7 +382,8 @@ class ServiceGrant:
         ):
             raise ValueError("recipient must be GrantRecipient or '@members'")
         _optional_non_negative_int(self.granted_at_ms, "grantedAtMs")
-        _optional_non_negative_int(self.expires_at_ms, "expiresAtMs")
+        if self.expires_at_ms is not None:
+            validate_expiry(self.expires_at_ms)
         _optional_non_negative_int(self.revoked_at_ms, "revokedAtMs")
         _optional_non_negative_int(self.updated_at_ms, "updatedAtMs")
         if self.credential is not None:
@@ -433,7 +441,7 @@ class ServiceGrant:
             service=_salvage(ServiceEndpoint.from_record, fields.get("service")),
             recipient=_salvage(_recipient_from_record, fields.get("recipient")),
             granted_at_ms=_salvage(_non_negative_int, fields.get("grantedAtMs"), "grantedAtMs"),
-            expires_at_ms=_salvage(_non_negative_int, fields.get("expiresAtMs"), "expiresAtMs"),
+            expires_at_ms=_salvage(validate_expiry, fields.get("expiresAtMs")),
             revoked_at_ms=revoked_at_ms,
             credential=None,
             updated_at_ms=_salvage(_non_negative_int, fields.get("updatedAtMs"), "updatedAtMs"),

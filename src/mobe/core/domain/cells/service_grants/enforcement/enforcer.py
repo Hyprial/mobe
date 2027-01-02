@@ -8,9 +8,15 @@
 # - A derivation never raises into the maintenance path. A roster that cannot
 #   be read, or answers nothing, derives an empty key set: the port tightens
 #   until a later tick can read it. That is reported per grant, without keys.
-# - Over the sidecar's key limit nothing is pushed for that port. The last
-#   set stays in force rather than being replaced by a wider or empty one,
-#   because a half pushed set would admit the wrong devices.
+# - An oversized set cannot add peers or extend a deadline. Revalidate
+#   the whole confirmed set against the new grants and enforce reductions.
+# - Only one update per port is in flight. A newer derivation replaces the
+#   queued update. A lost reply makes the live set uncertain even if the next
+#   derivation matches the last receipt. Restrictions get one immediate retry
+#   using a fresh derivation. A repeated failure with no eligible peer
+#   withdraws the affected listener until the next reconciliation. A shared
+#   port with eligible peers cannot be withdrawn as a substitute for an
+#   individual restriction. Unconfirmed rules stay pending.
 # - Unexpose revokes this device's grants for the port through the grant
 #   documents module's revoke_all_for_port. A failure there is logged once and
 #   swallowed: the caller is already past the point where the port should stay
@@ -137,7 +143,7 @@ from mobe.core.domain.cells.service_grants import (
 )
 
 from .derive import derive_admission
-from .models import AdmissionSet, EnforcementInputs, NOBODY, UnresolvedGrant
+from .models import AdmissionProjection, AdmissionSet, EnforcementInputs, NOBODY, UnresolvedGrant
 from .reader import orgs, own_grants
 
 MAX_KEYS = MAX_ADMISSION_KEYS
@@ -185,6 +191,7 @@ class _Snapshot:
     ) -> None:
         self.generation = generation
         self.backend = backend
+        self.exposure_expiry_capable = getattr(backend.controller, "exposure_expiry_capable", False) is True
         self.server_public = server_public
         self.changes = 0
         listed = [
@@ -208,13 +215,14 @@ class _Snapshot:
         return self._exposures[port]
 
     def admits(self, item: StoredServiceGrant) -> bool:
-        """Whether ``item`` targets a listed port exposed under the kind it records."""
+        """Whether this sidecar can enforce the grant on a listed port of the matching kind."""
 
         service = item.grant.service
         return (
             service is not None
             and service.port in self._kinds
             and self._kinds[service.port] == service.kind
+            and (item.grant.expires_at_ms is None or self.exposure_expiry_capable)
         )
 
     def same_kind(
@@ -280,9 +288,11 @@ class ServiceAdmissionEnforcer:
         self._last_derivation = float("-inf")
         self._dirty = True
         self._generation = 0
-        self._pushing: dict[int, int] = {}
+        self._pushing: set[int] = set()
+        self._pending: dict[int, tuple[_Snapshot, AdmissionSet]] = {}
+        self._uncertain: set[int] = set()
         self._removing: set[int] = set()
-        self._retired: dict[int, int] = {}
+        self._latest: dict[int, int] = {}
         self._changes = 0
         self._unreadable: set[tuple[str, str]] = set()
         self._unavailable: set[tuple[str, str, str]] = set()
@@ -326,7 +336,7 @@ class ServiceAdmissionEnforcer:
         """The mode last pushed for ``port``: "allow", "keys", or nothing yet."""
 
         with self._lock:
-            pushed = self._pushed.get(port)
+            pushed = None if port in self._uncertain else self._pushed.get(port)
         return None if pushed is None else pushed.admission
 
     def apply_now(self) -> None:
@@ -361,6 +371,8 @@ class ServiceAdmissionEnforcer:
             if backend is not self._backend:
                 self._backend = backend
                 self._pushed.clear()
+                self._uncertain.clear()
+                self._pending.clear()
             exposures = [
                 exposure
                 for exposure in self._exposure_store.list()
@@ -369,51 +381,8 @@ class ServiceAdmissionEnforcer:
             if not exposures:
                 self._dirty = False
                 return None
+            self._generation += 1
             return _Snapshot(self._generation, backend, server_public, exposures)
-
-    def claim_port(self, port: int, generation: int) -> bool:
-        """Reserve ``port`` for one push of the derivation listed under ``generation``.
-
-        ``False`` when the port has left since that list was taken: it is
-        being unexposed now, or its unexpose began after the list and has
-        already finished. Either way the push would reopen a port that was
-        closed, with no record left to close it again. Only this port's
-        history counts; the unexpose of another port does not stale a push
-        here. The comparison is strict: a list taken at the generation an
-        unexpose advanced to is later than that unexpose, and is what pushes
-        the port when it is exposed again. The reservation is what an
-        unexpose of the same port waits for.
-        """
-
-        with self._lock:
-            if port in self._removing or self._retired.get(port, -1) > generation:
-                return False
-            self._retired.pop(port, None)
-            self._pushing[port] = self._pushing.get(port, 0) + 1
-            return True
-
-    def release_port(self, port: int) -> None:
-        """End one reservation of ``port``; an unexpose waiting for it proceeds."""
-
-        with self._settled:
-            left = self._pushing.get(port, 0) - 1
-            if left > 0:
-                self._pushing[port] = left
-            else:
-                self._pushing.pop(port, None)
-                self._settled.notify_all()
-
-    def remember(self, port: int, admission: AdmissionSet, generation: int) -> None:
-        """Record what a derivation listed under ``generation`` pushed for ``port``.
-
-        A derivation that was made stale after the push, by an unexpose of
-        this port, does not overwrite what is remembered: the port is gone
-        and there is nothing to remember for it.
-        """
-
-        with self._lock:
-            if port not in self._removing and self._retired.get(port, -1) <= generation:
-                self._pushed[port] = admission
 
     def _triggers(self) -> int:
         """How many triggers have marked the sets stale so far."""
@@ -432,11 +401,7 @@ class ServiceAdmissionEnforcer:
 
         with self._lock:
             if self._changes == seen:
-                self._dirty = False
-
-    def _remember(self, port: int, admission: AdmissionSet) -> bool:
-        with self._lock:
-            return self._pushed.get(port) == admission
+                self._dirty = bool(self._uncertain)
 
     def begin_removal(self, port: int) -> bool:
         """Register ``port`` as being unexposed and wait for its push to end.
@@ -447,11 +412,9 @@ class ServiceAdmissionEnforcer:
 
         The registration is what makes a later derivation leave the port out,
         and the generation it records is what makes an earlier one drop its
-        push, also after the registration is gone. That record lives until a
-        derivation later than it claims the port again: at most one integer
-        for every port this device has ever unexposed, and it stays behind
-        when this method answers ``False``, where it keeps the port derivable
-        as the exposure it still is.
+        push, also after the registration is gone. The latest generation
+        stays recorded even after re-exposure so a delayed older derivation
+        cannot reopen the port with a superseded grant.
 
         The wait is for one thing only: a push of this very port that a
         derivation has already claimed. It is bounded by
@@ -475,14 +438,16 @@ class ServiceAdmissionEnforcer:
             if port in self._removing:
                 raise ValueError(f"port {port} is already being unexposed")
             self._generation += 1
-            self._retired[port] = self._generation
+            self._latest[port] = self._generation
             self._removing.add(port)
+            self._pending.pop(port, None)
             deadline = self._clock() + self._unexpose_wait
-            while self._pushing.get(port):
+            while port in self._pushing:
                 left = deadline - self._clock()
                 if left <= 0 or not self._settled.wait(left):
-                    if self._pushing.get(port):
+                    if port in self._pushing:
                         self._removing.discard(port)
+                        self._dirty = True
                         return False
             return True
 
@@ -511,6 +476,7 @@ class ServiceAdmissionEnforcer:
         with self._lock:
             self._removing.discard(port)
             self._pushed.pop(port, None)
+            self._uncertain.discard(port)
         try:
             result = self._revoke(port)
         except Exception as error:  # noqa: BLE001
@@ -549,6 +515,12 @@ class ServiceAdmissionEnforcer:
         if snapshot is None:
             return
         snapshot.changes = self._triggers()
+        projection = self._derive(snapshot)
+        if projection is not None:
+            self._push(projection, snapshot)
+            self._finish(snapshot.changes)
+
+    def _derive(self, snapshot: _Snapshot) -> dict[int, AdmissionProjection] | None:
         unreadable: set[tuple[str, str]] = set()
         try:
             roster = self._read_roster()
@@ -570,10 +542,9 @@ class ServiceAdmissionEnforcer:
             )
         except Exception as error:  # noqa: BLE001
             self._log("warn", DERIVATION_FAILED, errorType=type(error).__name__)
-            return
+            return None
         self._report_directory(unreadable)
-        self._push(projection, snapshot)
-        self._finish(snapshot.changes)
+        return projection
 
     def _report_directory(self, unreadable: set[tuple[str, str]]) -> None:
         """Log each directory read that has newly failed, and remember what failed now.
@@ -589,7 +560,7 @@ class ServiceAdmissionEnforcer:
         for org, step in fresh:
             self._log("warn", DIRECTORY_UNAVAILABLE, org=org, step=step)
 
-    def _push(self, projection: Mapping[int, Any], snapshot: _Snapshot) -> None:
+    def _push(self, projection: Mapping[int, AdmissionProjection], snapshot: _Snapshot) -> None:
         """Push each port whose set changed, unless its unexpose has begun since the list."""
 
         with self._lock:
@@ -601,35 +572,109 @@ class ServiceAdmissionEnforcer:
                 self._push_one(port, snapshot, NOBODY)
                 continue
             self._report(port, result.unresolved, reported, seen)
-            if result.admission.admission == "keys" and len(result.admission.keys) > MAX_KEYS:
-                self._log(
-                    "warn", LIMIT_EVENT, port=port, count=len(result.admission.keys), limit=MAX_KEYS
-                )
-                continue
             self._push_one(port, snapshot, result.admission)
         with self._lock:
             self._unavailable = seen
 
-    def _push_one(self, port: int, snapshot: _Snapshot, admission: AdmissionSet) -> bool:
-        """Push one port's set unless it is unchanged or the port is being unexposed."""
+    def _push_one(self, port: int, snapshot: _Snapshot, admission: AdmissionSet) -> None:
+        """Drain this port in order. Other ports and removals can progress independently."""
 
-        if self._remember(port, admission):
-            return True
-        if not self.claim_port(port, snapshot.generation):
-            return False
+        with self._lock:
+            if (
+                port in self._removing or self._latest.get(port, -1) > snapshot.generation
+                or self._backend is not snapshot.backend
+            ):
+                return
+            self._latest[port] = snapshot.generation
+            if port in self._pushing:
+                self._pending[port] = snapshot, admission
+                return
+            self._pushing.add(port)
+
+        while True:
+            try:
+                self._apply(port, snapshot, admission)
+            except Exception as error:  # noqa: BLE001
+                self._log("error", PUSH_REJECTED, port=port, code=_error_code(error))
+                self._mark_uncertain(port, snapshot)
+            with self._settled:
+                pending = self._pending.pop(port, None)
+                if pending is None:
+                    self._pushing.remove(port)
+                    self._settled.notify_all()
+                    return
+                snapshot, admission = pending
+
+    def _current(self, port: int, snapshot: _Snapshot) -> bool:
+        return (
+            self._backend is snapshot.backend and self._latest[port] == snapshot.generation
+            and port not in self._removing and self._changes == snapshot.changes
+        )
+
+    def _mark_uncertain(self, port: int, snapshot: _Snapshot) -> None:
+        with self._lock:
+            if self._backend is snapshot.backend:
+                self._uncertain.add(port)
+                self._dirty = True
+
+    def _bounded(self, port: int, desired: AdmissionSet, prior: AdmissionSet) -> AdmissionSet:
+        if len(desired.keys) <= MAX_KEYS:
+            return desired
+        self._log("warn", LIMIT_EVENT, port=port, count=len(desired.keys), limit=MAX_KEYS)
+        return desired.intersection(prior)
+
+    def _apply(self, port: int, snapshot: _Snapshot, admission: AdmissionSet) -> None:
+        """Re-read grants for a failed restriction, including changes made while awaiting a reply."""
+
+        with self._lock:
+            if not self._current(port, snapshot):
+                return
+            prior = self._pushed.get(port)
+            uncertain = port in self._uncertain
+        requested = self._bounded(port, admission, prior or NOBODY)
+        if not uncertain and requested == prior:
+            return
+        tightening = uncertain or (prior is not None and requested.intersection(prior) != prior)
+        if self._send(port, snapshot, requested) or not tightening:
+            return
+        with self._lock:
+            if not self._current(port, snapshot):
+                return
+        projection = self._derive(snapshot)
+        if projection is None:
+            return
+        result = projection.get(port)
+        refreshed = result.admission if result is not None else NOBODY
+        requested = self._bounded(port, refreshed, prior or NOBODY)
+        if self._send(port, snapshot, requested) or refreshed != NOBODY:
+            return
+        with self._lock:
+            if not self._current(port, snapshot):
+                return
+        self._supervisor.unexpose(port, expected_backend=snapshot.backend)
+
+    def _send(self, port: int, snapshot: _Snapshot, admission: AdmissionSet) -> bool:
+        with self._lock:
+            if not self._current(port, snapshot):
+                return False
         try:
             self._supervisor.expose(
-                snapshot.exposure(port),
-                admission=admission.admission,
-                keys=list(admission.keys),
+                snapshot.exposure(port), expected_backend=snapshot.backend,
+                admission=admission.admission, keys=list(admission.keys),
+                **({"key_expires_at_ms": admission.key_expires_at_ms} if admission.key_expires_at_ms else {}),
             )
-        except ForwardingSidecarError as error:
-            self._log("error", PUSH_REJECTED, port=port, code=error.code)
+        except (ForwardingSidecarError, OSError) as error:
+            self._log("error", PUSH_REJECTED, port=port, code=_error_code(error))
+            self._mark_uncertain(port, snapshot)
             return False
-        finally:
-            self.release_port(port)
-        self.remember(port, admission, snapshot.generation)
-        return True
+        backend, public = self._supervisor_view()
+        with self._lock:
+            if backend is snapshot.backend and public == snapshot.server_public and self._current(port, snapshot):
+                self._pushed[port] = admission
+                self._uncertain.discard(port)
+                return True
+        self._mark_uncertain(port, snapshot)
+        return False
 
     def _report(
         self,
