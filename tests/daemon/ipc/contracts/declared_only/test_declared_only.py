@@ -191,7 +191,7 @@ def test_feed_blocks_contracts_use_block_identity_without_legacy_post_id() -> No
     assert set(publish_spec.params_schema["required"]) == {"conversationId", "blockId", "published"}
     assert "idempotencyKey" not in publish_spec.params_schema["properties"]
     assert set(publish_spec.result_schema["required"]) == {
-        "conversationId", "blockId", "published", "publishedBy", "publishedAtMs",
+        "conversationId", "blockId", "published", "publishedBy", "publishedAtMs", "publishedVersionMs",
     }
 
     list_spec = METHOD_REGISTRY.get("feed.blocks.list").spec  # type: ignore[union-attr]

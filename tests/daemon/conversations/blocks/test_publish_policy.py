@@ -154,10 +154,9 @@ def test_group_feed_publish_and_unpublish_policy_for_human_and_agents(
     assert refused(booted, "feed.blocks.publish", "beta", conversationId=group, blockId=alpha_recap["messageId"], published=False).code == ipc_errors.CALLER_NOT_AUTHORIZED
 
     unpub = _publish(booted, "alpha", group, alpha_recap["messageId"], False)
-    assert unpub == {
-        "conversationId": group, "blockId": alpha_recap["messageId"],
-        "published": False, "publishedBy": None, "publishedAtMs": None,
-    }
+    assert unpub["conversationId"] == group and unpub["blockId"] == alpha_recap["messageId"]
+    assert unpub["published"] is False and unpub["publishedBy"] is None and unpub["publishedAtMs"] is None
+    assert isinstance(unpub["publishedVersionMs"], int)
     after_unpub = {e["messageId"]: e for e in messages(booted, group)}[alpha_recap["messageId"]]
     assert after_unpub["published"] is False and "publishedBy" not in after_unpub and "publishedAtMs" not in after_unpub
     assert after_unpub["message"] == "alpha summary" and after_unpub["tags"] == ["eng"]
