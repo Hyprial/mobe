@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import threading
 from pathlib import Path
@@ -267,8 +268,20 @@ def _error_from_sidecar_frame(code: object, *, membership: bool) -> ForwardingSi
     return caught.value
 
 
+_PROBE_SOURCE = "internal/relay/probe.go"
+_PROBE_ENV = ("TS_DEBUG_ADDR", "TS_DEBUG_DERP_WS_CLIENT", "TS_DEBUG_USE_DERP_HTTP")
+_PROBE_ERRORS = {
+    "INVALID_RELAY": "internal/relay/config.go",
+    "RELAY_CERTIFICATE_INVALID": _PROBE_SOURCE,
+    "RELAY_FORWARD_FAILED": _PROBE_SOURCE,
+    "RELAY_UNREACHABLE": _PROBE_SOURCE,
+}
+
+
 @pytest.mark.parametrize("membership", [True, False], ids=["membership", "forwarding"])
 @pytest.mark.parametrize("code, logged", [
+    ("BAD_REQUEST", "BAD_REQUEST"),
+    *((code, "OTHER") for code in _PROBE_ERRORS),
     ("MEMBER_CONFLICT", "MEMBER_CONFLICT"),
     ("SERVICE_UNAVAILABLE", "SERVICE_UNAVAILABLE"),
     ("PRIVATE_MEMBER_123", "OTHER"),
@@ -314,25 +327,67 @@ def test_many_different_error_codes_share_one_log_entry_after_the_limit() -> Non
     assert [fields["code"] for fields in events] == [*codes[:64], "OTHER", codes[0]]
 
 
-def test_every_code_in_the_sidecar_source_may_be_logged() -> None:
-    from mobe.core.edge.services.forwarding.policy import SIDECAR_CODES
-    from mobe.kernel import ipc_errors
-
-    root = Path(__file__).resolve().parents[4] / "sidecar" / "mobe-tailcat"
-    sources = [path for path in root.rglob("*.go") if not path.name.endswith("_test.go")]
-    assert sources
-    literals = {
-        name for path in sources
-        for name in re.findall(r'"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)"', path.read_text(encoding="utf-8"))
-    }
+def _sidecar_codes(path: str, source: str) -> set[str]:
+    """The shared parser's INVALID_RELAY becomes BAD_REQUEST on the forward path."""
+    calls = [f'errors.New("{code}")' for code, origin in _PROBE_ERRORS.items() if path == origin]
+    if path == _PROBE_SOURCE:
+        calls.extend(f'os.Getenv("{name}")' for name in _PROBE_ENV)
+    for call in calls:
+        assert source.count(call) == 1, (path, call)
+        source = source.replace(call, "", 1)
     not_codes = {
         "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "MOBE_PROXY",
         "IN_TS_TEST", "TS_DEBUG_ALWAYS_USE_DERP",
     }
-    codes = {name for name in literals - not_codes if not name.startswith("NO_WRITE_")}
+    if path == "internal/membership/runtime.go":
+        not_codes.update({
+            "NO_WRITE_MEMBER_CONFLICT", "NO_WRITE_ORG_ACTION_NOT_AUTHORIZED",
+            "NO_WRITE_INVITE_INVALID", "NO_WRITE_AUTHORITY_REQUIRED",
+        })
+    return set(re.findall(r'"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)"', source)) - not_codes
 
-    assert "MEMBER_CONFLICT" in codes
+
+def test_every_code_in_the_sidecar_source_may_be_logged() -> None:
+    from mobe.core.edge.services.forwarding.policy import SIDECAR_CODES
+    from mobe.kernel import ipc_errors
+
+    repo = Path(__file__).resolve().parents[4]
+    contract = repo / "contract" / "sidecar-tailcat" / "relay-v1.jsonl"
+    examples = [json.loads(line) for line in contract.read_text(encoding="utf-8").splitlines()]
+    assert sorted(row["error"] for row in examples if row["ok"] is False) == sorted(_PROBE_ERRORS)
+    root = repo / "sidecar" / "mobe-tailcat"
+    sources = {
+        path.relative_to(root).as_posix(): path
+        for path in root.rglob("*.go") if not path.name.endswith("_test.go")
+    }
+    assert set(_PROBE_ERRORS.values()) <= sources.keys()
+    codes = {
+        code for name, path in sources.items()
+        for code in _sidecar_codes(name, path.read_text(encoding="utf-8"))
+    }
+    assert {"MEMBER_CONFLICT", "BAD_REQUEST"} <= codes
     assert codes - SIDECAR_CODES - ipc_errors.ALL_CODES == set()
+
+
+@pytest.mark.parametrize("name", [
+    *_PROBE_ERRORS, *_PROBE_ENV, "RELAY_NEW_ERROR", "TS_DEBUG_NEW", "NO_WRITE_NEW_ERROR",
+])
+def test_relay_literals_elsewhere_still_require_a_known_code(name: str) -> None:
+    from mobe.core.edge.services.forwarding.policy import SIDECAR_CODES
+    from mobe.kernel import ipc_errors
+
+    call = "os.Getenv" if name in _PROBE_ENV else "errors.New"
+    codes = _sidecar_codes("internal/relay/other.go", f'{call}("{name}")')
+    assert codes - SIDECAR_CODES - ipc_errors.ALL_CODES == {name}
+
+
+def test_probe_source_does_not_hide_additional_literals() -> None:
+    root = Path(__file__).resolve().parents[4] / "sidecar" / "mobe-tailcat"
+    source = (root / _PROBE_SOURCE).read_text(encoding="utf-8")
+    extra = 'return "RELAY_UNREACHABLE", "TS_DEBUG_ADDR", "RELAY_NEW_ERROR"'
+    assert _sidecar_codes(_PROBE_SOURCE, source + extra) >= {
+        "RELAY_UNREACHABLE", "TS_DEBUG_ADDR", "RELAY_NEW_ERROR",
+    }
 
 
 def test_membership_wait_budget_nests_inside_the_cli_roundtrip() -> None:

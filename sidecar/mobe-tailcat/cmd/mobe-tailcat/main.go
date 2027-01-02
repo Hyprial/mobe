@@ -21,11 +21,12 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/buildinfo"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/proto"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/relay"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/serve"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/servicehost"
 )
 
-const usage = "usage: mobe-tailcat version|genkey --out <abs path> [--force]|forward|host --config <abs path>"
+const usage = "usage: mobe-tailcat version|genkey --out <abs path> [--force]|forward|probe-relay|host --config <abs path>"
 
 // run is the testable core of main; it returns the process exit code.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -47,13 +48,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case "genkey":
 		return genkey(args[1:], stdout, stderr)
-	case "forward":
+	case "forward", "probe-relay":
 		if len(args) != 1 {
 			fmt.Fprintln(stderr, usage)
 			return 2
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		if args[0] == "probe-relay" {
+			return relay.Run(ctx, stdin, stdout)
+		}
 		if err := serve.Run(ctx, stdin, stdout, stderr); err != nil {
 			// Never print nested runtime errors: protocol events already
 			// carry a bounded, non-secret code and message.

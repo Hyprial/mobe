@@ -1,0 +1,7 @@
+{"ok":true,"relay":{"address":"relay.example.com:443","stunPort":3478}}
+{"ok":true,"relay":{"address":"203.0.113.10:8443","certSHA256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","stunPort":8443}}
+{"ok":true,"relay":{"address":"[2001:db8::1]:443","stunPort":0}}
+{"ok":false,"error":"INVALID_RELAY"}
+{"ok":false,"error":"RELAY_UNREACHABLE"}
+{"ok":false,"error":"RELAY_CERTIFICATE_INVALID"}
+{"ok":false,"error":"RELAY_FORWARD_FAILED"}

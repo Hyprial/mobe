@@ -50,6 +50,7 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/controllog"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/relay"
 )
 
 const (
@@ -78,6 +79,7 @@ type UpConfig struct {
 	InboundTarget   string // "unix:<absolute-path>", "tcp:127.0.0.1:N", or empty
 	PeerPort        int
 	AddressFile     string
+	Relay           *relay.Config
 	DERP            *DERPOverride
 	DERPMapURL      string
 	DERPMapCacheDir string
@@ -332,7 +334,15 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 	}
 	budget, stop := context.WithTimeout(ctx, homeregion.StartBudget)
 	defer stop()
-	if cfg.DERPMapURL != "" {
+	if cfg.Relay != nil {
+		if cfg.DERP != nil || cfg.DERPMapURL != "" {
+			return "", "", ErrBadInput
+		}
+		server.Region, err = cfg.Relay.ForwardRegion()
+		if err != nil {
+			return "", "", ErrBadInput
+		}
+	} else if cfg.DERPMapURL != "" {
 		var cache tailcat.DERPMapCache
 		if cfg.DERPMapCacheDir != "" {
 			cache = diskDERPMapCache{dir: cfg.DERPMapCacheDir}
@@ -387,7 +397,9 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 	e.up = true
 	e.server = server
 	e.derpMapURL = cfg.DERPMapURL
-	if cfg.DERPMapURL != "" {
+	if cfg.Relay != nil {
+		e.derpMapSource = "relay"
+	} else if cfg.DERPMapURL != "" {
 		e.derpMapSource = "configured"
 	} else if cfg.DERP != nil {
 		e.derpMapSource = "override"

@@ -22,6 +22,58 @@ func vFrame(fields string) string {
 func upFixture() map[string]any {
 	return map[string]any{"v": Version, "op": "up", "requestId": "up", "keyFile": "/a/dev.key", "addressFile": "/a/dev.addr", "membershipStore": "/a/membership.json", "owner": "alice", "deviceId": "laptop", "inboundTarget": "unix:/a/zenoh.sock"}
 }
+
+func TestUpAcceptsRelayWithRosterAndSlots(t *testing.T) {
+	for _, signed := range []bool{false, true} {
+		p := upFixture()
+		p["relay"] = map[string]any{"address": "relay.example.com:443", "stunPort": 3478}
+		p["slots"] = []string{"tcp:127.0.0.1:0"}
+		if signed {
+			p["signedRoster"] = true
+		}
+		line, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd, err := ParseCommand(line)
+		if err != nil {
+			t.Fatalf("valid up.relay rejected: %v", err)
+		}
+		if cmd.RequestID != "up" || cmd.Up == nil || cmd.Up.SignedRoster != signed || len(cmd.Up.Slots) != 1 || cmd.Up.Slots[0] != "tcp:127.0.0.1:0" || cmd.Up.DERP != nil || cmd.Up.DERPMapURL != "" {
+			t.Fatal("relay changed request correlation, roster, slots or legacy DERP settings")
+		}
+	}
+}
+
+func TestUpRejectsInvalidOrConflictingRelay(t *testing.T) {
+	base, err := json.Marshal(upFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const valid = `{"address":"relay.example.com:443","stunPort":0}`
+	for _, input := range []string{
+		`null`, `{}`, `{"address":"relay.example.com:443"}`,
+		`{"address":"relay.example.com:443","stunPort":null}`,
+		`{"address":"relay.example.com:443","stunPort":1234}`,
+		`{"address":"relay.example.com:443","stunPort":0,"insecureForTests":true}`,
+		`{"address":"relay.example.com:443","stunPort":0,"certSHA256":"bad"}`,
+		`{"address":"relay.example.com:443","stunPort":0,"stunPort":3478}`,
+		valid + `,"relay":` + valid,
+		valid + `,"derpMapURL":"https://map.example.com/"`,
+		valid + `,"derpMapURL":""`, valid + `,"derpMapURL":null`,
+		valid + `,"derp":null`,
+		valid + `,"derp":{"host":"127.0.0.1","derpPort":443,"stunPort":3478}`,
+	} {
+		line := string(base[:len(base)-1]) + `,"relay":` + input + `}`
+		if !json.Valid([]byte(line)) {
+			t.Fatal("invalid fixture JSON")
+		}
+		if _, err := ParseCommand([]byte(line)); !IsProtocolError(err) {
+			t.Errorf("expected protocol rejection for %s", input)
+		}
+	}
+}
+
 func TestParseUpV7(t *testing.T) {
 	cases := []map[string]any{{}, {"inboundTarget": "tcp:127.0.0.1:7443"}, {"slots": []string{"/a/s0", "/a/s1"}, "slotHoldMs": 10000}, {"slots": []string{"tcp:127.0.0.1:0", "tcp:127.0.0.1:0"}}, {"derp": map[string]any{"host": "127.0.0.1", "derpPort": 3340, "stunPort": 3341, "insecureForTests": true}}, {"derpMapURL": "https://derpmap.hyprial.ai/map.json", "derpMapCacheDir": "/a/cache"}, {"signedRoster": true}, {"signedRoster": false}}
 	for _, extra := range cases {
