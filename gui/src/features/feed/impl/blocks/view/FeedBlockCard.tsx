@@ -28,7 +28,18 @@ function stopAnd(callback: () => void) {
 }
 
 export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCardProps) {
-  const actions: FeedActions = card.remoteOnly ? { onTag: available.onTag } : available;
+  const group = card.remoteOnly && card.remoteSource === 'group' && card.source.kind === 'group';
+  const actions: FeedActions = group ? {
+    onTag: available.onTag,
+    onOpenSource: available.onOpenSource,
+    onOpenBlock: available.onOpenBlock,
+    onOpenComment: available.onOpenComment,
+    onShare: available.onShare,
+    onToggleSave: available.onToggleSave,
+    onToggleReplies: available.onToggleReplies,
+    onRetryReplies: available.onRetryReplies,
+    onCardVisible: available.onCardVisible,
+  } : card.remoteOnly ? { onTag: available.onTag } : available;
   const bodyRef = useRef<HTMLDivElement>(null);
   const handleVisible = useCallback(
     (visible: boolean) => {
@@ -168,7 +179,7 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
           ))}
         </p>
 
-        {card.remoteOnly ? <p className="feed-card__time-text">请在原设备上操作</p> : null}
+        {card.remoteOnly ? <p className="feed-card__time-text">{group ? '同群只读' : '请在原设备上操作'}</p> : null}
         {hasActions ? (
           <div className="feed-card__actions">
             {actions.onToggleReplies ? (

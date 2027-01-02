@@ -34,6 +34,13 @@ def _body_bytes(frame):
     return json.dumps(frame, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
+def _unique_fields(fields):
+    result = dict(fields)
+    if len(fields) != len(result):
+        raise ValueError("duplicate group field")
+    return result
+
+
 class GroupChannel:
     def __init__(self, direct, receive):
         self.direct = direct
@@ -47,22 +54,27 @@ class GroupChannel:
     def close(self):
         self.registration.close()
 
-    def _leave_result(self, route, signed, action, data, payload):
+    def _body_result(self, route, signed, action, data, payload):
         opened = self.direct._open(route, "body", peer._frame(payload))
         body = base64.b64decode(opened["payload"] + "==", altchars=b"-_")
         if len(body) > MAX_BYTES:
             return None
-        proto, stamp, cid, kind, reply_action, digest, result = json.loads(body)
+        proto, stamp, cid, kind, reply_action, digest, result = json.loads(body, object_pairs_hook=_unique_fields)
+        expected = "snapshot-v2-result" if action == "snapshot-v2" else "leave-result"
         if (proto != PROTOCOL or type(stamp) is not int or abs(time.time_ns() // 1000000 - stamp) > 30000
-                or kind != "leave-result" or cid != signed["conversationId"]
+                or kind != expected or cid != signed["conversationId"]
                 or reply_action != action or digest != signed["digest"]
                 or opened["binding"] != _binding(route, cid, signed["messageId"], body, incoming=True)
-                or not leave.valid_result(data, result) or not self.direct._current(route)):
+                or not self.direct._current(route)):
+            return None
+        if action == "snapshot-v2":
+            return result if isinstance(result, dict) else None
+        if not leave.valid_result(data, result):
             return None
         return result
 
     def send(self, route, cid, action, data, *, unknown_on_missing=False):
-        """Return a verified leave result, or an empty-receipt acknowledgement for other actions."""
+        """Verify the requested result type against the exact request and live route."""
 
         body = _body_bytes([PROTOCOL, time.time_ns() // 1000000, cid, action, data])
         if len(body) > MAX_BYTES:
@@ -72,12 +84,13 @@ class GroupChannel:
         signed = _binding(route, cid, str(uuid4()), body, incoming=False)
         sealed = self.direct._seal(route, "body", signed, body)
         key = self.key(route.peer["deviceId"])
+        deadline = time.monotonic() + 5.0
         try:
             for sample in self.direct.session.query(key, sealed, timeout=5.0, all_replies=True):
                 try:
-                    if action in leave.ACTIONS:
-                        result = self._leave_result(route, signed, action, data, sample.payload)
-                        if result:
+                    if action in leave.ACTIONS or action == "snapshot-v2":
+                        result = self._body_result(route, signed, action, data, sample.payload)
+                        if result and (action != "snapshot-v2" or time.monotonic() < deadline):
                             return result
                         continue
                     opened = self.direct._open(route, "receipt", peer._frame(sample.payload))
@@ -106,10 +119,12 @@ class GroupChannel:
             opened = self.direct._open(route, "body", frame)
             body = base64.b64decode(opened["payload"] + "==", altchars=b"-_")
             signed = opened["binding"]
-            decoded = json.loads(body)
+            if len(body) > MAX_BYTES:
+                return
+            decoded = json.loads(body, object_pairs_hook=_unique_fields)
             proto, stamp, cid, action, data = decoded
             if (
-                proto != PROTOCOL or type(stamp) is not int or len(body) > MAX_BYTES
+                proto != PROTOCOL or type(stamp) is not int
                 or abs(time.time_ns() // 1000000 - stamp) > 30000
                 or not isinstance(cid, str) or not is_group_id_segment(cid)
                 or signed != _binding(route, cid, signed["messageId"], body, incoming=True)
@@ -120,11 +135,13 @@ class GroupChannel:
             result = self.receive(route, cid, action, data)
             if not result or not self.direct._current(route):
                 return
-            if action in leave.ACTIONS:
-                if not leave.valid_result(data, result):
+            if action in leave.ACTIONS or action == "snapshot-v2":
+                if action in leave.ACTIONS and not leave.valid_result(data, result):
                     return
-                reply = _body_bytes([PROTOCOL, time.time_ns() // 1000000, cid, "leave-result",
-                                     action, signed["digest"], result])
+                kind = "snapshot-v2-result" if action == "snapshot-v2" else "leave-result"
+                reply = _body_bytes([PROTOCOL, time.time_ns() // 1000000, cid, kind, action, signed["digest"], result])
+                if len(reply) > MAX_BYTES:
+                    return
                 bound = _binding(route, cid, signed["messageId"], reply, incoming=False)
                 yield self.key(self.app.node_id), self.direct._seal(route, "body", bound, reply)
             else:

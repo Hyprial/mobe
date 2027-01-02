@@ -1,0 +1,235 @@
+"""Authenticated reply pairing, independent freshness windows and monotonic per-reader revisions."""
+
+from copy import deepcopy
+from dataclasses import replace
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+from mobe.core.app.application.messaging.inbox_surface.groups.remote import channel, exchange
+from mobe.core.app.application.messaging.inbox_surface.groups.remote.publication import projection, sync
+from tests.daemon.conversations.group_sharing.publication.test_exchange import (
+    GUEST, card, change, eligible, golden_daemon as golden_daemon, pair as pair, shared as shared,
+)
+
+
+def snapshot(shared):
+    read = shared.receiver.current()[shared.cid][2]
+    data = projection.request(read, shared.route, GUEST, dict(read.projected_joins)[GUEST])
+    reply = shared.receiver.channel.send(shared.route, shared.cid, "snapshot-v2", data)
+    assert isinstance(reply, dict)
+    return read, data, reply
+
+
+def test_malformed_or_mixed_proof_cannot_replace_a_valid_group_view(shared):
+    change(shared, True)
+    read, data, reply = snapshot(shared)
+
+    def verify(value):
+        return projection.verify(read, shared.route, data, value)
+
+    baseline = verify(reply)
+    assert set(baseline) == {shared.block}
+    assert not any('recapAdmission' in line or 'operationKey' in line for line in reply['lines'])
+    record, = reply['publishedBlocks']
+    for field in reply:
+        assert verify({key: value for key, value in reply.items() if key != field}) is None
+    for field in data:
+        wrong = {**data, field: 2.0 if field == 'version' else 'different'}
+        assert not shared.receiver.channel.send(shared.route, shared.cid, 'snapshot-v2', wrong)
+        assert verify({**reply, **wrong}) is None
+    for field in record:
+        changed = {key: value for key, value in record.items() if key != field}
+        assert verify({**reply, 'publishedBlocks': [changed]}) is None
+    for override in (
+        {'authorityEpoch': 'other'}, {'lines': reply['lines'][:-1]}, {'lines': reply['lines'] * 2},
+        {'publishedBlocks': [record, record]}, {'publishedBlocks': [None]}, {'extra': False},
+    ):
+        assert verify({**reply, **override}) is None
+    for override in (
+        {'blockId': read.entries[0].entry_id}, {'author': GUEST}, {'publicationRevision': True},
+        {'publicationRevision': -1}, {'contentRevision': 'other'}, {'editedAtMs': 1},
+        {'published': 1}, {'publishedBy': None}, {'publishedAtMs': False}, {'published': False},
+        {'operationKey': 'private'}, {'conversationId': 'other'},
+    ):
+        assert verify({**reply, 'publishedBlocks': [{**record, **override}]}) is None
+    assert card(shared)['published']
+
+
+def test_older_publication_cannot_win_after_withdrawal_or_edits(shared):
+    change(shared, True)
+    read, data, reply = snapshot(shared)
+    records = projection.verify(read, shared.route, data, reply)
+    published = records[shared.block]
+    state = published.state
+    other = replace(published, state=replace(state, published_by=GUEST))
+    edited = replace(published, edited=1, revision='another')
+    assert not other.succeeds(published)
+    assert not edited.succeeds(published)
+    assert published.succeeds(published)
+    change(shared, False)
+    read, data, reply = snapshot(shared)
+    withdrawn = projection.verify(read, shared.route, data, reply)[shared.block]
+    assert withdrawn.succeeds(published) and not published.succeeds(withdrawn)
+    later = replace(withdrawn, edited=30, revision='edited')
+    assert later.succeeds(withdrawn)
+    assert not replace(later, revision='other').succeeds(later)
+    assert not replace(later, edited=29).succeeds(later)
+    assert not replace(published, state=replace(state, updated_at_ms=withdrawn.state.updated_at_ms + 1)).succeeds(later)
+    proof = sync.Confirmation(data)
+    assert proof.install({shared.block: withdrawn}, 12)
+    assert proof.install(records, 14) and proof.confirmed is None
+    assert proof.install({shared.block: later}, 15)
+    assert proof.install({}, 16) and proof.confirmed is None
+    assert not proof.install({shared.block: withdrawn}, 17)
+    assert proof.confirmed is None
+
+
+def test_history_alone_cannot_renew_publication_and_failed_probes_back_off(shared, monkeypatch):
+    clock = [200.0]
+    timer = SimpleNamespace(monotonic=lambda: clock[0])
+    monkeypatch.setattr(sync, 'time', timer)
+    monkeypatch.setattr(exchange, 'time', timer)
+    change(shared, True)
+    assert card(shared)['published']
+    attempts = []
+    real = shared.receiver.channel.send
+    monkeypatch.setattr(shared.receiver.channel, 'send', lambda *args: attempts.append(clock[0]))
+    for offset in (19, 20, 21, 24, 25, 59, 60):
+        clock[0] = 200 + offset
+        shared.receiver.sync()
+        if offset == 59:
+            assert card(shared)['published']
+            shared.source.sync()
+    assert attempts == [220, 225, 259, 260]
+    assert not card(shared)['published'] and eligible(shared)[0] is None
+    monkeypatch.setattr(shared.receiver.channel, 'send', real)
+    clock[0] = 265
+    shared.receiver.sync()
+    assert card(shared)['published']
+    clock[0] = 319
+    assert shared.cid not in shared.receiver.current()
+
+
+def test_result_must_be_for_this_request_and_within_five_seconds(shared, monkeypatch):
+    change(shared, True)
+    _, data, _ = snapshot(shared)
+    client = shared.receiver.channel
+    shared.bus.swap = True
+    assert not client.send(shared.route, shared.cid, 'snapshot-v2', data)
+    shared.bus.swap = False
+    original = shared.bus.query
+    clock = [0.0]
+    timer = SimpleNamespace(monotonic=lambda: clock[0], time_ns=channel.time.time_ns)
+    monkeypatch.setattr(channel, 'time', timer)
+
+    def slow(*args, **kwargs):
+        result = original(*args, **kwargs)
+        clock[0] += 5
+        return result
+
+    monkeypatch.setattr(shared.bus, 'query', slow)
+    assert not client.send(shared.route, shared.cid, 'snapshot-v2', data)
+
+
+def test_reply_limit_covers_envelope_and_rejects_duplicate_json_fields(shared, monkeypatch):
+    change(shared, True)
+    _, data, response = snapshot(shared)
+    origin = shared.source.channel
+    client = shared.receiver.channel
+    original = origin.receive
+    timer = SimpleNamespace(monotonic=channel.time.monotonic, time_ns=lambda: 1800000000000000000)
+    monkeypatch.setattr(channel, 'time', timer)
+    candidate = deepcopy(response)
+    candidate['lines'] = ['字']
+    frame = [channel.PROTOCOL, 1800000000000, shared.cid, 'snapshot-v2-result', 'snapshot-v2', '0' * 64, candidate]
+    candidate['lines'][0] += 'a' * (700000 - len(channel._body_bytes(frame)))
+    assert len(channel._body_bytes(frame)) == channel.MAX_BYTES == 700000
+    monkeypatch.setattr(origin, 'receive', lambda *args: candidate)
+    assert client.send(shared.route, shared.cid, 'snapshot-v2', data) == candidate
+    candidate['lines'][0] += 'x'
+    assert not client.send(shared.route, shared.cid, 'snapshot-v2', data)
+    monkeypatch.setattr(origin, 'receive', original)
+    encode = channel._body_bytes
+
+    def duplicate(value):
+        encoded = encode(value)
+        if isinstance(value, list) and len(value) == 7:
+            return encoded.replace(b'"version":2', b'"version":3,"version":2')
+        return encoded
+
+    monkeypatch.setattr(channel, '_body_bytes', duplicate)
+    assert not client.send(shared.route, shared.cid, 'snapshot-v2', data)
+
+
+def test_projection_omits_unproved_recaps_and_honors_the_exact_admission_order(shared):
+    change(shared, True)
+    read, data, reply = snapshot(shared)
+    authority = shared.source.local().read_status(shared.cid)
+    route = replace(shared.route, peer=shared.route.local, local=shared.route.peer)
+    allowed = {GUEST: data['joinId']}
+    for admission in (None, 'a-later-admission'):
+        entries = tuple(replace(row, recap_admission=admission) if row.entry_id == shared.block else row
+                        for row in authority.entries)
+        result = projection.result(shared.boot.app, replace(authority, entries=entries), route, allowed, data)
+        assert result['publishedBlocks'] == [] and result['lines'] == reply['lines']
+        assert projection.verify(read, shared.route, data, result) == {}
+    join = next(row for row in read.entries if row.entry_id == data['joinId'])
+    original = next(row for row in read.entries if row.entry_id == shared.block)
+    early = replace(original, entry_id='!', created_at_ms=join.created_at_ms)
+    late = replace(original, entry_id='~', created_at_ms=join.created_at_ms)
+    same_time = replace(read, entries=(*read.entries, early, late))
+    rows = projection.project(same_time, allowed)
+    assert early not in rows and late in rows
+    assert projection.project(read, {GUEST: 'missing'}) == []
+
+
+def test_a_changed_route_requires_new_proof_but_keeps_the_withdrawal_version(shared):
+    change(shared, True)
+    read, data, reply = snapshot(shared)
+    change(shared, False)
+    current = shared.receiver.publications
+    route = replace(shared.route, view={**shared.route.view, 'revision': shared.route.view['revision'] + '-new'})
+    with shared.receiver.lock:
+        current.received(shared.cid, route, read)
+    item = current.by_group[shared.cid][GUEST]
+    assert item.scope['routePin'] != data['routePin'] and item.confirmed is None
+    item.install(projection.verify(read, shared.route, data, reply), 123)
+    assert item.confirmed is None
+
+
+def test_authenticated_group_publication_contract_sample(shared, monkeypatch):
+    change(shared, True)
+    sample = Path(__file__).resolve().parents[5] / 'contract/daemon-request/group-publication.example.json'
+    template = json.loads(sample.read_text(encoding='utf-8'))
+    frames = {}
+    encode = channel._body_bytes
+
+    def capture(frame):
+        if isinstance(frame, list) and frame[0] == channel.PROTOCOL:
+            frames[frame[3]] = frame
+        return encode(frame)
+
+    monkeypatch.setattr(channel, '_body_bytes', capture)
+    read, data, reply = snapshot(shared)
+    request = frames['snapshot-v2']
+    response = frames['snapshot-v2-result']
+    record, = reply['publishedBlocks']
+    values = {
+        '$group': shared.cid, '$root': read.entries[0].entry_id, '$join': dict(read.projected_joins)[GUEST],
+        '$sentAt': request[1], '$answeredAt': response[1], '$scope': data['scope'], '$seat': data['seat'],
+        '$pin': shared.route.pin, '$epoch': projection.epoch(read, shared.route), '$groupLines': reply['lines'],
+        '$requestDigest': hashlib.sha256(encode(request)).hexdigest(), '$block': shared.block,
+        '$author': read.state.created_by, '$contentDigest': record['contentRevision'],
+        '$publishedAt': record['publishedAtMs'],
+    }
+
+    def expand(value):
+        if isinstance(value, list):
+            return [expand(element) for element in value]
+        if isinstance(value, dict):
+            return {key: expand(field) for key, field in value.items()}
+        return values.get(value, value)
+
+    assert expand(template) == {'request': request, 'response': response}

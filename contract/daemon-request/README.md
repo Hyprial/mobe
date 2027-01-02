@@ -1224,6 +1224,30 @@ leaves the block in the conversation. A write whose OrgFS result cannot be
 established returns `SUBMIT_OUTCOME_UNKNOWN` with `commitState` set to `saved`
 or `unknown`. The GUI reads the block again and does not resend the write.
 
+For a confirmed post from another account in a shared root group, list,
+get and recover include `remoteOnly: true` and `remoteSource: "group"`.
+The reader can resolve the link, read existing replies, open the original
+conversation, save the post and mark it read. The last two actions change
+only the reader's own state. Both `canReply` and `canUnpublish` are false.
+The authority retains publication and editing rights. Likes are unavailable
+on this view. Clients hide the compatibility values `liked: false` and
+`likeCount: 0`. Recheck access before reading or writing personal state.
+
+While the group is readable but publication confirmation is pending,
+list can return `partial: true` with the verified subset and its count.
+Recover reports `partial` with a null total. Detail and reference reads
+return `DAEMON_UNAVAILABLE` until confirmation arrives. A confirmed
+withdrawal or absence returns `BLOCK_NOT_FOUND`. Membership errors take
+precedence. Restart pagination if a change of admission or publication
+invalidates the cursor (`INVALID_ARGUMENT`).
+
+Paired-device exports exclude guest projections. For each nonempty page,
+`localGroups` lists the group IDs backed by the exporting owner's own
+verified documents. A receiving device checks the pair and organization,
+its own documents and present or former guest admissions. It discards
+unattributed group rows from older exports. Only the authority can refresh
+a guest view. Paired-only rows lack `remoteSource` and permit no actions.
+
 For a feed continuation in a group, pass the source recap ID as
 `feedBlockId` to `conversations.post`. Pass the recap or a message in
 its reply thread as `replyTo`. The daemon checks publication against the
@@ -1452,6 +1476,34 @@ at the authority immediately. Previously delivered content may remain on
 the recipient device. An unavailable view proves neither that a group
 exists nor that a member was removed.
 
+**Publication confirmation.** The [frame example](group-publication.example.json)
+uses placeholders for the local test group's IDs, times, hashes and array
+of serialized history lines. Both peers authenticate the compact UTF-8
+JSON body under `mobe.group.v1`. The reader sends `snapshot-v2` with
+integer version 2, root creation entry, organization scope, seat, reader,
+current join and route pin. The authority returns `snapshot-v2-result` on
+the same query. It reverses the device and account binding, echoes the
+original frame ID and request digest, and signs the response digest.
+Only accept a matching in-flight reply before five seconds, with timestamp
+skew at most 30 seconds. Reject duplicate keys, unexpected fields and any
+body over 700000 encoded bytes, including the envelope.
+
+The response echoes all seven request fields and adds `authorityEpoch`,
+`lines` and `publishedBlocks`. Use the [reader and revision rules](../../docs/design/feed-cross-account-publication-2027-01-01.md)
+for the epoch, content digest and per-block publication version. Use only
+recaps proven against the first valid admission. Apply effective text and
+ordered tags together. Keep operation keys and admission evidence local.
+Validate both arrays together against the reader's authenticated history.
+A withdrawal retains its version with `published: false`, `publishedBy: null`
+and `publishedAtMs: null`. Reject missing known records, rollback, conflicting
+versions and out-of-scope rows. An empty array can confirm an empty set.
+
+Probe after joining, reconnecting or receiving history and refresh every
+20 seconds. History and publication confirmations expire independently after
+60 seconds. Invalidate pending reads on account, route or admission changes.
+Older peers continue exchanging `snapshot` history as a list of strings.
+Only a verified v2 response can renew publication confirmation.
+
 **Voluntary departure.** A verified user on a different account can ask
 the authority device to check (`leave-check`) or end (`leave`) only their
 own current admission. Both group actions carry exactly `rootId` (creation
@@ -1462,7 +1514,7 @@ A device cannot name another member or submit a system event. The writer
 rechecks the original admission in the final document before committing a
 single `member-left` event. Concurrent removals follow the same commit order.
 
-Only these actions return a reverse authenticated body on the original
+Both departure actions return a reverse authenticated body on the original
 query. Its array contains the protocol, timestamp in milliseconds, group ID,
 `leave-result`, action, request digest and result. The reply uses the same
 random frame ID, opposite sender and recipient, its own digest and the same
@@ -1471,7 +1523,7 @@ The result echoes `rootId`, `joinId` and `operationId`. Its `status` is
 `active`, `left`, `removed` or `superseded`. Only `left` and `removed`
 include `entryId` and `createdAtMs` for the confirmed end of that admission.
 A later admission supersedes the original even after another departure.
-Unverified queries receive no result. No reply contains a roster or messages.
+Unverified queries receive no result. Departure replies omit rosters and messages.
 
 **Local departure progress.** The three methods below accept only the signed-in
 local operator. The host binds the account. An agent session, delegated

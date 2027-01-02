@@ -44,6 +44,7 @@ from mobe.core.domain.messaging.conversations.groups import (
     EVENT_MEMBER_LEFT,
     EVENT_MEMBER_REMOVED,
     GroupEntry,
+    GroupRead,
     SystemEvent,
 )
 
@@ -161,6 +162,13 @@ def _entry_json(
     if entry.mentions:
         document["mentions"] = list(entry.mentions)
     return document
+
+
+def projected_history(read: GroupRead, reader: str) -> tuple[dict[str, Any], ...]:
+    """Read the feed and replies from the same filtered projection as the corresponding chat cards."""
+    entries = read.for_member(reader).entries
+    names = _names(entries)
+    return tuple(_entry_json(_Row(row), names=names, overlays=read.overlays) for row in entries if not row.system)
 
 
 def group_history_member(app: Any, subject: str, group_id: str) -> tuple[Any, str]:

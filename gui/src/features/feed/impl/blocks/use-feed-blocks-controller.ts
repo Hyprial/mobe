@@ -20,6 +20,7 @@ import { isFeedRef } from './feed-blocks-ref';
 import { refreshFeedStatus } from './feed-blocks-store';
 import {
   feedAvatarKeys,
+  isGroupProjection,
   toCardViewModel,
   toRelatedItem,
   toReplyItem,
@@ -41,6 +42,7 @@ export interface FeedClipboard {
 
 export interface FeedControllerInput {
   readonly draftOwner?: string | null;
+  readonly watchGroupList?: (notify: () => void) => () => void;
   readonly restrictedGroups?: readonly string[];
   readonly feed: FeedBlocksApi | undefined;
   readonly avatar?: AvatarPorts;
@@ -128,7 +130,9 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   const focusBlockKey = route.block ? feedBlockKey(route.block) : null;
 
   const recover = input.draftOwner ? feed?.recover : undefined;
-  const listKey = JSON.stringify([input.draftOwner, key, viewedOrg, input.restrictedGroups ?? []]);
+  const [revision, setRevision] = useState(0);
+  const accessScope = JSON.stringify([input.draftOwner, viewedOrg, input.restrictedGroups ?? [], revision]);
+  const listKey = JSON.stringify([accessScope, key]);
   const [loaded, setState] = useState<ListState>(LOADING);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const state = loadedKey === listKey ? visibleList(loaded, input.restrictedGroups) : LOADING;
@@ -145,6 +149,8 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   routedBlockKey.current = focusBlockKey;
   const generation = useRef(0);
   /* The list also refreshes itself, so only this tells whether the user left the view. */
+  const activeAccess = useRef(accessScope);
+  activeAccess.current = accessScope;
   const viewKey = useRef(listKey);
   viewKey.current = listKey;
   const mounted = useRef(true);
@@ -152,6 +158,14 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
+  useEffect(() => {
+    if (!feed) return undefined;
+    return input.watchGroupList?.(() => {
+      generation.current += 1;
+      setRevision(value => value + 1);
+    });
+  }, [feed, input.watchGroupList]);
 
   const setItems = useCallback((change: (items: readonly FeedItem[]) => readonly FeedItem[]) => {
     setState((current) => ({ ...current, items: change(current.items) }));
@@ -228,12 +242,19 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
           setState({ ...LOADING, ...failedRead(outcome) });
           return;
         }
-        const { items, nextCursor, total } = outcome.value;
-        setState({ ...LOADING, status: items.length === 0 ? 'empty' : 'ready', items, nextCursor, total });
+        const { items, nextCursor, total, partial } = outcome.value;
+        setState({ ...LOADING, status: items.length === 0 ? 'empty' : 'ready', items, nextCursor,
+          total: partial ? null : total, recovery: partial ? 'partial' : undefined });
       });
     }
     return () => { live = false; };
   }, [feed, key, viewedOrg, listKey, reload, failedRead, recover, readRelated]);
+
+  useEffect(() => {
+    if (state.ticket || !feed || (state.recovery !== 'partial' && !state.items.some(isGroupProjection))) return undefined;
+    const timer = setTimeout(() => setReload(value => value + 1), state.recovery === 'partial' ? 5000 : 15000);
+    return () => clearTimeout(timer);
+  }, [feed, state.items, state.recovery, state.ticket]);
 
   const loadMore = useCallback(() => {
     const current = stateRef.current;
@@ -263,7 +284,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
         conversationId: params.conversationId, limit: params.limit })
       : feed.list(params);
     void more.then((outcome) => {
-      if (current.ticket && outcome.status === 'error' && outcome.code === 'INVALID_ARGUMENT') {
+      if (outcome.status === 'error' && outcome.code === 'INVALID_ARGUMENT') {
         if (mounted.current && generation.current === started) setReload(value => value + 1);
         return;
       }
@@ -297,6 +318,11 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       });
       return true;
     }
+    if (outcome.status === 'error' && outcome.code === 'DAEMON_UNAVAILABLE'
+      && stateRef.current.items.some(item => feedBlockKey(item) === blockKey && isGroupProjection(item))) {
+      setRevision(value => value + 1);
+      return false;
+    }
     if (outcome.status === 'error' && isBlockGone(outcome.code)) {
       setState((s) => withoutItem(s, blockKey));
       if (announceGone) toast(FEED_COPY.postUnavailable);
@@ -323,7 +349,8 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
 
   const toggle = useCallback((blockKey: string, field: 'like' | 'save') => {
     const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
-    if (!feed || !item || item.remoteOnly || pending.get(blockKey)?.[field]) return;
+    if (!feed || !item || pending.get(blockKey)?.[field]) return;
+    if (item.remoteOnly && (field === 'like' || !isGroupProjection(item))) return;
     const block: FeedBlockRef = { conversationId: item.conversationId, blockId: item.blockId };
     const started = generation.current;
     const view = viewKey.current;
@@ -334,6 +361,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     void request.then((outcome) => {
       if (!mounted.current) return;
       markPending(blockKey, field, false);
+      if (item.remoteOnly && (viewKey.current !== view || generation.current !== started)) return;
       if (outcome.status === 'accepted') {
         const value = outcome.value;
         const removed = generation.current === started && (
@@ -363,7 +391,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
 
   const unpublish = useCallback((blockKey: string) => {
     const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
-    if (!feed || !item || !item.canUnpublish || pending.get(blockKey)?.unpublish) return;
+    if (!feed || !item || item.remoteOnly || !item.canUnpublish || pending.get(blockKey)?.unpublish) return;
     const block: FeedBlockRef = { conversationId: item.conversationId, blockId: item.blockId };
     const view = viewKey.current;
     markPending(blockKey, 'unpublish', true);
@@ -395,10 +423,11 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
 
   const markBlockRead = useCallback((blockKey: string) => {
     const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
-    if (!feed || !item || item.remoteOnly) return;
+    if (!feed || !item || (item.remoteOnly && !isGroupProjection(item))) return;
     const view = viewKey.current;
+    const scope = activeAccess.current;
     void feed.markRead([{ conversationId: item.conversationId, blockId: item.blockId }]).then((outcome) => {
-      if (!mounted.current) return;
+      if (!mounted.current || activeAccess.current !== scope) return;
       if (outcome.status === 'unknown') {
         const rereadResult = viewKey.current === view
           ? reread({ conversationId: item.conversationId, blockId: item.blockId }, false, view)
@@ -581,6 +610,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   const reply = useFeedReply({
     feed,
     post: input.reply,
+    accessScope,
     draftScope: input.draftOwner ? JSON.stringify([input.draftOwner, viewedOrg]) : undefined,
     toast,
     notifyUnavailable,
@@ -595,15 +625,18 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
 
   const share = useCallback((blockKey: string) => {
     const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
-    if (!item) return;
+    if (!item || (item.remoteOnly && !isGroupProjection(item))) return;
+    const view = viewKey.current;
+    const current = () => mounted.current && viewKey.current === view
+      && stateRef.current.items.some(entry => feedBlockKey(entry) === blockKey && entry.ref === item.ref);
     const open = () => setShareDialog({ blockKey, link: item.ref });
     if (!clipboard) {
       open();
       return;
     }
     clipboard.writeText(item.ref).then(
-      () => { if (mounted.current) setCopiedBlockKey(blockKey); },
-      () => { if (mounted.current) open(); },
+      () => { if (current()) setCopiedBlockKey(blockKey); },
+      () => { if (current()) open(); },
     );
   }, [clipboard]);
 
@@ -619,7 +652,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
 
   const openSource = useCallback((blockKey: string) => {
     const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
-    if (!item || item.remoteOnly) return;
+    if (!item || (item.remoteOnly && !isGroupProjection(item))) return;
     navigate({ page: 'chat', conversationId: item.conversationId, focusMessageId: item.blockId });
   }, [navigate]);
 
@@ -667,6 +700,12 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     onTag: (tag) => navigate(feedRoute({ kind: 'tag', tag })),
     onClearFilter: () => navigate(feedRoute()),
     onOpenSource: openSource,
+    onOpenComment: (blockKey, messageId) => {
+      const item = itemOf(blockKey);
+      if (!item || (item.remoteOnly && !isGroupProjection(item))) return;
+      if (!reply.threads.get(blockKey)?.replies.some(row => row.messageId === messageId)) return;
+      navigate({ page: 'chat', conversationId: item.conversationId, focusMessageId: messageId });
+    },
     onOpenBlock: (blockKey) => {
       const item = itemOf(blockKey);
       if (item) navigate(feedRoute(undefined, { conversationId: item.conversationId, blockId: item.blockId }));
@@ -679,7 +718,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     onCloseShare: () => setShareDialog(null),
     onToggleReplies: (blockKey) => {
       const item = itemOf(blockKey);
-      if (item && !item.remoteOnly) reply.toggle({ conversationId: item.conversationId, blockId: item.blockId });
+      if (item && (!item.remoteOnly || isGroupProjection(item))) reply.toggle({ conversationId: item.conversationId, blockId: item.blockId });
     },
     onRetryReplies: reply.retry,
     onReplyTo: reply.replyTo,

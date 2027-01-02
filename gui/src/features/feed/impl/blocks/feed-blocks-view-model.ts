@@ -35,6 +35,7 @@ export interface FeedItem {
   readonly canReply: boolean;
   readonly canUnpublish: boolean;
   readonly remoteOnly?: boolean;
+  readonly remoteSource?: 'group';
   readonly likeCount: number;
   readonly liked: boolean;
   readonly saved: boolean;
@@ -113,6 +114,7 @@ export interface FeedCardViewModel {
   readonly unread: boolean;
   readonly canUnpublish: boolean;
   readonly remoteOnly?: boolean;
+  readonly remoteSource?: 'group';
   readonly likeCount: number;
   readonly liked: boolean;
   readonly saved: boolean;
@@ -156,6 +158,7 @@ export interface FeedActions {
   readonly onRelatedVisible?: (eventId: string, visible: boolean) => void;
   readonly onTag?: (tag: string) => void;
   readonly onClearFilter?: () => void;
+  readonly onOpenComment?: (blockKey: string, messageId: string) => void;
   readonly onOpenSource?: (blockKey: string) => void;
   readonly onOpenBlock?: (blockKey: string) => void;
   readonly onToggleLike?: (blockKey: string) => void;
@@ -249,6 +252,10 @@ export function feedAvatarKeys(
   return [...keys];
 }
 
+export function isGroupProjection(item: Pick<FeedItem, 'conversationKind' | 'remoteOnly' | 'remoteSource'>): boolean {
+  return item.remoteOnly === true && item.remoteSource === 'group' && item.conversationKind === 'group';
+}
+
 export function toCardViewModel(item: FeedItem, context: CardContext): FeedCardViewModel {
   return {
     blockKey: feedBlockKey(item),
@@ -262,7 +269,8 @@ export function toCardViewModel(item: FeedItem, context: CardContext): FeedCardV
     message: item.message,
     tags: item.tags,
     unread: item.unread,
-    canUnpublish: item.canUnpublish,
+    canUnpublish: !item.remoteOnly && item.canUnpublish,
+    ...(isGroupProjection(item) ? { remoteSource: 'group' as const } : {}),
     ...(item.remoteOnly ? { remoteOnly: true } : {}),
     likeCount: item.likeCount,
     liked: item.liked,
@@ -271,7 +279,7 @@ export function toCardViewModel(item: FeedItem, context: CardContext): FeedCardV
     pending: context.pending ?? NO_PENDING,
     asLink: context.list === 'liked' || context.list === 'saved',
     targeted: context.targeted ?? false,
-    replies: item.remoteOnly ? null : context.replies ?? null,
+    replies: item.remoteOnly && !isGroupProjection(item) ? null : context.replies ?? null,
   };
 }
 

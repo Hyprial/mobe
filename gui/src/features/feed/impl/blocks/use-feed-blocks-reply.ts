@@ -58,6 +58,7 @@ interface ThreadState {
 
 export interface FeedReplyDeps {
   readonly draftScope?: string;
+  readonly accessScope?: string;
   readonly feed: FeedBlocksApi | undefined;
   readonly post: FeedReplyPort | undefined;
   readonly toast: (message: string) => void;
@@ -85,7 +86,7 @@ export function sentToast(item: FeedItem): string {
 }
 
 function composerFor(item: FeedItem, state: ComposerState, port: FeedReplyPort | undefined): FeedComposerViewModel | null {
-  if (port === undefined || item.conversationKind !== 'group') return null;
+  if (port === undefined || item.remoteOnly || item.conversationKind !== 'group') return null;
   if (!item.canReply) return { mode: 'not-member' };
   return { mode: 'open', replyTo: state.replyTo, draft: state.draft, busy: state.busy, notice: state.notice };
 }
@@ -115,9 +116,14 @@ function replyDrafts(scope?: string) {
   };
 }
 
-export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSent, draftScope }: FeedReplyDeps): FeedReplyController {
+export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSent, draftScope, accessScope }: FeedReplyDeps): FeedReplyController {
   const drafts = useMemo(() => replyDrafts(draftScope), [draftScope]);
   const [threads, setThreads] = useState<ReadonlyMap<string, ThreadState>>(new Map());
+  const activeScope = useRef(accessScope);
+  activeScope.current = accessScope;
+  useEffect(() => {
+    setThreads(current => current.size ? new Map() : current);
+  }, [accessScope]);
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
   const mounted = useRef(true);
@@ -142,7 +148,7 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     if (!feed) return;
     const blockKey = feedBlockKey(block);
     const outcome = await feed.replies({ conversationId: block.conversationId, blockId: block.blockId, limit: REPLIES_LIMIT });
-    if (!mounted.current) return;
+    if (!mounted.current || activeScope.current !== accessScope) return;
     if (outcome.status === 'method-refused') {
       notifyUnavailable('评论', { source: outcome.source, code: outcome.code });
       update(blockKey, (thread) => ({ ...thread, status: 'error', refused: true }));
@@ -151,7 +157,7 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     update(blockKey, (thread) => (outcome.status === 'ok'
       ? { ...thread, status: 'ready', replies: outcome.value.replies }
       : { ...thread, status: 'error' }));
-  }, [feed, notifyUnavailable, update]);
+  }, [accessScope, feed, notifyUnavailable, update]);
 
   const open = useCallback((block: FeedBlockRef, replyTo: ReplyTarget | null) => {
     const blockKey = feedBlockKey(block);
@@ -220,7 +226,7 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
           ...thread.composer, notice: outcome.status === 'unknown' ? FEED_COPY.replyUnknown : null,
         });
       }
-      if (!mounted.current) return;
+      if (!mounted.current || activeScope.current !== accessScope) return;
       if (outcome.status === 'accepted') {
         update(blockKey, (current) => ({ ...current, composer: EMPTY_COMPOSER }));
         toast(sentToast(target));
@@ -236,7 +242,7 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
       const notice = outcome.status === 'unknown' ? FEED_COPY.replyUnknown : (outcome.notice ?? FEED_COPY.writeFailed);
       update(blockKey, (current) => ({ ...current, composer: { ...current.composer, busy: false, notice } }));
     });
-  }, [drafts, load, notifyUnavailable, onSent, port, toast, update]);
+  }, [accessScope, drafts, load, notifyUnavailable, onSent, port, toast, update]);
 
   const repliesFor = useCallback((target: FeedItem, items: FeedRepliesViewModel['items']): FeedRepliesViewModel | null => {
     const thread = threads.get(feedBlockKey(target));

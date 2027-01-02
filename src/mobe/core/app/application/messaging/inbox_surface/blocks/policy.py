@@ -165,6 +165,9 @@ def mutate_overlay(
     except (RecordUnavailable, StorageError) as error:
         raise write_refused(error, _block_unavailable()) from None
     notify_history(app, conversation_id, reset=True)
+    exchange = getattr(getattr(app, "_direct_messages", None), "groups", None)
+    if exchange is not None and is_group_id_segment(conversation_id):
+        exchange.changed.set()
 
 
 def read_overlays(app: Any, conversation_id: str) -> BlockOverlays:
@@ -253,6 +256,8 @@ def load_member_block(
         )
         if block is None:
             raise DaemonRequestError(ipc_errors.BLOCK_NOT_FOUND, "this conversation has no block with this id", {"conversationId": conversation_id, "blockId": block_id})
+        if read.projected_joins is not None:
+            raise not_authorized("projected group blocks are read-only")
         return MemberBlockContext(block, read.overlays, member.manager, member.joined_at_ms, member.kind == "user", state, read.entries)
     members, blocks, overlays = load_direct(app, conversation_id, caller_subject)
     if caller_id is None or caller_id not in members:

@@ -1,0 +1,83 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { FeedBlockView } from '../../../../../src/features/feed/impl/blocks/view/FeedBlockView';
+import { GROUP_ID, RELEASE_BLOCK, RELEASE_KEY, RELEASE_REF, holdBack, renderFeed } from './feed-blocks-harness';
+
+const selection = { scenario: 'success' as const, cases: { 'feed.blocks.list': 'guest-group' } };
+
+it('keeps group reading, sharing and personal actions while denying publisher actions', async () => {
+  const view = await renderFeed({ selection, withReply: true });
+  await view.settled();
+  const shown = render(<FeedBlockView {...view.current()} />);
+  expect(screen.getByText('同群只读')).toBeVisible();
+  expect(screen.queryByText('请在原设备上操作')).toBeNull();
+  expect(screen.queryByText('喜欢')).toBeNull();
+  expect(screen.queryByText('下架')).toBeNull();
+  fireEvent.click(screen.getByText('查看对话'));
+  expect(view.effects.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID, focusMessageId: RELEASE_BLOCK.blockId });
+  fireEvent.click(screen.getByText('分享'));
+  expect(view.current().model.shareDialog?.link).toBe(RELEASE_REF);
+  fireEvent.click(screen.getByText('收藏'));
+  fireEvent.click(screen.getByRole('button', { name: /^评论/ }));
+  await waitFor(() => expect(view.current().model.cards[0].replies?.status).toBe('ready'));
+  shown.rerender(<FeedBlockView {...view.current()} />);
+  expect(screen.queryByText('只有来源群成员可以续写。')).toBeNull();
+  expect(screen.queryByText('回复')).toBeNull();
+  expect(screen.queryByLabelText('续写这段对话')).toBeNull();
+  const reply = view.current().model.cards[0].replies!.items[0];
+  fireEvent.click(screen.getAllByRole('button', { name: /查看原消息/ })[0]);
+  expect(view.effects.navigate).toHaveBeenLastCalledWith({ page: 'chat', conversationId: GROUP_ID, focusMessageId: reply.messageId });
+  act(() => {
+    view.current().actions.onToggleLike?.(RELEASE_KEY);
+    view.current().actions.onUnpublish?.(RELEASE_KEY);
+    view.current().actions.onSubmitReply?.(RELEASE_KEY);
+  });
+  expect(view.calls.filter(c => c.method === 'feed.blocks.save.set')).toHaveLength(1);
+  expect(view.calls.some(c => /like.set|blocks.publish|conversations.post/.test(c.method))).toBe(false);
+});
+
+it('distinguishes pending group confirmation from a complete filtered list', async () => {
+  const view = await renderFeed({ selection: { scenario: 'success' as const, cases: { 'feed.blocks.list': 'pending-group' } } });
+  await view.settled();
+  render(<FeedBlockView {...view.current()} />);
+  expect(screen.getByText('部分动态尚未同步')).toBeVisible();
+  expect(screen.getByRole('button', { name: '重试' })).toBeVisible();
+  expect(view.current().model.cards).toHaveLength(1);
+});
+
+it('withdraws the card, open share and replies on a group change and discards the old request', async () => {
+  const gate = holdBack();
+  let changed = () => {};
+  const stop = vi.fn();
+  const watchGroupList = (notify: () => void) => { changed = notify; return stop; };
+  const view = await renderFeed({ selection, wrap: base => ({
+    ...base,
+    replies: async request => { await gate.gate; return base.replies(request); },
+  }) }, { watchGroupList });
+  await view.settled();
+  act(() => {
+    view.current().actions.onToggleReplies?.(RELEASE_KEY);
+    view.current().actions.onShare?.(RELEASE_KEY);
+  });
+  expect(view.current().model.shareDialog?.link).toBe(RELEASE_REF);
+  act(() => changed());
+  expect(view.current().model.shareDialog).toBeNull();
+  await view.settled();
+  await gate.open();
+  expect(view.calls.filter(c => c.method === 'feed.blocks.list')).toHaveLength(2);
+  expect(view.current().model.cards[0].replies).toBeNull();
+  view.hook.unmount();
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+it('discards a late clipboard failure after changing accounts even with the same card id', async () => {
+  const gate = holdBack();
+  const clipboard = { writeText: async () => { await gate.gate; throw new Error('denied'); } };
+  const view = await renderFeed({ selection, without: ['feed.blocks.recover'] }, { clipboard, draftOwner: 'A' });
+  await view.settled();
+  act(() => view.current().actions.onShare?.(RELEASE_KEY));
+  view.rerender({ draftOwner: 'B' });
+  await view.settled();
+  await gate.open();
+  expect(view.current().model.shareDialog).toBeNull();
+});

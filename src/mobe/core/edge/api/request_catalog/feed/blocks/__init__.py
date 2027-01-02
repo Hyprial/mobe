@@ -41,6 +41,7 @@ from ...daemon.declared import (
     COUNT,
     CURSOR,
     LIMIT,
+    NEXT_CURSOR,
     PARTY,
     STRING,
     UNAVAILABLE_ERROR,
@@ -63,6 +64,9 @@ REF = {"type": "string", "pattern": r"^mobe://feed/[cg]\.[a-z2-7]{26}/[^\s/]+$"}
 BLOCK_REF = obj(conversationId=CONVERSATION_ID, blockId=STRING)
 
 FEED_ITEM = obj(
+    "remoteOnly", "remoteSource",
+    remoteOnly={"type": "boolean"},
+    remoteSource={"enum": ["group"]},
     conversationId=CONVERSATION_ID,
     blockId=STRING,
     ref=REF,
@@ -204,7 +208,7 @@ PUBLISH_SPEC = MethodSpec(
 LIST_SPEC = _live_spec(
     "feed.blocks.list",
     _LIST_PARAMS,
-    page("items", FEED_ITEM, total=COUNT),
+    obj("partial", items={"type": "array", "items": FEED_ITEM}, nextCursor=NEXT_CURSOR, total=COUNT, partial={"type": "boolean"}),
     (NOT_FOUND, NOT_MEMBER, ORG_NOT_JOINED),
 )
 RECOVER_SPEC = _live_spec(
@@ -216,8 +220,7 @@ RECOVER_SPEC = _live_spec(
     ),
     page(
         "items",
-        obj("likeCount", "liked", "saved", "replyCount", "unread",
-            **FEED_ITEM["properties"], remoteOnly={"type": "boolean"}),
+        obj("likeCount", "liked", "saved", "replyCount", "unread", "remoteSource", **FEED_ITEM["properties"]),
         total=nullable(COUNT),
         ticket=STRING,
         state={"enum": ["syncing", "complete", "partial", "unpaired"]},
@@ -235,7 +238,7 @@ LIKE_SET_SPEC = _live_spec(
     "feed.blocks.like.set",
     _identity_params(conversationId=CONVERSATION_ID, blockId=STRING, liked={"type": "boolean"}),
     obj(conversationId=CONVERSATION_ID, blockId=STRING, liked={"type": "boolean"}, likeCount=COUNT),
-    (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND_ERROR),
+    (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND_ERROR, NOT_AUTHORIZED),
     mutates=True,
 )
 SAVE_SET_SPEC = _live_spec(

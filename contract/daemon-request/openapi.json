@@ -53557,6 +53557,14 @@
                           "pattern": "^mobe://feed/[cg]\\.[a-z2-7]{26}/[^\\s/]+$",
                           "type": "string"
                         },
+                        "remoteOnly": {
+                          "type": "boolean"
+                        },
+                        "remoteSource": {
+                          "enum": [
+                            "group"
+                          ]
+                        },
                         "replyCount": {
                           "minimum": 0,
                           "type": "integer"
@@ -54604,6 +54612,22 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "SUBMIT_OUTCOME_UNKNOWN"
                         },
                         "data": {
@@ -54762,6 +54786,13 @@
                     "tag": "design"
                   }
                 },
+                "guest-group": {
+                  "description": "a confirmed publication in a shared root group",
+                  "summary": "guest-group",
+                  "value": {
+                    "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                  }
+                },
                 "liked": {
                   "description": "the published recap blocks alice likes",
                   "summary": "liked",
@@ -54781,6 +54812,13 @@
                   "summary": "not-joined",
                   "value": {
                     "org": "group-other"
+                  }
+                },
+                "pending-group": {
+                  "description": "another group is awaiting publication confirmation",
+                  "summary": "pending-group",
+                  "value": {
+                    "list": "all"
                   }
                 },
                 "saved": {
@@ -54805,6 +54843,12 @@
                 "examples": [
                   {
                     "limit": 20,
+                    "list": "all"
+                  },
+                  {
+                    "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                  },
+                  {
                     "list": "all"
                   },
                   {
@@ -54954,6 +54998,86 @@
                       ],
                       "nextCursor": null,
                       "total": 2
+                    },
+                    {
+                      "items": [
+                        {
+                          "author": {
+                            "displayName": "worker",
+                            "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                            "kind": "agent"
+                          },
+                          "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                          "canReply": false,
+                          "canUnpublish": false,
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "conversationKind": "group",
+                          "conversationTitle": "release",
+                          "createdAtMs": 1790000360000,
+                          "editedAtMs": 1790000362000,
+                          "likeCount": 0,
+                          "liked": false,
+                          "message": "worker cut the release branch and is tagging it at alice's request.",
+                          "org": "group-mobe-dev",
+                          "publishedAtMs": 1790000365000,
+                          "publishedBy": {
+                            "displayName": "alice",
+                            "id": "user:alice",
+                            "kind": "user"
+                          },
+                          "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                          "remoteOnly": true,
+                          "remoteSource": "group",
+                          "replyCount": 1,
+                          "saved": false,
+                          "tags": [
+                            "release",
+                            "tagging"
+                          ],
+                          "unread": false
+                        }
+                      ],
+                      "nextCursor": null,
+                      "total": 1
+                    },
+                    {
+                      "items": [
+                        {
+                          "author": {
+                            "displayName": "worker",
+                            "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                            "kind": "agent"
+                          },
+                          "blockId": "recap-direct-design-01",
+                          "canReply": true,
+                          "canUnpublish": true,
+                          "conversationId": "c.conversationoneaaaaaaaaaaa",
+                          "conversationKind": "direct",
+                          "conversationTitle": null,
+                          "createdAtMs": 1790000950000,
+                          "editedAtMs": null,
+                          "likeCount": 0,
+                          "liked": false,
+                          "message": "worker drafted the settings page layout and split it into three sections.",
+                          "org": null,
+                          "publishedAtMs": 1790000960000,
+                          "publishedBy": {
+                            "displayName": "alice",
+                            "id": "user:alice",
+                            "kind": "user"
+                          },
+                          "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
+                          "replyCount": 0,
+                          "saved": true,
+                          "tags": [
+                            "design"
+                          ],
+                          "unread": true
+                        }
+                      ],
+                      "nextCursor": null,
+                      "partial": true,
+                      "total": 1
                     },
                     {
                       "items": [
@@ -55250,6 +55374,14 @@
                             "pattern": "^mobe://feed/[cg]\\.[a-z2-7]{26}/[^\\s/]+$",
                             "type": "string"
                           },
+                          "remoteOnly": {
+                            "type": "boolean"
+                          },
+                          "remoteSource": {
+                            "enum": [
+                              "group"
+                            ]
+                          },
                           "replyCount": {
                             "minimum": 0,
                             "type": "integer"
@@ -55304,6 +55436,9 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "partial": {
+                      "type": "boolean"
                     },
                     "total": {
                       "minimum": 0,
@@ -55743,6 +55878,102 @@
               ],
               "nextCursor": null,
               "total": 2
+            }
+          },
+          {
+            "description": "a confirmed publication in a shared root group",
+            "kind": "success",
+            "name": "guest-group",
+            "params": {
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+            },
+            "result": {
+              "items": [
+                {
+                  "author": {
+                    "displayName": "worker",
+                    "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "kind": "agent"
+                  },
+                  "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                  "canReply": false,
+                  "canUnpublish": false,
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "conversationKind": "group",
+                  "conversationTitle": "release",
+                  "createdAtMs": 1790000360000,
+                  "editedAtMs": 1790000362000,
+                  "likeCount": 0,
+                  "liked": false,
+                  "message": "worker cut the release branch and is tagging it at alice's request.",
+                  "org": "group-mobe-dev",
+                  "publishedAtMs": 1790000365000,
+                  "publishedBy": {
+                    "displayName": "alice",
+                    "id": "user:alice",
+                    "kind": "user"
+                  },
+                  "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                  "remoteOnly": true,
+                  "remoteSource": "group",
+                  "replyCount": 1,
+                  "saved": false,
+                  "tags": [
+                    "release",
+                    "tagging"
+                  ],
+                  "unread": false
+                }
+              ],
+              "nextCursor": null,
+              "total": 1
+            }
+          },
+          {
+            "description": "another group is awaiting publication confirmation",
+            "kind": "success",
+            "name": "pending-group",
+            "params": {
+              "list": "all"
+            },
+            "result": {
+              "items": [
+                {
+                  "author": {
+                    "displayName": "worker",
+                    "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                    "kind": "agent"
+                  },
+                  "blockId": "recap-direct-design-01",
+                  "canReply": true,
+                  "canUnpublish": true,
+                  "conversationId": "c.conversationoneaaaaaaaaaaa",
+                  "conversationKind": "direct",
+                  "conversationTitle": null,
+                  "createdAtMs": 1790000950000,
+                  "editedAtMs": null,
+                  "likeCount": 0,
+                  "liked": false,
+                  "message": "worker drafted the settings page layout and split it into three sections.",
+                  "org": null,
+                  "publishedAtMs": 1790000960000,
+                  "publishedBy": {
+                    "displayName": "alice",
+                    "id": "user:alice",
+                    "kind": "user"
+                  },
+                  "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
+                  "replyCount": 0,
+                  "saved": true,
+                  "tags": [
+                    "design"
+                  ],
+                  "unread": true
+                }
+              ],
+              "nextCursor": null,
+              "partial": true,
+              "total": 1
             }
           },
           {
@@ -57583,6 +57814,11 @@
                           },
                           "remoteOnly": {
                             "type": "boolean"
+                          },
+                          "remoteSource": {
+                            "enum": [
+                              "group"
+                            ]
                           },
                           "replyCount": {
                             "minimum": 0,
@@ -170051,6 +170287,14 @@
                 "pattern": "^mobe://feed/[cg]\\.[a-z2-7]{26}/[^\\s/]+$",
                 "type": "string"
               },
+              "remoteOnly": {
+                "type": "boolean"
+              },
+              "remoteSource": {
+                "enum": [
+                  "group"
+                ]
+              },
               "replyCount": {
                 "minimum": 0,
                 "type": "integer"
@@ -170435,6 +170679,11 @@
             "type": "object"
           },
           "description": "this conversation has no block with this id"
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "the caller is not authorized for this block operation"
         },
         {
           "code": "SUBMIT_OUTCOME_UNKNOWN",
@@ -171010,6 +171259,14 @@
                   "pattern": "^mobe://feed/[cg]\\.[a-z2-7]{26}/[^\\s/]+$",
                   "type": "string"
                 },
+                "remoteOnly": {
+                  "type": "boolean"
+                },
+                "remoteSource": {
+                  "enum": [
+                    "group"
+                  ]
+                },
                 "replyCount": {
                   "minimum": 0,
                   "type": "integer"
@@ -171064,6 +171321,9 @@
               "string",
               "null"
             ]
+          },
+          "partial": {
+            "type": "boolean"
           },
           "total": {
             "minimum": 0,
@@ -171157,6 +171417,102 @@
             ],
             "nextCursor": null,
             "total": 2
+          }
+        },
+        {
+          "description": "a confirmed publication in a shared root group",
+          "kind": "success",
+          "name": "guest-group",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          "result": {
+            "items": [
+              {
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "canReply": false,
+                "canUnpublish": false,
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "conversationKind": "group",
+                "conversationTitle": "release",
+                "createdAtMs": 1790000360000,
+                "editedAtMs": 1790000362000,
+                "likeCount": 0,
+                "liked": false,
+                "message": "worker cut the release branch and is tagging it at alice's request.",
+                "org": "group-mobe-dev",
+                "publishedAtMs": 1790000365000,
+                "publishedBy": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "remoteOnly": true,
+                "remoteSource": "group",
+                "replyCount": 1,
+                "saved": false,
+                "tags": [
+                  "release",
+                  "tagging"
+                ],
+                "unread": false
+              }
+            ],
+            "nextCursor": null,
+            "total": 1
+          }
+        },
+        {
+          "description": "another group is awaiting publication confirmation",
+          "kind": "success",
+          "name": "pending-group",
+          "params": {
+            "list": "all"
+          },
+          "result": {
+            "items": [
+              {
+                "author": {
+                  "displayName": "worker",
+                  "id": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "kind": "agent"
+                },
+                "blockId": "recap-direct-design-01",
+                "canReply": true,
+                "canUnpublish": true,
+                "conversationId": "c.conversationoneaaaaaaaaaaa",
+                "conversationKind": "direct",
+                "conversationTitle": null,
+                "createdAtMs": 1790000950000,
+                "editedAtMs": null,
+                "likeCount": 0,
+                "liked": false,
+                "message": "worker drafted the settings page layout and split it into three sections.",
+                "org": null,
+                "publishedAtMs": 1790000960000,
+                "publishedBy": {
+                  "displayName": "alice",
+                  "id": "user:alice",
+                  "kind": "user"
+                },
+                "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
+                "replyCount": 0,
+                "saved": true,
+                "tags": [
+                  "design"
+                ],
+                "unread": true
+              }
+            ],
+            "nextCursor": null,
+            "partial": true,
+            "total": 1
           }
         },
         {
@@ -172598,6 +172954,11 @@
                 },
                 "remoteOnly": {
                   "type": "boolean"
+                },
+                "remoteSource": {
+                  "enum": [
+                    "group"
+                  ]
                 },
                 "replyCount": {
                   "minimum": 0,

@@ -12,7 +12,7 @@ import time
 from mobe.core.domain.messaging.interface import RecordUnavailable
 from mobe.core.runtime.ports import StorageError
 from mobe.core.runtime.ports.interface import HandoffError
-from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors
+from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, is_group_id_segment
 
 from .index import decode_cursor, encode_cursor, parse_feed_ref
 
@@ -36,15 +36,17 @@ def _local(service, identity, origin):
     params = {**identity, "limit": 100}
     items = {}
     cursors = set()
+    partial = False
     while True:
-        result = service.list_feed(params, trusted_origin=origin, method="feed.blocks.list")
+        result, admissions = service.list_with_admissions(params, trusted_origin=origin, method="feed.blocks.list")
+        partial |= result.get("partial", False)
         for row in result["items"]:
             items[_key(row)] = row
         cursor = result["nextCursor"]
         if cursor is None:
             if len(items) != result["total"]:
                 raise RecordUnavailable("feed-source-changed")
-            return items
+            return items, partial, admissions
         if cursor in cursors:
             raise RecordUnavailable("feed-pagination-loop")
         cursors.add(cursor)
@@ -59,11 +61,13 @@ def export_pages(app, peer, *, allowed):
         raise HandoffError("missing owner")
     service = feed_service_for(app)
     identity = {"from": canonical_user_uri(owner)}
-    items = _local(service, identity, None)
+    items, _, _ = _local(service, identity, None)
     checks = {}
     versions = {}
     rows = []
     for key, item in items.items():
+        if item.get("remoteOnly"):
+            continue
         cid, bid = key
         version = service._blocks.doc_version(cid)
         if not version or versions.setdefault(cid, version) != version:
@@ -76,14 +80,19 @@ def export_pages(app, peer, *, allowed):
                 continue
         view = service.get_item({**identity, "conversationId": cid, "blockId": bid},
                                 trusted_origin=None, method="feed.blocks.get")["item"]
-        if _content(view) != _content(item):
+        if view.get("remoteOnly") or _content(view) != _content(item):
             raise HandoffError("feed changed during read")
         rows.append(_content(view))
         if len(rows) > _MAX_ITEMS:
             raise HandoffError("owner feed exceeds bounded read")
     if owner != app._bound_inbox_uid() or any(service._blocks.doc_version(cid) != v for cid, v in versions.items()):
         raise HandoffError("stale owner feed")
-    return [{"items": rows[i:i + 20]} for i in range(0, len(rows), 20)] or [{"items": []}]
+    pages = []
+    for offset in range(0, len(rows), 20):
+        items = rows[offset:offset + 20]
+        sourced = sorted({row["conversationId"] for row in items if row["conversationKind"] == "group"})
+        pages.append({"items": items, "localGroups": sourced})
+    return pages or [{"items": []}]
 
 
 def _verified_rows(pages, peer, allowed):
@@ -92,6 +101,10 @@ def _verified_rows(pages, peer, allowed):
         items = page["items"]
         if not isinstance(items, list) or len(items) > 20:
             raise HandoffError("invalid page")
+        sourced = page.get("localGroups", [])
+        if (not isinstance(sourced, list) or len(sourced) > len(items)
+                or any(not isinstance(cid, str) or not is_group_id_segment(cid) for cid in sourced)):
+            raise HandoffError("invalid group sources")
         for raw in items:
             row = _content(raw)
             if set(raw) != set(_FIELDS) or parse_feed_ref(row["ref"]) != _key(row):
@@ -104,6 +117,10 @@ def _verified_rows(pages, peer, allowed):
                     checks[org] = allowed(org, peer)
                 if not checks[org]:
                     continue
+            if is_group_id_segment(row["conversationId"]):
+                if row["conversationKind"] != "group":
+                    raise HandoffError("invalid group item")
+                row["localGroup"] = row["conversationId"] in sourced
             yield row
 
 
@@ -202,20 +219,31 @@ class FeedReads:
 
 
 def _merge(service, local, read, reader):
-    result = {k: {**item, "remoteOnly": False} for k, item in local.items()}
+    result = {k: {"remoteOnly": False, **item} for k, item in local.items()}
     conflicts = set()
     local_views = {}
-    for row in read.rows:
+    for source in read.rows:
+        row = _content(source)
         key = _key(row)
         if key in conflicts:
             continue
         existing = result.get(key)
         if existing is not None:
+            if existing.get("remoteSource") == "group":
+                if _content(existing) != row:
+                    conflicts.add(key)
+                continue
             if _content(existing) != row:
                 conflicts.add(key)
                 del result[key]
             continue
         cid, bid = key
+        if is_group_id_segment(cid):
+            from mobe.core.app.application.messaging.inbox_surface.groups import has_remote_membership
+
+            if not source.get("localGroup") or has_remote_membership(service._app, cid):
+                conflicts.add(key)
+                continue
         if service._blocks.doc_version(cid) is not None:
             if cid not in local_views:
                 try:
@@ -226,7 +254,7 @@ def _merge(service, local, read, reader):
                     view = None
                 local_views[cid] = view
             view = local_views[cid]
-            if view is None or view.org != row["org"] or any(
+            if view is None or view.remote_group or view.org != row["org"] or any(
                 (item.get("blockId") or item.get("messageId")) == bid for item in view.entries
             ):
                 continue
@@ -252,10 +280,12 @@ def recover(app, params, origin):
         from .service import _org_not_joined
 
         raise _org_not_joined(filters["org"])
-    local = _local(service, identity, origin)
     reads = getattr(getattr(app, "_owner_device_endpoint", None), "feed_reads", None)
     read = reads.request(params.get("ticket")) if reads else _Read("local", "unpaired")
+    local, partial, admissions = _local(service, identity, origin)
     result, state = _merge(service, local, read, reader)
+    if partial:
+        state = "partial"
     rows = [
         row for row in result.values()
         if all(value is None or (value in row["tags"] if name == "tag" else row[name] == value)
@@ -263,7 +293,8 @@ def recover(app, params, origin):
     ]
     rows.sort(key=lambda row: (-row["publishedAtMs"], *_key(row)))
     digest = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
-    scope = {"viewer": caller.subject, "ticket": read.ticket, "filters": filters, "digest": digest}
+    scope = {"viewer": caller.subject, "ticket": read.ticket, "filters": filters, "digest": digest,
+             "admissions": admissions}
     pos = 0
     if params.get("cursor"):
         pos = decode_cursor(params["cursor"], scope=scope).get("offset")

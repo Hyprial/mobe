@@ -190,6 +190,9 @@ def _viewer_read(app: Any, log: GroupLog, cid: str, viewer: str | None, *, compl
         read, state = _existing_read(log, cid, complete=complete)
         if not read.permits_reader(viewer):
             raise _not_member(cid, reason=_removal_reason(app, read, viewer))
+        exchange = getattr(log, "exchange", None)
+        if read.projected_joins is not None and getattr(exchange, "publications", None) is not None:
+            read = exchange.publications.for_reader(cid, read, viewer)
         return read, state
     except DaemonRequestError as error:
         if error.code != ipc_errors.CONVERSATION_NOT_FOUND or viewer != owner_member_id(app):
@@ -429,6 +432,22 @@ def _detail(group_id: str, read: GroupRead, member: GroupMember, can_manage: boo
             "self": member.member_id, "canManageMembers": can_manage}
 
 
+def has_remote_membership(app: Any, cid: str) -> bool:
+    """A paired device may never fill in a guest group, including a past admission."""
+    from .remote.leave import store
+
+    exchange = getattr(getattr(app, "_direct_messages", None), "groups", None)
+    if exchange is not None and cid in exchange.current():
+        return True
+    if not getattr(app, "state_dir", None):
+        return False
+    try:
+        with store.connection(app) as db:
+            return store.fact(db, cid) is not None or store.get(db, cid) is not None
+    except store.Unavailable:
+        return True
+
+
 def published_group(
     app: Any, params: dict[str, Any], *, trusted_origin: str | None, document_org: str | None,
 ) -> tuple[dict[str, Any], str | None, frozenset[str] | None]:
@@ -443,19 +462,24 @@ def published_group(
     manager = member.manager and read.group_id is None and caller == state.created_by
     if pinned is None:
         return _detail(cid, read, member, manager and _can_manage(app, read)), document_org, None
-    source = seats.authority_space(app, root, pinned)
+    if read.projected_joins is not None:
+        from .history import projected_history
+
+        detail = _detail(cid, read, member, False)
+        detail["remoteSource"] = "group"
+        if not read.publication_origin or document_org not in (None, read.publication_origin[0]):
+            return detail, None, frozenset()
+        org, version = read.publication_origin
+        detail["publicationVersion"] = version
+        detail["entries"] = projected_history(read, member.member_id)
+        return detail, org, frozenset(read.overlays.publishes)
+    source = seats.publication_source(app, read, document_org)
     if source is None:
         return _detail(cid, read, member, False), None, frozenset()
-    org, space_id = source
-    directory = app._conversation_placement.org_spaces().get(org)
-    if directory is None or directory.space_id != space_id or document_org not in (None, org):
-        return _detail(cid, read, member, False), None, frozenset()
-    first = root.first_admission
-    if not first or first.writer != root.root_writer or first.sender != state.created_by:
-        return _detail(cid, read, member, False), None, frozenset()
+    org, admission = source
     eligible = frozenset(
         row.entry_id for row in read.for_member(member.member_id).entries
-        if row.kind == "recap" and row.recap_admission == first.entry_id
+        if row.kind == "recap" and row.recap_admission == admission
     )
     return _detail(cid, read, member, manager), org, eligible
 

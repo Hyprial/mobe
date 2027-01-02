@@ -102,6 +102,7 @@ function FeedPage({ ctx, route, org }: { readonly ctx: FeedContext; readonly rou
     feed,
     draftOwner: ctx.state.sessionIdentity,
     restrictedGroups: useRestrictedGroups(ctx.capabilities),
+    watchGroupList: ctx.capabilities.watchGroupList,
     avatar: ctx.ports?.avatar,
     reply: ctx.capabilities.groupPost,
     route,

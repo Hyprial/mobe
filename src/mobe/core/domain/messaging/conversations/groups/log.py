@@ -56,6 +56,7 @@ class GroupRead:
     member_results: tuple[tuple[str, str], ...] = ()
     received_order: tuple[int, str] | None = field(default=None, compare=False)
     left_out: tuple[tuple[int, str], ...] = ()
+    publication_origin: tuple[str, str] | None = None
 
     @property
     def newest_order(self) -> tuple[int, str]:
