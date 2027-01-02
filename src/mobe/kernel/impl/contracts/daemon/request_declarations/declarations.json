@@ -7483,6 +7483,7 @@
        "id": "user:alice",
        "kind": "user"
       },
+      "publishedVersionMs": 1790000365000,
       "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
       "replyCount": 1,
       "saved": false,
@@ -7528,6 +7529,7 @@
        "id": "user:alice",
        "kind": "user"
       },
+      "publishedVersionMs": 1790000960000,
       "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
       "replyCount": 0,
       "saved": true,
@@ -7687,6 +7689,7 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000960000,
        "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
        "replyCount": 0,
        "saved": true,
@@ -7720,6 +7723,7 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000365000,
        "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
        "replyCount": 1,
        "saved": false,
@@ -7768,6 +7772,7 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000365000,
        "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
        "replyCount": 1,
        "saved": false,
@@ -7816,6 +7821,7 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000960000,
        "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
        "replyCount": 0,
        "saved": true,
@@ -7865,6 +7871,7 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000960000,
        "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
        "replyCount": 0,
        "saved": true,
@@ -7914,6 +7921,7 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000365000,
        "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
        "replyCount": 1,
        "saved": false,
@@ -8191,6 +8199,7 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000960000,
        "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
        "remoteOnly": false,
        "replyCount": 0,
@@ -8225,6 +8234,7 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000365000,
        "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
        "remoteOnly": false,
        "replyCount": 1,
@@ -52555,6 +52565,10 @@
         ],
         "type": "object"
        },
+       "publishedVersionMs": {
+        "minimum": 0,
+        "type": "integer"
+       },
        "ref": {
         "pattern": "^mobe://feed/[cg]\\.[a-z2-7]{26}/[^\\s/]+$",
         "type": "string"
@@ -52626,6 +52640,7 @@
        "org",
        "publishedAtMs",
        "publishedBy",
+       "publishedVersionMs",
        "ref",
        "replyCount",
        "saved",
@@ -53328,6 +53343,10 @@
          ],
          "type": "object"
         },
+        "publishedVersionMs": {
+         "minimum": 0,
+         "type": "integer"
+        },
         "ref": {
          "pattern": "^mobe://feed/[cg]\\.[a-z2-7]{26}/[^\\s/]+$",
          "type": "string"
@@ -53399,6 +53418,7 @@
         "org",
         "publishedAtMs",
         "publishedBy",
+        "publishedVersionMs",
         "ref",
         "replyCount",
         "saved",
@@ -54500,6 +54520,10 @@
          ],
          "type": "object"
         },
+        "publishedVersionMs": {
+         "minimum": 0,
+         "type": "integer"
+        },
         "ref": {
          "pattern": "^mobe://feed/[cg]\\.[a-z2-7]{26}/[^\\s/]+$",
          "type": "string"
@@ -54572,6 +54596,7 @@
         "org",
         "publishedAtMs",
         "publishedBy",
+        "publishedVersionMs",
         "ref",
         "remoteOnly",
         "sourceMessage",
