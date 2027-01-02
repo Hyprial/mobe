@@ -103,7 +103,7 @@ def _assert_runtime_inbox_composition(tree: ast.Module) -> None:
         assert len(found) == 1
         return found[0]
 
-    def method(owner: ast.ClassDef, name: str) -> ast.FunctionDef:
+    def method(owner: ast.ClassDef | ast.FunctionDef, name: str) -> ast.FunctionDef:
         found = [node for node in owner.body if isinstance(node, ast.FunctionDef) and node.name == name]
         assert len(found) == 1
         return found[0]
@@ -160,16 +160,31 @@ def _assert_runtime_inbox_composition(tree: ast.Module) -> None:
     assert arguments["actor_mode"].value is True
     retained = [node for node in ast.walk(bridge_method) if isinstance(node, ast.Assign)
                 and any(ast.unparse(target) == 'self._inbox' for target in node.targets)]
-    # Normal adoption and the failure-path retain_runtime_composition closure
-    # both retain the same facade on this one application state host.
-    assert len(retained) == 2 and all(ast.unparse(node.value) == 'graph.inbox' for node in retained)
+    retain = method(bridge_method, 'retain_runtime_composition')
+    assert len(retained) == 1 and retained[0] in retain.body
+    assert ast.unparse(retained[0].value) == 'graph.inbox'
+    assert not retain.decorator_list and not any(isinstance(node, (ast.Return, ast.Raise, ast.Yield, ast.YieldFrom))
+                                                for node in ast.walk(retain))
+    body = bridge_method.body
+    protected = [node for node in body if isinstance(node, ast.Try)
+                 and any(ast.unparse(step) == 'graph.recovery = runtime.start()' for step in node.body)]
+    assert len(protected) == 1 and len(protected[0].handlers) == 1
+    handler = protected[0].handlers[0]
+    assert isinstance(handler.type, ast.Name) and handler.type.id == 'BaseException'
+    assert handler.body and ast.unparse(handler.body[0]) == 'retain_runtime_composition()'
+    hosts = [i for i, node in enumerate(body) if isinstance(node, ast.Assign)
+             and any(ast.unparse(target) == 'fetch_receipts_host' for target in node.targets)]
+    assert len(hosts) == 1 and body.index(protected[0]) < hosts[0] - 1
+    assert ast.unparse(body[hosts[0] - 1]) == 'retain_runtime_composition()'
 
 
 def test_event_bridge_is_composed_with_the_inbox_facade_in_actor_mode() -> None:
     _assert_runtime_inbox_composition(_tree())
 
 
-@pytest.mark.parametrize("replacement", ("raw_coordinator", "legacy_mode", 'graph_raw_coordinator', 'state_host_bypass'))
+@pytest.mark.parametrize("replacement", (
+    "raw_coordinator", "legacy_mode", 'graph_raw_coordinator', 'state_host_bypass', 'missing_adoption', 'missing_rollback',
+))
 def test_runtime_inbox_composition_guard_rejects_owner_bypass(replacement: str) -> None:
     tree = _tree()
     bridge = next(
@@ -187,6 +202,14 @@ def test_runtime_inbox_composition_guard_rejects_owner_bypass(replacement: str) 
         graph = next(node for node in ast.walk(tree) if isinstance(node, ast.Call)
                      and isinstance(node.func, ast.Name) and node.func.id == '_StartupGraph')
         next(item for item in graph.keywords if item.arg == 'inbox').value = ast.Name(id='inbox_coordinator', ctx=ast.Load())
+    elif replacement in {'missing_adoption', 'missing_rollback'}:
+        method = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
+                      and node.name == '_startup_compose_runtime_bridge')
+        calls = [node for node in ast.walk(method) if isinstance(node, ast.Expr)
+                 and ast.unparse(node) == 'retain_runtime_composition()']
+        assert len(calls) == 2
+        target = next(node for node in calls if (node in method.body) == (replacement == 'missing_adoption'))
+        target.value = ast.Constant(value=None)
     elif replacement == 'state_host_bypass':
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign) and any(ast.unparse(target) == 'self._inbox' for target in node.targets):

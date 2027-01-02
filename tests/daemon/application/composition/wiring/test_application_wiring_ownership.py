@@ -50,8 +50,8 @@ def application(tmp_path, own_daemon_application):
     ))
 
 
-def _start_native_runtime(application, monkeypatch):
-    """Execute the real graph with a real home lease and guarded native transport."""
+def _guard_native_transport(application, monkeypatch):
+    """Restrict both embedded startup paths to isolated native loopback sessions."""
     application.network_isolated = True
     application.zenoh_connect = ()
     with socket.socket() as reservation:
@@ -71,11 +71,120 @@ def _start_native_runtime(application, monkeypatch):
         return native_build(config, **options)
 
     monkeypatch.setattr(endpoints_module, "build_native_transport", guarded_build)
+
+
+def _start_native_runtime(application, monkeypatch):
+    _guard_native_transport(application, monkeypatch)
     application._home_guard.claim()
     application._migrate_logs_at_startup()
     application._startup_step(
         application._start_runtime, DaemonStartupPhase.ACTOR_RUNTIME,
     )
+
+
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+@pytest.mark.parametrize("failure_site", ["phase-end", "open-result", "orgfs-bind", "publisher"])
+def test_run_rolls_back_open_transport_before_fixture_cleanup(application, monkeypatch, impl, failure_site):
+    from traceback import walk_tb
+    from types import SimpleNamespace
+
+    from mobe.core.app.application.wiring import transport as wiring
+
+    require_transport_impl(impl)
+    monkeypatch.setenv("MOBE_TRANSPORT_IMPL", impl)
+    _guard_native_transport(application, monkeypatch)
+    failure = RuntimeError(f"injected {failure_site}")
+    opened = []
+    closed = []
+    completed = []
+    rescued = []
+    factory = wiring._open_transport
+    shutdown = application._close
+    backend = application._forwarding_backend
+    trace = application._log_trace
+    stop = wiring.DaemonEventBridge.stop
+
+    def capture(*args, **kwargs):
+        result = factory(*args, **kwargs)
+        session = result[0]
+        opened.append((session, session.transport_info()["impl"]))
+        close = session.close
+
+        def record_close(*args, **kwargs):
+            closed.append(session)
+            completed.append("session.close")
+            return close(*args, **kwargs)
+
+        monkeypatch.setattr(session, "close", record_close)
+        if failure_site == "open-result":
+            monkeypatch.setattr(application, "_forwarding_backend", lambda: SimpleNamespace(last_poll={"peers": {}}))
+            monkeypatch.setattr(session, "set_endpoint_peers", fail)
+        return result
+
+    def close_with_leak_guard(*, final=False):
+        """Record missing owners before rescuing them while the shared hosts are alive."""
+        monkeypatch.setattr(application, "_close", shutdown)
+        if opened and application._transport is None and not closed:
+            rescued.append("transport")
+            application._transport = opened[0][0]
+        if failure_site == "publisher" and application._runtime is None:
+            rescued.append("runtime")
+            for frame, _ in walk_tb(failure.__traceback__):
+                if frame.f_code is application._startup_compose_runtime_bridge.__code__:
+                    frame.f_locals["retain_runtime_composition"]()
+        if failure_site == "orgfs-bind" and application._directory is None:
+            rescued.append("directory")
+            for frame, _ in walk_tb(failure.__traceback__):
+                if frame.f_code is application._startup_compose_delivery_plane.__code__:
+                    application._directory = frame.f_locals["directory"]
+        return shutdown(final=final)
+
+    def observe(level, event, **fields):
+        trace(level, event, **fields)
+        if event == "daemon.close.end":
+            completed.append(fields["resource"])
+        if (failure_site == "phase-end" and event == "daemon.start.end"
+                and fields["phase"] == DaemonStartupPhase.ACTOR_RUNTIME_TRANSPORT.value):
+            raise failure
+
+    def record_stop(runtime, *args, **kwargs):
+        result = stop(runtime, *args, **kwargs)
+        completed.append("runtime.stop")
+        return result
+
+    def fail(*args, **kwargs):
+        if failure_site == "open-result":
+            monkeypatch.setattr(application, "_forwarding_backend", backend)
+        raise failure
+
+    monkeypatch.setattr(application, "_close", close_with_leak_guard)
+    monkeypatch.setattr(wiring, "_open_transport", capture)
+    monkeypatch.setattr(application, "_log_trace", observe)
+    monkeypatch.setattr(wiring.DaemonEventBridge, "stop", record_stop)
+    monkeypatch.setattr(application, "_start_server", lambda: pytest.fail("fault injection missed startup"))
+    if failure_site == "orgfs-bind":
+        monkeypatch.setattr(application, "_bind_orgfs_transport", fail)
+    elif failure_site == "publisher":
+        monkeypatch.setattr(wiring, "FetchReceiptPublisher", fail)
+
+    with pytest.raises(RuntimeError) as raised:
+        application.run()
+    assert raised.value is failure
+    ((session, observed_impl),) = opened
+    assert observed_impl == impl
+    assert rescued == [], (failure_site, rescued)
+    assert closed == [session]
+    assert session.projection().closed
+    assert application._transport is None
+    before_close = completed[:completed.index("session.close")]
+    if failure_site in {"orgfs-bind", "publisher"}:
+        assert "directory" in before_close
+    if failure_site == "publisher":
+        for resource in ("runtime.stop", "dispatch-runtime", "recipient-wakes", "inbox", "duplicate_watch", "endpoint"):
+            assert before_close.count(resource) == 1, (resource, completed)
+        assert application._runtime is None
+    application._close()
+    assert closed == [session]
 
 
 def _closed_records(application):

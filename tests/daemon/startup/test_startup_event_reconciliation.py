@@ -1,59 +1,4 @@
-"""Startup failure events must reconcile with the launch-summary allowlist.
-
-The launch-summary defect had three layers, and the first two fixes left the
-third standing: the CLI's ``_SAFE_DAEMON_STARTUP_EVENTS`` was an allowlist of
-six success/neutral names, and the daemon's startup failure events
-(``daemon.start.failed``, ``harness.recovery.failed``) went only to
-``logs/daemon.jsonl`` — a file the failure report path does not read. A daemon
-that died binding its IPC socket therefore reported ``daemonEvents: []``,
-byte-identical to a daemon that never logged at all.
-
-This module pins both halves of the repair:
-
-1. Producer: the startup failure branches mirror a JSON envelope to stderr —
-   the stream the launch capture already merges into the launch log — so the
-   summary's existing name-only filter can see them. The envelope carries only
-   values the daemon authors itself, and exactly two call sites exist.
-2. Reconciliation: every warn/error event the daemon's startup path can emit
-   is statically enumerated from ``application.py`` and must be either in the
-   CLI allowlist or in the exclusion table below, each exclusion carrying its
-   reason. A new ``*.failed`` event added to the startup path without a
-   decision turns ``test_startup_event_names_reconciled_with_whitelist`` red
-   instead of being silently invisible to the failure report.
-
-The scanner fails rather than skips when it meets a ``_log`` call it cannot
-classify: a reconciliation that quietly misses a call shape is the illusion of
-completeness, which is how the outage this closes went unseen. Forwarding
-lambdas (whose event names live in other modules) are acknowledged one by one
-in ``_FORWARDING_SEAMS`` — safe because the consumer side is fail-closed: the
-allowlist never admits an event by level, so an unreconciled name can never
-reach the summary.
-
-Decision (2026-11-17): the end-to-end startup-failure test provokes the
-ipc-server failure with a directory occupying ``daemon.sock`` rather than an
-over-long path, because the CLI socket-path pre-flight now refuses the latter
-before launching any child. Importing ``runtime.entry`` installs the CLI
-services the launch-summary helpers read, so the file passes in isolation.
-
-The editable ``mobe`` executable is located by install scheme. ``sysconfig``'s
-``venv`` scheme names the scripts directory of a virtual environment for the
-running platform (``Scripts`` on Windows, ``bin`` elsewhere), so the test holds
-no platform branch of its own. The base is the repository's ``.venv``, passed in
-explicitly rather than derived from the running interpreter's ``sys.prefix``.
-The file name comes from ``mobe.kernel.executable_filename``, which is where
-the ``.exe`` suffix of Windows is decided.
-
-Decision (2026-12-01): create the temporary root, home, and state with
-``secure_private_directory(create=True)`` before occupying ``daemon.sock``.
-The daemon verifies the existing state directory before startup, so the fixture
-needs private Windows ACLs to reach the intended ipc-server failure.
-
-Decision (S9 layer F, 2026-12-09): the interactive-session restore and its
-route retry are deleted, so ``agent.session_binding.retired_skipped``,
-``daemon.interactive_route.not_advertised``, ``session_route.route_retry``
-and ``session_route.route_exhausted`` have no emitter left and their
-exclusion rows are removed.
-"""
+"""Reconcile startup warnings and errors with the CLI allowlist or explicit exclusions."""
 
 from __future__ import annotations
 
@@ -71,11 +16,13 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from mobe.core.app.application import DaemonApplication
+from mobe.core.app.application.wiring.startup_transport import apply_transport_open_result
 from mobe.core.runtime.harness.runtime.ports import HarnessRestoreProjection
 from mobe.kernel import executable_filename, secure_private_directory
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
@@ -435,7 +382,57 @@ def _literal(node: ast.expr) -> str | None:
     return None
 
 
-def _scan_startup_events(source: str) -> _StartupEventScan:
+_TRANSPORT = "apply_transport_open_result"
+_TRANSPORT_PACKAGE = "mobe.core.app.application.wiring.startup_transport"
+
+
+def _bindings(function, name):
+    for n in ast.walk(function):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+            continue
+        key = n.arg if isinstance(n, ast.arg) else getattr(n, "id", None) or getattr(n, "name", None) or getattr(n, "rest", None)
+        if isinstance(n, ast.alias):
+            key = n.asname or n.name.split(".")[0]
+        if key == name or (isinstance(n, (ast.Global, ast.Nonlocal)) and name in n.names):
+            yield n
+
+
+def _transport_handler(caller, source):
+    (handler,) = ast.parse(source).body
+    assert isinstance(handler, ast.FunctionDef) and handler.name == _TRANSPORT and not handler.decorator_list
+    for function, receiver in ((caller, "self"), (handler, "app")):
+        args = function.args.posonlyargs + function.args.args
+        assert args and args[0].arg == receiver and list(_bindings(function, receiver)) == args[:1], f"invalid {receiver} binding"
+    assert len(caller.body) >= 4, "missing transport tail"
+    factory, local, statement, result = caller.body[-4:]
+    assert isinstance(result, ast.Return) and isinstance(result.value, ast.Tuple) and ast.unparse(result.value) == "(transport, forwarding_listen)"
+    exits = (ast.Return, ast.Raise, ast.Yield, ast.YieldFrom)
+    assert not any(isinstance(n, exits) and n is not result for n in ast.walk(caller)), "early exit"
+    assert isinstance(factory, ast.Assign) and len(factory.targets) == 1 and isinstance(factory.value, ast.Call)
+    assert ast.unparse(factory.targets[0]) == "(transport, forwarding_listen, derived_error)"
+    assert ast.unparse(factory.value).startswith("self._startup_step(lambda: retain(_open_transport(")
+    assert isinstance(local, ast.ImportFrom) and ast.unparse(local) == f"from {_TRANSPORT_PACKAGE} import {_TRANSPORT}"
+    assert list(_bindings(caller, _TRANSPORT)) == local.names, "shadowed transport import"
+    assert isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call), "missing transport call"
+    call = statement.value
+    assert [n for n in ast.walk(caller) if isinstance(n, ast.Name) and n.id == _TRANSPORT] == [call.func], "transport alias"
+    assert call.args and ast.unparse(call.args[0]) == "self", "wrong receiver"
+    nodes = list(ast.walk(handler))
+    direct = {n.func for n in nodes if isinstance(n, ast.Call)}
+    attributes = {n.value: n for n in nodes if isinstance(n, ast.Attribute)}
+    nested = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.GeneratorExp)
+    for n in nodes:
+        assert n is handler or not isinstance(n, nested), "nested scope"
+        assert n is handler.body[-1] or not isinstance(n, (ast.Return, ast.Raise)), "early transport handler exit"
+        assert not isinstance(n, (ast.Yield, ast.YieldFrom)), "generator handler"
+        if isinstance(n, ast.Name) and n.id == "app":
+            assert n in attributes, "indirect app access"
+            assert attributes[n].attr != "_logger", "raw app logger bypasses startup event scanning"
+            assert attributes[n].attr not in ("_log", "_log_trace") or attributes[n] in direct, "indirect log"
+    return handler
+
+
+def _scan_startup_events(source: str, transport_source: str | None = None) -> _StartupEventScan:
     tree = ast.parse(source, filename="mobe/daemon/application.py")
     methods: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
     for node in tree.body:
@@ -444,7 +441,7 @@ def _scan_startup_events(source: str) -> _StartupEventScan:
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     methods[item.name] = item
 
-    event_sites: dict[str, tuple[str, str, int]] = {}
+    event_sites: set[tuple[str, str, int]] = set()
     unclassifiable: set[str] = set()
     unresolved: list[str] = []
     producers: set[tuple[str, str]] = set()
@@ -462,58 +459,52 @@ def _scan_startup_events(source: str) -> _StartupEventScan:
                 "if it was renamed, rename the root in this test too"
             )
             continue
+        if name == "_startup_open_transport":
+            assert apply_transport_open_result.__module__ == f"{_TRANSPORT_PACKAGE}.result"
+            assert not inspect.isgeneratorfunction(apply_transport_open_result), "generator handler"
+            transport_source = inspect.getsource(apply_transport_open_result) if transport_source is None else transport_source
+            assert _TRANSPORT not in methods
+            methods[_TRANSPORT] = _transport_handler(function, transport_source)
+            stack.append(_TRANSPORT)
+        receiver, origin = ("app", transport_source) if name == _TRANSPORT else ("self", source)
+        assert origin is not None
         for node in ast.walk(function):
             if not isinstance(node, ast.Call):
                 continue
             if isinstance(node.func, ast.Name) and node.func.id == _ENVELOPE_HELPER:
                 event = _literal(node.args[0]) if node.args else None
                 if event is None:
-                    unclassifiable.add(
-                        f"{_ENVELOPE_HELPER}(...) at {name}:{node.lineno} "
-                        "with a non-literal event"
-                    )
+                    unclassifiable.add(f"{_ENVELOPE_HELPER}(...) at {name}:{node.lineno} with a non-literal event")
                 else:
                     producers.add((name, event))
                 continue
             func = node.func
-            if not (
-                isinstance(func, ast.Attribute)
-                and isinstance(func.value, ast.Name)
-                and func.value.id == "self"
-            ):
+            if not (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == receiver):
                 continue
             attr = func.attr
             if attr in ("_log", "_log_trace"):
                 level = _literal(node.args[0]) if node.args else None
                 event_index = 2 if attr == "_log" else 1
-                event = (
-                    _literal(node.args[event_index])
-                    if len(node.args) > event_index
-                    else None
-                )
+                event = _literal(node.args[event_index]) if len(node.args) > event_index else None
                 if level in _LEVELS_QUIET:
                     continue
                 if level in _LEVELS_LOUD and event is not None:
-                    event_sites.setdefault(event, (event, name, node.lineno))
+                    event_sites.add((event, name, node.lineno))
                     continue
-                segment = ast.get_source_segment(source, node)
-                unclassifiable.add(
-                    " ".join(segment.split())
-                    if segment is not None
-                    else f"{attr} call at {name}:{node.lineno}"
-                )
+                segment = ast.get_source_segment(origin, node)
+                unclassifiable.add(" ".join(segment.split()) if segment is not None else f"{attr} call at {name}:{node.lineno}")
             elif attr.startswith("_"):
                 if attr in methods:
                     stack.append(attr)
                 elif attr not in _STARTUP_BOUNDARIES:
                     unresolved.append(
-                        f"self.{attr}() called from {name}:{node.lineno} is "
+                        f"{receiver}.{attr}() called from {name}:{node.lineno} is "
                         "neither a DaemonApplication method nor a declared "
                         "boundary; the scanner follows only direct method "
                         "calls, so decide which it is"
                     )
     return _StartupEventScan(
-        event_sites=tuple(sorted(event_sites.values())),
+        event_sites=tuple(sorted(event_sites)),
         unclassifiable=frozenset(unclassifiable),
         unresolved=tuple(unresolved),
         envelope_producers=frozenset(producers),
@@ -579,6 +570,61 @@ def test_startup_event_names_reconciled_with_whitelist() -> None:
     scan = _scan_startup_events(_APPLICATION_SOURCE)
     problems = _reconciliation_problems(scan)
     assert not problems, "\n".join(problems)
+    emitted = {event for event, method, _ in scan.event_sites if method == _TRANSPORT}
+    assert {"zenoh.listen.derived_unavailable", "zenoh.listen.absent", "zenoh.endpoints.unset"} <= emitted
+
+
+@pytest.mark.parametrize("connect", [(), ("tcp/127.0.0.1:7447",)], ids=["isolated", "dial-only"])
+def test_plain_missing_listener_warnings(connect: tuple[str, ...]) -> None:
+    events: list[tuple[str, ...]] = []
+    app = SimpleNamespace(_forwarding_backend=lambda: None, _log=lambda *args, **kwargs: events.append(args))
+    apply_transport_open_result(app, object(), listen=(), forwarding_listen=(), connect=connect,
+                                derived_listen=None, derived_error=None)
+    expected = [("warn", "zenoh", "zenoh.listen.absent")]
+    if not connect:
+        expected.append(("warn", "zenoh", "zenoh.endpoints.unset"))
+    assert events == expected
+
+
+def test_transport_events_require_a_real_startup_call() -> None:
+    source, anchor = inspect.getsource(apply_transport_open_result), '"zenoh.listen.absent"'
+    scan = _scan_startup_events(_APPLICATION_SOURCE, source.replace(anchor, '"test.transport.failed"'))
+    assert any("test.transport.failed" in issue for issue in _reconciliation_problems(scan))
+    dynamic = _scan_startup_events(_APPLICATION_SOURCE, source.replace(anchor, "event_name"))
+    assert any('app._log( "warn", "zenoh", event_name,' in seam for seam in dynamic.unclassifiable)
+    assert any("unclassifiable" in issue for issue in _reconciliation_problems(dynamic))
+    for method in ("_rebind_forwarding_endpoint", "_forwarding_backend"):
+        changed = _scan_startup_events(_APPLICATION_SOURCE, source.replace(method, "_missing_transport_method"))
+        assert any("app._missing_transport_method()" in issue for issue in changed.unresolved)
+    caller = next(n for n in ast.walk(ast.parse(_APPLICATION_SOURCE)) if isinstance(n, ast.FunctionDef) and n.name == "_startup_open_transport")
+    segment = ast.get_source_segment(_APPLICATION_SOURCE, caller.body[-2])
+    assert segment is not None
+    for replacement, reason in (("pass", "missing transport call"), (f"{_TRANSPORT} = other", "shadowed transport import"),
+                                (segment.replace("self", "transport", 1), "wrong receiver")):
+        with pytest.raises(AssertionError, match=reason):
+            _scan_startup_events(_APPLICATION_SOURCE.replace(segment, replacement))
+    edge = next(n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Expr)
+                and isinstance(n.value, ast.Call) and ast.unparse(n.value.func) == "app._rebind_forwarding_endpoint")
+    lines = source.splitlines(keepends=True)
+    lines[edge.lineno - 1:edge.end_lineno] = [" " * edge.col_offset + f"def unused(): {ast.unparse(edge)}\n"]
+    signature, body = source.split(") -> None:", 1)
+    for mutation, reason in (
+        (signature + ') -> None:\n    app._logger.bind(component="zenoh").log("warn", "test.extra.failed")' + body, "raw app logger bypasses startup event scanning"),
+        (signature + ") -> None:\n    return" + body, "early transport handler exit"),
+        (signature + ") -> None:\n    if not forwarding_listen: return" + body, "early transport handler exit"),
+        (signature + ") -> None:\n    if not forwarding_listen: raise RuntimeError" + body, "early transport handler exit"),
+        (signature + ") -> None:\n    app = other" + body, "invalid app binding"),
+        (signature + ') -> None:\n    emit = app._log\n    emit("warn", "zenoh", "test.extra.failed")' + body, "indirect log"),
+        (signature + ') -> None:\n    getattr(app, "_log")("warn", "zenoh", "test.extra.failed")' + body, "indirect app access"),
+        (signature + ") -> None:\n    yield None" + body, "generator handler"),
+        (signature + ") -> None:\n    def delayed():" + textwrap.indent(body, "    "), "nested scope"),
+        ("".join(lines), "nested scope"),
+    ):
+        with pytest.raises(AssertionError, match=reason):
+            _transport_handler(caller, mutation)
+    caller.body.insert(-4, ast.Return())
+    with pytest.raises(AssertionError, match="early exit"):
+        _transport_handler(caller, source)
 
 
 def test_service_connect_events_are_classified_as_post_readiness() -> None:
