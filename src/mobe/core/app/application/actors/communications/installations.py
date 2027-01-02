@@ -237,24 +237,17 @@ class Installations:
         return now, invalid_through
 
     @classmethod
-    @contextmanager
     def _declaration_time(cls, db):
-        """Keep the first observation durable, then decide under the final write lock."""
+        """Commit both observations before the declaration, retaining the final lock until close."""
         cls._time(db)
         db.commit()
+        if db.execute("PRAGMA locking_mode=EXCLUSIVE").fetchone()[0] != "exclusive":
+            raise sqlite3.OperationalError("Cannot retain installation lock")
+        db.execute("BEGIN EXCLUSIVE")
+        observation = cls._time(db)
+        db.commit()
         db.execute("BEGIN IMMEDIATE")
-        now, invalid_through = cls._time(db)
-        try:
-            yield now, invalid_through
-            db.commit()
-        except BaseException:
-            db.rollback()
-            db.execute("BEGIN IMMEDIATE")
-            observed, barrier = cls._clock(db)
-            if now > observed or invalid_through > barrier:
-                cls._save_clock(db, max(now, observed), max(invalid_through, barrier))
-            db.commit()
-            raise
+        return observation
 
     @contextmanager
     def _db(self, *, create=False):
@@ -335,7 +328,8 @@ class Installations:
             now = now_ms()
             if s["issuedAtMs"] > now or (not revoked and not entry.usable(now)):
                 raise PermissionError("Expired or unapproved release")
-        with self._db(create=True) as db, self._declaration_time(db) as (now, rollback):
+        with self._db(create=True) as db:
+            now, rollback = self._declaration_time(db)
             prior = self._read(db, s["host"], principal, history=True)
             record = _replacement(prior, entry, now, rollback)
             if self._principal() != principal:

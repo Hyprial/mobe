@@ -25,20 +25,31 @@ from tests.identity.agents.registry.entity.support import (
 
 from ..operator.rig import external, status, supervised as supervised
 from ..operator.support import operator as operator, prepare
+from ..operator.test_native import configured as configured, takeover
 from ..operator.test_switch import release, resume, start, switch
 from .test_admission import issuer as issuer, reopen, submit
 from .test_operator_readback import ASSIGNMENT, invoke
 
 
-def change_time_on_relock(operator, monkeypatch, at):
+def change_time_on_relock(operator, monkeypatch, at, *, fail_after_rollback=None):
     connect = sqlite3.connect
 
     class TimedConnection(sqlite3.Connection):
         locks = 0
+        failed = False
 
         def execute(self, sql, *args):
-            result = super().execute(sql, *args)
-            if sql == "BEGIN IMMEDIATE":
+            locking = sql in {"BEGIN IMMEDIATE", "BEGIN EXCLUSIVE"}
+            if self.failed and fail_after_rollback == "lock" and locking:
+                raise sqlite3.OperationalError("database is locked")
+            if self.failed and fail_after_rollback == "write" and sql.startswith("UPDATE installation_clock"):
+                raise sqlite3.OperationalError("clock write failed")
+            try:
+                result = super().execute(sql, *args)
+            except sqlite3.IntegrityError:
+                self.failed = True
+                raise
+            if locking:
                 self.locks += 1
                 if self.locks == 2:
                     operator.time = at
@@ -76,6 +87,42 @@ def test_activation_expiring_while_reacquiring_write_lock_is_rejected(operator, 
         assert submit(operator, issuer, sequence=2, expiresAtMs=300)["sequence"] == 2
 
 
+@pytest.mark.parametrize("at", [150, 180])
+def test_final_observation_is_committed_without_a_competing_writer_gap(operator, issuer, monkeypatch, at):
+    submit(operator, issuer)
+    path = operator.app.state_dir / "external-installations.sqlite3"
+    connect = sqlite3.connect
+    attempts = []
+
+    class Probe(sqlite3.Connection):
+        commits = 0
+
+        def commit(self):
+            super().commit()
+            self.commits += 1
+            if self.commits == 1:
+                operator.time = at
+            if self.commits == 2:
+                with closing(connect(path, timeout=0)) as other:
+                    with pytest.raises(sqlite3.OperationalError) as locked:
+                        other.execute("BEGIN IMMEDIATE")
+                    attempts.append(locked.value.sqlite_errorcode)
+
+    def instrument(database, **kwargs):
+        if "external-installations.sqlite3" in str(database):
+            kwargs["factory"] = Probe
+        return connect(database, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", instrument)
+        assert submit(operator, issuer, sequence=2)["sequence"] == 2
+    assert attempts == [sqlite3.SQLITE_BUSY]
+    with closing(connect(path, timeout=0)) as other, other:
+        other.execute("BEGIN IMMEDIATE")
+        assert other.execute("SELECT observed FROM installation_clock").fetchone() == (at,)
+        assert other.execute("SELECT highest FROM installations").fetchone() == (2,)
+
+
 @pytest.mark.parametrize("at", [170, 200])
 def test_failed_withdrawal_preserves_the_final_locked_observation(operator, issuer, monkeypatch, at):
     submit(operator, issuer)
@@ -93,6 +140,42 @@ def test_failed_withdrawal_preserves_the_final_locked_observation(operator, issu
     operator.time = 190
     with pytest.raises(DaemonRequestError):
         prepare(operator)
+
+
+@pytest.mark.parametrize("failure", ["lock", "write"])
+@pytest.mark.parametrize("at", [170, 200])
+@pytest.mark.parametrize("first_read", ["prepare", "replay"])
+def test_declaration_rollback_without_compensation_cannot_reopen_old_approval(
+    operator, issuer, monkeypatch, failure, at, first_read,
+):
+    submit(operator, issuer)
+    path = operator.app.state_dir / "external-installations.sqlite3"
+    with closing(sqlite3.connect(path)) as db, db:
+        original = db.execute("SELECT * FROM installations").fetchall()
+        db.execute("""CREATE TRIGGER refuse_declaration BEFORE INSERT ON installations
+                      BEGIN SELECT RAISE(ROLLBACK, 'cannot store declaration'); END""")
+    operator.time = 180
+    with monkeypatch.context() as patch:
+        change_time_on_relock(operator, patch, at, fail_after_rollback=failure)
+        with pytest.raises(DaemonRequestError) as error:
+            submit(operator, issuer, sequence=2, state="revoked")
+    assert error.value.code == "SERVICE_UNAVAILABLE" and operator.time == at
+    with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute("SELECT * FROM installations").fetchall() == original
+        db.execute("DROP TRIGGER refuse_declaration")
+    reopen(operator)
+    operator.time = 190
+    with pytest.raises(DaemonRequestError):
+        if first_read == "prepare":
+            prepare(operator)
+        else:
+            submit(operator, issuer)
+    reopen(operator)
+    operator.time = 205
+    with pytest.raises(DaemonRequestError):
+        submit(operator, issuer, sequence=2, issuedAtMs=180, expiresAtMs=300)
+    submit(operator, issuer, sequence=2, issuedAtMs=201, expiresAtMs=300)
+    assert prepare(operator)["create"]
 
 
 @pytest.mark.parametrize("cause", ["login", "write"])
@@ -223,6 +306,66 @@ def interrupt_marker(rig, issuer, monkeypatch):
             rig.app.start_agent(request)
     assert len(rig.supervisor.launches) == 1
     return request, {"name": "foo", "version": request["connector"]["version"], "operation": "connect"}
+
+
+def reject_repair(rig, issuer, monkeypatch):
+    _, query = interrupt_marker(rig, issuer, monkeypatch)
+    rig.time = 200
+    with pytest.raises(DaemonRequestError):
+        resume(rig, query["version"])
+    assert status(rig)["state"] == "needs-recovery"
+    return query["version"]
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_rejected_marker_allows_a_verified_new_decision_without_release(configured, issuer, monkeypatch, native):
+    rig = configured
+    version = reject_repair(rig, issuer, monkeypatch)
+    original, = rig.supervisor.rows
+    agent = rig.app.agents.require("foo")
+    if native:
+        request = takeover(version)
+    else:
+        rig.time = 205
+        submit(rig, issuer, sequence=2, issuedAtMs=201, expiresAtMs=300)
+        request = switch(rig, version)
+    assert not rig.supervisor.removed and status(rig)["version"] == version
+    assert rig.app.start_agent(request)["accepted"]
+    assert rig.app.start_agent(request)["accepted"]
+    assert rig.supervisor.removed == [original]
+    assert rig.app.agents.require("foo").entity_token == agent.entity_token
+    assert status(rig, operation="connect")["state"] == "superseded"
+    assert status(rig)["version"] != version
+    with pytest.raises(DaemonRequestError):
+        resume(rig, version)
+    if native:
+        assert status(rig)["state"] == "native" and len(rig.launcher.launches) == 1
+    else:
+        assert len(rig.supervisor.launches) == 2
+        query = dict(name="foo", operation="switch", version=request["connector"]["version"])
+        assert invoke(rig, ASSIGNMENT, query)["agent"] == agent.uri
+
+
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("change", ["launch_id", "spec_digest", "core_id", "ref", "token"])
+def test_rejected_marker_rechecks_source_before_handover(configured, issuer, monkeypatch, change, native):
+    rig = configured
+    version = reject_repair(rig, issuer, monkeypatch)
+    original, = rig.supervisor.rows
+    rig.time = 205
+    submit(rig, issuer, sequence=2, issuedAtMs=201, expiresAtMs=300)
+    request = takeover(version) if native else switch(rig, version)
+    with monkeypatch.context() as patch:
+        if change == "token":
+            journal = rig.app._state_persistence.settled_journal
+            patch.setattr(journal, "forward_resource_token", lambda *args: "different")
+        else:
+            patch.setattr(rig.supervisor, "rows", (replace(original, **{change: "different"}),))
+        with pytest.raises(DaemonRequestError):
+            rig.app.start_agent(request)
+        assert not rig.supervisor.removed and status(rig)["state"] == "needs-recovery"
+    assert rig.app.start_agent(request)["accepted"]
+    assert rig.supervisor.removed == [original]
 
 
 @pytest.mark.parametrize("retry", ["original", "resume"])

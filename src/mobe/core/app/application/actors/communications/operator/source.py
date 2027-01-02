@@ -223,8 +223,6 @@ def source_for(app, name, *, stopping=None, releasing=False):
             raise denied()
         if choice.phase == "needs-recovery":
             rejected_launch = row.status != "stopped"
-            if rejected_launch and not releasing:
-                raise denied()
         elif not stopping and choice.phase != "external":
             raise denied()
     live = current_terminals(app, agent)
