@@ -611,28 +611,45 @@ def _write_meta(
     path.write_text("".join(f"{key}={value}\n" for key, value in values.items()), encoding="utf-8")
 
 
-def emit_shard(root: Path, decision: dict[str, object], index: int, count: int, output: Path, meta: Path) -> int:
+def emit_shard(
+    root: Path, decision: dict[str, object], index: int, count: int, output: Path, meta: Path,
+    *, record: Path | None = None, balance_full: bool = False,
+) -> int:
     mode = str(decision["mode"])
     if mode == "skip":
         if str(decision["kind"]) != "no-python-impact" or _selected_paths(decision):
             raise ValueError("skip plan must declare no-python-impact and zero tests")
         all_selected: list[str] = []
-        shard_paths: list[str] = []
     elif mode == "full":
         all_selected = tracked_test_files(root)
-        if not all_selected:
-            raise ValueError("selected test set is empty")
-        shard_paths = _shard_paths(all_selected, index, count, mode)
-        if not shard_paths:
-            raise ValueError("full shard is empty")
     else:
         all_selected = sorted(set(_selected_paths(decision)), key=lambda value: value.encode())
-        if not all_selected:
-            raise ValueError("selected test set is empty")
+    if mode != "skip" and not all_selected:
+        raise ValueError("selected test set is empty")
+
+    if balance_full and record is None:
+        raise ValueError("balancing requires a Gate schedule record")
+    if record is not None:
+        from scripts.ci import pytest_shard_balance as balance
+
+        if balance_full and mode == "full" and count == 4:
+            schedule = balance.schedule(all_selected, balance.read_snapshot(root))
+        else:
+            groups = [_shard_paths(all_selected, i, count, mode) for i in range(1, count + 1)]
+            schedule = balance.Schedule(groups, "roundrobin:none", [], 0)
+        shard_paths = schedule.groups[index - 1]
+    else:
         shard_paths = _shard_paths(all_selected, index, count, mode)
+    if mode == "full" and not shard_paths:
+        raise ValueError("full shard is empty")
     digest = hashlib.sha256(json.dumps(all_selected, separators=(",", ":")).encode()).hexdigest()
     output.write_text("".join(f"{path}\n" for path in shard_paths), encoding="utf-8")
     _write_meta(meta, decision, index, len(all_selected), len(shard_paths), digest)
+    if record is not None:
+        file_digest = hashlib.sha256(output.read_bytes()).hexdigest()
+        record.write_text(f"{schedule.stamp} {file_digest}\n", encoding="ascii")
+        info = dict(schedule=schedule.stamp, estimatedMs=schedule.totals, unknown=schedule.unknown)
+        print("PYTEST_SCHEDULE " + json.dumps(info, sort_keys=True), flush=True)
     report = {
         "mode": decision["mode"],
         "kind": decision["kind"],
@@ -655,6 +672,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--emit-shard", type=parse_shard)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--meta", type=Path)
+    parser.add_argument("--gate-record", type=Path)
+    parser.add_argument("--balance-full", action="store_true")
     args = parser.parse_args(argv)
     try:
         event_path = os.environ.get("GITHUB_EVENT_PATH")
@@ -672,7 +691,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--emit-shard requires --out and --meta")
     index, count = args.emit_shard
     try:
-        return emit_shard(ROOT, decision, index, count, args.out, args.meta)
+        return emit_shard(
+            ROOT, decision, index, count, args.out, args.meta,
+            record=args.gate_record, balance_full=args.balance_full,
+        )
     except (OSError, ValueError, subprocess.SubprocessError):
         print("Unable to emit a valid pytest shard", file=sys.stderr)
         return 1

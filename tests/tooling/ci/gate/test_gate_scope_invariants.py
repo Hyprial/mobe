@@ -40,6 +40,7 @@ fragment, so a mutation caught only by an unrelated rule does not count.
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import re
 import shutil
@@ -341,12 +342,16 @@ def test_invariant_4_non_pr_metadata_must_be_full(tmp_path):
 def run_empty_shard(tmp_path: Path, metadata: str, event_name: str = "pull_request") -> subprocess.CompletedProcess:
     runner_temp = tmp_path / "runner-temp"
     runner_temp.mkdir()
-    (runner_temp / "pytest-plan.env").write_text(metadata, encoding="utf-8")
+    (runner_temp / "pytest-plan.env").write_text(metadata, encoding="utf-8", newline="\n")
     (runner_temp / "shard-files.txt").write_text("", encoding="utf-8")
+    stamp = "roundrobin:none:" + "b" * 64
+    record = f"{stamp} {hashlib.sha256(b'').hexdigest()}\n"
+    (runner_temp / "pytest-schedule.txt").write_bytes(record.encode())
     stub = tmp_path / "uv"
     stub.write_text("#!/bin/sh\ntouch \"$RUNNER_TEMP/uv-called\"\nexit 99\n", encoding="utf-8")
     stub.chmod(0o755)
-    command = run_step(TREE[GATE])["run"].replace("${{ matrix.shard }}", "2")
+    index = re.search(r"SHARD_INDEX=(\d+)", metadata)[1]
+    command = run_step(TREE[GATE])["run"].replace("${{ matrix.shard }}", index)
     return subprocess.run(
         ["bash", "--noprofile", "--norc", "-eo", "pipefail"],
         input=command,
@@ -357,6 +362,8 @@ def run_empty_shard(tmp_path: Path, metadata: str, event_name: str = "pull_reque
             "PATH": f"{tmp_path}:{os.environ.get('PATH', '/usr/bin:/bin')}",
             "RUNNER_TEMP": str(runner_temp),
             "GITHUB_EVENT_NAME": event_name,
+            "GITHUB_OUTPUT": str(runner_temp / "outputs"),
+            "SCHEDULE_HASH": hashlib.sha256((metadata + record).encode()).hexdigest(),
         },
         check=False,
     )
