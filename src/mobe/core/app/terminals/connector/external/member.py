@@ -30,6 +30,11 @@ class ConnectedMember(MemberProcess):
         super().__init__(connector, supervisor, observed, spec, token, channel, None)
         self.relay = self._make_relay(endpoint)
 
+    def bind_if_confirmed(self):
+        """The terminal can appear before its lifecycle receipt has been recorded."""
+        if not self._listening and self._identity() is not None:
+            super().bind_if_confirmed()
+
     def _listen(self):
         self.relay.start()
 

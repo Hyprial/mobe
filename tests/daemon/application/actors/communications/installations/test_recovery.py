@@ -199,6 +199,19 @@ def test_unsettled_marker_withholds_endpoint_and_authority(supervised, issuer, m
     assert process._identity() is None
 
 
+def test_completed_launch_does_not_publish_a_pending_listener(supervised, issuer, monkeypatch):
+    from mobe.core.app.terminals.connector.external.member import ConnectedMember
+
+    rig = supervised
+    submit(rig, issuer)
+    with monkeypatch.context() as patch:
+        patch.setattr(ConnectedMember, "bind_if_confirmed", lambda self: None)
+        version = start(rig)
+        assert status(rig) == {"ok": True, "operation": "connect", "version": version, "state": "needs-recovery"}
+    rig.app._member_terminal_connector.communication(rig.app.agents.require("foo").uri).bind_if_confirmed()
+    assert status(rig)["state"] == "offline" and status(rig)["endpoint"]
+
+
 @pytest.mark.parametrize("retry", ["original", "resume"])
 def test_launch_receipt_repairs_missing_marker_without_second_start(supervised, issuer, monkeypatch, retry):
     rig = supervised
@@ -208,6 +221,7 @@ def test_launch_receipt_repairs_missing_marker_without_second_start(supervised, 
     assert rig.app.start_agent(request)["accepted"]
     assert invoke(rig, ASSIGNMENT, query)["agent"] == rig.app.agents.require("foo").uri
     assert status(rig)["state"] == "offline" and status(rig).get("endpoint")
+    assert rig.app._member_terminal_connector.communication(rig.app.agents.require("foo").uri)._listening
     assert len(rig.supervisor.launches) == 1 and not rig.supervisor.removed
 
 

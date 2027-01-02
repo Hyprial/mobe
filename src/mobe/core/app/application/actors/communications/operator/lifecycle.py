@@ -19,7 +19,7 @@ from .source import current_launch, guarded, source_for, unavailable
 def _process(app, subject, version):
     owner = getattr(app, "_member_terminal_connector", None)
     process = owner.communication(subject.agent) if owner else None
-    if process and process.spec.connector_version == version and process._identity():
+    if process and process.spec.connector_version == version and process._listening and process._identity():
         return process
     return None
 
