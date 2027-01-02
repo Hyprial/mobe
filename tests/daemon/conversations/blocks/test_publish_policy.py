@@ -215,6 +215,38 @@ def test_publish_operation_receipt_can_be_confirmed_and_reports_structured_confl
     )
     assert confirmed == {**published, "operationConfirmed": True}
 
+    _publish(booted, OWNER, group, block_id, False)
+    after_unpublish = _publish_with_params(
+        booted, OWNER, group, block_id, True,
+        publicationOperationKey=operation_key, confirmOnly=True,
+    )
+    assert after_unpublish["operationConfirmed"] is True
+    assert after_unpublish["published"] is False
+
+    _publish(booted, OWNER, group, block_id, True)
+    after_republish = _publish_with_params(
+        booted, OWNER, group, block_id, True,
+        publicationOperationKey=operation_key, confirmOnly=True,
+    )
+    assert after_republish["operationConfirmed"] is True
+    assert after_republish["published"] is True
+
+    writes = 0
+    original_write = booted.fs.write_text
+
+    def count_writes(*args: Any, **kwargs: Any):
+        nonlocal writes
+        writes += 1
+        return original_write(*args, **kwargs)
+
+    monkeypatch.setattr(booted.fs, "write_text", count_writes)
+    with pytest.raises(DaemonRequestError) as missing_key:
+        _publish_with_params(
+            booted, OWNER, group, block_id, True, confirmOnly=True,
+        )
+    assert missing_key.value.data == {"reason": "publish-operation-unavailable", "field": "operationKey"}
+    assert writes == 0
+
     for field, value in (
         ("message", "changed body"),
         ("tags", ["changed"]),

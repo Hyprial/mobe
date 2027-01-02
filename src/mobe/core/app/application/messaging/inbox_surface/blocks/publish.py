@@ -158,6 +158,12 @@ def publish_block(
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "publicationOperationKey must be a non-empty string")
     if not isinstance(confirm_only, bool):
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "confirmOnly must be a boolean")
+    if confirm_only and publication_operation_key is None:
+        raise DaemonRequestError(
+            ipc_errors.INVALID_ARGUMENT,
+            "confirmOnly requires publicationOperationKey",
+            {"reason": "publish-operation-unavailable", "field": "operationKey"},
+        )
 
     ctx = load_member_block(app, conversation_id, block_id, caller_subject=caller_subject, caller_id=caller_id)
     if ctx.block.kind != "recap":
@@ -166,11 +172,15 @@ def publish_block(
             {"conversationId": conversation_id, "blockId": block_id},
         )
     is_group = is_group_id_segment(conversation_id)
-    outcome: list[tuple[BlockPublish | None, Any, tuple[Any, ...]] | None] = [None]
+    outcome: list[BlockPublish | None] = [None]
+    operation_result: list[BlockPublish | None] = [None]
+    live_context: list[tuple[Any, tuple[Any, ...]]] = [(None, ())]
 
     def make_change(other_overlays: BlockOverlays):
         def apply_publish(values: dict[str, str]) -> None:
             outcome[0] = None
+            operation_result[0] = None
+            live_context[0] = (None, ())
             if is_group:
                 live_entries, live_state = fold_group_values(conversation_id, values, ctx.group_entries, app=app)
                 live_block = next(
@@ -211,6 +221,7 @@ def publish_block(
                 live_entries, live_state = (), None
                 is_owner, joined_at_ms, is_human = caller_id == owner_member_id(app), 0, parse_user_uri(caller_id) is not None
                 live_author_id = live_block.author_id
+            live_context[0] = (live_state, live_entries)
             live_overlays = merge_overlays((other_overlays, parse_block_overlays(values)))
             if publication_operation_key is not None:
                 previous_operation = live_overlays.publish_operations.get(publication_operation_key)
@@ -251,13 +262,14 @@ def publish_block(
                             "publish confirmation does not match the original operation",
                             {"reason": "publish-confirmation-conflict", "field": "publishedVersionMs"},
                         )
-                    outcome[0] = (BlockPublish(
+                    operation_result[0] = BlockPublish(
                         block_id,
                         previous_operation.published,
                         previous_operation.published_by,
                         previous_operation.published_at_ms,
                         previous_operation.published_version_ms,
-                    ), live_state, live_entries)
+                    )
+                    outcome[0] = live_overlays.publishes.get(block_id)
                     return
                 if confirm_only:
                     raise DaemonRequestError(
@@ -338,7 +350,7 @@ def publish_block(
                 if not is_human and live_author_id != caller_id:
                     raise not_authorized("agents may only publish their own recap blocks")
                 if currently_published and current and current.published_by and current.published_at_ms is not None:
-                    outcome[0] = (current, live_state, live_entries)
+                    outcome[0] = current
                     return
                 record = BlockPublish(block_id, True, str(caller_id), updated_at_ms, updated_at_ms)
                 wire = record.to_wire()
@@ -362,7 +374,7 @@ def publish_block(
                     operation_wire = operation.to_wire()
                     require_overlay_size(operation_wire)
                     values[BlockPublish.operation_overlay_key(publication_operation_key)] = operation_wire
-                outcome[0] = (record, live_state, live_entries)
+                outcome[0] = record
                 return
 
             if not (
@@ -371,21 +383,23 @@ def publish_block(
             ):
                 raise not_authorized("only the author, publisher or owner may unpublish this block")
             if not currently_published:
-                outcome[0] = (current, live_state, live_entries)
+                outcome[0] = current
                 return
             record = BlockPublish(block_id, False, None, None, updated_at_ms)
             wire = record.to_wire()
             require_overlay_size(wire)
             values[messaging_interface.publish_key(block_id)] = wire
-            outcome[0] = (record, live_state, live_entries)
+            outcome[0] = record
 
         return apply_publish
 
     mutate_overlay(app, conversation_id, make_change)
-    result = outcome[0]
-    assert result is not None
-    pub_record, live_state, live_entries = result
-    operation_confirmed = publication_operation_key is not None and confirm_only
+    pub_record = outcome[0]
+    assert pub_record is not None or operation_result[0] is not None
+    operation_confirmed = operation_result[0] is not None and confirm_only
+    if pub_record is None:
+        pub_record = BlockPublish(block_id, False, None, None, operation_result[0].published_version_ms)
+    live_state, live_entries = live_context[0]
     if pub_record is not None and pub_record.published and pub_record.published_by and pub_record.published_at_ms is not None:
         party = party_json(app, pub_record.published_by, group_state=live_state, group_entries=live_entries)
         return _publish_result(conversation_id, block_id, True, party, pub_record.published_at_ms, pub_record.updated_at_ms, operation_confirmed)

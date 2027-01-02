@@ -89,10 +89,7 @@ function newPublicationOperationKey(): string {
 
 async function inspect(input: PublicationInput, choice: Choice): Promise<'unavailable' | 'retry' | 'ambiguous' | 'confirmed' | 'confirmed-unpublished'> {
   const { block, text, tags, address: [, group, source] } = choice.draft;
-  const page = await input.read?.history(group, undefined, 'tail');
-  if (!page || page.recordAvailable === false) return 'unavailable';
-  if (!block) return 'retry';
-  if (choice.draft.publicationOperationKey && input.publish) {
+  if (choice.draft.publicationOperationKey && block && input.publish) {
     const operation = await input.publish({
       conversationId: group,
       blockId: block,
@@ -100,11 +97,15 @@ async function inspect(input: PublicationInput, choice: Choice): Promise<'unavai
       publicationOperationKey: choice.draft.publicationOperationKey,
       confirmOnly: true,
     });
-    if (operation.status === 'accepted' && operation.value.operationConfirmed === true && operation.value.published) {
-      const found = page.entries.find(row => row.messageId === block && row.conversationId === group);
-      return found?.published ? 'confirmed' : 'confirmed-unpublished';
+    if (operation.status === 'accepted' && operation.value.operationConfirmed === true) {
+      choice.draft.expectedPublishedVersionMs = operation.value.publishedVersionMs ?? null;
+      return operation.value.published ? 'confirmed' : 'confirmed-unpublished';
     }
+    return 'ambiguous';
   }
+  const page = await input.read?.history(group, undefined, 'tail');
+  if (!page || page.recordAvailable === false) return 'unavailable';
+  if (!block) return 'retry';
   const found = page.entries.find(row => row.messageId === block && row.conversationId === group);
   if (!found || found.kind !== 'recap' || (found.author ?? found.from) !== choice.author
     || (found.blockId && found.blockId !== block) || found.message !== text.trim()
@@ -201,10 +202,9 @@ export function usePublication(input: PublicationInput) {
           return finish();
         }
         if (status === 'confirmed-unpublished') {
-          draft.notice = '原发布已确认，但当前动态已下架。请重新确认当前稿件后再发布。';
-          return;
-        }
-        if (status === 'ambiguous') {
+          draft.publicationOperationKey = undefined;
+          draft.awaitingConfirmation = true;
+        } else if (status === 'ambiguous') {
           draft.notice = VERIFY;
           return;
         }

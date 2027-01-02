@@ -129,17 +129,46 @@ it('uses the durable publication operation receipt before retrying an uncertain 
   expect(dialog()).toBeUndefined();
 });
 
+it('allocates a new publication operation after a confirmed publish is later unpublished', async () => {
+  const { dialog, open, publish, write, confirm } = setup();
+  publish
+    .mockResolvedValueOnce({ status: 'unknown' })
+    .mockResolvedValueOnce({
+      status: 'accepted',
+      value: { ...published.value, operationConfirmed: true, published: false, publishedVersionMs: 7 },
+    })
+    .mockResolvedValueOnce({
+      status: 'accepted',
+      value: { ...published.value, operationConfirmed: false, published: true, publishedVersionMs: 8 },
+    });
+  open(); write(); await confirm();
+  const originalKey = publish.mock.calls[0]?.[0].publicationOperationKey;
+  await confirm();
+  expect(publish).toHaveBeenCalledTimes(3);
+  expect(publish.mock.calls[1]?.[0]).toMatchObject({
+    publicationOperationKey: originalKey, confirmOnly: true,
+  });
+  expect(publish.mock.calls[2]?.[0]).toMatchObject({
+    blockId: 'block', published: true, expectedPublishedVersionMs: 7,
+  });
+  expect(publish.mock.calls[2]?.[0].publicationOperationKey).not.toBe(originalKey);
+  expect(dialog()).toBeUndefined();
+});
+
 it('keeps the confirmation edit version fixed across a later history reread', async () => {
-  const { open, publish, history, write, confirm } = setup();
+  const { dialog, open, publish, history, write, confirm } = setup();
   history
     .mockResolvedValueOnce({ entries: [{ ...entry, editedAtMs: 10 }], nextCursor: null })
     .mockResolvedValueOnce({ entries: [{ ...entry, editedAtMs: 20 }], nextCursor: null });
   publish
     .mockResolvedValueOnce({ status: 'unknown' })
-    .mockResolvedValueOnce(published);
+    .mockResolvedValueOnce({ status: 'accepted', value: { ...published.value, operationConfirmed: true } });
   open(); write(); await confirm();
   await confirm();
-  expect(publish).toHaveBeenNthCalledWith(3, expect.objectContaining({ expectedEditedAtMs: null }));
+  expect(publish).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    publicationOperationKey: expect.any(String), confirmOnly: true,
+  }));
+  expect(dialog()).toBeUndefined();
 });
 
 it('restores the original block after a temporary edit instead of reposting the recap', async () => {
