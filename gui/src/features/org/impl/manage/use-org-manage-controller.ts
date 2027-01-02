@@ -59,6 +59,7 @@ export interface AgentAccess {
 
 export interface OrgManageController {
   readonly agentAccess?: AgentAccess;
+  readonly checking: boolean;
   readonly currentOrgId: string | null;
   readonly onCreateAgent?: () => void;
   readonly model: OrgManageModel;
@@ -177,6 +178,7 @@ export function useOrgManage(
   return {
     model,
     agentAccess,
+    checking,
     currentOrgId: shell.currentOrgId,
     onCreateAgent: agentAccess?.createAgent && org?.spaceId ? () => shell.navigate({
       page: 'agent-create', directory: { id: org.id, spaceId: org.spaceId!, owner: agentAccess.owner },
