@@ -174,7 +174,7 @@ class PublicationSync:
         return reader in dict(self.allowed(cid, view) or ()) and self._placed(cid, view)
 
     def sync(self):
-        """Share the remaining lease among due renewals, reserving a round for history."""
+        """Reserve up to one history round and leave time to renew after a view change."""
         exchange = self.exchange
         views = exchange.current()
         keys = sorted((cid, reader) for cid, view in views.items() for reader, _ in view[2].projected_joins or ())
@@ -191,8 +191,10 @@ class PublicationSync:
         ordered.sort(key=lambda key: renewals.get(key, now))
         renewal_timeout = 5.0
         if renewals:
-            remaining = min(renewals.values()) + 60 - deadline
-            renewal_timeout = min(5.0, max(0.1, remaining / len(renewals)))
+            remaining = min(renewals.values()) + 60 - now
+            reserve = min(5.0, remaining / 2)
+            renewal_timeout = min(5.0, max(0.1, (remaining - reserve) / len(renewals)))
+        replaced = False
         for cid, reader in ordered:
             if exchange.stop.is_set() or time.monotonic() >= deadline:
                 if (cid, reader) in renewals:
@@ -200,15 +202,19 @@ class PublicationSync:
                 break
             renewing = (cid, reader) in renewals
             if not renewing:
+                if replaced:
+                    break
                 self.last_probe = cid, reader
             try:
-                self._probe(cid, views[cid], reader, renewal_timeout if renewing else 5.0)
+                if self._probe(cid, views[cid], reader, renewal_timeout if renewing else 5.0) and renewing:
+                    replaced = True
             except (StorageError, *FAILURES) as error:
                 exchange._delayed(type(error).__name__)
         if time.monotonic() >= deadline:
             exchange.current()
 
     def _probe(self, cid, view, reader, timeout):
+        """Report a superseded response so its renewal precedes ordinary retries."""
         exchange = self.exchange
         _, route, read = view
         with exchange.lock:
@@ -227,8 +233,16 @@ class PublicationSync:
                 return
             records = projection.verify(read, route, item.scope, reply)
             with exchange.lock:
-                if (exchange.views.get(cid) is not view or self.by_group.get(cid, {}).get(reader) is not item
-                        or time.monotonic() - view[0] >= 60 or exchange.stop.is_set()):
+                if self.by_group.get(cid, {}).get(reader) is not item or exchange.stop.is_set():
+                    return
+                if exchange.views.get(cid) is not view:
+                    if records is None:
+                        return
+                    item.retrying = False
+                    item.due = 0
+                    exchange.changed.set()
+                    return True
+                if time.monotonic() - view[0] >= 60:
                     return
                 changed = item.install(records, time.monotonic())
             if changed:

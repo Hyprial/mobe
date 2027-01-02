@@ -399,8 +399,13 @@ for (const route of ['sixth-page', 'outside-window']) {
   });
 }
 
-it('clears the open post, pending replies and share as soon as a pasted group link is refused', async () => {
-  const resolveRef = vi.fn().mockResolvedValue({ status: 'error', code: 'CONVERSATION_NOT_MEMBER' });
+it.each([
+  ['complete', 'CONVERSATION_NOT_MEMBER'], ['unpaired', 'CONVERSATION_NOT_MEMBER'],
+  ['complete', 'CONVERSATION_NOT_FOUND'], ['unpaired', 'CONVERSATION_NOT_FOUND'],
+  ['complete', 'BLOCK_NOT_FOUND'], ['unpaired', 'BLOCK_NOT_FOUND'],
+  ['partial', 'BLOCK_NOT_FOUND'], ['offline', 'CONVERSATION_NOT_FOUND'],
+] as const)('clears an open post, pending replies and share on %s link refusal %s', async (state, code) => {
+  const resolveRef = vi.fn().mockResolvedValue({ status: 'error', code });
   const replies = holdBack();
   const refresh = holdBack();
   const reads: (string | undefined)[] = [];
@@ -412,9 +417,11 @@ it('clears the open post, pending replies and share as soon as a pasted group li
       reads.push(params.blockId);
       const page = await base.list({ list: 'all' });
       if (page.status !== 'ok') return page;
-      if (reads.length > 1) await refresh.gate;
+      if (params.blockId && state === 'offline') return { status: 'error', code: null };
+      if (!params.blockId && reads.length > 1) await refresh.gate;
       const items = reads.length === 1 ? page.value.items : [];
-      return { status: 'ok', value: { items, ticket: String(reads.length), state: 'complete', total: items.length, nextCursor: null } };
+      const recovery = state === 'offline' ? 'complete' : state;
+      return { status: 'ok', value: { items, ticket: String(reads.length), state: recovery, total: items.length, nextCursor: null } };
     },
   }) }, { draftOwner: 'reader' });
   await view.settled();
@@ -433,13 +440,15 @@ it('clears the open post, pending replies and share as soon as a pasted group li
   expect(view.current().model.cards).toHaveLength(0);
   expect(resolveRef).toHaveBeenCalledExactlyOnceWith(RELEASE_REF);
   expect(view.effects.navigate).toHaveBeenCalledWith({ page: 'feed' });
-  expect(view.effects.toast).toHaveBeenCalledWith('原动态已不存在或你无权查看。');
-  expect(reads).toEqual([undefined, undefined]);
+  if (state !== 'partial' && state !== 'offline') expect(view.effects.toast).toHaveBeenCalledWith('原动态已不存在或你无权查看。');
+  const paired = state !== 'unpaired' && code !== 'CONVERSATION_NOT_MEMBER';
+  expect(reads).toEqual(paired ? [undefined, RELEASE_BLOCK.blockId, undefined] : [undefined, undefined]);
   view.hook.unmount();
 });
 
-for (const route of [{ shareLink: RELEASE_REF }, { block: RELEASE_BLOCK }]) {
-  it(`follows a replacement device ticket when another window refreshes ${Object.keys(route)[0]}`, async () => {
+for (const initial of ['no-item', 'old-item', 'direct-block']) {
+  it(`lands on the post from the replacement ticket after a refresh with ${initial}`, async () => {
+    const route = initial === 'direct-block' ? { block: RELEASE_BLOCK } : { shareLink: RELEASE_REF };
     const requests: (string | undefined)[] = [];
     const view = await renderFeed({ wrap: base => ({
       ...base,
@@ -448,15 +457,23 @@ for (const route of [{ shareLink: RELEASE_REF }, { block: RELEASE_BLOCK }]) {
         const result = await base.list({ list: 'all' });
         if (result.status !== 'ok') return result;
         requests.push(params.ticket);
-        const items = params.ticket === 'replacement'
-          ? result.value.items.filter(row => row.ref === RELEASE_REF).map(row => ({ ...row, remoteOnly: true })) : [];
+        const fresh = params.ticket === 'replacement';
+        const show = fresh || (initial === 'old-item' && !params.blockId);
+        const items = show ? result.value.items.filter(row => row.ref === RELEASE_REF)
+          .map(row => ({ ...row, remoteOnly: true, message: fresh ? '新正文' : '旧正文' })) : [];
         return { status: 'ok', value: { items, total: items.length, nextCursor: null,
           ticket: params.blockId ? 'replacement' : 'first', state: params.ticket === 'first' ? 'syncing' : 'complete' } };
       },
     }) }, { draftOwner: 'reader', route });
     await waitFor(() => expect(requests).toEqual([undefined, 'first', 'replacement']));
-    if (route.shareLink) expect(view.effects.navigate).toHaveBeenCalledWith({ page: 'feed', block: RELEASE_BLOCK });
-    else expect(view.current().model.cards[0].blockKey).toBe(RELEASE_KEY);
+    if (route.shareLink) {
+      expect(view.effects.navigate).toHaveBeenCalledWith({ page: 'feed', block: RELEASE_BLOCK });
+      view.rerender({ route: { block: RELEASE_BLOCK } });
+    }
+    await waitFor(() => expect(view.current().model.cards).toMatchObject([
+      { blockKey: RELEASE_KEY, message: '新正文', targeted: true },
+    ]));
+    expect(requests).toEqual([undefined, 'first', 'replacement']);
     expect(view.effects.toast).not.toHaveBeenCalled();
     view.hook.unmount();
   });

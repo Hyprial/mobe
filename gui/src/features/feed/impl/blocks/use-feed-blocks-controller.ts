@@ -648,6 +648,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   }, [targetedBlockKey]);
 
   const landed = useRef<string | null>(null);
+  const waitingForList = recover && (state.status === 'loading' || state.recovery === 'syncing' || state.loadingMore);
   useEffect(() => {
     const ref = route.shareLink;
     if (ref === undefined) {
@@ -655,7 +656,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       return undefined;
     }
     if (!feed || landed.current === ref) return undefined;
-    if (recover && (state.status === 'loading' || state.recovery === 'syncing')) return undefined;
+    if (waitingForList) return undefined;
     landed.current = ref;
     if (!isFeedRef(ref)) {
       toast(FEED_COPY.refInvalid);
@@ -664,6 +665,9 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     }
     let live = true;
     let answered = false;
+    let localMiss = false;
+    const started = generation.current;
+    const current = () => live && mounted.current && viewKey.current === listKey;
     const resolve = async () => {
       if (!recover || !state.ticket || state.recovery === 'unpaired') return feed.resolveRef(ref);
       const [, conversationId, blockId] = ref.slice('mobe://'.length).split('/');
@@ -671,39 +675,54 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       if (group) {
         const local = await feed.resolveRef(ref);
         if (local.status !== 'error' || !['CONVERSATION_NOT_FOUND', 'BLOCK_NOT_FOUND'].includes(local.code ?? '')) return local;
+        localMiss = true;
+        if (current()) {
+          setState(previous => local.code === 'CONVERSATION_NOT_FOUND'
+            ? visibleList(previous, [conversationId])
+            : withoutItem(previous, feedBlockKey({ conversationId, blockId })));
+        }
       }
-      const result = await recoverTarget(recover, { conversationId, blockId }, viewedOrg, state.ticket, () => live);
+      const result = await recoverTarget(recover, { conversationId, blockId }, viewedOrg, state.ticket, current);
       if (result.status !== 'ok') return result;
       const item = result.value;
       if (item.ref !== ref || (group && (!item.remoteOnly || isGroupProjection(item)))) {
         return { status: 'error' as const, code: 'BLOCK_NOT_FOUND' };
       }
-      return result;
+      return { ...result, recovered: item };
     };
     void resolve().then((outcome) => {
       answered = true;
-      if (!live || !mounted.current) return;
+      if (!current()) return;
       if (outcome.status === 'ok') {
         if (viewedOrg !== null && outcome.value.org !== null && outcome.value.org !== viewedOrg) {
           toast(FEED_COPY.orgMismatch);
           navigate(feedRoute());
           return;
         }
+        if ('recovered' in outcome) {
+          if (generation.current !== started) {
+            landed.current = null;
+            refreshAccess();
+            return;
+          }
+          const item = outcome.recovered;
+          const target = feedBlockKey(item);
+          setState(previous => ({ ...previous, status: 'ready',
+            items: [item, ...previous.items.filter(row => feedBlockKey(row) !== target)] }));
+        }
         navigate(feedRoute(undefined, { conversationId: outcome.value.conversationId, blockId: outcome.value.blockId }));
         return;
       }
+      if (localMiss || isBlockGone(outcome.code)) refreshAccess();
       if (outcome.status === 'method-refused') refused('动态', outcome);
-      else {
-        if (outcome.code === 'CONVERSATION_NOT_MEMBER') refreshAccess();
-        toast(refFailureCopy(outcome.code));
-      }
+      else toast(refFailureCopy(outcome.code));
       navigate(feedRoute());
     });
     return () => {
       live = false;
       if (!answered && landed.current === ref) landed.current = null;
     };
-  }, [feed, navigate, refused, route.shareLink, toast, viewedOrg, recover, state.recovery, state.status, state.ticket, refreshAccess]);
+  }, [feed, navigate, refused, route.shareLink, toast, viewedOrg, recover, state.recovery, waitingForList, state.ticket, refreshAccess, listKey]);
 
   useEffect(() => {
     if (copiedBlockKey === null) return undefined;

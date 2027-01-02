@@ -177,7 +177,9 @@ async function reopened(chat, group, messages) {
     const params = request.postDataJSON();
     if (!directory && params?.conversationId !== group) return;
     const page = navigation;
-    const firstRead = opened && params.cursor === undefined && (params.mode === undefined || params.mode === 'tail');
+    const firstRead = !directory && opened && params.cursor === undefined && (params.mode === undefined || params.mode === 'tail');
+    const index = history.length;
+    if (firstRead) history.push(null);
     pending++;
     request.response().then(async response => {
       if (!response) return;
@@ -188,7 +190,7 @@ async function reopened(chat, group, messages) {
       } else {
         const result = reloadRead(group, params.conversationId, body, messages, response.status());
         if (result === 'exposed') exposed = true;
-        if (page === navigation && firstRead && result && (response.ok() || result !== 'read')) history.push(result);
+        if (page === navigation && firstRead && (response.ok() || result !== 'read')) history[index] = result;
       }
     }).catch(() => {}).finally(() => { pending--; });
   }

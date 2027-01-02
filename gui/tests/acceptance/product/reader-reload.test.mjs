@@ -156,3 +156,16 @@ test('a history retry needs a complete initial page or an exact denial', async (
   assert.equal(await observe({ after: emit => { emit(pending); emit(clean, {}, { lag: 250 }); } }), 'read');
   assert.equal(await observe({ after: emit => { emit(partial); emit(denial); } }), 'denied');
 });
+
+test('the last history request must succeed even when a prior denial arrives late', async () => {
+  for (const lag of [0, 500]) {
+    assert.equal(await observe({ after: emit => {
+      emit(denial, {}, { lag });
+      emit(clean, {}, { status: 500 });
+    } }), null);
+    assert.equal(await observe({ after: emit => {
+      emit(denial, {}, { lag });
+      emit(clean);
+    } }), 'read');
+  }
+});

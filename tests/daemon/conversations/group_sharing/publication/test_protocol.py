@@ -210,6 +210,30 @@ def test_a_changed_route_requires_new_proof_but_keeps_the_withdrawal_version(sha
     assert item.confirmed is None
 
 
+def test_a_heartbeat_during_a_query_requires_a_new_answer(shared, monkeypatch):
+    change(shared, True)
+    receiver = shared.receiver
+    publications = receiver.publications
+    item = publications.by_group[shared.cid][GUEST]
+    previous = item.confirmed
+    item.due = 0
+    original = receiver.channel.send
+
+    def interrupt(*args, **kwargs):
+        reply = original(*args, **kwargs)
+        shared.source.sent.clear()
+        shared.source.sync()
+        return reply
+
+    with monkeypatch.context() as patch:
+        patch.setattr(receiver.channel, 'send', interrupt)
+        receiver.sync()
+    assert item.confirmed == previous and not item.retrying and not item.querying
+    assert receiver.changed.is_set()
+    receiver.sync()
+    assert item.confirmed > previous and card(shared)['published']
+
+
 def test_authenticated_group_publication_contract_sample(shared, monkeypatch):
     change(shared, True)
     sample = Path(__file__).resolve().parents[5] / 'contract/daemon-request/group-publication.example.json'
@@ -358,8 +382,10 @@ def test_a_healthy_reader_stays_current_with_many_timing_out_peers(shared, monke
     assert attempted == slow
 
 
-@pytest.mark.parametrize(('before', 'latency'), [(13, 0.0), (8, 2.0)])
-def test_renewal_of_many_previously_healthy_peers_cannot_starve_the_healthy_reader(shared, monkeypatch, before, latency):
+@pytest.mark.parametrize(('before', 'latency', 'heartbeat'), [
+    (13, 0.0, False), (8, 2.0, False), (8, 2.0, True), (13, 2.0, True),
+])
+def test_renewals_cannot_starve_the_healthy_reader(shared, monkeypatch, before, latency, heartbeat):
     clock = [100.0]
     timer = SimpleNamespace(monotonic=lambda: clock[0])
     monkeypatch.setattr(exchange, 'time', timer)
@@ -374,10 +400,16 @@ def test_renewal_of_many_previously_healthy_peers_cannot_starve_the_healthy_read
     for index, cid in enumerate(sorted(slow)):
         publications.by_group[cid] = {GUEST: replace(healthy, confirmed=99.0 if index < before else 100.5)}
     requested = set()
+    renewals = []
     original = receiver.channel.send
 
     def delayed(route, cid, action, body, *, timeout=5.0):
         if cid == shared.cid:
+            if heartbeat and not renewals:
+                refreshed = replace(read)
+                receiver.views[cid] = clock[0], route, refreshed
+                publications.received(cid, route, refreshed)
+            renewals.append(clock[0])
             clock[0] += min(latency, timeout)
             if timeout < latency:
                 return False
@@ -394,7 +426,7 @@ def test_renewal_of_many_previously_healthy_peers_cannot_starve_the_healthy_read
             publications.received(cid, route, read)
         receiver.changed.clear()
         receiver.sync()
-        assert card(shared)['published']
+        assert card(shared)['published'], (clock[0], renewals, healthy.confirmed, healthy.retrying)
         if not latency or not receiver.changed.is_set():
             clock[0] += 5
     assert requested == slow
