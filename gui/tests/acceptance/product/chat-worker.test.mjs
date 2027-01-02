@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { test, vi } from 'vitest';
-import { identify, verifiedReply, observedUsage, visitWorker } from './chat-worker.mjs';
+import { identify, verifiedReply, observedUsage, visitWorker, withWorkerModel } from './chat-worker.mjs';
 
 function sample() {
   return {
@@ -89,7 +89,7 @@ vi.mock('../support/browser.mjs', () => ({
   launchBrowser: () => ({ close: async () => {} }),
 }));
 
-async function attempt(start, faultyCleanup, visit = () => assert.fail('unexpected browser visit')) {
+async function attempt(start, faultyCleanup, visit = () => assert.fail('unexpected browser visit'), run = visitWorker) {
   const child = Object.assign(new EventEmitter(), { stdout: new PassThrough() });
   scenario.child = child;
   const events = scenario.events = [];
@@ -110,8 +110,17 @@ async function attempt(start, faultyCleanup, visit = () => assert.fail('unexpect
       child.emit('close', faultyCleanup ? 1 : 0);
     },
   };
-  await visitWorker('helper', () => assert.fail('unexpected missing tools'), visit);
+  await run('helper', () => assert.fail('unexpected missing tools'), visit);
 }
+
+test('workspace approval starts with the isolated model available and no previous worker session', async () => {
+  await attempt(null, false, async ({ root, ipc }) => {
+    assert.equal(root, 'temporary');
+    assert.equal((await ipc('agent.list')).agents[0].actor, 'helper');
+    scenario.events.push('inspect');
+  }, withWorkerModel);
+  assert.deepEqual(scenario.events, ['inspect', 'daemon exited', 'close']);
+});
 
 for (const failed of [false, true]) {
   test('invalid model binding stops the worker before the daemon, including cleanup failure ' + failed, async () => {

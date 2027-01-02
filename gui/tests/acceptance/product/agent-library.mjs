@@ -5,7 +5,10 @@ import { delay } from '../support/home.mjs';
 import { button, product } from './journey.mjs';
 import { agents, edit, panel, tab } from './agent-setup.mjs';
 import { binding, channel, sentinel } from './channel-fixture.mjs';
-import { accessNames, accessReceipt, originalAccess, panelAccess, libraryMode, libraryRequest, libraryResult, libraryView, observeSecret } from './library-evidence.mjs';
+import {
+  accessNames, accessReceipt, originalAccess, panelAccess, libraryConflict, libraryMode, libraryRequest, libraryResult,
+  libraryView, observeSecret, receiptId,
+} from './library-evidence.mjs';
 
 const model = 'library-model-test';
 const method = 'agent.library.list';
@@ -53,15 +56,52 @@ function accessRows(region, title) {
   }).locator('.ui-list-row__text:visible');
 }
 
+function contradictsEmpty(view) {
+  return libraryConflict(view) || view.unavailable || view.inlineUnavailable;
+}
+
 async function observeEditor(page, endpoint, original) {
   const session = await page.context().newCDPSession(page);
   const title = 'edit-' + randomUUID();
   let count = 0, clicked, latest;
+  const library = new URL('/daemon/request/' + method, endpoint).href;
+  const requests = new Map();
+  const settledAtClick = (atView, allReads) => {
+    if (!Number.isFinite(clicked) || clicked <= 0 || !atView.length) return false;
+    const reads = allReads ?? atView;
+    const timing = new Map();
+    for (const [id, { sent, finished, main, receipt }] of requests) {
+      if (!allReads && sent > clicked) continue;
+      if (!id || !main || !receipt || timing.has(receipt) || !Number.isFinite(sent) || sent <= 0 ||
+          !Number.isFinite(finished) || sent >= finished) return false;
+      timing.set(receipt, { sent, finished });
+    }
+    if (timing.size !== reads.length) return false;
+    return reads.every(read => {
+      const id = receiptId(read);
+      if (read.requestIdHeader && read.requestIdHeader !== id) return false;
+      const event = timing.get(id);
+      timing.delete(id);
+      return event && (atView.includes(read) ? event.finished < clicked : event.sent > clicked);
+    });
+  };
   try {
     const { frameTree } = await session.send('Page.getFrameTree');
     await session.send('Network.enable');
     await session.send('Performance.enable');
-    session.on('Network.requestWillBeSent', ({ frameId, request, timestamp }) => {
+    session.on('Network.responseReceived', ({ requestId, response }) => {
+      const read = requests.get(requestId);
+      if (read) read.receipt = Object.entries(response.headers).find(([key]) => key.toLowerCase() === 'x-mobe-request-id')?.[1];
+    });
+    session.on('Network.loadingFinished', ({ requestId, timestamp }) => {
+      const read = requests.get(requestId);
+      if (read) read.finished = timestamp;
+    });
+    session.on('Network.requestWillBeSent', ({ frameId, requestId, request, timestamp }) => {
+      if (request.method === 'POST' && request.url === library) {
+        requests.set(requestId, { sent: timestamp, main: frameId === frameTree.frame.id });
+        return;
+      }
       if (frameId !== frameTree.frame.id || request.method !== 'POST' || request.url !== endpoint) return;
       let params;
       try {
@@ -81,7 +121,8 @@ async function observeEditor(page, endpoint, original) {
     throw error;
   }
   return {
-    async open(control) {
+    settledAtClick,
+    async open(control, ready = () => true) {
       const marker = await control.evaluateHandle((button, title) => {
         const record = event => {
           if (event.isTrusted) console.timeStamp(title);
@@ -90,7 +131,9 @@ async function observeEditor(page, endpoint, original) {
         return { stop: () => button.removeEventListener('click', record, true) };
       }, title);
       try {
+        if (!ready()) return false;
         await control.click();
+        return true;
       } finally {
         try {
           await marker.evaluate(handle => handle.stop());
@@ -102,6 +145,18 @@ async function observeEditor(page, endpoint, original) {
     matches: size => size === count && Number.isFinite(clicked) && clicked > 0 && latest > clicked,
     close: () => session.detach(),
   };
+}
+
+async function releaseObservers(guard, editor) {
+  try {
+    await guard.evaluate(watch => watch.stop());
+  } finally {
+    try {
+      await editor?.close();
+    } finally {
+      await guard.dispose();
+    }
+  }
 }
 
 async function inspect({ page, fixture, count, initialSession, ipc }, { check, block }) {
@@ -153,9 +208,12 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
   const guard = await page.evaluateHandle(observeSecret, sentinel);
   const safe = async () => {
     assert.equal(await guard.evaluate(watch => watch.exposed()), false);
-    for (const key of ['adapter.start', 'agent.start', 'agent.cell.update']) assert.equal(count(key), 0);
+    for (const key of ['adapter.start', 'agent.start', 'agent.cell.update', 'agent.model.configure', 'agent.create']) {
+      assert.equal(count(key), 0);
+    }
   };
   let view, atView;
+  let following = false, followed = false;
   let editor;
   try {
     editor = await observeEditor(page, endpoint, original);
@@ -179,7 +237,8 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       panelConfirmed = await confirmed();
     });
     const refusal = page.locator('.toast-host .toast-text:visible').filter({ hasText: /^资料库暂不可用。$/ });
-    await check('recovery', async () => {
+    let empty = false;
+    const observed = await check('recovery', async () => {
       const stale = await refusal.count() > 0;
       await tab(info, '资料库').click();
       if (mode === 'unavailable') await refusal.first().waitFor();
@@ -188,19 +247,81 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       for (let attempt = 0; ; attempt += 1) {
         atView = reads.slice();
         view = { ...await info.evaluate(libraryView), stale };
-        if (mode !== 'available' || view.error || view.ready || view.empty && (view.loading || atView.some(read => !read.pending))) break;
+        await safe();
+        const settled = atView.length > 0 && reads.length === atView.length &&
+          atView.every((read, i) => read === reads[i] && !read.pending);
+        if (mode !== 'available' || contradictsEmpty(view)) break;
+        if (view.empty && view.selected && view.settingsLink && settled) break;
         if (attempt >= 85 || performance.now() >= deadline) break;
         await delay(100);
       }
-      await safe();
       assert.equal(count(method), reads.length);
-      assert.notEqual(libraryResult(mode, fixture.agent, reads, view, atView), 'FAIL');
+      const result = libraryResult(mode, fixture.agent, reads, view, atView);
+      const state = view.error ? 'error' : view.refused ? 'restricted' : view.unconfigured ? 'unconfigured' :
+        view.ready ? 'populated' : view.loading ? 'loading' : view.unavailable || view.inlineUnavailable ? 'unavailable' :
+          view.empty ? 'empty' : 'unknown';
+      console.log('F18.02 library observation', { state, reads: reads.length, result });
+      assert.notEqual(result, 'FAIL');
+      empty = mode === 'available' && result === 'PASS';
+      if (mode === 'available' && !empty) block('recovery', 'Library refresh not confirmed on the empty page');
     });
+    following = observed && empty;
+    const region = edit(page);
+    if (following) {
+      const arrived = await check('recovery', async () => {
+        const sample = await info.evaluateHandle(libraryView, 'settings');
+        try {
+          const current = await sample.evaluate(value => value.view);
+          if (contradictsEmpty(current)) {
+            view = current;
+            assert.fail('Library recheck contradicted the empty state');
+          }
+          const link = await sample.getProperty('control');
+          try {
+            const control = link.asElement();
+            const fresh = () => reads.length === atView.length && count(method) === reads.length &&
+              atView.every((read, index) => read === reads[index] && !read.pending);
+            if (!control || !fresh() || !await editor.open(control, fresh)) {
+              block('recovery', 'Empty library settings action changed before the click');
+              return;
+            }
+          } finally {
+            await link.dispose();
+          }
+        } finally {
+          await sample.dispose();
+        }
+        const run = tab(region, '运行');
+        await run.waitFor();
+        assert.equal(await run.getAttribute('aria-selected'), 'true');
+        const verified = await confirmed(editor.matches);
+        await safe();
+        assert.ok(!receipts.includes(false));
+        if (!editor.settledAtClick(atView)) {
+          block('recovery', 'Library refresh was not confirmed before opening the editor');
+          return;
+        }
+        if (!verified || !panelConfirmed) {
+          block('recovery', 'Missing original Agent binding across the library settings click');
+          return;
+        }
+        followed = true;
+        console.log('F18.02 library settings opened the original Agent on the run tab');
+      });
+      if (!arrived || !followed) {
+        if (receipts.includes(false)) await check('outcome', () => assert.fail('Original binding receipt rejected'));
+        else block('outcome', 'Could not inspect the original editor after the library settings click');
+        return;
+      }
+    } else {
+      console.log('F18.02 library settings navigation BLOCKED without a verified empty library');
+    }
     await check('outcome', async () => {
-      await tab(info, '设置').click();
-      await editor.open(button(info, '编辑资料'));
-      const region = edit(page);
-      await tab(region, '运行').click();
+      if (!following) {
+        await tab(info, '设置').click();
+        await editor.open(button(info, '编辑资料'));
+        await tab(region, '运行').click();
+      }
       await region.getByText('网关账号（所有 Agent 共用）', { exact: true }).waitFor();
       const row = accessRows(region, 'harness').filter({ has: page.getByText('默认 harness', { exact: true }) });
       const summary = await row.locator('.ui-list-row__subtitle:visible').allInnerTexts();
@@ -243,19 +364,25 @@ async function inspect({ page, fixture, count, initialSession, ipc }, { check, b
       if (view) await check('recovery', async () => {
         assert.equal(count(method), reads.length);
         await safe();
-        const verdict = libraryResult(mode, fixture.agent, reads, view, atView);
+        for (let attempt = 0; following && attempt < 20 && reads.some(read => read.pending); attempt++) await delay(50);
+        const evidence = libraryResult(mode, fixture.agent, reads, view, atView);
+        const opened = followed && editor.settledAtClick(atView, reads);
+        const verdict = mode === 'available' && !opened && evidence === 'PASS' ? 'BLOCKED' : evidence;
         console.log('F18.02 proof library=' + (mode ?? 'unknown') + ' reads=' + reads.length + ' status=' + verdict.toLowerCase());
-        if (verdict === 'BLOCKED') block('recovery', 'Missing catalog, fresh hint or original library read');
-        else assert.equal(verdict, 'PASS');
+        assert.notEqual(verdict, 'FAIL');
+        if (verdict === 'BLOCKED') {
+          block('recovery', 'Missing catalog, fresh hint, original library read or verified settings navigation');
+        }
       });
     } finally {
       try {
-        await guard.evaluate(watch => watch.stop());
+        await releaseObservers(guard, editor);
       } finally {
-        try {
-          await editor?.close();
-        } finally {
-          await guard.dispose();
+        if (receipts.includes(null)) await confirmed();
+        if (receipts.includes(false)) {
+          const reject = () => assert.fail('Original binding receipt rejected');
+          await check('outcome', reject);
+          if (following) await check('recovery', reject);
         }
       }
     }

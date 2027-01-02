@@ -18,8 +18,8 @@ vi.mock('./channel-fixture.mjs', () => ({ binding: { seed: async () => ({ agent:
 vi.mock('../support/home.mjs', () => ({ delay: async () => run.tick?.() }));
 
 async function inspect(available, first, later, {
-  missing, unknownDaemon, loading, transition, combined, hidden, disabled, link,
-  emptyTitle = '暂无资料，请在运行设置中选择资料库。',
+  missing, unknownDaemon, loading, transition, combined, hidden, disabled, link, navigation, message,
+  emptyTitle = '暂无资料，请在运行设置中选择资料库。', split, outside, displaced, duringView, recheck, duringMarker, atClick, transient, firstTabs,
 } = {}) {
   const name = 'agent.library.list';
   const agent = { agentId: 'original', uri: 'agent:owner:device:original' };
@@ -39,17 +39,37 @@ async function inspect(available, first, later, {
   const frame = {};
   let count = 0, clicked = false, left = false, stopped = false;
   const onLeave = [];
-  let finishRead, finishCell, finishDuringFinal;
+  let finishRead, finishCell, finishDuringFinal, afterStop;
   let ticks = 0;
-  run.tick = () => { if (++ticks === 2) finishRead?.(); finishCell?.(); };
-  const emptyPage = { schemaVersion: 1, method: name, requestId: 'first-read', dispatch: 'dispatched', ok: true, result: { items: [], nextCursor: null } };
+  run.tick = () => {
+    if (++ticks >= 2) finishRead?.();
+    finishCell?.();
+    if (stopped) afterStop?.();
+  };
   const emit = target => {
     count += 1;
+    const requestId = 'library-' + count;
+    const receipt = target.receipt ?? 'receipt-' + count;
+    const emptyPage = { schemaVersion: 1, method: name, requestId: receipt, dispatch: 'dispatched', ok: true,
+      result: { items: [], nextCursor: null } };
+    const started = target.sent ?? (left ? 310 : 52 + count);
+    const params = target.params ?? { name: target === 'other' ? target : 'original' };
+    const request = { method: 'POST', url: root + 'daemon/request/' + name, postData: JSON.stringify(params) };
+    if (!target.noTiming) {
+      session.emit('Network.requestWillBeSent', { requestId, frameId: 'top', request, timestamp: started });
+      const value = target.timedId ?? target.headers?.['x-mobe-request-id'] ?? receipt;
+      if (!target.noResponse) session.emit('Network.responseReceived', {
+        requestId, response: { headers: { 'X-Mobe-Request-Id': value } },
+      });
+      if (target.finish !== null) session.emit('Network.loadingFinished', {
+        requestId, timestamp: target.finish ?? (target.onLeave ? 350 : started + 1),
+      });
+    }
     const headers = () => ({ 'x-mobe-catalog-digest': 'original', ...target.headers });
     page.emit('request', {
       headers: () => ({ 'x-mobe-catalog-digest': 'original', ...target.requestHeaders }),
       method: () => 'POST', frame: () => frame, url: () => root + 'daemon/request/' + name,
-      postDataJSON: () => target.params ?? { name: target === 'other' ? target : 'original' },
+      postDataJSON: () => params,
       response: async () => {
         if (target === 'pending' || target.pending) return new Promise(() => {});
         if (typeof target !== 'string') {
@@ -105,10 +125,12 @@ async function inspect(available, first, later, {
         status: () => 200, headers: () => digest,
         json: async () => {
           if (link?.pending === scope) return new Promise(() => {});
+          if (link?.lateCell === scope) await new Promise(done => { afterStop = done; });
           if (link?.slow === scope) await new Promise(done => { finishCell = done; });
           if (link?.afterPanel === scope) await new Promise(done => onLeave.push(done));
           if (link?.duringFinal === scope) await new Promise(done => { finishDuringFinal = done; });
-          const receipt = { ...emptyPage, method: get, result: { ok: true, cell: cell(scope) } };
+          const receipt = { schemaVersion: 1, method: get, requestId: scope, dispatch: 'dispatched', ok: true,
+            result: { ok: true, cell: cell(scope) } };
           if (link?.wrongMethod === scope) receipt.method = 'agent.list';
           return receipt;
         },
@@ -126,6 +148,7 @@ async function inspect(available, first, later, {
     },
     evaluateHandle: async (_fn, title) => {
       mark = title;
+      if (duringMarker && label === '运行设置') emit(duringMarker);
       return {
         evaluate: fn => fn({ stop: () => link?.noClick ? null : 300 }),
         dispose: async () => {},
@@ -133,14 +156,20 @@ async function inspect(available, first, later, {
     },
     isEnabled: async () => available,
     isVisible: async () => available && label === (loading ? '正在读取资料' : '运行设置'),
-    getAttribute: async () => String((label === '资料库') === (available && !left)),
+    getAttribute: async () => label === '运行'
+      ? String(left && !navigation?.wrongTab) : String((label === '资料库') === (available && !left)),
     click: async () => {
+      navigation?.clicks.push(label);
       if (link?.interrupt?.label === label) {
         await new Promise(resolve => setImmediate(resolve));
         throw link.interrupt.error;
       }
-      if (label === '编辑资料') {
+      if (label === '编辑资料' || label === '运行设置') {
         if (link?.before) describe(link.before);
+        if (atClick && label === '运行设置') {
+          emit(atClick);
+          await new Promise(done => setImmediate(done));
+        }
         if (!link?.noClick) session.emit('Performance.metrics', {
           title: link?.otherMark ? 'unrelated' : mark, metrics: [{ name: 'Timestamp', value: 300 }],
         });
@@ -148,7 +177,7 @@ async function inspect(available, first, later, {
         if (link?.lag) describe('hover');
       }
       if (label === '资料库') clicked = true;
-      if (label === '设置') {
+      if (label === '设置' || label === '运行设置') {
         assert.ok(clicked);
         left = true;
         for (const done of onLeave) done();
@@ -172,7 +201,7 @@ async function inspect(available, first, later, {
     context: () => ({ newCDPSession: async () => session }),
     page: () => page, url: () => root, mainFrame: () => frame,
     panel: () => { describe('panel'); first.forEach(emit); return page; },
-    evaluate: async fn => {
+    evaluate: async (fn, input) => {
       assert.ok(clicked && !left);
       const doc = document.implementation.createHTMLDocument();
       const info = doc.createElement('aside');
@@ -186,28 +215,69 @@ async function inspect(available, first, later, {
         scope.append(node);
         return node;
       };
-      add('button', '资料库', { role: 'tab', 'aria-selected': String(available) });
-      add('button', '设置', { role: 'tab', 'aria-selected': String(!available) });
+      const selection = input === 'settings' ? recheck?.tabs : firstTabs;
+      firstTabs = undefined;
+      add('button', '资料库', { role: 'tab', 'aria-selected': String(available && selection !== 'none') });
+      add('button', '设置', { role: 'tab', 'aria-selected': String(!available || selection === 'both') });
+      if (message) add('div', message);
+      if (transient) {
+        add('div', transient);
+        transient = null;
+      }
+      if (input === 'settings' && recheck?.message) {
+        const scope = recheck.toast ? add('div', '', { class: 'toast-host' }, doc.body) : info;
+        add('div', recheck.message, recheck.toast ? { class: 'toast-text' } : {}, scope);
+      }
       if (available) {
         if (loading) add('div', '正在读取资料');
         if (!loading || combined) {
-          const group = add('div', '');
-          add('span', emptyTitle, {}, group).hidden = !!hidden;
-          add('button', '运行设置').disabled = !!disabled;
+          const group = add('div', '', { role: 'status', class: 'ui-state' });
+          const titleOnly = input === 'settings' && recheck?.titleOnly;
+          add('p', split || titleOnly ? '暂无资料' : emptyTitle, { class: 'ui-state__title' }, group).hidden = !!hidden;
+          if (split && !titleOnly) {
+            add('p', split.text ?? '请在运行设置中选择资料库。', { class: 'ui-state__description' },
+              split.separate ? info : group).hidden = !!split.hidden;
+            if (split.duplicate) add('p', '请在运行设置中选择资料库。', {}, group);
+          }
+          const elsewhere = outside || (displaced && input === 'settings');
+          const container = elsewhere === 'nested' ? add('section', '', { role: 'status' }, group)
+            : elsewhere === 'another' ? add('div', '', { class: 'ui-state' }) : elsewhere || split?.outside ? info : group;
+          if (input !== 'settings' || !recheck?.gone) add('button', '运行设置', {}, container).disabled = !!disabled;
         }
       } else {
         const host = add('div', '', { class: 'toast-host' }, doc.body);
         add('div', '资料库暂不可用。', { class: 'toast-text' }, host);
       }
-      const frame = fn(info);
-      if (transition) loading = false;
+      const frame = fn(info, input);
+      if (duringView) {
+        emit(duringView);
+        duringView = null;
+      }
+      if (transition) {
+        loading = false;
+        disabled = false;
+      }
       return frame;
     },
     locator, getByText: locator, getByRole: locator, control: locator,
-    evaluateHandle: async () => ({
-      evaluate: fn => fn({ exposed: () => false, stop: () => { stopped = true; } }),
-      dispose: async () => link?.onDispose?.(),
-    }),
+    evaluateHandle: async (fn, input) => {
+      if (input === 'settings') {
+        const sample = await page.evaluate(fn, input);
+        return {
+          evaluate: read => read(sample),
+          getProperty: async key => {
+            const target = sample[key];
+            const result = target?.tagName === 'BUTTON' ? locator(target.textContent) : null;
+            return { asElement: () => result, dispose: async () => {} };
+          },
+          dispose: async () => {},
+        };
+      }
+      return {
+        evaluate: fn => fn({ exposed: () => false, stop: () => { stopped = true; } }),
+        dispose: async () => link?.onDispose?.(),
+      };
+    },
   });
   run.browser = {
     fixture: { agent, reference: { cellId: saved.cellId, revision: saved.revision } },
@@ -241,10 +311,11 @@ async function inspect(available, first, later, {
     },
   }).finally(() => { delete run.tick; });
   assert.equal(page.listenerCount('request'), 0);
-  assert.ok(left && stopped);
+  assert.ok((left || displaced || recheck || duringMarker || atClick) && stopped);
   assert.equal(session.listenerCount('Network.requestWillBeSent'), 0);
   assert.equal(session.listenerCount('Performance.metrics'), 0);
   assert.equal(results.action, 'PASS');
+  if (navigation) return results;
   if (link) {
     assert.equal(results.recovery, 'PASS');
     return results.outcome;
@@ -252,6 +323,58 @@ async function inspect(available, first, later, {
   assert.equal(results.outcome, 'PASS');
   return results.recovery;
 }
+
+test('F18.02 follows the verified empty library to the same Agent without selecting the run tab by hand', async () => {
+  const navigation = { clicks: [] };
+  const result = await inspect(true, ['original'], [], { navigation });
+  assert.deepEqual(result, { action: 'PASS', outcome: 'PASS', recovery: 'PASS' });
+  assert.deepEqual(navigation.clicks, ['资料库', '运行设置', '平台接入']);
+});
+
+for (const [name, split, matches] of [
+  ['the complete title and description in one state', {}, true],
+  ['a description from a different panel', { separate: true }, false],
+  ['a hidden instruction', { hidden: true }, false],
+  ['duplicate instructions', { duplicate: true }, false],
+  ['a different action', { text: '请在账户设置中选择资料库。' }, false],
+  ['the settings button in another region', { outside: true }, false],
+]) test('F18.02 checks ' + name, async () => {
+  const navigation = { clicks: [] };
+  const result = await inspect(true, ['original'], [], { navigation, split });
+  assert.equal(result.recovery, matches ? 'PASS' : 'FAIL');
+  assert.equal(navigation.clicks.includes('运行设置'), matches);
+});
+
+for (const [label, change, link, expected] of [
+  ['wrong destination tab', { wrongTab: true }, {}, 'FAIL'],
+  ['read only before the click', {}, { started: 295 }, 'BLOCKED'],
+  ['untrusted click', {}, { noClick: true }, 'BLOCKED'],
+  ['unrelated target', {}, { other: 'edit' }, 'BLOCKED'],
+  ['changed version', {}, { change: (scope, row) => { if (scope === 'edit') row.revision++; } }, 'FAIL'],
+]) test('F18.02 cannot confirm a link with ' + label, async () => {
+  const navigation = { clicks: [], ...change };
+  const result = await inspect(true, ['original'], [], { link, navigation });
+  assert.equal(result.recovery, expected);
+  if (expected === 'BLOCKED') assert.equal(result.outcome, 'BLOCKED');
+  assert.equal(navigation.clicks.filter(label => label === '运行设置').length, 1);
+  assert.ok(!navigation.clicks.includes('运行'));
+});
+
+for (const hint of ['资料库未配置', '暂无权限访问资料库', '资料读取失败', '资料库暂不可用。']) {
+  test('F18.02 refuses an empty state combined with ' + hint, async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, ['original'], [], { navigation, message: hint });
+    assert.equal(result.recovery, 'FAIL');
+    assert.ok(!navigation.clicks.includes('运行设置'));
+  });
+}
+
+test('F18.02 does not infer a successful empty-library navigation from the unavailable hint', async () => {
+  const navigation = { clicks: [] };
+  const result = await inspect(false, [], [], { navigation });
+  assert.equal(result.recovery, 'PASS');
+  assert.deepEqual(navigation.clicks, ['资料库', '设置', '编辑资料', '运行', '平台接入']);
+});
 
 for (const [label, changes, verdict] of [
   ['schema', { envelope: { schemaVersion: 2 } }, 'FAIL'],
@@ -305,7 +428,7 @@ for (const [label, before, after, state, expected] of [
   ['a completed prefetch is valid', ['original'], [], {}, 'PASS'],
   ['the first response cannot confirm a screen left earlier', [delayed], [], {}, 'BLOCKED'],
   ['a failure after leaving keeps priority', [{ ...delayed, onLeave: 'error' }], [], {}, 'FAIL'],
-  ['a valid prefetch and a late valid refresh', ['original', delayed], [], {}, 'PASS'],
+  ['a refresh after leaving cannot prove the settings link', ['original', delayed], [], {}, 'BLOCKED'],
   ['still loading the original body', [pending], [], { loading: true }, 'BLOCKED'],
   ['full response but stuck loading', ['original'], [], { loading: true }, 'FAIL'],
   ['known HTTP failure while loading', [pending, { status: 503 }], [], { loading: true }, 'FAIL'],
@@ -481,5 +604,210 @@ for (const kind of [undefined, 'pi']) {
     } finally {
       delete run.seedIpc;
     }
+  });
+}
+
+for (const split of [undefined, {}]) {
+  const label = split ? 'split' : 'single';
+  for (const outside of [true, 'another', 'nested']) {
+    test('F18.02 refuses a settings action outside its ' + label + ' empty state: ' + outside, async () => {
+      const navigation = { clicks: [] };
+      const result = await inspect(true, ['original'], [], { navigation, split, outside });
+      assert.equal(result.recovery, 'FAIL');
+      assert.ok(!navigation.clicks.includes('运行设置'));
+    });
+  }
+
+  test('F18.02 does not switch to a different button after inspecting the ' + label + ' state', async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, ['original'], [], { navigation, split, displaced: true });
+    assert.equal(result.recovery, 'BLOCKED');
+    assert.ok(!navigation.clicks.includes('运行设置'));
+  });
+
+  for (const [timing, refresh, verdict] of [
+    ['on page', { status: 200, slow: true }, 'PASS'],
+    ['on leave', delayed, 'BLOCKED'],
+    ['unresolved', pending, 'BLOCKED'],
+    ['late error', { status: 200, onLeave: 'error' }, 'FAIL'],
+  ]) test('F18.02 ' + label + ' prefetch and refresh ' + timing, async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, ['original', refresh], [], { navigation, split });
+    assert.equal(result.recovery, verdict);
+    assert.equal(result.outcome, 'PASS');
+    assert.deepEqual(navigation.clicks, verdict === 'PASS' ? ['资料库', '运行设置', '平台接入']
+      : ['资料库', '设置', '编辑资料', '运行', '平台接入']);
+  });
+}
+
+for (const stage of ['panel', 'edit']) test('F18.02 records a ' + stage + ' binding conflict on the empty path', async () => {
+  const finalRead = vi.fn();
+  const link = { finalRead, change: (scope, cell) => { if (scope === stage) cell.revision++; } };
+  const navigation = { clicks: [] };
+  const result = await inspect(true, ['original'], [], { navigation, link, split: {} });
+  assert.equal(result.outcome, 'FAIL');
+  assert.equal(result.recovery, 'FAIL');
+  assert.equal(finalRead.mock.calls.length, 0);
+});
+
+for (const split of [undefined, {}]) {
+  const title = split ? 'split' : 'combined';
+  for (const [name, duringView, expected] of [
+    ['converges', { status: 200, slow: true }, 'PASS'],
+    ['fails', { status: 503 }, 'FAIL'],
+    ['never settles', pending, 'BLOCKED'],
+    ['completes only on exit', delayed, 'BLOCKED'],
+  ]) test('F18.02 refresh starts during ' + title + ' view evaluation and ' + name, async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, ['original'], [], { navigation, split, duringView });
+    assert.equal(result.recovery, expected);
+    assert.equal(navigation.clicks.includes('运行设置'), expected === 'PASS');
+    assert.equal(navigation.clicks.includes('编辑资料'), expected !== 'PASS');
+  });
+}
+
+for (const [scope, displaced] of [['panel', true], ['edit', false]]) {
+  for (const conflict of [true, false]) {
+    test('F18.02 a late ' + scope + ' receipt during cleanup, conflict=' + conflict, async () => {
+      const finalRead = vi.fn();
+      const navigation = { clicks: [] };
+      const change = vi.fn((stage, cell) => { if (conflict && stage === scope) cell.revision++; });
+      const link = { lateCell: scope, change, finalRead };
+      const result = await inspect(true, ['original'], [], { link, displaced, navigation });
+      assert.equal(result.outcome, conflict ? 'FAIL' : 'BLOCKED');
+      assert.equal(result.recovery, conflict ? 'FAIL' : 'BLOCKED');
+      assert.ok(change.mock.calls.some(([stage]) => stage === scope));
+      assert.equal(finalRead.mock.calls.length, 0);
+      assert.equal(navigation.clicks.includes('运行设置'), !displaced);
+    });
+  }
+}
+
+for (const split of [undefined, {}]) {
+  const label = split ? 'split' : 'single';
+  for (const [message, toast, gone] of [
+    ['资料读取失败。', false, false], ['资料库读取失败。', true, true],
+    ['没有权限查看资料库。', true, false], ['资料库未配置。', false, true],
+    ['资料库暂不可用。', true, false], ['资料库已同步。', false, false],
+    [null, false, true],
+  ]) {
+    test('F18.02 recheck the ' + label + ' entry before click: ' + (message ?? 'gone'), async () => {
+      const navigation = { clicks: [] };
+      const result = await inspect(true, ['original'], [], {
+        navigation, split, recheck: { message, toast, gone },
+      });
+      assert.equal(result.recovery, message ? 'FAIL' : 'BLOCKED');
+      assert.equal(result.outcome, 'BLOCKED');
+      assert.ok(!navigation.clicks.includes('运行设置'));
+    });
+  }
+}
+
+for (const split of [undefined, {}]) {
+  const layout = split ? 'split' : 'single';
+  for (const [phase, target, expected] of [
+    ['duringMarker', delayed, 'BLOCKED'],
+    ['duringMarker', { status: 503 }, 'FAIL'],
+    ['atClick', delayed, 'BLOCKED'],
+    ['atClick', { status: 200, onLeave: 'error' }, 'FAIL'],
+    ['atClick', pending, 'BLOCKED'],
+  ]) test('F18.02 ' + layout + ' refresh at ' + phase + ' / ' + expected + ' / ' + String(target.onLeave), async () => {
+    const navigation = { clicks: [] };
+    const results = await inspect(true, ['original'], [], { navigation, split, [phase]: target });
+    assert.equal(results.recovery, expected);
+    assert.equal(results.outcome, 'BLOCKED');
+    if (phase === 'duringMarker') assert.ok(!navigation.clicks.includes('运行设置'));
+  });
+
+  for (const [timing, verdict] of [
+    [{ sent: 20, finish: 299 }, 'PASS'], [{ sent: 20, finish: 300 }, 'BLOCKED'],
+    [{ sent: 20, finish: 301 }, 'BLOCKED'], [{ finish: null }, 'BLOCKED'],
+    [{ noTiming: true }, 'BLOCKED'], [{ sent: 400, finish: 450 }, 'BLOCKED'],
+  ]) test('F18.02 ' + layout + ' completed by the trusted click ' + JSON.stringify(timing), async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, [{ ...timing, status: 200, envelope: {} }], [], { navigation, split });
+    assert.equal(result.recovery, verdict);
+  });
+
+  for (const transient of ['资料库未配置。', '没有权限查看资料库。', '资料库暂不可用。', '资料库已同步。']) {
+    test('F18.02 ' + layout + ' retains a contradictory first frame during refresh ' + transient, async () => {
+      const navigation = { clicks: [] };
+      const result = await inspect(true, ['original', { status: 200, slow: true }], [], { navigation, split, transient });
+      assert.equal(result.recovery, 'FAIL');
+      assert.ok(!navigation.clicks.includes('运行设置'));
+    });
+  }
+}
+
+for (const split of [undefined, {}]) {
+  const layout = split ? 'split' : 'single';
+  for (const [phase, options] of [
+    ['pending refresh', { firstTabs: 'both' }], ['before click', { recheck: { tabs: 'both' } }],
+  ]) test('F18.02 rejects simultaneous tabs on a ' + layout + ' empty page during ' + phase, async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, ['original', { status: 200, slow: true }], [], { navigation, split, ...options });
+    assert.equal(result.recovery, 'FAIL');
+    assert.ok(!navigation.clicks.includes('运行设置'));
+  });
+  for (const change of [{ firstTabs: 'none', loading: true }, { disabled: true }]) {
+    test('F18.02 waits for the ' + layout + ' empty page during ' + JSON.stringify(change), async () => {
+      const navigation = { clicks: [] };
+      const result = await inspect(true, ['original', { status: 200, slow: true }], [], {
+        navigation, split, transition: true, ...change,
+      });
+      assert.equal(result.recovery, 'PASS');
+      assert.deepEqual(navigation.clicks, ['资料库', '运行设置', '平台接入']);
+    });
+  }
+  test('F18.02 the ' + layout + ' button can recover one frame after the receipt', async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, ['original'], [], { navigation, split, disabled: true, transition: true });
+    assert.equal(result.recovery, 'PASS');
+    assert.deepEqual(navigation.clicks, ['资料库', '运行设置', '平台接入']);
+  });
+  for (const [reason, first, atClick, later, verdict] of [
+    ['exchanged response IDs', [
+      { status: 200, envelope: {}, headers: { 'x-mobe-request-id': 'receipt-2' } },
+      { status: 200, envelope: {}, headers: { 'x-mobe-request-id': 'receipt-1' } },
+    ], null, [], 'BLOCKED'],
+    ['missing timing for another read', ['original'], { ...delayed, noTiming: true }, [], 'BLOCKED'],
+    ['failed read without timing', ['original'], { status: 503, noTiming: true }, [], 'FAIL'],
+    ['missing timing after leaving', ['original'], null, [{ status: 200, envelope: {}, noTiming: true }], 'BLOCKED'],
+    ['missing response event', [{ status: 200, envelope: {}, noResponse: true }], null, [], 'BLOCKED'],
+    ['wrong request identifier', [{ status: 200, envelope: {}, timedId: 'different' }], null, [], 'BLOCKED'],
+    ['reused request identifier', ['original', { status: 200, envelope: {}, receipt: 'receipt-1' }], null, [], 'BLOCKED'],
+    ['valid later read', ['original'], null, ['original'], 'PASS'],
+  ]) test('F18.02 binds every ' + layout + ' page receipt to timing: ' + reason, async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, first, later, { navigation, split, atClick });
+    assert.equal(result.recovery, verdict);
+  });
+}
+
+for (const split of [undefined, {}]) {
+  const layout = split ? 'split' : 'single';
+  for (const missing of ['missing', 'unknownDaemon']) {
+    for (const both of [true, false]) test('F18.02 ' + layout + ' ' + missing + ' both tabs=' + both, async () => {
+      const navigation = { clicks: [] };
+      const result = await inspect(true, ['original'], [], {
+        [missing]: true, firstTabs: both ? 'both' : undefined, navigation, split,
+      });
+      assert.equal(result.recovery, both ? 'FAIL' : 'BLOCKED');
+      assert.ok(!navigation.clicks.includes('运行设置'));
+    });
+  }
+  for (const [scenario, recheck, expected] of [
+    ['title only', { titleOnly: true }, 'FAIL'],
+    ['title without a control', { titleOnly: true, gone: true }, 'FAIL'],
+    ['additional loose title', { message: '暂无资料' }, 'FAIL'],
+    ['additional loose direction', { message: '请在运行设置中选择资料库。' }, 'FAIL'],
+    ['another complete message', { message: '暂无资料，请在运行设置中选择资料库。' }, 'FAIL'],
+    ['only the control disappears', { gone: true }, 'BLOCKED'],
+  ]) test('F18.02 keeps the ' + layout + ' recheck when ' + scenario, async () => {
+    const navigation = { clicks: [] };
+    const result = await inspect(true, ['original'], [], { navigation, split, recheck });
+    assert.equal(result.recovery, expected);
+    assert.equal(result.outcome, 'BLOCKED');
+    assert.ok(!navigation.clicks.includes('运行设置'));
   });
 }
