@@ -118,6 +118,12 @@ def _edit(
     block_id = require_non_empty(params.get("blockId"), "blockId")
     raw_message = params.get("message")
     raw_tags = params.get("tags")
+    has_expected_edited_at = "expectedEditedAtMs" in params
+    expected_edited_at = params.get("expectedEditedAtMs")
+    if has_expected_edited_at and expected_edited_at is not None and (
+        not isinstance(expected_edited_at, int) or isinstance(expected_edited_at, bool) or expected_edited_at < 0
+    ):
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "expectedEditedAtMs must be a non-negative integer or null")
     has_message = raw_message is not None
     has_tags = raw_tags is not None
     if not has_message and not has_tags:
@@ -157,6 +163,12 @@ def _edit(
             if publication is not None and publication.published:
                 raise not_authorized("published recaps cannot be edited")
             prev = live_overlays.edits.get(block_id)
+            current_edited_at = prev.edited_at_ms if prev is not None else None
+            if has_expected_edited_at and current_edited_at != expected_edited_at:
+                raise DaemonRequestError(
+                    ipc_errors.INVALID_ARGUMENT,
+                    "block changed since it was opened",
+                )
             now_ms = time.time_ns() // 1_000_000
             edited_at_ms = max(now_ms, (prev.edited_at_ms + 1) if prev is not None else block.created_at_ms)
             final_msg = message if message is not None else (prev.message if prev else block.base_message)

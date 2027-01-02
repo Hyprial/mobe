@@ -19,17 +19,14 @@ import json
 import time
 from typing import Any
 
+import mobe.core.domain.messaging.interface as messaging_interface
 from mobe.core.domain.messaging.interface import (
     BlockOverlays,
     BlockPublish,
-    BlockPublishOperation,
     PublishRight,
     effective_can_publish,
     merge_overlays,
     parse_block_overlays,
-    publish_key,
-    publish_operation_key,
-    publish_right_key,
 )
 from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment, parse_user_uri
 
@@ -107,7 +104,7 @@ def set_member_publish(
             right = PublishRight(member_id, can_publish, joined_at_ms, updated_at_ms, str(caller_id))
             wire = right.to_wire()
             require_overlay_size(wire)
-            values[publish_right_key(member_id)] = wire
+            values[messaging_interface.publish_right_key(member_id)] = wire
 
         return apply_right
 
@@ -346,10 +343,10 @@ def publish_block(
                 record = BlockPublish(block_id, True, str(caller_id), updated_at_ms, updated_at_ms)
                 wire = record.to_wire()
                 require_overlay_size(wire)
-                values[publish_key(block_id)] = wire
+                values[messaging_interface.publish_key(block_id)] = wire
                 if publication_operation_key is not None:
                     message_digest, tags_digest = _content_digest(current_message, current_tags)
-                    operation = BlockPublishOperation(
+                    operation = BlockPublish.confirmation_operation(
                         publication_operation_key,
                         block_id,
                         str(caller_id),
@@ -364,7 +361,7 @@ def publish_block(
                     )
                     operation_wire = operation.to_wire()
                     require_overlay_size(operation_wire)
-                    values[publish_operation_key(publication_operation_key)] = operation_wire
+                    values[BlockPublish.operation_overlay_key(publication_operation_key)] = operation_wire
                 outcome[0] = (record, live_state, live_entries)
                 return
 
@@ -379,7 +376,7 @@ def publish_block(
             record = BlockPublish(block_id, False, None, None, updated_at_ms)
             wire = record.to_wire()
             require_overlay_size(wire)
-            values[publish_key(block_id)] = wire
+            values[messaging_interface.publish_key(block_id)] = wire
             outcome[0] = (record, live_state, live_entries)
 
         return apply_publish

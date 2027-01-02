@@ -12,6 +12,7 @@ export interface RecapBlockEditInput {
   readonly blockId: string;
   readonly message?: string;
   readonly tags?: readonly string[];
+  readonly expectedEditedAtMs?: number | null;
 }
 
 export interface RecapBlockEditResult {
@@ -87,7 +88,11 @@ export interface RecapBlockModel {
 }
 
 export interface RecapActions {
-  readonly onEditRecap?: (blockId: string, update: { readonly message: string; readonly tags: readonly string[] }) => Promise<boolean>;
+  readonly onEditRecap?: (blockId: string, update: {
+    readonly message: string;
+    readonly tags: readonly string[];
+    readonly expectedEditedAtMs?: number | null;
+  }) => Promise<boolean>;
   readonly onPublishRecap?: (blockId: string, confirmation?: {
     readonly message: string;
     readonly tags: readonly string[];

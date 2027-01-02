@@ -411,6 +411,7 @@ describe('Recap in the connected chat', () => {
       blockId: 'b.recap1',
       message: '更新后的会议要点',
       tags: ['会议', '待办'],
+      expectedEditedAtMs: NOW - 60_000,
     }));
     expect(await within(card).findByText('更新后的会议要点')).toBeInTheDocument();
     expect(within(card).getByText('#待办')).toBeInTheDocument();

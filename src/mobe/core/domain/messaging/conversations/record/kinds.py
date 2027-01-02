@@ -215,6 +215,38 @@ class BlockPublish:
     published_at_ms: int | None
     updated_at_ms: int
 
+    @staticmethod
+    def confirmation_operation(
+        operation_key: str,
+        block_id: str,
+        caller: str,
+        message_digest: str,
+        tags_digest: str,
+        edited_at_ms: int | None,
+        expected_published_version_ms: int | None,
+        published: bool,
+        published_by: str | None,
+        published_at_ms: int | None,
+        published_version_ms: int,
+    ) -> "BlockPublishOperation":
+        return BlockPublishOperation(
+            operation_key,
+            block_id,
+            caller,
+            message_digest,
+            tags_digest,
+            edited_at_ms,
+            expected_published_version_ms,
+            published,
+            published_by,
+            published_at_ms,
+            published_version_ms,
+        )
+
+    @staticmethod
+    def operation_overlay_key(operation_key: str) -> str:
+        return publish_operation_key(operation_key)
+
     def to_wire(self) -> str:
         return _dump_wire({
             "format": BLOCK_PUBLISH_FORMAT, "blockId": self.block_id, "published": self.published,

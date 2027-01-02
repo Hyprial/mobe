@@ -37796,6 +37796,17 @@
                     "pattern": "^[cg]\\.[a-z2-7]{26}$",
                     "type": "string"
                   },
+                  "expectedEditedAtMs": {
+                    "oneOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "message": {
                     "maxLength": 4000,
                     "minLength": 1,
@@ -159335,6 +159346,17 @@
             "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
             "pattern": "^[cg]\\.[a-z2-7]{26}$",
             "type": "string"
+          },
+          "expectedEditedAtMs": {
+            "oneOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "from": {
             "minLength": 1,

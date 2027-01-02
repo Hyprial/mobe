@@ -78,7 +78,7 @@ class RecapSession {
 
   async editBlock(
     blockId: string,
-    update: { readonly message: string; readonly tags: readonly string[] },
+    update: { readonly message: string; readonly tags: readonly string[]; readonly expectedEditedAtMs?: number | null },
     report: Report,
     onMutated?: () => void,
   ): Promise<boolean> {
@@ -90,6 +90,7 @@ class RecapSession {
         blockId,
         message: update.message,
         tags: update.tags,
+        ...(update.expectedEditedAtMs === undefined ? {} : { expectedEditedAtMs: update.expectedEditedAtMs }),
       });
       this.patch(blockId, {
         operation: undefined,
@@ -125,6 +126,7 @@ class RecapSession {
   ): Promise<void> {
     if (!this.ports.setPublished || this.overlays.get(blockId)?.operation) return;
     const visit = this.visit;
+    const expectedPublishedVersionMs = confirmation?.publishedVersionMs ?? null;
     const subject = published ? '发布到动态' : '下架动态';
     this.patch(blockId, { operation: published ? 'publishing' : 'unpublishing', notice: undefined });
     const outcome = await this.ports.setPublished({
@@ -159,8 +161,12 @@ class RecapSession {
     if (outcome.status === 'accepted') {
       const value = outcome.value;
       const current = this.overlays.get(blockId);
-      if (current?.publishedVersionMs != null && value.publishedVersionMs != null
-        && value.publishedVersionMs < current.publishedVersionMs) {
+      const responseVersion = value.publishedVersionMs ?? null;
+      const currentVersion = current?.publishedVersionMs ?? null;
+      const stale = (expectedPublishedVersionMs !== null
+        && (responseVersion === null || responseVersion < expectedPublishedVersionMs))
+        || (currentVersion !== null && (responseVersion === null || responseVersion < currentVersion));
+      if (stale) {
         this.patch(blockId, { operation: undefined });
         input.onMutated?.();
         return;

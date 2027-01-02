@@ -162,6 +162,29 @@ it('restores the original block after a temporary edit instead of reposting the 
   expect(history).toHaveBeenCalled();
 });
 
+it('reuses the original publication receipt after canceling and reopening an edited draft', async () => {
+  const { dialog, open, post, publish, history, write, confirm } = setup();
+  publish.mockResolvedValueOnce({ status: 'unknown' });
+  open(); write(); await confirm();
+  const operationKey = publish.mock.calls[0]?.[0].publicationOperationKey;
+  expect(operationKey).toEqual(expect.any(String));
+
+  act(() => dialog().change('临时正文', '进度'));
+  act(() => dialog().cancel());
+  open();
+  act(() => dialog().change('草稿', '进度'));
+  history.mockResolvedValue({ entries: [{ ...entry, published: true }], nextCursor: null });
+  publish.mockResolvedValueOnce({ status: 'accepted', value: { ...published.value, operationConfirmed: true } });
+  await confirm();
+
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    publicationOperationKey: operationKey,
+    confirmOnly: true,
+  }));
+  expect(dialog()).toBeUndefined();
+});
+
 it('blocks an unknown post without a key until the user changes its content', async () => {
   const { dialog, open, post, history, write, confirm } = setup();
   post.mockResolvedValueOnce({

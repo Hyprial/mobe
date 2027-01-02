@@ -8010,6 +8010,7 @@
     "result": {
      "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
      "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "operationConfirmed": false,
      "published": true,
      "publishedAtMs": 1790000485000,
      "publishedBy": {
@@ -8032,6 +8033,7 @@
     "result": {
      "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
      "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "operationConfirmed": false,
      "published": false,
      "publishedAtMs": null,
      "publishedBy": null,
@@ -44333,6 +44335,17 @@
       "pattern": "^[cg]\\.[a-z2-7]{26}$",
       "type": "string"
      },
+     "expectedEditedAtMs": {
+      "oneOf": [
+       {
+        "minimum": 0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "from": {
       "minLength": 1,
       "type": "string",
@@ -53718,6 +53731,9 @@
       "minLength": 1,
       "type": "string"
      },
+     "confirmOnly": {
+      "type": "boolean"
+     },
      "conversationId": {
       "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
       "pattern": "^[cg]\\.[a-z2-7]{26}$",
@@ -53780,6 +53796,11 @@
       "type": "string",
       "x-mobe-http-forbidden": true
      },
+     "publicationOperationKey": {
+      "maxLength": 128,
+      "minLength": 16,
+      "type": "string"
+     },
      "published": {
       "type": "boolean"
      },
@@ -53807,6 +53828,9 @@
       "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
       "pattern": "^[cg]\\.[a-z2-7]{26}$",
       "type": "string"
+     },
+     "operationConfirmed": {
+      "type": "boolean"
      },
      "published": {
       "type": "boolean"
@@ -53870,6 +53894,7 @@
     "required": [
      "blockId",
      "conversationId",
+     "operationConfirmed",
      "published",
      "publishedAtMs",
      "publishedBy",

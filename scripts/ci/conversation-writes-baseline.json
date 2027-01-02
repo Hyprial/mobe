@@ -43,7 +43,7 @@
     {"path":"src/mobe/core/app/application/messaging/inbox_surface/blocks/policy.py","function":"mutate_overlay","rule":"BODY","count":1},
     {"path":"src/mobe/core/app/application/messaging/inbox_surface/blocks/policy.py","function":"mutate_overlay","rule":"READ","count":1},
     {"path":"src/mobe/core/app/application/messaging/inbox_surface/blocks/policy.py","function":"read_overlays","rule":"READ","count":1},
-    {"path":"src/mobe/core/app/application/messaging/inbox_surface/blocks/publish.py","function":"<module>","rule":"IMPORT","count":8},
+    {"path":"src/mobe/core/app/application/messaging/inbox_surface/blocks/publish.py","function":"<module>","rule":"IMPORT","count":6},
     {"path":"src/mobe/core/app/application/messaging/inbox_surface/groups/delivery.py","function":"<module>","rule":"IMPORT","count":6},
     {"path":"src/mobe/core/app/application/messaging/inbox_surface/groups/heads.py","function":"<module>","rule":"IMPORT","count":2},
     {"path":"src/mobe/core/app/application/messaging/inbox_surface/groups/history.py","function":"<module>","rule":"IMPORT","count":11},

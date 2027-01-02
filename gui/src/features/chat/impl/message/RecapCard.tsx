@@ -18,6 +18,7 @@ export function RecapCard({ item, text, actions, children }: {
   const [editRequested, setEditing] = useState(false);
   const [bodyDraft, setBodyDraft] = useState(text);
   const [tagsDraft, setTagsDraft] = useState(item.tags.join(', '));
+  const [editVersion, setEditVersion] = useState<number | null>(item.editedAtMs);
   const busy = item.operation !== undefined;
   const canEdit = !item.published && item.canEdit && Boolean(actions.onEditRecap);
   const editing = editRequested && canEdit;
@@ -30,6 +31,7 @@ export function RecapCard({ item, text, actions, children }: {
   function startEdit() {
     setBodyDraft(text);
     setTagsDraft(item.tags.join(', '));
+    setEditVersion(item.editedAtMs);
     setEditing(true);
   }
 
@@ -40,8 +42,12 @@ export function RecapCard({ item, text, actions, children }: {
     const ok = await actions.onEditRecap(item.blockId, {
       message: trimmed,
       tags: parseRecapTags(tagsDraft),
+      expectedEditedAtMs: editVersion,
     });
-    if (ok) setEditing(false);
+    if (ok) {
+      setEditing(false);
+      setEditVersion(item.editedAtMs);
+    }
   }
 
   return (
@@ -102,7 +108,7 @@ export function RecapCard({ item, text, actions, children }: {
             <Button size="sm" onClick={() => actions.onViewFeedBlock?.(item.blockId)}>查看动态</Button>
           )}
           {canUnpublish && (
-            <WithdrawPostButton key={JSON.stringify([item.blockId, item.publishedAtMs])}
+            <WithdrawPostButton key={JSON.stringify([item.blockId, item.publishedAtMs, item.publishedVersionMs])}
               busy={busy} onConfirm={() => actions.onUnpublishRecap?.(item.blockId, {
                 message: text,
                 tags: item.tags,

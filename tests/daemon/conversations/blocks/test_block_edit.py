@@ -148,6 +148,30 @@ def test_group_block_edit_by_human_and_agent_is_author_only(
         assert refused(booted, "conversations.block.edit", who, conversationId=conv, blockId=bid, **extra).code == expected_code
 
 
+def test_edit_rejects_a_stale_snapshot_version(
+    golden_daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    recap = send(booted, group, "initial", OWNER, key="stale-edit", kind="recap", tags=["one"])
+    block_id = recap["messageId"]
+
+    first = _edit(
+        booted, OWNER, group, block_id, message="first", tags=["first"], expectedEditedAtMs=None,
+    )
+    second = _edit(
+        booted, OWNER, group, block_id, message="second", tags=["second"],
+        expectedEditedAtMs=first["editedAtMs"],
+    )
+    assert second["message"] == "second" and second["tags"] == ["second"]
+
+    with pytest.raises(DaemonRequestError) as stale:
+        _edit(
+            booted, OWNER, group, block_id, message="stale", tags=["stale"], expectedEditedAtMs=first["editedAtMs"],
+        )
+    assert stale.value.code == ipc_errors.INVALID_ARGUMENT
+
+
 def test_direct_block_edit_preserves_body_release_digest(
     golden_daemon, monkeypatch: pytest.MonkeyPatch
 ) -> None:
