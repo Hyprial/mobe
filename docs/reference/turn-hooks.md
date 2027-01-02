@@ -66,11 +66,9 @@ handler one online-only inbox request, and bounds the exchange by `timeoutMs`.
 The request is the event envelope with `"mode": "intercept"`, the entry's
 `options` verbatim, a `context` object, and a payload carrying the delivery
 id, sender, conversation, and the full message verbatim (the handler composes
-context for the real delivery). `context` is filled by a shell-registered
-provider (`InterceptContextProvider`; the recap consumer serves
-`recentRecaps` through it) and is `{}` when none is registered or the
-provider fails; the request is built on the invocation thread, so a provider
-may read disk without touching the delivery pump. A nonempty reply is inserted verbatim between
+context for the real delivery). The stock v2 intercept sends `context: {}`.
+The former recap provider and `recentRecaps` injection were retired in
+`d9568c0c6e`. A nonempty reply is inserted verbatim between
 `<<<MOBE-HOOK>>>` and `<<<END-MOBE-HOOK>>>`. Timeout, error, empty text,
 a reply landing after the deadline, a full intercept pool, and an invalid or
 unavailable configuration all fail open: the message is delivered unchanged.
@@ -134,9 +132,14 @@ codes are likewise permanent for the delivery; only `PROVIDER_USAGE_LIMIT` and
 (`PROVIDER_TRANSIENT_FAILURE`, `HARNESS_TRANSIENT_FAILURE`) keep the
 delivery retry budget.
 
-## Legacy recap path (retained until its migration phase)
+## Retired legacy recap path (historical reference)
 
-Headless turn hooks are an opt-in daemon mechanism configured per agent at
+The v1 configuration and `recaps.jsonl` path described below were removed.
+The current RecapPlugin uses conversation blocks and is enabled by default
+unless `settings.json` sets `sessionPlugins.recap.enabled` to `false`.
+See the [source and activation conditions](../design/agent-proposal-hooks-2027-01-02.md#existing-hooks-and-recap).
+
+Headless turn hooks were an opt-in daemon mechanism configured per agent at
 `H/agents/<actor>/config/turn-hooks.json`. The daemon sends neutral JSON events
 to the configured handler actor and treats every reply as opaque text.
 
