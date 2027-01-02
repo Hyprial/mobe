@@ -55,7 +55,8 @@ class _Supervisor:
     def endpoints(self) -> Any:
         return self.backend
 
-    def expose(self, exposure: Any, *, admission: str, keys: list[str]) -> None:
+    def expose(self, exposure: Any, *, admission: str, keys: list[str], expected_backend: Any) -> None:
+        assert expected_backend is self.backend
         self.pushes.append({"port": exposure["port"], "admission": admission, "keys": sorted(keys)})
 
 

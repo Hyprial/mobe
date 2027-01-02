@@ -129,14 +129,25 @@ type connPair struct {
 	// peerKey is the authenticated tunnel key behind an inbound
 	// connection (zero for outbound pairs); Allow uses it to close only
 	// the connections of a revoked key.
-	peerKey key.NodePublic
-	once    sync.Once
+	peerKey    key.NodePublic
+	once       sync.Once
+	cancelDial context.CancelFunc
+	dialExpiry *time.Timer
 }
 
 func (p *connPair) close() {
 	p.once.Do(func() {
+		if p.cancelDial != nil {
+			p.cancelDial()
+			p.cancelDial = nil
+			if p.dialExpiry != nil {
+				p.dialExpiry.Stop()
+			}
+		}
 		_ = p.left.Close()
-		_ = p.right.Close()
+		if p.right != nil {
+			_ = p.right.Close()
+		}
 	})
 }
 
@@ -788,22 +799,6 @@ func (e *Engine) Down() {
 	}
 }
 
-// admits reports whether the active membership roster or legacy allow set
-// admits pub.
-func (e *Engine) admits(pub key.NodePublic) bool {
-	if e.allowAny.Load() {
-		return true
-	}
-	e.mu.Lock()
-	set := e.allowKeys
-	member := e.membership
-	e.mu.Unlock()
-	if member != nil {
-		return member.Admits(pub.String())
-	}
-	return set != nil && set.Contains(pub)
-}
-
 // admitsLocked reports whether the active membership roster or legacy allow
 // set admits pub while e.mu is held.
 func (e *Engine) admitsLocked(pub key.NodePublic) bool {
@@ -814,11 +809,6 @@ func (e *Engine) admitsLocked(pub key.NodePublic) bool {
 		return e.membership.Admits(pub.String())
 	}
 	return e.allowKeys != nil && e.allowKeys.Contains(pub)
-}
-
-// admitsExposure evaluates an exposure gate against one peer without holding e.mu.
-func (e *Engine) admitsExposure(gate exposuregate.Gate, peer key.NodePublic, haveKey bool) bool {
-	return gate.Admits(haveKey && e.admits(peer), haveKey, peer)
 }
 
 // admitsExposureLocked evaluates an exposure gate against one peer under e.mu.

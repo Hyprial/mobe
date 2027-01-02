@@ -97,7 +97,8 @@ def test_ineligible_source_stops_contributing_to_inherited_tailnet_admission(tmp
     pushes = []
     observations = []
 
-    def expose(record, *, admission, keys):
+    def expose(record, *, admission, keys, expected_backend):
+        assert expected_backend is backend
         assert record == exposure
         assert admission == "keys"
         pushes.append(sorted(client_labels[key] for key in keys))

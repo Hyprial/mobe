@@ -36,6 +36,23 @@ class AdmissionSet:
         ):
             raise ValueError("expected one non-negative expiry per key")
 
+    def intersection(self, other: AdmissionSet) -> AdmissionSet:
+        """Keep only grants allowed by both sets, with the earlier effective deadline."""
+
+        if self.admission == ALLOW:
+            return other
+        if other.admission == ALLOW:
+            return self
+        deadlines = dict(zip(self.keys, self.key_expires_at_ms or (0,) * len(self.keys), strict=True))
+        keys = []
+        times = []
+        for key, end in zip(other.keys, other.key_expires_at_ms or (0,) * len(other.keys), strict=True):
+            if key in deadlines:
+                limit = deadlines[key]
+                keys.append(key)
+                times.append(min(end, limit) if end and limit else end or limit)
+        return AdmissionSet(KEYS, tuple(keys), tuple(times) if any(times) else ())
+
 
 @dataclass(frozen=True)
 class UnresolvedGrant:

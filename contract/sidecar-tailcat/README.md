@@ -376,7 +376,7 @@ v8 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"ke
 - 准入语义：对端必须先通过 tailnet 成员准入，且其连接本机 server 时出示的每 server 派生客户端公钥（本边车成员名册中该成员的 `clientPublicByServer[本机 serverPublic]`，daemon 经 `membership-status` 读取；不取自目录设备行）必须命中该端口的 `keys` 集合；未命中的连接在 accept 或入池复查阶段直接关闭并计入 `deniedCount`，不触达本地后端。
 - 空集合（`"keys": []`）拒绝所有对端（包括在册成员），不回退到 `allow`。
 - 边车在 `hello` 声明 `expose-expiry-v1` 后，`keys` 模式的命令可携带与 `keys` 等长、按位置对应的 `keyExpiresAtMs` 数组。元素是非负 int64 毫秒时间戳，0 表示该设备有不限时的授权。省略数组时沿用不限时准入。其他模式、空值、长度不符或类型错误均拒绝。回执仍只返回数量。
-- 以暴露端的时钟为准。到期时拒绝该设备的新连接，并终止已有连接的双向读写。更新截止时间时同步更新已建连接，包括续期和解除期限。旧边车未声明此能力时，daemon 仅向其发送有不限时授权的设备公钥。
+- 以暴露端的时钟为准。拨号前按当前准入规则登记该设备的在途连接，拨号返回后在发送首个 PROXY v2 头或业务字节前再次核对。撤销或到期会取消该设备的在途拨号，拒绝新连接，并终止已有连接的双向读写。更新截止时间时同步更新在途拨号和已建连接，包括续期和解除期限。撤销后重新授权须重新连接。旧边车未声明此能力时，daemon 仅向其发送有不限时授权的设备公钥。
 - 对同一端口、同一 `target` 与 `proxyProtocol` 再次发送 `expose` 时，在原监听上就地替换准入规则（支持 `keys` 集合增删以及 `keys` ↔ `allow` 切换），并关闭已建连接中不再被新规则放行的连接；仍被放行的连接不受影响。
 - `exposed` 事件回显 `admission`（`"allow"` 或 `"keys"`），仅在 `keys` 模式下附带整型 `keyCount`（`0..4096`），永不回显完整 `keys` 数组（含 `keys`、或 `keys` 模式缺 `keyCount`、或 `allow` 模式带 `keyCount` 的事件均在 `invalid-events.jsonl` 中被拒绝）。
 - daemon 对用户暴露端口只下发 `admission: "keys"`：集合由服务授权推导（含 `@members` 授权，展开为该 org 成员设备的公钥），没有授权时为空集合；`"allow"` 仍是协议的合法值，但 daemon 不再对用户暴露使用它。推导规则与日志事件见 [service-grants 契约](../service-grants/README.md)。

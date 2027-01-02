@@ -582,10 +582,10 @@ def test_a_broken_grant_document_contributes_nothing_and_hides_no_other_grant(
     assert rig.logged(KEY_UNAVAILABLE) == []
 
 
-def test_a_set_over_the_sidecar_limit_is_not_pushed_and_the_port_keeps_admitting_the_last_set(
+def test_a_set_over_the_sidecar_limit_cannot_keep_a_revoked_device(
     make_rig: Any,
 ) -> None:
-    """Brief goal 2: over 4096 keys nothing is widened; the last set stays in force."""
+    """The valid set is too large and no longer contains Bob."""
 
     rig = make_rig()
     rig.grant(BOB_NODE.slug)
@@ -599,8 +599,9 @@ def test_a_set_over_the_sidecar_limit_is_not_pushed_and_the_port_keeps_admitting
     )
     over.apply_now()
 
-    assert len(rig.exposes(port=PORT)) == pushes
-    assert rig.connect(BOB_NODE)["admitted"] is True
+    assert len(rig.exposes(port=PORT)) == pushes + 1
+    assert rig.exposes(port=PORT)[-1]["keys"] == []
+    assert rig.connect(BOB_NODE)["admitted"] is False
     assert [(level, fields) for level, fields in rig.logged(LIMIT_EVENT)] == [
         ("warn", {"port": PORT, "count": 4097, "limit": 4096})
     ]
