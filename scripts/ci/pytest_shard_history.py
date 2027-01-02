@@ -10,9 +10,12 @@ import re
 import subprocess
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from contextlib import suppress
 from decimal import Decimal, ROUND_HALF_UP
+from os.path import samestat
 from pathlib import Path
 from statistics import median
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 EMPTY_MODULES = {"tests/daemon/channels/mcp/lifecycle/test_mcp_channel_owner_migration_e2e.py"}
@@ -132,17 +135,65 @@ def generate(roots: list[Path]) -> bytes:
 
 
 def collect(root: Path, run_id: int) -> None:
-    """Collect locally, without extracting arbitrary files or retaining logs."""
+    """Validate a staged sample before publishing it with a directory rename."""
+    root = root.absolute()
+    if root.exists() or root.is_symlink():
+        raise FileExistsError(root)
+    missing = []
+    for parent in root.parents:
+        if parent.is_dir():
+            break
+        missing.append(parent)
+    else:
+        raise FileNotFoundError(root.parent)
+    with TemporaryDirectory(dir=parent, prefix=".pytest-shard-") as temporary:
+        staged = Path(temporary) / "sample"
+        staged.mkdir()
+        _download_sample(staged, run_id)
+        sample, _ = read_sample(staged)
+        require(sample["run"] == run_id, "run mismatch")
+        _publish_sample(staged, root, missing)
 
-    def api(path: str) -> bytes:
-        return subprocess.run(
-            ["gh", "api", f"repos/Hyprial/mobe/{path}"], check=True, stdout=subprocess.PIPE, timeout=180
-        ).stdout
+
+def _publish_sample(staged: Path, root: Path, missing: list[Path]) -> None:
+    """Publish the sample and roll back newly created, still-empty parents on failure."""
+    created = []
+    try:
+        for directory in reversed(missing):
+            try:
+                directory.mkdir()
+            except FileExistsError:
+                if not directory.is_dir():
+                    raise
+            else:
+                created.append((directory, directory.lstat()))
+        if root.exists() or root.is_symlink():
+            raise FileExistsError(root)
+        staged.rename(root)
+    except BaseException:
+        for directory, identity in reversed(created):
+            with suppress(OSError):
+                if samestat(directory.lstat(), identity):
+                    directory.rmdir()
+        raise
+
+
+def _download_sample(root: Path, run_id: int) -> None:
+    """Download into an empty directory without extracting archives or retaining logs."""
+
+    def api(path: str, *, job_log: bool = False) -> bytes:
+        command = ["gh", "api", f"repos/Hyprial/mobe/{path}"]
+        if not job_log:
+            return subprocess.run(command, check=True, stdout=subprocess.PIPE, timeout=180).stdout
+        result = subprocess.run([*command, "--allow-escape-sequences"], capture_output=True, timeout=180)
+        if result.returncode and result.stderr.partition(b"\n")[0].rstrip() == b"unknown flag: --allow-escape-sequences":
+            result = subprocess.run(command, capture_output=True, timeout=180)
+        result.check_returncode()
+        return result.stdout
 
     def save(name: str, data: object) -> None:
         (root / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
 
-    root.mkdir(parents=True, exist_ok=False)
     base = f"actions/runs/{run_id}"
     jobs = json.loads(api(base + "/jobs"))
     artifacts = json.loads(api(base + "/artifacts"))
@@ -158,7 +209,7 @@ def collect(root: Path, run_id: int) -> None:
             if s["name"].startswith("Actor turn guard (")
         ]
         require(bool(re.fullmatch("[0-9a-f]{40}", sha)), "invalid tested commit")
-        log = api(f"actions/jobs/{int(job['id'])}/logs").decode(errors="replace")
+        log = api(f"actions/jobs/{int(job['id'])}/logs", job_log=True).decode(errors="replace")
         (report,) = re.findall(r"PYTEST_SHARD (\{[^\r\n]+\})", log)
         require("-n 4 --dist=loadfile --max-worker-restart=0" in log, "unexpected workers")
         save(str(i), dict(sha=sha, workers=4, dist="loadfile", report=json.loads(report)))
