@@ -108,6 +108,8 @@ export interface FeedCardViewModel {
   readonly blockId: string;
   readonly author: { readonly name: string; readonly avatar: AvatarSubject };
   readonly publishedBy: string;
+  readonly publishedAtMs: number;
+  readonly publishedVersionMs: number;
   readonly source: { readonly kind: 'group' | 'direct'; readonly title: string | null };
   readonly timeLabel: string;
   readonly editedLabel: string | null;
@@ -154,6 +156,11 @@ export interface FeedViewModel {
   readonly errorText: string | null;
 }
 
+export interface FeedUnpublishConfirmation {
+  readonly publishedAtMs: number;
+  readonly publishedVersionMs: number;
+}
+
 export interface FeedActions {
   readonly onSelectList?: (list: FeedList) => void;
   readonly onOpenRelated?: (eventId: string) => void;
@@ -164,7 +171,7 @@ export interface FeedActions {
   readonly onOpenBlock?: (blockKey: string) => void;
   readonly onToggleLike?: (blockKey: string) => void;
   readonly onToggleSave?: (blockKey: string) => void;
-  readonly onUnpublish?: (blockKey: string) => void;
+  readonly onUnpublish?: (blockKey: string, confirmation?: FeedUnpublishConfirmation) => void;
   readonly onShare?: (blockKey: string) => void;
   readonly onCopyShareLink?: () => void;
   readonly onCloseShare?: () => void;
@@ -260,6 +267,8 @@ export function toCardViewModel(item: FeedItem, context: CardContext): FeedCardV
     blockId: item.blockId,
     author: { name: item.author.displayName, avatar: avatarSubjectOf(item.author, context.avatars) },
     publishedBy: item.publishedBy.displayName,
+    publishedAtMs: item.publishedAtMs,
+    publishedVersionMs: item.publishedVersionMs,
     source: { kind: item.conversationKind, title: item.conversationTitle },
     timeLabel: feedTimeLabel(item.publishedAtMs, context.nowMs),
     editedLabel: item.editedAtMs !== null ? `编辑于 ${feedTimeLabel(item.editedAtMs, context.nowMs)}` : null,

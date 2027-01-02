@@ -29,6 +29,7 @@ type Draft = {
   block?: string;
   expectedEditedAtMs?: number | null;
   expectedPublishedVersionMs?: number | null;
+  publicationOperationKey?: string;
   awaitingConfirmation?: boolean;
   confirmed?: {
     readonly text: string;
@@ -37,6 +38,7 @@ type Draft = {
     readonly block?: string;
     readonly expectedEditedAtMs?: number | null;
     readonly expectedPublishedVersionMs?: number | null;
+    readonly publicationOperationKey?: string;
   };
   notice?: string;
   revision?: number;
@@ -79,11 +81,30 @@ function valid(choice: Choice, input: PublicationInput) {
     && (!source || (!!choice.source && choice.source === sourceText(input, source)));
 }
 
-async function inspect(input: PublicationInput, choice: Choice): Promise<'unavailable' | 'retry' | 'ambiguous'> {
+function newPublicationOperationKey(): string {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi?.randomUUID) return `publication-${cryptoApi.randomUUID()}`;
+  return `publication-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function inspect(input: PublicationInput, choice: Choice): Promise<'unavailable' | 'retry' | 'ambiguous' | 'confirmed' | 'confirmed-unpublished'> {
   const { block, text, tags, address: [, group, source] } = choice.draft;
   const page = await input.read?.history(group, undefined, 'tail');
   if (!page || page.recordAvailable === false) return 'unavailable';
   if (!block) return 'retry';
+  if (choice.draft.publicationOperationKey && input.publish) {
+    const operation = await input.publish({
+      conversationId: group,
+      blockId: block,
+      published: true,
+      publicationOperationKey: choice.draft.publicationOperationKey,
+      confirmOnly: true,
+    });
+    if (operation.status === 'accepted' && operation.value.operationConfirmed === true && operation.value.published) {
+      const found = page.entries.find(row => row.messageId === block && row.conversationId === group);
+      return found?.published ? 'confirmed' : 'confirmed-unpublished';
+    }
+  }
   const found = page.entries.find(row => row.messageId === block && row.conversationId === group);
   if (!found || found.kind !== 'recap' || (found.author ?? found.from) !== choice.author
     || (found.blockId && found.blockId !== block) || found.message !== text.trim()
@@ -107,6 +128,7 @@ function saveConfirmed(draft: Draft): void {
     ...(draft.expectedEditedAtMs !== undefined ? { expectedEditedAtMs: draft.expectedEditedAtMs } : {}),
     ...(draft.expectedPublishedVersionMs !== undefined
       ? { expectedPublishedVersionMs: draft.expectedPublishedVersionMs } : {}),
+    ...(draft.publicationOperationKey ? { publicationOperationKey: draft.publicationOperationKey } : {}),
   };
 }
 
@@ -119,6 +141,7 @@ function restoreConfirmed(draft: Draft): void {
   draft.block = confirmed.block;
   draft.expectedEditedAtMs = confirmed.expectedEditedAtMs;
   draft.expectedPublishedVersionMs = confirmed.expectedPublishedVersionMs;
+  draft.publicationOperationKey = confirmed.publicationOperationKey;
   draft.awaitingConfirmation = true;
 }
 
@@ -173,6 +196,14 @@ export function usePublication(input: PublicationInput) {
       if (draft.block || draft.retryKey) {
         const status = await inspect(input, choice);
         if (!active()) return;
+        if (status === 'confirmed') {
+          draft.awaitingConfirmation = false;
+          return finish();
+        }
+        if (status === 'confirmed-unpublished') {
+          draft.notice = '原发布已确认，但当前动态已下架。请重新确认当前稿件后再发布。';
+          return;
+        }
         if (status === 'ambiguous') {
           draft.notice = VERIFY;
           return;
@@ -213,6 +244,7 @@ export function usePublication(input: PublicationInput) {
         }
         draft.retryKey = result.operationKey;
         draft.block = result.messageId;
+        draft.publicationOperationKey = undefined;
         draft.expectedEditedAtMs = null;
         draft.expectedPublishedVersionMs = null;
         saveConfirmed(draft);
@@ -230,6 +262,7 @@ export function usePublication(input: PublicationInput) {
           return;
         }
       }
+      if (!draft.publicationOperationKey) draft.publicationOperationKey = newPublicationOperationKey();
       draft.awaitingConfirmation = true;
       const result = await publish({
         conversationId: group,
@@ -240,6 +273,7 @@ export function usePublication(input: PublicationInput) {
         expectedEditedAtMs: draft.expectedEditedAtMs ?? null,
         expectedPublishedVersionMs: draft.expectedPublishedVersionMs ?? null,
         ...(draft.retryKey ? { expectedOperationKey: draft.retryKey } : {}),
+        publicationOperationKey: draft.publicationOperationKey,
       });
       if (result.status === 'accepted' && result.value.conversationId === group
         && result.value.blockId === draft.block && result.value.published) {
@@ -287,7 +321,8 @@ export function usePublication(input: PublicationInput) {
     },
     cancel: () => {
       if (draft.busy || live.current.choice !== current) return;
-      if (!draft.block && !draft.retryKey && (store?.read(draft.address) || (!draft.text && !draft.tags))) {
+      if (!draft.block && !draft.retryKey && !draft.confirmed
+        && (store?.read(draft.address) || (!draft.text && !draft.tags))) {
         current.book.delete(current.id);
       }
       setSelected(undefined);

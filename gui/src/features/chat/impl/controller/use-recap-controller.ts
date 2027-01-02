@@ -158,6 +158,13 @@ class RecapSession {
     }
     if (outcome.status === 'accepted') {
       const value = outcome.value;
+      const current = this.overlays.get(blockId);
+      if (current?.publishedVersionMs != null && value.publishedVersionMs != null
+        && value.publishedVersionMs < current.publishedVersionMs) {
+        this.patch(blockId, { operation: undefined });
+        input.onMutated?.();
+        return;
+      }
       const publishedBy = value.publishedBy?.id ?? null;
       const publishedByLabel = value.publishedBy && value.publishedBy.id !== input.identity
         ? value.publishedBy.displayName

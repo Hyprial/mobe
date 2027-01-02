@@ -94,6 +94,8 @@ export interface FeedPublishRequest {
   readonly expectedPublishedAtMs?: number | null;
   readonly expectedPublishedVersionMs?: number | null;
   readonly expectedOperationKey?: string;
+  readonly publicationOperationKey?: string;
+  readonly confirmOnly?: boolean;
 }
 
 export interface FeedPublishAnswer {
@@ -103,6 +105,7 @@ export interface FeedPublishAnswer {
   readonly publishedBy: FeedParty | null;
   readonly publishedAtMs: number | null;
   readonly publishedVersionMs: number | null;
+  readonly operationConfirmed?: boolean;
 }
 
 export type RecoveryState = FeedBlocksRecoverResult['state'];

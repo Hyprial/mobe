@@ -63,6 +63,22 @@ def _publish(booted: Any, who: str, conv: str, block_id: str, published: bool) -
     )
 
 
+def _publish_with_params(
+    booted: Any, who: str, conv: str, block_id: str, published: bool, **params: Any
+) -> dict[str, Any]:
+    return _invoke(
+        booted.app,
+        "feed.blocks.publish",
+        {
+            **_ident(booted, who),
+            "conversationId": conv,
+            "blockId": block_id,
+            "published": published,
+            **params,
+        },
+    )
+
+
 def _members_by_id(booted: Any, group: str) -> dict[str, dict[str, Any]]:
     got = _invoke(booted.app, "conversations.get", {**booted.caller(OWNER), "conversationId": group})
     return {m["memberId"]: m for m in got["members"]}
@@ -162,6 +178,73 @@ def test_group_feed_publish_and_unpublish_policy_for_human_and_agents(
     assert after_unpub["message"] == "alpha summary" and after_unpub["tags"] == ["eng"]
 
     assert _publish(booted, "beta", group, beta_recap["messageId"], False)["published"] is False
+
+
+def test_publish_operation_receipt_can_be_confirmed_and_reports_structured_conflicts(
+    golden_daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    recap = send(booted, group, "operation body", OWNER, key="operation-receipt", kind="recap", tags=["eng"])
+    block_id = recap["messageId"]
+    operation_key = "publication-operation-receipt-1"
+
+    published = _publish_with_params(
+        booted,
+        OWNER,
+        group,
+        block_id,
+        True,
+        publicationOperationKey=operation_key,
+        expectedMessage="operation body",
+        expectedTags=["eng"],
+        expectedEditedAtMs=None,
+        expectedPublishedVersionMs=None,
+    )
+    assert published["published"] is True
+    assert published["operationConfirmed"] is False
+
+    confirmed = _publish_with_params(
+        booted,
+        OWNER,
+        group,
+        block_id,
+        True,
+        publicationOperationKey=operation_key,
+        confirmOnly=True,
+    )
+    assert confirmed == {**published, "operationConfirmed": True}
+
+    for field, value in (
+        ("message", "changed body"),
+        ("tags", ["changed"]),
+        ("editedAtMs", 42),
+        ("publishedVersionMs", published["publishedVersionMs"] + 1),
+    ):
+        params = {"publicationOperationKey": operation_key, "confirmOnly": True}
+        if field == "message":
+            params["expectedMessage"] = value
+        elif field == "tags":
+            params["expectedTags"] = value
+        else:
+            params[f"expected{field[0].upper()}{field[1:]}"] = value
+        with pytest.raises(DaemonRequestError) as caught:
+            _publish_with_params(booted, OWNER, group, block_id, True, **params)
+        assert caught.value.code == ipc_errors.INVALID_ARGUMENT
+        assert caught.value.data == {"reason": "publish-confirmation-conflict", "field": field}
+
+    with pytest.raises(DaemonRequestError) as missing:
+        _publish_with_params(
+            booted,
+            OWNER,
+            group,
+            block_id,
+            True,
+            publicationOperationKey="missing-operation",
+            confirmOnly=True,
+        )
+    assert missing.value.code == ipc_errors.INVALID_ARGUMENT
+    assert missing.value.data == {"reason": "publish-operation-unavailable", "field": "operationKey"}
 
 
 def test_author_edit_rechecks_publication_at_commit(golden_daemon, monkeypatch):

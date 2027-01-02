@@ -181,6 +181,8 @@ _PUBLISH_PARAMS["properties"].update({
     "expectedPublishedAtMs": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
     "expectedPublishedVersionMs": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
     "expectedOperationKey": {**STRING, "minLength": 22, "maxLength": 128},
+    "publicationOperationKey": {**STRING, "minLength": 16, "maxLength": 128},
+    "confirmOnly": {"type": "boolean"},
 })
 
 PUBLISH_SPEC = MethodSpec(
@@ -194,6 +196,7 @@ PUBLISH_SPEC = MethodSpec(
         publishedBy=nullable(PARTY),
         publishedAtMs=nullable(AT_MS),
         publishedVersionMs=nullable(AT_MS),
+        operationConfirmed={"type": "boolean"},
     ),
     errors=(
         *_FEED_CALLER_ERRORS,

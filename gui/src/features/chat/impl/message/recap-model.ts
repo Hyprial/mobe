@@ -36,6 +36,7 @@ export interface RecapPublishResult {
   readonly publishedBy: RecapPublishParty | null;
   readonly publishedAtMs: number | null;
   readonly publishedVersionMs?: number | null;
+  readonly operationConfirmed?: boolean;
 }
 
 export interface RecapPublishParams {
@@ -48,6 +49,8 @@ export interface RecapPublishParams {
   readonly expectedPublishedAtMs?: number | null;
   readonly expectedPublishedVersionMs?: number | null;
   readonly expectedOperationKey?: string;
+  readonly publicationOperationKey?: string;
+  readonly confirmOnly?: boolean;
 }
 
 export type RecapPublishOutcome = FeedWriteOutcome<RecapPublishResult>;

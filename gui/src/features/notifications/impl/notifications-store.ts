@@ -477,10 +477,12 @@ function createStore(port: NotificationsPort): NotificationsStore {
         const status = state.status === 'ready'
           ? items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' as const : state.status
           : state.status;
+        const localCount = items.filter((candidate) => candidate.unseen).length;
         set({
           markingAllSeen: false,
           status,
           items,
+          unseenCount: Math.max(outcome.value.unseenCount, state.unseenCount, localCount),
         });
       } else if (state.status === 'ready') {
         set({

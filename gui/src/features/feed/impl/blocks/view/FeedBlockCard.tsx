@@ -31,6 +31,10 @@ function stopAnd(callback: () => void) {
 export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCardProps) {
   const actions: FeedActions = card.remoteOnly ? { onTag: available.onTag } : available;
   const [unpublishOpen, setUnpublishOpen] = useState(false);
+  const [unpublishConfirmation, setUnpublishConfirmation] = useState<{
+    readonly publishedAtMs: number;
+    readonly publishedVersionMs: number;
+  } | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const handleVisible = useCallback(
     (visible: boolean) => {
@@ -45,7 +49,10 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
   const canOpenBlock = card.asLink && Boolean(actions.onOpenBlock);
   const canClickCard = canOpenBlock || (!card.asLink && canOpenSource);
   const canUnpublish = card.canUnpublish && Boolean(actions.onUnpublish);
-  useEffect(() => setUnpublishOpen(false), [card.blockKey, canUnpublish]);
+  useEffect(() => {
+    setUnpublishOpen(false);
+    setUnpublishConfirmation(null);
+  }, [card.blockKey, canUnpublish]);
 
   const handleCardClick = (event: MouseEvent<HTMLElement>) => {
     if (!canClickCard || event.defaultPrevented) return;
@@ -74,7 +81,13 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
     }] : []),
     ...(canUnpublish ? [{
       id: 'unpublish', icon: 'trash' as const, label: '下架',
-      onSelect: () => { setUnpublishOpen(true); },
+      onSelect: () => {
+        setUnpublishConfirmation({
+          publishedAtMs: card.publishedAtMs,
+          publishedVersionMs: card.publishedVersionMs,
+        });
+        setUnpublishOpen(true);
+      },
     }] : []),
   ];
 
@@ -261,10 +274,21 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
           confirmLabel="确认下架"
           tone="danger"
           confirmDisabled={card.pending.unpublish}
-          onCancel={() => setUnpublishOpen(false)}
+          onCancel={() => {
+            setUnpublishOpen(false);
+            setUnpublishConfirmation(null);
+          }}
           onConfirm={() => {
             setUnpublishOpen(false);
-            if (!card.pending.unpublish) actions.onUnpublish?.(card.blockKey);
+            if (!card.pending.unpublish) {
+              if (unpublishConfirmation
+                && Number.isFinite(unpublishConfirmation.publishedAtMs)
+                && Number.isFinite(unpublishConfirmation.publishedVersionMs)) {
+                actions.onUnpublish?.(card.blockKey, unpublishConfirmation);
+              } else {
+                actions.onUnpublish?.(card.blockKey);
+              }
+            }
           }}
         />
       ) : null}

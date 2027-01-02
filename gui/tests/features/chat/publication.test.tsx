@@ -64,10 +64,11 @@ it('confirms once, clears only that entry, and binds the source in the posted re
   await act(async () => { const submit = dialog().confirm; await Promise.all([submit(), submit()]); });
   expect(post).toHaveBeenCalledTimes(1);
   expect(post.mock.calls[0][0]).toEqual({ kind: 'recap', conversationId: group, message: '草稿', tags: ['进度'], replyTo: quote.id });
-  expect(publish).toHaveBeenCalledExactlyOnceWith({
+  expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     conversationId: group, blockId: 'block', published: true,
     expectedMessage: '草稿', expectedTags: ['进度'], expectedEditedAtMs: null, expectedPublishedVersionMs: null, expectedOperationKey: key,
-  });
+    publicationOperationKey: expect.any(String),
+  }));
   expect(dialog()).toBeUndefined();
   expect(store.read(['publication', group])?.text).toBe('独立');
   expect(store.read(['publication', group, quote.id])).toBeUndefined();
@@ -86,7 +87,7 @@ it('checks a lost publish reply in history, never guesses from a matching body a
   await confirm();
   expect(dialog()).toBeDefined();
   expect(post).toHaveBeenCalledTimes(1);
-  expect(publish).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledTimes(2);
 });
 
 it('keeps the draft when another operation publishes before this operation publishes', async () => {
@@ -107,7 +108,25 @@ it('keeps the draft when an unknown publish is followed by another operation pub
   history.mockResolvedValue({ entries: [{ ...entry, published: true }], nextCursor: null });
   await confirm();
   expect(dialog()).toBeDefined();
-  expect(publish).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledTimes(2);
+});
+
+it('uses the durable publication operation receipt before retrying an uncertain publish', async () => {
+  const { dialog, open, publish, history, write, confirm } = setup();
+  publish.mockResolvedValueOnce({ status: 'unknown' });
+  open(); write(); await confirm();
+  const operationKey = publish.mock.calls[0]?.[0].publicationOperationKey;
+  expect(operationKey).toEqual(expect.any(String));
+
+  history.mockResolvedValue({ entries: [{ ...entry, published: true }], nextCursor: null });
+  publish.mockResolvedValueOnce({ status: 'accepted', value: { ...published.value, operationConfirmed: true } });
+  await confirm();
+
+  expect(publish).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    publicationOperationKey: operationKey,
+    confirmOnly: true,
+  }));
+  expect(dialog()).toBeUndefined();
 });
 
 it('keeps the confirmation edit version fixed across a later history reread', async () => {
@@ -120,7 +139,7 @@ it('keeps the confirmation edit version fixed across a later history reread', as
     .mockResolvedValueOnce(published);
   open(); write(); await confirm();
   await confirm();
-  expect(publish).toHaveBeenNthCalledWith(2, expect.objectContaining({ expectedEditedAtMs: null }));
+  expect(publish).toHaveBeenNthCalledWith(3, expect.objectContaining({ expectedEditedAtMs: null }));
 });
 
 it('restores the original block after a temporary edit instead of reposting the recap', async () => {
@@ -131,12 +150,15 @@ it('restores the original block after a temporary edit instead of reposting the 
 
   act(() => dialog().change('新的正文', '进度'));
   act(() => dialog().change('草稿', '进度'));
-  publish.mockResolvedValueOnce(published);
+  publish.mockResolvedValueOnce({ ...published, value: { ...published.value, operationConfirmed: true } });
   await confirm();
 
   expect(post).toHaveBeenCalledTimes(1);
   expect(publish).toHaveBeenCalledTimes(2);
-  expect(publish.mock.calls[1]?.[0]).toMatchObject({ blockId: 'block', published: true });
+  expect(publish.mock.calls[1]?.[0]).toMatchObject({
+    blockId: 'block', published: true, confirmOnly: true,
+    publicationOperationKey: expect.any(String),
+  });
   expect(history).toHaveBeenCalled();
 });
 
@@ -198,10 +220,11 @@ it('keeps the original key when a manual retry is not dispatched', async () => {
   await confirm();
   expect(post).toHaveBeenCalledTimes(3);
   expect(post.mock.calls[2][1]?.retryKey).toBe(key);
-  expect(publish).toHaveBeenCalledExactlyOnceWith({
+  expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     conversationId: group, blockId: 'block', published: true,
     expectedMessage: '草稿', expectedTags: ['进度'], expectedEditedAtMs: null, expectedPublishedVersionMs: null, expectedOperationKey: key,
-  });
+    publicationOperationKey: expect.any(String),
+  }));
   expect(dialog()).toBeUndefined();
 });
 

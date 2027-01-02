@@ -241,6 +241,23 @@ describe('FeedBlockCard', () => {
     expect(actions.onOpenSource).not.toHaveBeenCalled();
   });
 
+  it('passes the publication version captured when the withdrawal dialog opened', async () => {
+    const user = userEvent.setup();
+    const onUnpublish = vi.fn();
+    const card = makeCard({ publishedAtMs: 100, publishedVersionMs: 7 });
+    render(<FeedBlockCard card={card} copied={false} actions={{ onUnpublish }} />);
+
+    await user.click(screen.getByRole('button', { name: '动态菜单' }));
+    await user.click(screen.getByRole('menuitem', { name: '下架' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '确认下架' }));
+    expect(onUnpublish).toHaveBeenCalledExactlyOnceWith('g.room1/b.card1', {
+      publishedAtMs: 100,
+      publishedVersionMs: 7,
+    });
+  });
+
   it('hides controls when actions are undefined and hides 下架 when canUnpublish is false', () => {
     const { rerender } = render(<FeedBlockCard card={makeCard()} copied={false} actions={{}} />);
     expect(screen.queryAllByRole('button')).toHaveLength(0);

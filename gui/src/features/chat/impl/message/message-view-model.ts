@@ -249,11 +249,12 @@ function currentRecapOverlay(
   message: ConversationMessage,
   overlay: RecapBlockOverlay | undefined,
 ): RecapBlockOverlay | undefined {
-  return overlay === undefined
-    || overlay.editedAtMs === undefined
-    || message.editedAtMs === undefined
-    || overlay.editedAtMs >= message.editedAtMs
-    ? overlay : undefined;
+  if (overlay === undefined) return undefined;
+  if (overlay.editedAtMs !== undefined && message.editedAtMs !== undefined
+    && overlay.editedAtMs < message.editedAtMs) return undefined;
+  if (overlay.publishedVersionMs != null && message.publishedVersionMs != null
+    && overlay.publishedVersionMs < message.publishedVersionMs) return undefined;
+  return overlay;
 }
 
 /** The chat stream: time separators, event lines and message rows, in history order. */

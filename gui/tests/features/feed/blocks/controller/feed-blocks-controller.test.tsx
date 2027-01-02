@@ -237,7 +237,7 @@ describe('like, save and unpublish', () => {
     await view.settled();
     expect(view.current().model.cards.some((card) => card.blockKey === RELEASE_KEY)).toBe(true);
     await held.open();
-    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unpublished));
+    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.writeFailed));
     expect(view.current().model.cards.some((card) => card.blockKey === RELEASE_KEY)).toBe(true);
   });
 

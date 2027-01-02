@@ -15,17 +15,20 @@ Decision notes (feed/recap Slice 3, #746 §4, 2026-12-13):
 from __future__ import annotations
 
 import hashlib
+import json
 import time
 from typing import Any
 
 from mobe.core.domain.messaging.interface import (
     BlockOverlays,
     BlockPublish,
+    BlockPublishOperation,
     PublishRight,
     effective_can_publish,
     merge_overlays,
     parse_block_overlays,
     publish_key,
+    publish_operation_key,
     publish_right_key,
 )
 from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment, parse_user_uri
@@ -116,12 +119,22 @@ def _publish_result(
     conversation_id: str, block_id: str, published: bool,
     published_by: dict[str, str] | None = None, published_at_ms: int | None = None,
     published_version_ms: int | None = None,
+    operation_confirmed: bool | None = None,
 ) -> dict[str, Any]:
-    return {
+    result = {
         "conversationId": conversation_id, "blockId": block_id, "published": published,
         "publishedBy": published_by, "publishedAtMs": published_at_ms,
         "publishedVersionMs": published_version_ms,
     }
+    if operation_confirmed is not None:
+        result["operationConfirmed"] = operation_confirmed
+    return result
+
+
+def _content_digest(message: str, tags: object) -> tuple[str, str]:
+    message_digest = hashlib.sha256(message.encode("utf-8")).hexdigest()
+    tags_digest = hashlib.sha256(json.dumps(list(tags or ()), ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+    return message_digest, tags_digest
 
 
 def publish_block(
@@ -142,6 +155,12 @@ def publish_block(
     expected_published_version = params.get("expectedPublishedVersionMs")
     has_expected_published_version = "expectedPublishedVersionMs" in params
     expected_operation_key = params.get("expectedOperationKey")
+    publication_operation_key = params.get("publicationOperationKey")
+    confirm_only = params.get("confirmOnly", False)
+    if publication_operation_key is not None and (not isinstance(publication_operation_key, str) or not publication_operation_key.strip()):
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "publicationOperationKey must be a non-empty string")
+    if not isinstance(confirm_only, bool):
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "confirmOnly must be a boolean")
 
     ctx = load_member_block(app, conversation_id, block_id, caller_subject=caller_subject, caller_id=caller_id)
     if ctx.block.kind != "recap":
@@ -196,6 +215,59 @@ def publish_block(
                 is_owner, joined_at_ms, is_human = caller_id == owner_member_id(app), 0, parse_user_uri(caller_id) is not None
                 live_author_id = live_block.author_id
             live_overlays = merge_overlays((other_overlays, parse_block_overlays(values)))
+            if publication_operation_key is not None:
+                previous_operation = live_overlays.publish_operations.get(publication_operation_key)
+                if previous_operation is not None:
+                    if previous_operation.caller != str(caller_id) or previous_operation.block_id != block_id:
+                        raise DaemonRequestError(
+                            ipc_errors.INVALID_ARGUMENT,
+                            "publish confirmation does not match the original operation",
+                            {"reason": "publish-confirmation-conflict", "field": "operationKey"},
+                        )
+                    if expected_message is not None or expected_tags is not None:
+                        message_digest, tags_digest = _content_digest(
+                            expected_message if expected_message is not None else "",
+                            expected_tags if expected_tags is not None else (),
+                        )
+                        if (
+                            expected_message is not None and message_digest != previous_operation.message_digest
+                        ) or (
+                            expected_tags is not None and tags_digest != previous_operation.tags_digest
+                        ):
+                            raise DaemonRequestError(
+                                ipc_errors.INVALID_ARGUMENT,
+                                "publish confirmation does not match the original operation",
+                                {
+                                    "reason": "publish-confirmation-conflict",
+                                    "field": "message" if expected_message is not None and message_digest != previous_operation.message_digest else "tags",
+                                },
+                            )
+                    if "expectedEditedAtMs" in params and expected_edited_at != previous_operation.edited_at_ms:
+                        raise DaemonRequestError(
+                            ipc_errors.INVALID_ARGUMENT,
+                            "publish confirmation does not match the original operation",
+                            {"reason": "publish-confirmation-conflict", "field": "editedAtMs"},
+                        )
+                    if has_expected_published_version and expected_published_version != previous_operation.expected_published_version_ms:
+                        raise DaemonRequestError(
+                            ipc_errors.INVALID_ARGUMENT,
+                            "publish confirmation does not match the original operation",
+                            {"reason": "publish-confirmation-conflict", "field": "publishedVersionMs"},
+                        )
+                    outcome[0] = (BlockPublish(
+                        block_id,
+                        previous_operation.published,
+                        previous_operation.published_by,
+                        previous_operation.published_at_ms,
+                        previous_operation.published_version_ms,
+                    ), live_state, live_entries)
+                    return
+                if confirm_only:
+                    raise DaemonRequestError(
+                        ipc_errors.INVALID_ARGUMENT,
+                        "publish operation was not recorded",
+                        {"reason": "publish-operation-unavailable", "field": "operationKey"},
+                    )
             current_publish = live_overlays.publishes.get(block_id)
             current_published_at = current_publish.published_at_ms if current_publish and current_publish.published else None
             if has_expected_published_at and current_published_at != expected_published_at:
@@ -217,6 +289,7 @@ def publish_block(
                 or expected_tags is not None
                 or has_expected_edited_at
                 or expected_operation_key is not None
+                or publication_operation_key is not None
             ):
                 edit = live_overlays.edits.get(block_id)
                 if is_group:
@@ -274,6 +347,24 @@ def publish_block(
                 wire = record.to_wire()
                 require_overlay_size(wire)
                 values[publish_key(block_id)] = wire
+                if publication_operation_key is not None:
+                    message_digest, tags_digest = _content_digest(current_message, current_tags)
+                    operation = BlockPublishOperation(
+                        publication_operation_key,
+                        block_id,
+                        str(caller_id),
+                        message_digest,
+                        tags_digest,
+                        current_edited_at,
+                        expected_published_version,
+                        True,
+                        record.published_by,
+                        record.published_at_ms,
+                        record.updated_at_ms,
+                    )
+                    operation_wire = operation.to_wire()
+                    require_overlay_size(operation_wire)
+                    values[publish_operation_key(publication_operation_key)] = operation_wire
                 outcome[0] = (record, live_state, live_entries)
                 return
 
@@ -297,10 +388,11 @@ def publish_block(
     result = outcome[0]
     assert result is not None
     pub_record, live_state, live_entries = result
+    operation_confirmed = publication_operation_key is not None and confirm_only
     if pub_record is not None and pub_record.published and pub_record.published_by and pub_record.published_at_ms is not None:
         party = party_json(app, pub_record.published_by, group_state=live_state, group_entries=live_entries)
-        return _publish_result(conversation_id, block_id, True, party, pub_record.published_at_ms, pub_record.updated_at_ms)
-    return _publish_result(conversation_id, block_id, False, published_version_ms=pub_record.updated_at_ms if pub_record else None)
+        return _publish_result(conversation_id, block_id, True, party, pub_record.published_at_ms, pub_record.updated_at_ms, operation_confirmed)
+    return _publish_result(conversation_id, block_id, False, published_version_ms=pub_record.updated_at_ms if pub_record else None, operation_confirmed=operation_confirmed)
 
 
 __all__ = ["publish_block", "set_member_publish"]
