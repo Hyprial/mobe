@@ -9,7 +9,7 @@ from mobe.core.domain.cells.interface import begin_supervision
 from ..access import denied, local_subject, offers_for
 from ..selection import Selections
 from . import _deliveries
-from .source import current_launch, current_terminals, source_for, unavailable
+from .source import current_launch, current_terminals, has_release_key, retired_connector, source_for, unavailable
 
 
 def _fences(app, binding, source):
@@ -54,9 +54,18 @@ def _stop_verified(app, agent, choice):
         result = manager.result(operation)
     if result.state != "completed":
         raise unavailable()
+    retired = app._state_persistence.settled_journal.load(operation).target
+    if retired.harness.harness == "external":
+        current = current_launch(app, agent.actor)[0]
+        if current or Selections(app.state_dir).get(choice.intent.subject) != choice:
+            raise unavailable()
+        live = current_terminals(app, agent)
+        if live or has_release_key(choice):
+            terminal = retired_connector(app, agent, choice, retired, live)
+            if terminal:
+                member_supervisor(app).stop_member_terminal(terminal)
     binding = app._agent_liveness.binding(agent.uri)
     if binding:
-        retired = app._state_persistence.settled_journal.load(operation).target
         if (retired.expected_entity_token != agent.entity_token or retired.actor != agent.uri
                 or binding.operation_id or binding.harness != retired.harness.harness
                 or not binding.session_id or binding.session_id != retired.harness.session_ref
@@ -92,7 +101,7 @@ def finish(app, store, agent, choice):
     proposed = choice.intent.proposed
     if proposed:
         try:
-            if offers_for(app).resolve(proposed.route.host) != proposed.public_key:
+            if offers_for(app).installation(proposed.route.host).key != proposed.public_key:
                 raise unavailable()
             begin_supervision(app.agents, agent)
         except Exception:
@@ -117,10 +126,10 @@ def release(app, params):
             if choice.intent.previous != previous or choice.intent.target != "revoked":
                 raise denied()
         else:
-            source = source_for(app, agent.actor)
+            source = source_for(app, agent.actor, releasing=True)
             if source.subject != subject or source.version != previous:
                 raise denied()
-            choice = store.withdraw(subject, op, previous, source=source.key, retire=bool(source.row))
+            choice = store.withdraw(subject, op, previous, source=source.release_key, retire=bool(source.row))
         if choice.phase == "stopping":
             finish(app, store, agent, choice)
         return connection_status(app, {"name": agent.actor, "operation": op})

@@ -38,6 +38,27 @@ START_CONNECTOR = {
     ],
 }
 
+_RELEASE = _object({"publisher": _REF, "package": _REF, "version": _REF, "digest": _DIGEST})
+_NUMBER = {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+_SEQUENCE = {**_NUMBER, "minimum": 1}
+_DECISION = {"type": "string", "enum": ["active", "revoked"]}
+_ISSUER = {"issuer": _REF, "account": _REF, "device": _REF}
+_STATEMENT = _object({
+    "purpose": {"const": "mobe.external.installation.v1"}, "protocol": {"const": "mobe.external.v1"},
+    "signer": _REF, "keyId": _REF, "host": _REF, "hostRelease": _RELEASE, "pluginRelease": _RELEASE,
+    "publicKey": {"type": "string", "pattern": "^[A-Za-z0-9+/]{43}=$"}, **_ISSUER,
+    "sequence": _SEQUENCE, "issuedAtMs": _NUMBER, "expiresAtMs": _NUMBER, "state": _DECISION,
+})
+_ASSIGNED = {"operation": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,128}$"}, "version": _VERSION}
+_RECEIPT = _object({
+    "ok": _TRUE, "host": _REF, "fingerprint": _DIGEST, "sequence": _SEQUENCE,
+    "expiresAtMs": _NUMBER, "state": _DECISION,
+})
+_ASSIGNMENT = _object({
+    "ok": _TRUE, **_ISSUER, **_ASSIGNED, **_ROUTE, "owner": _REF, "member": _REF,
+    "agent": _REF, "entity": _REF, "source": _TEXT, "fingerprint": _DIGEST,
+})
+
 _PARAMS = {
     "prepare": _object({
         "name": _TEXT, **_OPERATION,
@@ -46,6 +67,10 @@ _PARAMS = {
     }, "version"),
     "status": _object({"name": _TEXT, "operation": _REF}, "operation"),
     "release": _object({"name": _TEXT, **_OPERATION}),
+    "installation": _object({
+        "statement": _STATEMENT, "signature": {"type": "string", "pattern": "^[A-Za-z0-9+/]{86}==$"},
+    }),
+    "assignment": _object({"name": _REF, **_ASSIGNED}),
 }
 
 _OFFER = _object({
@@ -71,22 +96,27 @@ _PREFLIGHT_ERRORS = (
 )
 
 
+_RESULTS = {"prepare": _OFFER, "status": _STATE, "release": _STATE, "installation": _RECEIPT, "assignment": _ASSIGNMENT}
+_MEMBER_ERROR = MethodError(ipc_errors.USER_AGENT_IMMUTABLE, description="User Agents cannot be connected.")
+
+
 def _spec(action):
-    mutates = action != "status"
+    mutates = action not in {"status", "assignment"}
+    scope = "agent-connector-installation" if action == "installation" else "agent-connector"
     retry = "never" if mutates else "safe"
     return MethodSpec(
         name=f"agent.connector.{action}", owner="daemon.agent.lifecycle",
-        params_schema=_PARAMS[action], result_schema=_OFFER if action == "prepare" else _STATE,
+        params_schema=_PARAMS[action], result_schema=_RESULTS[action],
         errors=(
             MethodError(ipc_errors.INVALID_ARGUMENT, description="The request shape was not recognized."),
             MethodError(ipc_errors.LOCAL_OPERATOR_REQUIRED, description="Requires a local operator over IPC."),
             MethodError(ipc_errors.CALLER_NOT_AUTHORIZED, description="No matching member or authorized route."),
             MethodError(ipc_errors.SERVICE_UNAVAILABLE, description="Verify the current state before continuing."),
-            MethodError(ipc_errors.USER_AGENT_IMMUTABLE, description="User Agents cannot be connected."),
-            *(_PREFLIGHT_ERRORS if mutates else ()),
+            *((_MEMBER_ERROR,) if action in {"prepare", "status", "release"} else ()),
+            *(_PREFLIGHT_ERRORS if action in {"prepare", "release"} else ()),
         ),
         mode="unary", mutates=mutates, retry=retry, audience=("local-operator",), http_exposed=False,
-        confirmation="none", idempotency=IdempotencySpec(mode=retry, scope="agent-connector"),
+        confirmation="none", idempotency=IdempotencySpec(mode=retry, scope=scope),
     )
 
 

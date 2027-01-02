@@ -132391,6 +132391,414 @@
           "code": "SERVICE_UNAVAILABLE",
           "dataSchema": null,
           "description": "Verify the current state before continuing."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "agent-connector"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "agent.connector.assignment",
+      "owner": "daemon.agent.lifecycle",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "operation": {
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+            "type": "string"
+          },
+          "version": {
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "operation",
+          "version"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "agent": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "authorization": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "context": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "device": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "entity": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "host": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "issuer": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "member": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "ok": {
+            "const": true,
+            "type": "boolean"
+          },
+          "operation": {
+            "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+            "type": "string"
+          },
+          "owner": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "source": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "version": {
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "issuer",
+          "account",
+          "device",
+          "operation",
+          "version",
+          "host",
+          "subject",
+          "context",
+          "authorization",
+          "owner",
+          "member",
+          "agent",
+          "entity",
+          "source",
+          "fingerprint"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The request shape was not recognized."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "Requires a local operator over IPC."
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "No matching member or authorized route."
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "Verify the current state before continuing."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "agent-connector-installation"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "agent.connector.installation",
+      "owner": "daemon.agent.lifecycle",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "signature": {
+            "pattern": "^[A-Za-z0-9+/]{86}==$",
+            "type": "string"
+          },
+          "statement": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "device": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "expiresAtMs": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "host": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "hostRelease": {
+                "additionalProperties": false,
+                "properties": {
+                  "digest": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "package": {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "publisher": {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "version": {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "publisher",
+                  "package",
+                  "version",
+                  "digest"
+                ],
+                "type": "object"
+              },
+              "issuedAtMs": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "issuer": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "keyId": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "pluginRelease": {
+                "additionalProperties": false,
+                "properties": {
+                  "digest": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "package": {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "publisher": {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "version": {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "publisher",
+                  "package",
+                  "version",
+                  "digest"
+                ],
+                "type": "object"
+              },
+              "protocol": {
+                "const": "mobe.external.v1"
+              },
+              "publicKey": {
+                "pattern": "^[A-Za-z0-9+/]{43}=$",
+                "type": "string"
+              },
+              "purpose": {
+                "const": "mobe.external.installation.v1"
+              },
+              "sequence": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "signer": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "active",
+                  "revoked"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "purpose",
+              "protocol",
+              "signer",
+              "keyId",
+              "host",
+              "hostRelease",
+              "pluginRelease",
+              "publicKey",
+              "issuer",
+              "account",
+              "device",
+              "sequence",
+              "issuedAtMs",
+              "expiresAtMs",
+              "state"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "statement",
+          "signature"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAtMs": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "host": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "ok": {
+            "const": true,
+            "type": "boolean"
+          },
+          "sequence": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "revoked"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "host",
+          "fingerprint",
+          "sequence",
+          "expiresAtMs",
+          "state"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The request shape was not recognized."
+        },
+        {
+          "code": "LOCAL_OPERATOR_REQUIRED",
+          "dataSchema": null,
+          "description": "Requires a local operator over IPC."
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "No matching member or authorized route."
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "Verify the current state before continuing."
         },
         {
           "code": "USER_AGENT_IMMUTABLE",

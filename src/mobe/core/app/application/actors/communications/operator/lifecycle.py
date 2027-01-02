@@ -5,20 +5,19 @@ from uuid import uuid4
 
 from mobe.core.app.composition.cells import nudge_member_reconcile
 from mobe.core.app.lifecycle_manager import LifecycleOperation
-from mobe.core.runtime.ports import external_wire
 from mobe.kernel import HarnessLaunchSpec
 
 from ..access import approved, denied, local_subject
 from ..selection import Selections
 from . import authorize
 from .handover import finish
-from .source import current_launch, guarded, source_for, unavailable
+from .source import completed_launch, current_launch, guarded, source_for, unavailable
 
 
 def _process(app, subject, version):
     owner = getattr(app, "_member_terminal_connector", None)
     process = owner.communication(subject.agent) if owner else None
-    if process and process.spec.connector_version == version and process._identity():
+    if process and process.spec.connector_version == version and process._listening and process._identity():
         return process
     return None
 
@@ -36,7 +35,8 @@ def _status(app, params):
     if response["state"] == "native" and not store.started(choice):
         response["state"] = "needs-recovery"
     if response["state"] == "external":
-        process = _process(app, subject, choice.version)
+        started = store.started(choice)
+        process = _process(app, subject, choice.version) if started else None
         response["state"] = "online" if process and process.reachable() else "offline"
         if not process:
             state = app.desired_state.load()
@@ -44,10 +44,10 @@ def _status(app, params):
                 response["state"] = "needs-recovery"
                 return response
             row, _ = current_launch(app, subject.member)
-            stopped = row.status == "stopped" if row else store.started(choice)
+            stopped = row.status == "stopped" if row else started
             response["state"] = "stopped" if stopped else "needs-recovery"
-        if process:
-            response["endpoint"] = str(external_wire.host_path(process.relay.path))
+        elif endpoint := process.host_endpoint():
+            response["endpoint"] = str(endpoint)
     return response
 
 
@@ -79,20 +79,40 @@ def _launch(app, agent, choice, *, retained=None):
     spec = HarnessLaunchSpec("external", name, False, cwd=str(app.state_dir.resolve()),
                              connector_version=choice.version)
     store = Selections(app.state_dir)
-    store.mark_launch(choice, started=False)
+    launch = f"lifecycle-start:{uuid4().hex}"
+    store.mark_launch(choice, started=False, launch=launch)
     approved(app, agent, spec, launching=True)
     app._prepare_managed_agent_home(agent)
     app.agents.clear_restore_disposition(name, expected_entity_token=agent.entity_token)
     app._publish_restore_eligibility(spec=spec, entity_token=agent.entity_token, suppressed=False)
     target = replace(app._lifecycle_spec(spec), expected_entity_token=agent.entity_token,
                      retained_stopped=retained)
-    operation = LifecycleOperation.resume(f"lifecycle-start:{uuid4().hex}", target)
+    operation = LifecycleOperation.resume(launch, target)
     app._run_lifecycle_operation(replace(operation, observed_entity_token=agent.entity_token))
-    store.mark_launch(choice, started=True)
-    ready = app._observe_start_readiness(spec.harness, name, member=spec.member)
+    return _launched(app, store, agent, choice, spec, launch)
+
+
+def _launched(app, store, agent, choice, spec, launch):
+    store.mark_launch(choice, started=True, launch=launch)
+    ready = app._observe_start_readiness(spec.harness, agent.actor, member=spec.member)
     app._supersede_earlier_member_refs(agent.uri)
-    nudge_member_reconcile(app, name)
+    nudge_member_reconcile(app, agent.actor)
     return _reply(ready)
+
+
+def _recover_launch(app, store, agent, choice):
+    """Only the completed resume owning this live resource can repair a lost completion marker."""
+    row, token = current_launch(app, agent.actor, for_change=True)
+    if not row or row.status == "stopped":
+        return None
+    if row.status != "running":
+        raise unavailable()
+    pending = completed_launch(app, store, agent, choice, row, token)
+    assignment, login, _ = approved(app, agent, row, launching=True)
+    if (assignment != choice.intent.proposed or current_launch(app, agent.actor, for_change=True) != (row, token)
+            or local_subject(app, app.agents.get(agent.actor)) != (choice.intent.subject, login)):
+        raise unavailable()
+    return _launched(app, store, agent, choice, row, pending)
 
 
 def _start(app, name, params):
@@ -111,9 +131,15 @@ def _start(app, name, params):
             committed = finish(app, store, existing, current)
             return _launch(app, app.agents.get(name), committed)
         if current and current.phase == "external" and current.version == proof.get("version"):
-            if proof.get("operation") == current.intent.operation:
+            original = proof.get("operation") == current.intent.operation
+            resume = proof == {"resume": True, "version": current.version}
+            if (original or resume) and not store.started(current):
+                repaired = _recover_launch(app, store, existing, current)
+                if repaired:
+                    return repaired
+            if original:
                 return _reply(_process(app, subject, current.version) is not None)
-            if proof == {"resume": True, "version": current.version}:
+            if resume:
                 source = source_for(app, name)
                 if source.live or source.row and source.row.status != "stopped":
                     raise unavailable()

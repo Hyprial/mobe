@@ -104,16 +104,20 @@ class Selections:
                         source TEXT NOT NULL, previous TEXT, target TEXT NOT NULL,
                         proposed TEXT, version TEXT NOT NULL UNIQUE, phase TEXT NOT NULL,
                         member_key TEXT NOT NULL, retire INTEGER NOT NULL,
-                        started INTEGER NOT NULL DEFAULT 0, native TEXT,
+                        started INTEGER NOT NULL DEFAULT 0, native TEXT, launch TEXT,
                         UNIQUE(slot, operation)
                     )""")
+                if "launch" not in {r[1] for r in db.execute("PRAGMA table_info(selections)")}:
+                    db.execute("ALTER TABLE selections ADD COLUMN launch TEXT")
             yield db
 
-    def _read(self, db, subject, operation=None):
+    def _read(self, db, subject, operation=None, *, require_started=False):
         row = db.execute(
             "SELECT * FROM selections WHERE slot=? AND (? IS NULL OR operation=?) ORDER BY id DESC LIMIT 1",
             (subject.slot, operation, operation),
         ).fetchone()
+        if require_started and row and not row["started"]:
+            return None
         return _unpack(subject, row)
 
     def get(self, subject: Subject) -> Choice | None:
@@ -125,8 +129,11 @@ class Selections:
         with self._db() as db:
             return self._read(db, subject, operation)
 
-    def authorized(self, subject, version):
-        latest = self.get(subject)
+    def authorized(self, subject, version, *, require_started=False):
+        if not self.path.exists():
+            return None
+        with self._db() as db:
+            latest = self._read(db, subject, require_started=require_started)
         if latest and latest.phase == "external" and latest.version == version:
             return latest.intent.proposed
         return None
@@ -139,12 +146,23 @@ class Selections:
             ).fetchone()
             return bool(row and row["started"])
 
-    def mark_launch(self, choice, *, started):
+    def pending_launch(self, choice):
+        with self._db() as db:
+            row = db.execute("SELECT * FROM selections WHERE version=?", (choice.version,)).fetchone()
+            if not row or row["started"] or _unpack(choice.intent.subject, row) != choice:
+                raise PermissionError("No pending launch")
+            return row["launch"] if "launch" in row.keys() else None
+
+    def mark_launch(self, choice, *, started, launch=None):
         """Track completion of this launch, including a new explicit start of an approved version."""
         with self._db(write=True) as db:
             if self._read(db, choice.intent.subject) != choice or choice.phase not in {"external", "native"}:
                 raise PermissionError("Superseded connection")
-            db.execute("UPDATE selections SET started=? WHERE version=?", (int(started), choice.version))
+            if not started:
+                db.execute("UPDATE selections SET started=0, launch=? WHERE version=?", (launch, choice.version))
+            elif not db.execute("UPDATE selections SET started=1 WHERE version=? AND launch IS ?",
+                                (choice.version, launch)).rowcount:
+                raise PermissionError("Superseded launch")
 
     def reject_launch(self, subject, version):
         """Reject only the current choice while its launch is incomplete."""

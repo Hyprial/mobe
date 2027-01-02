@@ -1,8 +1,8 @@
 # 外部 Agent 如何从正式安装接到本人的收件箱
 
-当前状态：未实现
+当前状态：部分实现（#3145；未实现：正式签发来源、真实宿主逐动作证明与持久接纳、独立设备及第二类宿主联合验收）
 
-父议题 #3143 · 补充设计 #3552 · 实施 #3145。本文补充[外部 Agent 通信设计](external-harness-connector-2026-12-27.md)和[本人通信协议 v1](../../contract/daemon-request/external-connector.md)。文中新增方法均为提议。#3216 已交付的部分见[基线复核](#baseline)。
+父议题 #3143 · 补充设计 #3552 · 实施 #3145。本文补充[外部 Agent 通信设计](external-harness-connector-2026-12-27.md)和[本人通信协议 v1](../../contract/daemon-request/external-connector.md)。两项本机方法的声明和受控验证见[现行协议](../../contract/daemon-request/external-connector.md)。#3216 已交付的部分见[基线复核](#baseline)。
 
 ## 用户只确认一次
 
@@ -78,11 +78,11 @@ Mobe 发布包随附经过评审的签发方公钥、签发范围和获准的发
 
 发布时按签发方与发布物明确批准范围。签发密钥轮换需先让发布包识别新密钥，再切换签发，最后移除旧密钥。旧签发方失信或超出批准范围时即使本机缓存尚未过期也拒绝使用。撤销一经可信验证就写入永久停用标记。已经停用的实例即使拿到更大序号的启用声明也不能恢复。声明过期只会暂停准入，经同钥续签、原绑定仍有效且持有人重新证明当前执行后才可恢复。
 
-### 提议的本机入口
+### 本机入口
 
 保留 `prepare`、`agent.start`、`status`、`release` 的 v1 请求和结果形态。新增两个仅本机操作者 IPC 入口。两者均按 MethodSpec 声明本机 IPC 来源。管理入口不能通过普通工具或 v1 动作调用，GUI HTTP 和远端也不提供这两个方法。插件受信层从同一 daemon 读取目录，核对四个原方法和新增能力。目录缺项或定义变化时显示不兼容，不能自动回退到旧登记。
 
-| 提议方法 | 输入输出 | 时机 |
+| 本机方法 | 输入输出 | 时机 |
 | --- | --- | --- |
 | `agent.connector.installation` | 输入签发方签署的安装声明及签名。返回实例引用、安装公钥指纹、声明序号、有效期和状态 | 受信组件在接入前和更新时自动递交。仅写核验记录，不能创建成员、启动终端、选择发件人或发放通信权 |
 | `agent.connector.assignment` | 输入本人成员名、原接入操作号和绑定版本。返回已核对的当前绑定，详见下节 | 受信组件在启动受理后、重连前核对归属。只读，不能启动或续权 |
@@ -96,7 +96,7 @@ Mobe 发布包随附经过评审的签发方公钥、签发范围和获准的发
 
 ### 两条声明与六项兼容核对
 
-下表是实施时生成 MethodSpec、请求校验和兼容样本的设计输入。正式目录与摘要由同一实施提交生成并交接。两条声明都由 `daemon.agent.lifecycle` 持有，`mode=unary`、`audience=[local-operator]`、`httpExposed=false`、`httpBinding=null`、`confirmation=none`、`ipcParamValidation=schema`。无流、预览或通用转发。安装声明不能替代后续成员确认。所有对象字段必填且不接收额外字段。
+下表是 MethodSpec、请求校验和兼容样本的设计输入。六行目录与摘要由同一实施提交的隔离服务生成。两条声明都由 `daemon.agent.lifecycle` 持有，`mode=unary`、`audience=[local-operator]`、`httpExposed=false`、`httpBinding=null`、`confirmation=none`、`ipcParamValidation=schema`。无流、预览或通用转发。安装声明不能替代后续成员确认。所有对象字段必填且不接收额外字段。
 
 | 约束 | `agent.connector.installation` | `agent.connector.assignment` |
 | --- | --- | --- |
@@ -188,6 +188,6 @@ Mobe 发布包随附经过评审的签发方公钥、签发范围和获准的发
 | 解除 A 的绑定，保留 B | 按原撤销号查 `revoked`，原接入号为 `superseded`。旧流、旧版本恢复均拒绝。B 保持在线并可继续收发，A 的成员、历史和仍有效的待收保留 |
 | 从四个入口尝试 `assignment` | 工具层零管理请求，v1 未注册动作拒绝。注册表拒绝非本机操作者来源。本机操作者须通过原号、当前版本和实体检查 |
 
-本线在上述基线的隔离 daemon、私有 hc 和两个受控安装上复验。A 正常 `close` 后原版本重连，一封离线信收到一份原署名回复。`release` 后旧流失效，原版本恢复被拒。两次操作后 B 的版本一致、仍在线且续租成功。v1 未注册的 `assignment` 动作返回 `DENIED`。新增管理方法的运行结果待实施后验证。
+本线在上述基线的隔离 daemon、私有 hc 和两个受控安装上复验。A 正常 `close` 后原版本重连，一封离线信收到一份原署名回复。`release` 后旧流失效，原版本恢复被拒。两次操作后 B 的版本一致、仍在线且续租成功。v1 未注册的 `assignment` 动作返回 `DENIED`。新增管理方法已用测试签发方验证，正式发布配置仍拒绝未经核实的宿主。
 
 本次设计不要求改动 OrgFS、组织成员权限、Agent Cell 身份归属或私有 hc 的生命周期。跨设备迁移、执行托管和新增签发服务均单独立项。评审需要确定可接受的签发来源、撤销传播上限及两个本机入口是否满足首个宿主的需求。

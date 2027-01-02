@@ -55,6 +55,13 @@ from mobe.core.edge.api.ipc.params import (
 )
 
 
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Duplicate connector field")
+    return fields
+
+
 def _new_dispatch_diagnostics(actor_host: Any):
     from mobe.core.domain.messaging.interface import DispatchDiagnostics
 
@@ -743,6 +750,8 @@ class _IpcServerMixin(PageServingMixin):
                     ipc_errors.VERSION_MISMATCH, "unsupported daemon IPC version"
                 )
             method = _required_string(request.get("method"), "method")
+            if method in {"agent.connector.installation", "agent.connector.assignment"}:
+                json.loads(line, object_pairs_hook=_unique_fields)
             if method == SUBSCRIPTION_METHOD or "serverStream" in request:
                 raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Invalid IPC stream mode")
             if "ttyHandoff" in request and (method != "agent.tui.attach" or request["ttyHandoff"] is not True):

@@ -26,7 +26,7 @@
   "message/operator.json": "739643b670ed0fc45cc170afa74b959205d698d3a0ccb62e9247ebb3048d513c",
   "message/refusals.json": "342320e75405a830da809688d302e6496e0e5ebfd3183b3237cecbc0108c999e",
   "message/user-and-route.json": "e8a61cb9248806727cf761b0b5fec6fc3140ab4df63ee3b5ad82f8db30591885",
-  "request_methods/agent-connector.json": "9b70dd8f53c43aa73075ca95ceb2da179b00502354e98d1d38888ac8cbeea672",
+  "request_methods/agent-connector.json": "d9f4f28b8bd3e52f14ae32b7bac87470fa0fb3dc0373e76522bbcbdd3ffe385c",
   "request_methods/grant-simulations.json": "007baa753728ff54ee52ecb63770c476ae2ffec6c1747d2ecb62dbb563098374",
   "request_methods/pac-gc-preview.json": "540c5aa1dcc38af91c9a38199b485e90e3719290d6e2d3c234fc21f730633c93",
   "request_methods/routine-plan.json": "2c8b1ce1512e9440d071213b8a4a98653ce06170603dc286cca5e56846748580",
@@ -137,6 +137,30 @@
   "agent.config.rebind": {
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
+  },
+  "agent.connector.assignment": {
+   "covered": true,
+   "coverage": "refusal-only",
+   "scenarios": [
+    "request_methods/agent-connector"
+   ],
+   "errorCodes": [
+    "CALLER_NOT_AUTHORIZED",
+    "LOCAL_OPERATOR_REQUIRED"
+   ],
+   "reason": "The golden daemon has no approved assignment. Signed operator readback is exercised by test_operator_readback."
+  },
+  "agent.connector.installation": {
+   "covered": true,
+   "coverage": "refusal-only",
+   "scenarios": [
+    "request_methods/agent-connector"
+   ],
+   "errorCodes": [
+    "CALLER_NOT_AUTHORIZED",
+    "LOCAL_OPERATOR_REQUIRED"
+   ],
+   "reason": "The production trust policy rejects unknown publishers. Isolated signing and revocation use the installation fixtures."
   },
   "agent.connector.prepare": {
    "covered": true,

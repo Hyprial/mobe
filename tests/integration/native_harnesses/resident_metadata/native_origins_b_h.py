@@ -827,6 +827,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/actors/communications/__init__.py": ("resident", ("new-module: host approval and binding access (#3145)",)),
     "core/app/application/actors/communications/access.py": ("resident", ("new-module: active local member and route check (#3145)",)),
     "core/app/application/actors/communications/consent.py": ("resident", ("new-module: single-use operator approval (#3145)",)),
+    "core/app/application/actors/communications/installations.py": ("resident", ("new-module: verify signed installation evidence and withdrawals (#3145)",)),
     "core/app/application/actors/communications/selection.py": ("resident", ("new-module: durable communication binding selection (#3145)",)),
     "core/app/application/actors/communications/operator/__init__.py": ("resident", ("new-module: member preflight and consent verification (#3145)",)),
     "core/app/application/actors/communications/operator/handover.py": ("resident", ("new-module: verified terminal handover and release (#3145)",)),

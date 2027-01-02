@@ -121,10 +121,15 @@ class _AgentStartMixin:
         ]
 
     def agent_connector(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
-        from ..communications.operator import connection_status, prepare_connection, release_connection
+        from ..communications import operator
 
-        return {"prepare": prepare_connection, "status": connection_status,
-                "release": release_connection}[action](self, params)
+        return {
+            "prepare": operator.prepare_connection,
+            "status": operator.connection_status,
+            "release": operator.release_connection,
+            "installation": operator.record_installation,
+            "assignment": operator.assignment,
+        }[action](self, params)
 
     def agent_tui_attach(self, params):
         from mobe.core.app.terminals.members import query_attach

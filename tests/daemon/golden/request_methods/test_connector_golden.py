@@ -24,4 +24,19 @@ def test_connector_golden(golden_daemon, monkeypatch):
     assert golden.call("agent.connector.status", member)["state"] == "unbound"
     lookup = golden.call("agent.connector.status", {**member, "operation": "setup"}, label="not-submitted")
     assert lookup["state"] == "unknown"
+    release = {"publisher": "publisher", "package": "sample", "version": "1", "digest": "a" * 64}
+    installation = {
+        "statement": {
+            "purpose": "mobe.external.installation.v1", "protocol": "mobe.external.v1",
+            "signer": "unapproved", "keyId": "unknown", "host": "test-instance",
+            "hostRelease": release, "pluginRelease": release,
+            "publicKey": "A" * 43 + "=", "issuer": "example", "account": "operator",
+            "device": "test", "sequence": 1, "issuedAtMs": 1, "expiresAtMs": 2, "state": "active",
+        },
+        "signature": "A" * 86 + "==",
+    }
+    for action, params in [("installation", installation), ("assignment", revoke)]:
+        method = "agent.connector." + action
+        assert golden.call(method, params, origin=None, label="no-local-operator").code == "LOCAL_OPERATOR_REQUIRED"
+        assert golden.call(method, params, label="not-approved").code == "CALLER_NOT_AUTHORIZED"
     golden.check()

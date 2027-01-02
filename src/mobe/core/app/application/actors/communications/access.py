@@ -2,22 +2,31 @@
 
 from __future__ import annotations
 
-from threading import Lock
+from threading import RLock
 
 from mobe.core.domain.cells.interface import attached_earlier, is_user_agent
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from .consent import Offers, Subject
+from .installations import Installations
 from .selection import Selections
 
-_init = Lock()
+_init = RLock()
+
+
+def installations_for(app) -> Installations:
+    with _init:
+        registry = getattr(app, "_communication_installations", None)
+        if registry is None:
+            registry = app._communication_installations = Installations(app)
+        return registry
 
 
 def offers_for(app) -> Offers:
     with _init:
         offers = getattr(app, "_communication_offers", None)
         if offers is None:
-            offers = app._communication_offers = Offers()
+            offers = app._communication_offers = Offers(installations_for(app).resolve)
         return offers
 
 
@@ -38,22 +47,22 @@ def local_subject(app, agent):
     return Subject(issuer, uid, app.owner, app.node_id, agent.uri, str(agent.entity_token), agent.actor), login
 
 
-def approved(app, agent, spec, *, launching=False):
+def approved(app, agent, spec, *, launching=False, require_started=False):
     if (agent is None or attached_earlier(agent) or spec.harness != "external" or spec.member != agent.actor
             or spec.name != agent.actor or spec.pinned_owner not in (None, app.owner)):
         raise denied()
     try:
         subject, login = local_subject(app, agent)
         store = Selections(app.state_dir)
-        binding = store.authorized(subject, spec.connector_version)
+        binding = store.authorized(subject, spec.connector_version, require_started=require_started)
         if binding is None:
             raise denied()
         try:
-            verified = offers_for(app).resolve(binding.route.host) == binding.public_key
+            installed = offers_for(app).installation(binding.route.host)
         except Exception:
-            verified = False
-        if verified:
-            return binding, login
+            installed = None
+        if installed and installed.key == binding.public_key:
+            return binding, login, installed.generation
         if launching:
             store.reject_launch(subject, binding.version)
     except Exception as error:
