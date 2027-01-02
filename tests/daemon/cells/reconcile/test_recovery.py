@@ -421,11 +421,11 @@ def test_actor_host_request_unexpected_exception_fails_closed(caplog, monkeypatc
         tell = type(actor).tell
         reached = []
 
-        def explode(target, request):
+        def explode(target, request, **options):
             if target.handle == actor.handle:
                 reached.append(type(request.command).__name__)
                 raise RuntimeError("unexpected actor failure")
-            return tell(target, request)
+            return tell(target, request, **options)
 
         monkeypatch.setattr(type(actor), "tell", explode)
         rev2 = _agent_cell(aid, cell_members={"w1": {"kind": "claude", "model": "opus"}}, revision=2)

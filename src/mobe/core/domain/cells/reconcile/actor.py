@@ -32,18 +32,9 @@ from mobe.kernel import (
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost
 
-from .core import (
-    CellReconcileSnapshot,
-    ReconcileMemberSnapshot,
-    _CellReconcileCore,
-    _mint_epoch,
-    _RejectedOverlay,
-)
-from .effects import (
-    LocalMemberFactsPort,
-    MemberEffectCompletion,
-    MemberEffectPort,
-)
+from .core import CellReconcileSnapshot, ReconcileMemberSnapshot, _CellReconcileCore, _mint_epoch, _RejectedOverlay
+from .effects import LocalMemberFactsPort, MemberEffectCompletion, MemberEffectPort
+from .planner import CellReconcileState
 from .requests import (
     ActorMemberReady,
     ActorReadinessCommand,
@@ -62,7 +53,6 @@ from .requests import (
     _ReadinessRegistration,
     settle_request,
 )
-from .planner import CellReconcileState
 
 RECONCILE_ACTOR_GROUP = "cell-reconcile"
 MAILBOX_CAPACITY = 128
@@ -327,6 +317,7 @@ class CellReconcileCoordinator:
         if incarnation.rebuild_pending:
             admission = incarnation.send_rebuild(actor, RebuildCommand())
             if admission is not AdmissionResult.ACCEPTED:
+                self._queue_stop_recovery(cell_id)
                 return admission
         restart = self._actor_restarts.get(cell_id)
         if restart is not None:
@@ -334,7 +325,12 @@ class CellReconcileCoordinator:
             if admission is not AdmissionResult.ACCEPTED:
                 return admission
             self._retire_empty_restart(cell_id, restart)
-        return registration.send_probe(actor, epoch) if registration is not None else AdmissionResult.ACCEPTED
+        if registration is None:
+            return AdmissionResult.ACCEPTED
+        admission = registration.send_probe(actor, epoch)
+        if registration.retry_probe:
+            self._queue_stop_recovery(cell_id)
+        return admission
 
     def _accept_actor_readiness(self, receipt: ActorReadinessReceipt) -> None:
         cell_id = receipt.probe.cell_id
@@ -386,11 +382,7 @@ class CellReconcileCoordinator:
             return None
         if self._host is not None:
             actor = self._ensure_actor(cell.cell_id)
-            if actor is None:
-                return None
-            ok, reply = self._requests.try_request(actor.tell, ReconcileDocCommand(cell, frozenset(recheck)))
-            if not ok:
-                return None
+            reply = self._request_after_index(cell.cell_id, actor, ReconcileDocCommand(cell, frozenset(recheck)))
             return cast(CellReconcileSnapshot | None, reply)
         with self._lock:
             if self._closed:
@@ -412,6 +404,22 @@ class CellReconcileCoordinator:
                 self._set_rejected(cell.cell_id, core.last_rejected)
                 self._publish_snapshot(cell.cell_id, snap)
             return snap
+
+    def _request_after_index(self, cell_id: str, actor: ActorCell | None, command: object) -> object:
+        if actor is None:
+            return None
+
+        def submit(request: ReconcileRequest) -> AdmissionResult:
+            with self._lock:
+                if self._actors.get(cell_id) is not actor or self._host_closed:
+                    return AdmissionResult.CLOSED
+                restart = self._actor_restarts.get(cell_id)
+                if restart is not None and restart.pending_index:
+                    return AdmissionResult.OVERLOADED
+                return actor.tell(request, require_retained_mailbox=True)
+
+        _, reply = self._requests.try_request(submit, command)
+        return reply
 
     def on_index(self, cells: Iterable[Cell], *, recheck: Iterable[str] = ()) -> None:
         """Reconcile every ``kind == "agent"`` cell in the published index."""
@@ -443,6 +451,7 @@ class CellReconcileCoordinator:
                         restart = self._actor_restarts[cell_id] = _ActorRestart(None)
                         if admission is AdmissionResult.ACCEPTED:
                             restart.admitted_index.append(command)
+                            self._queue_stop_recovery(cell_id, restart)
                             continue
                 if restart is None:
                     continue
@@ -467,6 +476,8 @@ class CellReconcileCoordinator:
                     actor.tell(CompleteEffectCommand(completion))
                 else:
                     incarnation.send_completion(actor, completion)
+                    if incarnation.pending_completions:
+                        self._queue_stop_recovery(cell_id)
             return self.snapshot(cell_id)
         with self._lock:
             if self._closed:
@@ -493,13 +504,8 @@ class CellReconcileCoordinator:
 
         if self._host is not None:
             with self._lock:
-                if self._closed:
-                    return False
                 actor = self._actors.get(cell_id)
-            if actor is None:
-                return False
-            ok, reply = self._requests.try_request(actor.tell, BeginWorkCommand(member, work_id))
-            return bool(ok and reply)
+            return bool(self._request_after_index(cell_id, actor, BeginWorkCommand(member, work_id)))
         with self._lock:
             if self._closed:
                 return False
@@ -585,9 +591,7 @@ class CellReconcileCoordinator:
         try:
             if restart.old_actor is not None and not restart.old_actor.stop(STOP_TIMEOUT_S):
                 return None
-            rebuilt, reply = self._requests.try_request(submit, RebuildCommand())
-            if not rebuilt:
-                return self.snapshot(cell_id)
+            _, reply = self._requests.try_request(submit, RebuildCommand())
             return cast(CellReconcileSnapshot | None, reply)
         finally:
             with self._lock:
@@ -615,10 +619,11 @@ class CellReconcileCoordinator:
 
     def _retire_empty_restart(self, cell_id: str, restart: _ActorRestart) -> None:
         incarnation = self._incarnations.get(cell_id)
-        if not (restart.active or restart.old_actor or restart.has_index) and (
+        if not (restart.active or restart.old_actor or restart.has_index or self._mailbox_retry_pending(cell_id)) and (
             incarnation is None or incarnation.expected_generation is None
         ):
             del self._actor_restarts[cell_id]
+            self._stop_recoveries.pop(cell_id, None)
 
     def _finish_actor_stop(
         self, cell_id: str, restart: _ActorRestart, actor: ActorCell, *,
@@ -642,19 +647,31 @@ class CellReconcileCoordinator:
             finally:
                 self._queue_stop_recovery(cell_id, restart)
 
-    def _queue_stop_recovery(self, cell_id: str, restart: _ActorRestart) -> None:
-        if self._closed or self._host_closed or restart.active or self._actor_restarts.get(cell_id) is not restart:
+    def _mailbox_retry_pending(self, cell_id: str) -> bool:
+        incarnation = self._incarnations.get(cell_id)
+        registration = self._readiness.get(cell_id)
+        return bool(incarnation is not None and incarnation.epoch is not None and (
+            incarnation.rebuild_pending or incarnation.pending_completions or (registration and registration.retry_probe)
+        ))
+
+    def _queue_stop_recovery(self, cell_id: str, restart: _ActorRestart | None = None) -> None:
+        current = self._actor_restarts.get(cell_id)
+        if self._closed or self._host_closed or (restart is not None and restart is not current):
             return
+        retry_mailbox = self._mailbox_retry_pending(cell_id)
+        if current is None:
+            if not retry_mailbox:
+                return
+            current = self._actor_restarts[cell_id] = _ActorRestart(None)
         incarnation = self._incarnations.get(cell_id)
         awaiting_generation = incarnation is not None and incarnation.expected_generation is not None
-        if not awaiting_generation and (
-            cell_id in self._held_handoffs or not restart.has_index
-            or (restart.old_actor is None and incarnation is not None and incarnation.epoch is not None)
-        ):
-            self._retire_empty_restart(cell_id, restart)
+        if current.active or (cell_id in self._held_handoffs and not awaiting_generation):
             return
-        self._stop_recoveries[cell_id] = restart
-        self._start_stop_recovery()
+        if awaiting_generation or current.has_index or retry_mailbox:
+            self._stop_recoveries[cell_id] = current
+            self._start_stop_recovery()
+        else:
+            self._retire_empty_restart(cell_id, current)
 
     def _start_stop_recovery(self) -> None:
         if self._stop_recovery_thread is not None or not self._stop_recoveries:
@@ -696,6 +713,11 @@ class CellReconcileCoordinator:
             if restart.active or self._actor_restarts.get(cell_id) is not restart:
                 return
             state = self._actor_state(cell_id)
+            actor = self._actors.get(cell_id)
+            if actor is not None and state in (ActorState.RUNNING, ActorState.RESTART_PENDING):
+                if (restart.pending_index or self._mailbox_retry_pending(cell_id)) and actor.snapshot().queued < MAILBOX_CAPACITY:
+                    self._resume_actor_mailbox(cell_id, restart_pending=state is ActorState.RESTART_PENDING)
+                return
             if not restart.has_index:
                 return
             if state in (None, ActorState.STOPPED):
@@ -884,13 +906,8 @@ class CellReconcileCoordinator:
                 return
             if actor is None or self._incarnations.get(cell_id) is not incarnation:
                 return
-            registration = self._readiness.get(cell_id)
             if event.kind in (ActorEventKind.COMMAND_COMPLETED, ActorEventKind.COMMAND_REJECTED):
-                if (
-                    incarnation.rebuild_pending or incarnation.pending_completions
-                    or (restart is not None and restart.pending_index)
-                    or (registration is not None and registration.retry_probe)
-                ):
+                if self._mailbox_retry_pending(cell_id) or (restart is not None and restart.pending_index):
                     self._resume_actor_mailbox(cell_id)
                 return
             status = actor.supervision_status()
@@ -978,9 +995,4 @@ class CellReconcileCoordinator:
                     self._schedule_turn_recheck(cell_id, snapshot)
 
 
-__all__ = [
-    "CellReconcileCoordinator",
-    "CellReconcileSnapshot",
-    "RECONCILE_ACTOR_GROUP",
-    "ReconcileMemberSnapshot",
-]
+__all__ = ["CellReconcileCoordinator", "CellReconcileSnapshot", "RECONCILE_ACTOR_GROUP", "ReconcileMemberSnapshot"]

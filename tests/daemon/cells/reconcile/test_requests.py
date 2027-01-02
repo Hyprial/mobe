@@ -314,12 +314,13 @@ def test_readiness_overload_retries_only_the_current_route_until_close() -> None
         assert coordinator._probe_actor_readiness(replacement) is AdmissionResult.OVERLOADED
         assert host.event_sink is not None
         progress = ActorEvent(ActorEventKind.COMMAND_COMPLETED, actor.handle, 1)
-        actor.admission = AdmissionResult.ACCEPTED
-        host.event_sink(replace(progress, handle=ActorHandle("other", "stalled-actor")))
-        assert len(actor.told) == 2
-        host.event_sink(progress)
-        host.event_sink(progress)
-        assert len(actor.told) == 3
+        with coordinator._lock:
+            actor.admission = AdmissionResult.ACCEPTED
+            host.event_sink(replace(progress, handle=ActorHandle("other", "stalled-actor")))
+            assert len(actor.told) == 2
+            host.event_sink(progress)
+            host.event_sink(progress)
+            assert len(actor.told) == 3
         retried = actor.told[-1]
         assert isinstance(retried, ActorReadinessCommand) and retried.probe == replacement
         assert observer.empty()

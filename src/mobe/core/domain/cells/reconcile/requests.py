@@ -40,7 +40,7 @@ from mobe.core.domain.cells.codec import encode
 from mobe.core.domain.cells.model import Cell, CellError
 from mobe.kernel import ActorCell, AdmissionResult
 
-from .effects import MemberEffectCompletion
+from .effects import MemberEffectAction, MemberEffectCompletion, ReconcileFence
 
 _LOGGER = logging.getLogger("mobe.core.domain.cells.reconcile")
 
@@ -223,7 +223,9 @@ class _ActorIncarnation:
     epoch: str | None = None
     rebuild_pending: bool = False
     owns_document: bool = False
-    pending_completions: dict[tuple[str, str], CompleteEffectCommand] = field(default_factory=dict)
+    pending_completions: dict[tuple[ReconcileFence, str, MemberEffectAction], CompleteEffectCommand] = field(
+        default_factory=dict,
+    )
 
     def send_rebuild(self, actor: ActorCell, command: RebuildCommand | ReconcileRequest) -> AdmissionResult:
         admission = _tell_actor_command(actor, command)
@@ -234,11 +236,12 @@ class _ActorIncarnation:
 
     def send_completion(self, actor: ActorCell, completion: MemberEffectCompletion) -> None:
         command = CompleteEffectCommand(completion)
-        epoch = completion.fence.epoch
-        if epoch == self.epoch and self.pending_completions:
-            self.pending_completions.setdefault((epoch, completion.attempt_id), command)
-        elif actor.tell(command) is AdmissionResult.OVERLOADED and epoch == self.epoch:
-            self.pending_completions[(epoch, completion.attempt_id)] = command
+        current_epoch = completion.fence.epoch == self.epoch
+        if not current_epoch:
+            actor.tell(command)
+        elif self.pending_completions or actor.tell(command) is AdmissionResult.OVERLOADED:
+            key = (completion.fence, completion.attempt_id, completion.action)
+            self.pending_completions.setdefault(key, command)
 
     def retry_completions(self, actor: ActorCell) -> AdmissionResult:
         while self.pending_completions:

@@ -1,0 +1,251 @@
+"""Native controls for ordering, completion custody, and stopped handoffs."""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import replace
+from queue import SimpleQueue
+
+import pytest
+
+from mobe.core.domain.cells.reconcile import MemberEffectAction, MemberEffectCompletion
+from mobe.core.domain.cells.reconcile.actor import (
+    INDEX_REPLAY_LIMIT, MAILBOX_CAPACITY, RECONCILE_ACTOR_GROUP, _CellReconcileHandler,
+)
+from mobe.core.domain.cells.reconcile.core import _CellReconcileCore
+from mobe.core.domain.cells.reconcile.requests import ReconcileRequest
+from mobe.kernel import ActorEventKind, ActorState, AdmissionResult
+from tests.daemon.cells.actor.actor_support import wait_until
+from tests.daemon.cells.reconcile.test_recovery import _agent_cell, _readiness_probe
+from tests.daemon.cells.reconcile.test_requests import hosted_index as hosted_index
+
+
+def _hold_mailbox(monkeypatch):
+    marker = object()
+    entered, release = threading.Event(), threading.Event()
+    dispatch = _CellReconcileHandler._dispatch
+
+    def hold(handler, command):
+        if command is marker:
+            entered.set()
+            assert release.wait(5.0)
+        return dispatch(handler, command)
+
+    monkeypatch.setattr(_CellReconcileHandler, "_dispatch", hold)
+    return marker, entered, release
+
+
+def _ensure_completion(coordinator):
+    (intent,) = coordinator._effects_port.intents
+    assert intent.action is MemberEffectAction.ENSURE and intent.spec is not None
+    return MemberEffectCompletion(
+        intent.fence, intent.attempt_id, intent.action, True, reported_digest=intent.spec.config_digest,
+    )
+
+
+@pytest.mark.parametrize("request_kind", ["begin", "reconcile"])
+def test_native_ordered_requests_cannot_pass_pending_member_removal(hosted_index, monkeypatch, request_kind):
+    host, coordinator, v1, _ = hosted_index
+    key = v1.cell_id
+    assert coordinator.reconcile_cell(v1) is not None
+    actor = host.find(RECONCILE_ACTOR_GROUP, key)
+    assert actor is not None
+    coordinator.complete_effect(_ensure_completion(coordinator))
+    wait_until(lambda: coordinator.can_admit_work(key, "w1"))
+    removed = _agent_cell(v1.binding.value, members=(), revision=2)
+    marker, entered, release = _hold_mailbox(monkeypatch)
+    admitted_or_returned = threading.Event()
+    reply = SimpleQueue()
+    tell = type(actor).tell
+
+    def capture_tell(target, command, **options):
+        admission = tell(target, command, **options)
+        if target.handle == actor.handle and isinstance(command, ReconcileRequest):
+            admitted_or_returned.set()
+        return admission
+
+    def request():
+        if request_kind == "begin":
+            result = coordinator.begin_work(key, "w1", "later-work")
+        else:
+            result = coordinator.reconcile_cell(replace(v1, revision=3))
+        reply.put_nowait(result)
+        admitted_or_returned.set()
+
+    monkeypatch.setattr(type(actor), "tell", capture_tell)
+    caller = threading.Thread(target=request, daemon=True)
+    try:
+        assert actor.tell(marker) is AdmissionResult.ACCEPTED and entered.wait(5.0)
+        assert (INDEX_REPLAY_LIMIT, MAILBOX_CAPACITY) == (64, 128)
+        for _ in range(INDEX_REPLAY_LIMIT):
+            coordinator.on_index([v1], recheck=("absent",))
+        coordinator.on_index([removed])
+        assert actor.snapshot().queued == INDEX_REPLAY_LIMIT
+        caller.start()
+        assert admitted_or_returned.wait(5.0)
+    finally:
+        release.set()
+        if caller.ident is not None:
+            caller.join(5.0)
+    assert not caller.is_alive()
+    assert reply.get_nowait() is (False if request_kind == "begin" else None)
+    wait_until(lambda: coordinator._get_last_cell(key) is removed)
+    actor.ask(object(), timeout=5.0)
+    assert not coordinator.can_admit_work(key, "w1")
+    assert [(intent.action, intent.fence.revision) for intent in coordinator._effects_port.intents] == [
+        (MemberEffectAction.ENSURE, 1), (MemberEffectAction.STOP, 2),
+    ]
+
+
+@pytest.mark.parametrize("silent", [False, True], ids=["capacity-events", "silent-capacity"])
+def test_native_full_mailbox_preserves_completion_with_correct_fence(hosted_index, monkeypatch, silent):
+    host, coordinator, v1, _ = hosted_index
+    make_sink = coordinator._make_event_sink
+
+    def filter_capacity(key, *context):
+        sink = make_sink(key, *context)
+
+        def receive(event):
+            if not silent or event.kind not in (ActorEventKind.COMMAND_COMPLETED, ActorEventKind.COMMAND_REJECTED):
+                sink(event)
+
+        return receive
+
+    monkeypatch.setattr(coordinator, "_make_event_sink", filter_capacity)
+    assert coordinator.reconcile_cell(v1) is not None
+    actor = host.find(RECONCILE_ACTOR_GROUP, v1.cell_id)
+    assert actor is not None
+    correct = _ensure_completion(coordinator)
+    wrong = replace(correct, fence=replace(correct.fence, member="absent"))
+    marker, entered, release = _hold_mailbox(monkeypatch)
+    settled = []
+    complete = _CellReconcileCore.complete_effect
+
+    def track(core, completion):
+        snapshot = complete(core, completion)
+        settled.append((completion, snapshot is not None))
+        return snapshot
+
+    monkeypatch.setattr(_CellReconcileCore, "complete_effect", track)
+    try:
+        assert actor.tell(marker) is AdmissionResult.ACCEPTED and entered.wait(5.0)
+        for _ in range(MAILBOX_CAPACITY):
+            assert actor.tell(object()) is AdmissionResult.ACCEPTED
+        assert actor.snapshot().queued == MAILBOX_CAPACITY
+        for completion in (wrong, correct, correct):
+            coordinator.complete_effect(completion)
+        assert not settled and not coordinator.can_admit_work(v1.cell_id, "w1")
+    finally:
+        release.set()
+    wait_until(lambda: coordinator.can_admit_work(v1.cell_id, "w1"))
+    actor.ask(object(), timeout=5.0)
+    assert settled == [(wrong, False), (correct, True)]
+
+
+def test_native_silent_capacity_retries_pending_index_and_readiness(hosted_index, monkeypatch):
+    host, coordinator, v1, v2 = hosted_index
+    observer = SimpleQueue()
+    make_sink = coordinator._make_event_sink
+
+    def drop_capacity(key, *context):
+        sink = make_sink(key, *context)
+        return lambda event: sink(event) if event.kind is not ActorEventKind.COMMAND_COMPLETED else None
+
+    monkeypatch.setattr(coordinator, "_readiness_observer", observer)
+    monkeypatch.setattr(coordinator, "_make_event_sink", drop_capacity)
+    assert coordinator.reconcile_cell(v1) is not None
+    actor = host.find(RECONCILE_ACTOR_GROUP, v1.cell_id)
+    assert actor is not None
+    marker, entered, release = _hold_mailbox(monkeypatch)
+    probe = _readiness_probe(v1)
+    try:
+        assert actor.tell(marker) is AdmissionResult.ACCEPTED and entered.wait(5.0)
+        for _ in range(MAILBOX_CAPACITY):
+            assert actor.tell(object()) is AdmissionResult.ACCEPTED
+        coordinator.on_index([v2])
+        assert coordinator._probe_actor_readiness(probe) is AdmissionResult.OVERLOADED
+        assert coordinator._get_last_cell(v1.cell_id) is v1 and observer.empty()
+    finally:
+        release.set()
+    member = observer.get(timeout=5.0)
+    assert member.receipt.probe == probe and member.member == "w1"
+    wait_until(lambda: coordinator._get_last_cell(v1.cell_id) is v2)
+    actor.ask(object(), timeout=5.0)
+    assert observer.empty()
+
+
+def test_native_external_stop_with_only_notice_lost_replays_index_once(hosted_index, monkeypatch):
+    host, coordinator, v1, v2 = hosted_index
+    make_sink = coordinator._make_event_sink
+    stopped, applied = SimpleQueue(), SimpleQueue()
+
+    def hold_first_stop(key, *context):
+        sink = make_sink(key, *context)
+
+        def receive(event):
+            if event.kind is ActorEventKind.CHILD_STOPPED:
+                stopped.put_nowait((sink, event))
+            else:
+                sink(event)
+
+        return receive
+
+    monkeypatch.setattr(coordinator, "_make_event_sink", hold_first_stop)
+    assert coordinator.reconcile_cell(v1) is not None
+    old = host.find(RECONCILE_ACTOR_GROUP, v1.cell_id)
+    assert old is not None
+    marker, entered, release = _hold_mailbox(monkeypatch)
+    apply = _CellReconcileCore.apply_document
+
+    def record(core, cell, **options):
+        result = apply(core, cell, **options)
+        if cell is v2:
+            applied.put_nowait((result, options.get("recheck")))
+        return result
+
+    monkeypatch.setattr(_CellReconcileCore, "apply_document", record)
+    try:
+        assert old.tell(marker) is AdmissionResult.ACCEPTED and entered.wait(5.0)
+        coordinator.on_index([v2], recheck=("w1",))
+        assert old.snapshot().queued == 1 and applied.empty()
+        assert not old.stop(0.0)
+        assert old.supervision_status()[0] is ActorState.STOPPING
+    finally:
+        release.set()
+    send_late, event = stopped.get(timeout=5.0)
+    assert event.handle == old.handle
+    snapshot, recheck = applied.get(timeout=5.0)
+    assert snapshot is not None and snapshot.effective_revision == 2 and recheck == frozenset({"w1"})
+    replacement = host.find(RECONCILE_ACTOR_GROUP, v1.cell_id)
+    assert replacement is not None and replacement.handle != old.handle
+    send_late(event)
+    replacement.ask(object(), timeout=5.0)
+    assert applied.empty() and coordinator._get_last_cell(v1.cell_id) is v2
+    assert host.find(RECONCILE_ACTOR_GROUP, v1.cell_id).handle == replacement.handle
+
+
+def test_native_explicit_restart_factory_failure_returns_no_old_snapshot(hosted_index, monkeypatch):
+    host, coordinator, v1, _ = hosted_index
+    key = v1.cell_id
+    assert coordinator.reconcile_cell(v1) is not None
+    old = host.find(RECONCILE_ACTOR_GROUP, key)
+    assert old is not None
+    coordinator.complete_effect(_ensure_completion(coordinator))
+    wait_until(lambda: coordinator.can_admit_work(key, "w1"))
+    before = coordinator.snapshot(key)
+    assert before is not None and key not in coordinator._actor_restarts
+    spawn = type(host).spawn
+    attempts = []
+
+    def fail_factory(target, spec):
+        def fail():
+            attempts.append(spec.key)
+            raise RuntimeError("injected replacement factory failure")
+
+        return spawn(target, replace(spec, handler_factory=fail))
+
+    monkeypatch.setattr(type(host), "spawn", fail_factory)
+    assert coordinator.restart_cell_actor(key) is None
+    assert attempts == [key] and host.find(RECONCILE_ACTOR_GROUP, key) is None
+    assert old.supervision_status()[0] is ActorState.STOPPED
+    assert coordinator.snapshot(key) == before
