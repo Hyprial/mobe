@@ -200,7 +200,7 @@ def test_feed_blocks_contracts_use_block_identity_without_legacy_post_id() -> No
     assert item_props == {
         "conversationId", "blockId", "ref", "conversationKind", "conversationTitle",
         "org", "canReply", "author", "message", "tags", "createdAtMs", "editedAtMs",
-        "publishedBy", "publishedAtMs", "canUnpublish", "likeCount", "liked", "saved",
+        "publishedBy", "publishedAtMs", "publishedVersionMs", "canUnpublish", "likeCount", "liked", "saved",
         "replyCount", "unread", "sourceMessage",
     }
 
