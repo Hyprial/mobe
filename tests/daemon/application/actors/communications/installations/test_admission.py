@@ -1,9 +1,11 @@
 """An installation is independently verified before a member may be prepared."""
 
 from base64 import b64encode
+from contextlib import closing
 from hashlib import sha256
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import sqlite3
 from threading import Barrier
 
 import pytest
@@ -223,6 +225,93 @@ def test_clock_rollback_requires_fresh_statement(operator, issuer):
     assert prepare(operator)["create"]
 
 
+def reopen(operator):
+    del operator.app._communication_installations
+    vars(operator.app).pop("_communication_offers", None)
+
+
+@pytest.mark.parametrize("observation", ["active", "expired", "expired-replay", "conflicting-renewal"])
+@pytest.mark.parametrize("first_after_restart", ["prepare", "replay"])
+def test_reopened_clock_remembers_last_observation(operator, issuer, observation, first_after_restart):
+    submit(operator, issuer)
+    operator.time = 180 if observation == "active" else 200
+    if observation == "active":
+        assert prepare(operator)["create"]
+    elif observation == "expired":
+        with pytest.raises(DaemonRequestError):
+            prepare(operator)
+    elif observation == "expired-replay":
+        with pytest.raises(DaemonRequestError):
+            submit(operator, issuer)
+    else:
+        with pytest.raises(DaemonRequestError):
+            submit(operator, issuer, expiresAtMs=300)
+
+    reopen(operator)
+    operator.time = 170
+    with pytest.raises(DaemonRequestError) as denied:
+        if first_after_restart == "prepare":
+            prepare(operator)
+        else:
+            submit(operator, issuer)
+    assert denied.value.code == "CALLER_NOT_AUTHORIZED"
+
+    reopen(operator)
+    operator.time = 201
+    with pytest.raises(DaemonRequestError):
+        submit(operator, issuer, sequence=2, issuedAtMs=180, expiresAtMs=300)
+    submit(operator, issuer, sequence=2, issuedAtMs=201, expiresAtMs=300)
+    assert prepare(operator)["create"]
+
+
+def test_installation_from_before_clock_tracking_requires_new_proof(operator, issuer):
+    submit(operator, issuer)
+    path = operator.app.state_dir / "external-installations.sqlite3"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("DROP TABLE installation_clock")
+        db.execute("PRAGMA user_version=0")
+    reopen(operator)
+    operator.time = 170
+    with pytest.raises(DaemonRequestError):
+        prepare(operator)
+    with pytest.raises(DaemonRequestError):
+        submit(operator, issuer)
+    submit(operator, issuer, sequence=2, issuedAtMs=170)
+    assert prepare(operator)["create"]
+
+
+def test_clock_storage_failure_denies_use_without_replacing_evidence(operator, issuer):
+    submit(operator, issuer)
+    path = operator.app.state_dir / "external-installations.sqlite3"
+    with closing(sqlite3.connect(path)) as db, db:
+        original = db.execute("SELECT * FROM installations").fetchall()
+        db.execute("""CREATE TRIGGER reject_update BEFORE UPDATE ON installation_clock
+                      BEGIN SELECT RAISE(ABORT, 'cannot save clock'); END""")
+    operator.time = 180
+    with pytest.raises(DaemonRequestError) as denied:
+        prepare(operator)
+    assert denied.value.code == "SERVICE_UNAVAILABLE"
+    with pytest.raises(DaemonRequestError):
+        submit(operator, issuer, sequence=2)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT * FROM installations").fetchall() == original
+
+
+def test_rejected_rollback_survives_reopen_even_after_clock_catches_up(operator, issuer):
+    submit(operator, issuer)
+    operator.time = 149
+    with pytest.raises(DaemonRequestError):
+        submit(operator, issuer, sequence=2)
+    del operator.app._communication_installations
+    operator.time = 151
+    with pytest.raises(DaemonRequestError):
+        prepare(operator)
+    with pytest.raises(DaemonRequestError):
+        submit(operator, issuer)
+    submit(operator, issuer, sequence=2, issuedAtMs=151)
+    assert prepare(operator)["create"]
+
+
 @pytest.mark.parametrize("cause", ["expires", "withdraw", "issuer", "upgrade"])
 def test_live_session_rechecks_and_owner_can_release(supervised, issuer, monkeypatch, cause):
     from mobe.core.app.application.actors.communications import installations
@@ -292,9 +381,6 @@ def test_installation_remains_private_to_original_login_and_device(operator, iss
 
 
 def test_unreadable_installation_keeps_denial_and_never_recreates(operator, issuer):
-    import sqlite3
-    from contextlib import closing
-
     submit(operator, issuer)
     path = operator.app.state_dir / "external-installations.sqlite3"
     with closing(sqlite3.connect(path)) as db, db:

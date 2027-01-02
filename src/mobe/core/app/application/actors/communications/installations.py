@@ -9,7 +9,6 @@ from hashlib import sha256
 import json
 import re
 import sqlite3
-from threading import Lock
 from time import time_ns
 from types import MappingProxyType
 from typing import Mapping
@@ -172,15 +171,35 @@ class _Stored:
     highest: int
 
 
+def _replacement(prior: _Stored | None, entry: _Evidence, now: int, rollback: int) -> _Stored | None:
+    """A denial preserves the clock observation and leaves the installation untouched."""
+    s = entry.statement
+    revoked = s["state"] == "revoked"
+    if s["issuedAtMs"] > now or (not revoked and (not entry.usable(now) or s["issuedAtMs"] <= rollback)):
+        return None
+    sequence = s["sequence"]
+    if prior is None:
+        return _Stored(entry, sequence, now, sequence)
+    old = prior.evidence
+    if entry.identity != old.identity or (not revoked and prior.recorded > now):
+        return None
+    if entry.digest == old.digest:
+        return prior
+    withdrawn = old.statement["state"] == "revoked"
+    if (withdrawn and not revoked) or (sequence <= prior.highest and (withdrawn or not revoked)):
+        return None
+    continuous = (
+        not revoked and old.release == entry.release and old.usable(now) and old.statement["issuedAtMs"] > rollback
+    )
+    return _Stored(entry, prior.generation if continuous else sequence, now, max(sequence, prior.highest))
+
+
 class Installations:
     """One daemon's verified installation ledger. Only signed revocations can permanently disable a host."""
 
     def __init__(self, app):
         self.app = app
         self.path = app.state_dir / "external-installations.sqlite3"
-        self._clock_lock = Lock()
-        self._last_seen = 0
-        self._rollback = -1
 
     def _principal(self):
         bound = self.app._bound_grantor(self.app.owner)
@@ -188,32 +207,50 @@ class Installations:
             raise PermissionError("No current login")
         return bound[0], bound[1], self.app.node_id, bound[2]
 
-    def _time(self):
-        with self._clock_lock:
-            now = now_ms()
-            if now < self._last_seen:
-                self._rollback = self._last_seen
-            self._last_seen = max(now, self._last_seen)
-            return now, self._rollback
+    @staticmethod
+    def _time(db):
+        """Sample under the ledger lock so concurrent observations cannot reorder the clock."""
+        row = db.execute("SELECT observed, invalid_through FROM installation_clock WHERE id=1").fetchone()
+        if row is None:
+            raise PermissionError("Missing installation clock")
+        observed, invalid_through = row
+        if type(observed) is not int or type(invalid_through) is not int or not -1 <= invalid_through <= observed:
+            raise PermissionError("Invalid installation clock")
+        now = now_ms()
+        if now < observed:
+            invalid_through = observed
+        if now > observed or invalid_through != row["invalid_through"]:
+            db.execute(
+                "UPDATE installation_clock SET observed=?, invalid_through=? WHERE id=1",
+                (max(now, observed), invalid_through),
+            )
+        return now, invalid_through
 
     @contextmanager
-    def _db(self, *, write=False):
-        if write:
+    def _db(self, *, create=False):
+        if create:
             try:
                 self.path.touch(mode=0o600, exist_ok=False)
             except FileExistsError:
                 pass
         inspect_private_file(self.path)
-        uri = self.path.absolute().as_uri() + ("?mode=rw" if write else "?mode=ro")
+        uri = self.path.absolute().as_uri() + "?mode=rw"
         with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db, db:
             db.row_factory = sqlite3.Row
-            if write:
-                db.execute("BEGIN IMMEDIATE")
+            db.execute("BEGIN IMMEDIATE")
+            if create:
                 db.execute("""CREATE TABLE IF NOT EXISTS installations (
                     host TEXT PRIMARY KEY, statement BLOB NOT NULL, signature TEXT NOT NULL,
                     digest TEXT NOT NULL, generation INTEGER NOT NULL, recorded INTEGER NOT NULL,
                     highest INTEGER NOT NULL
                 ) WITHOUT ROWID""")
+                if not db.execute("PRAGMA user_version").fetchone()[0]:
+                    db.execute("""CREATE TABLE installation_clock (
+                        id INTEGER PRIMARY KEY CHECK (id=1), observed INTEGER NOT NULL, invalid_through INTEGER NOT NULL
+                    )""")
+                    db.execute("""INSERT INTO installation_clock
+                        SELECT 1, COALESCE(MAX(recorded), 0), COALESCE(MAX(recorded), -1) FROM installations""")
+                    db.execute("PRAGMA user_version=1")
             yield db
 
     def _read(self, db, host, principal):
@@ -237,10 +274,10 @@ class Installations:
         principal = self._principal()
         with self._db() as db:
             current = self._read(db, host, principal)
-        if current is None:
-            return None
+            if current is None:
+                return None
+            now, rollback = self._time(db)
         entry = current.evidence
-        now, rollback = self._time()
         if (
             current.recorded > now
             or entry.statement["issuedAtMs"] <= rollback
@@ -257,45 +294,24 @@ class Installations:
         entry = _verify(params["statement"], params["signature"], principal)
         s = entry.statement
         revoked = s["state"] == "revoked"
-        now, rollback = self._time()
-        if s["issuedAtMs"] > now or (not revoked and (s["issuedAtMs"] <= rollback or not entry.usable(now))):
-            raise PermissionError("Expired or unapproved release")
-        conflict = False
-        with self._db(write=True) as db:
+        if not self.path.exists():
+            now = now_ms()
+            if s["issuedAtMs"] > now or (not revoked and not entry.usable(now)):
+                raise PermissionError("Expired or unapproved release")
+        with self._db(create=True) as db:
             prior = self._read(db, s["host"], principal)
-            generation = highest = s["sequence"]
-            now, rollback = self._time()
-            if not revoked and (not entry.usable(now) or s["issuedAtMs"] <= rollback):
-                raise PermissionError("Invalid installation time")
-            if prior:
-                old = prior.evidence
-                if entry.identity != old.identity:
-                    raise PermissionError("Host was reassigned")
-                if not revoked and prior.recorded > now:
-                    raise PermissionError("Uncertain clock")
-                if entry.digest == old.digest:
-                    if self._principal() != principal:
-                        raise PermissionError("Login changed")
-                    return old.receipt()
-                conflict = s["sequence"] <= prior.highest
-                withdrawn = old.statement["state"] == "revoked"
-                if (withdrawn and not revoked) or (conflict and (withdrawn or not revoked)):
-                    raise PermissionError("Superseded installation")
-                highest = max(highest, prior.highest)
-                if (
-                    not revoked
-                    and old.release == entry.release
-                    and old.usable(now)
-                    and old.statement["issuedAtMs"] > rollback
-                ):
-                    generation = prior.generation
+            now, rollback = self._time(db)
+            record = _replacement(prior, entry, now, rollback)
             if self._principal() != principal:
                 raise PermissionError("Login changed")
-            db.execute(
-                "INSERT OR REPLACE INTO installations (host, statement, signature, digest, generation, recorded, highest) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (s["host"], entry.wire, entry.signature, entry.digest, generation, now, highest),
-            )
-        if conflict:
+            if record is not None and record is not prior:
+                db.execute(
+                    "INSERT OR REPLACE INTO installations (host, statement, signature, digest, generation, recorded, highest) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (s["host"], entry.wire, entry.signature, entry.digest, record.generation, now, record.highest),
+                )
+        if record is None:
+            raise PermissionError("Expired or superseded installation")
+        if prior and record is not prior and s["sequence"] <= prior.highest:
             raise PermissionError("Conflicting signed withdrawal")
         return entry.receipt()
