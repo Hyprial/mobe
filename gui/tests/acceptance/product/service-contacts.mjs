@@ -151,6 +151,7 @@ async function exercise(session, fixture, code, { check, block }) {
   const lookup = async () => (await ipc('conversations.list', { from: sender })).conversations;
   let evidence;
   let records, original;
+  if (code === 'F19.06') console.log('provider-check namesakes');
   await check('action', async () => {
     for (const item of [first, second]) {
       const found = targets.filter(t => t.targetUri === item.uri && t.agentId === item.id);
@@ -183,6 +184,7 @@ async function exercise(session, fixture, code, { check, block }) {
     });
     return;
   }
+  if (code === 'F19.06') console.log('provider-check delivery');
   await check('outcome', async () => {
     const row = records.get(second.uri);
     await button(row, '给 ' + title + ' 发消息').click();
@@ -231,6 +233,7 @@ async function exercise(session, fixture, code, { check, block }) {
     console.log('same name, exact peer and original conversation verified');
   });
   if (!original) return block('recovery', 'original thread unavailable');
+  if (code === 'F19.06') console.log('provider-check provider-left');
   await check('recovery', async () => {
     await button(bar(page), /^动态/).click();
     const remote = socket(fixture.others[1]);

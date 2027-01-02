@@ -27,9 +27,13 @@ export function libraryRequest(agent, params) {
     Object.keys(params).every(key => key === 'name' || key === 'limit');
 }
 
+export function receiptId({ body, requestIdHeader }) {
+  return typeof body?.requestId === 'string' && body.requestId.length ? body.requestId : requestIdHeader;
+}
+
 function successful(read, expectedMethod) {
-  const { body, requestIdHeader, expectedDigest, digest } = read;
-  const requestId = typeof body?.requestId === 'string' && body.requestId.length ? body.requestId : requestIdHeader;
+  const { body, expectedDigest, digest } = read;
+  const requestId = receiptId(read);
   return read.status === 200 && body?.schemaVersion === 1 && body.ok === true && body.method === expectedMethod &&
     body.dispatch === 'dispatched' && typeof requestId === 'string' && requestId.length > 0 &&
     (!expectedDigest || expectedDigest === digest);
@@ -59,8 +63,14 @@ export function accessReceipt(fixture, expected, read) {
 
 const pending = read => read === null || read.pending === true;
 
+export function libraryConflict(page) {
+  return page.error || page.ready || page.short || page.refused || page.unconfigured ||
+    page.selected && page.settings || page.empty > 1 ||
+    page.empty && (page.loading || page.unavailable || page.inlineUnavailable);
+}
+
 export function libraryResult(mode, agent, reads, page, atView = reads) {
-  if (page.error || page.ready) return 'FAIL';
+  if (libraryConflict(page)) return 'FAIL';
   if (reads.some(read => read && (!libraryRequest(agent, read.params) || !pending(read) && !emptyPage(read)))) return 'FAIL';
   if (mode === 'unavailable') {
     if (reads.length || page.empty || page.loading || page.selected || !page.settings) return 'FAIL';
@@ -68,13 +78,13 @@ export function libraryResult(mode, agent, reads, page, atView = reads) {
     return page.unavailable === 1 ? 'PASS' : 'FAIL';
   }
   if (mode !== 'available') return 'BLOCKED';
-  if (page.unavailable || !page.selected || page.settings) return 'FAIL';
+  if (page.unavailable || page.inlineUnavailable || !page.selected || page.settings) return 'FAIL';
   if (page.loading) return !page.empty && atView.some(pending) ? 'BLOCKED' : 'FAIL';
   if (page.empty !== 1 || !page.settingsLink) return 'FAIL';
   return atView.some(read => !pending(read) && emptyPage(read)) && !reads.some(pending) ? 'PASS' : 'BLOCKED';
 }
 
-export function libraryView(info) {
+export function libraryView(info, select) {
   const doc = info.ownerDocument;
   function visible(node) {
     if (!node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
@@ -102,19 +112,38 @@ export function libraryView(info) {
     return tabs.length === 1 && tabs[0].getAttribute('aria-selected') === 'true';
   };
   const links = named('button,[role="button"]', '运行设置');
+  const headings = matches('暂无资料');
+  const directions = matches('请在运行设置中选择资料库。');
+  const together = matches('暂无资料，请在运行设置中选择资料库。');
+  const owner = node => node?.closest('.ui-state,[role="status"]');
+  const state = owner(headings[0]);
+  const split = headings.length === 1 && directions.length === 1 && state && state !== info && info.contains(state) &&
+    owner(directions[0]) === state && !!(headings[0].compareDocumentPosition(directions[0]) & 4);
+  const container = split ? state : owner(together[0]);
+  const enabled = links.length === 1 && container && container !== info && info.contains(container) &&
+    owner(links[0]) === container && !links[0].matches(':disabled') && !links[0].closest('[aria-disabled="true"]');
   const messages = shown(doc, '.toast-host .toast-text');
   const contains = value => panel.some(node => text(node).includes(value)) ||
     messages.some(node => text(node).includes(value));
-  return {
+  const result = {
     loading: matches('正在读取资料').length > 0,
-    settingsLink: links.length === 1 && !links[0].matches(':disabled') && !links[0].closest('[aria-disabled="true"]'),
+    short: (headings.length > 0 || directions.length > 0) && !split,
+    unconfigured: ['资料库未配置', '未配置资料库', '未选择资料库'].some(contains),
+    refused: ['无权访问资料库', '暂无权限访问资料库', '资料库访问受限', '没有权限查看资料库'].some(contains),
+    inlineUnavailable: panel.some(node => text(node) === '资料库暂不可用。'),
+    settingsLink: !!enabled,
     unavailable: messages.filter(node => text(node) === '资料库暂不可用。').length,
-    empty: matches('暂无资料，请在运行设置中选择资料库。').length,
+    empty: together.length + Number(!!split),
     selected: selected('资料库'), settings: selected('设置'),
     ready: shown(info, '[role="list"][aria-label="资料库"],ul[aria-label="资料库"],ol[aria-label="资料库"]').length > 0 ||
       contains('资料库已同步'),
-    error: matches('还没有资料').length > 0 || contains('资料读取失败'),
+    error: matches('还没有资料').length > 0 || contains('资料读取失败') || contains('资料库读取失败'),
   };
+  if (select !== 'settings') return result;
+  const eligible = result.selected && result.empty === 1 && result.settingsLink && !result.settings && !result.loading &&
+    !result.short && !result.error && !result.ready && !result.unavailable && !result.inlineUnavailable &&
+    !result.refused && !result.unconfigured;
+  return { view: result, control: eligible ? links[0] : null };
 }
 
 export function panelAccess(expected, fields) {

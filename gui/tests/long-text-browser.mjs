@@ -5,6 +5,7 @@ import { chromium } from 'playwright-core';
 import { withDigest } from '../contract-mock/contract.ts';
 import { loadTable } from '../contract-mock/serve.ts';
 import { browserExecutable } from './support/browser.mjs';
+import { stoppedGuide, workspaceGuidance } from './acceptance/product/workspace-start.mjs';
 import { withContractMockView } from './support/contract-mock-gui.mjs';
 
 const deviceReads = ['user.device.list', 'daemon.status', 'agent.list'];
@@ -305,5 +306,171 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await page.close();
       }
     }));
+  }
+});
+
+test('workspace guidance follows painted content across clipping and pointer settings', async t => {
+  const browser = await chromium.launch({
+    executablePath: browserExecutable(), headless: true, ignoreDefaultArgs: ['--hide-scrollbars'],
+  });
+  t.after(() => browser.close());
+  const guide = '若要更改工作目录，请先停止 Agent。';
+  const conflict = '当前 Agent 必须继续运行。';
+  const full = 'polygon(0 0, 100% 0, 100% 100%, 0 100%)';
+  const partial = 'polygon(0 0, 40% 0, 40% 100%, 0 100%)';
+  const clipped = 'polygon(0 0, 0 0, 0 100%, 0 100%)';
+  const field = '<dl><dt>工作目录</dt><dd>/work</dd></dl><p role="status">' + guide + '</p>';
+  const control = '<input type="checkbox" aria-label="下一项">';
+  for (const width of [390, 1366]) {
+    const page = await browser.newPage({ viewport: { width, height: 780 } });
+    const check = async (markup, expected) => {
+      await page.setContent('<style>p,input{margin:0}section{font:16px/24px sans-serif}input{width:24px;height:24px}</style>' +
+        '<section>' + field + markup + '</section>');
+      const text = await page.locator('section').evaluate(workspaceGuidance);
+      assert.ok(text.includes(guide));
+      assert.equal(text.includes(conflict), !expected, markup);
+      assert.equal(stoppedGuide(text), expected, markup);
+    };
+    for (const pointer of ['auto', 'none']) {
+      for (const [shape, visible] of [['inset(0)', true], [full, true], [clipped, false]]) {
+        await check(`<p style="pointer-events:${pointer};clip-path:${shape}">${conflict}</p>`, !visible);
+      }
+      for (const [shape, visible] of [[partial, true], ['inset(0 60% 0 0)', true], [clipped, false], ['inset(50%)', false]]) {
+        const style = `pointer-events:${pointer};clip-path:${shape}`;
+        await check(`<input type="checkbox" style="${style}"><p>${conflict}</p>`, visible);
+        await check(`<label class="ui-field" style="display:block;width:24px;${style}">${control}</label>${conflict}`, visible);
+      }
+    }
+    for (const [overflow, margin, visible] of [['clip', 0, false], ['clip', 32, true], ['hidden', 32, false]]) {
+      const style = `height:0;overflow:${overflow};overflow-clip-margin:${margin}px`;
+      await check(`<div style="${style}">${conflict}</div>`, !visible);
+      await check(`<div style="${style}"><span>${conflict}</span></div>`, !visible);
+      await check(`<div style="${style}">${control}</div>${conflict}`, visible);
+    }
+    const triangle = 'position:relative;width:100px;height:80px;clip-path:polygon(0 0,100% 0,0 100%)';
+    for (const [position, visible] of [['top:0;left:0', true], ['right:0;bottom:0', false]]) {
+      const checkBox = `<input type="checkbox" style="position:absolute;${position};pointer-events:none">`;
+      await check(`<div style="${triangle}">${checkBox}</div>${conflict}`, visible);
+      await check(`<div style="${triangle}"><div class="ui-field">${checkBox}</div></div>${conflict}`, visible);
+    }
+    for (const [frame, visible] of [
+      ['border-bottom:32px solid transparent;overflow-clip-margin:border-box', true],
+      ['padding-bottom:32px;overflow-clip-margin:content-box', false],
+      ['padding-bottom:32px;overflow-clip-margin:content-box 32px', true],
+    ]) {
+      const style = `height:0;overflow:clip;${frame}`;
+      await check(`<div style="${style}"><span>${conflict}</span></div>`, !visible);
+      await check(`<div style="${style}">${control}</div>${conflict}`, visible);
+    }
+    const box = 'position:relative;width:160px;height:160px;transform-origin:0 0;pointer-events:none';
+    const at = (left, top) => `<input type="checkbox" style="position:absolute;left:${left}px;top:${top}px;width:12px;height:12px">`;
+    for (const clip of ['circle()', 'circle(50%)', 'circle(80px at 80px 80px)', 'ellipse(80px 80px)', 'inset(0 round 80px)']) {
+      for (const zoom of [1, 2]) {
+        const style = `${box};transform:scaleX(${zoom});clip-path:${clip}`;
+        for (const [x, y, visible] of [[0, 0, false], [145, 146, false], [74, 74, true], [137, 74, true], [16, 16, true]]) {
+          await check(`<div style="${style}">${at(x, y)}</div>${conflict}`, visible);
+          await check(`<div style="${style}"><div class="ui-field">${at(x, y)}</div></div>${conflict}`, visible);
+        }
+      }
+    }
+    for (const zoom of [0.5, 2]) {
+      for (const extent of ['160px', '100%']) {
+        const shape = `polygon(0 0, ${extent} 0, ${extent} ${extent}, 0 ${extent})`;
+        const style = `${box};transform:scaleX(${zoom});clip-path:${shape}`;
+        await check(`<div style="${style}">${at(131, 30)}</div>${conflict}`, true);
+        await check(`<div style="transform:scaleX(${zoom});transform-origin:left"><div style="${box};clip-path:${shape}">${at(131, 30)}</div></div>${conflict}`, true);
+      }
+      for (const clip of ['polygon(0 0,80px 0,80px 160px,0 160px)', 'inset(0 80px 0 0)', 'circle(40px at 40px 40px)']) {
+        const style = `${box};transform:scaleX(${zoom});clip-path:${clip}`;
+        await check(`<div style="${style}">${at(125, 30)}</div>${conflict}`, false);
+        await check(`<div style="${style}">${at(50, 30)}</div>${conflict}`, true);
+      }
+    }
+    const extended = 'position:relative;overflow:visible;width:300px;height:32px;pointer-events:none';
+    for (const [path, visible] of [
+      ['inset(0 0 -40px 0)', true], ['inset(0 0 -40px 0 round 8px)', true], ['inset(0 round 8px)', false],
+      ['polygon(0 0,100% 0,100% 72px,0 72px)', true],
+    ]) {
+      const line = `<p style="position:absolute;left:12px;top:40px">${conflict}</p>`;
+      const content = `<div style="${extended};clip-path:${path}">${line}</div>`;
+      await check(content, !visible);
+      await check(`<div style="height:32px;overflow:hidden">${content}</div>`, true);
+    }
+    for (const scale of ['transform:scaleX(1.2)', 'zoom:2', 'zoom:0.8', 'transform:scaleX(2)',
+      'transform:scaleX(0.5)', 'transform:scaleX(-1);transform-origin:center top', 'transform:none']) {
+      for (const [x, visible] of [[80, false], [80.0625, false], [79, true]]) {
+        for (const path of ['inset(0 80.75px 0 0)', 'inset(0 80.75px 0 0 round 2px)', 'polygon(0 0,80px 0,80px 100%,0 100%)']) {
+          const style = `position:relative;width:160.75px;height:48px;clip-path:${path};transform-origin:left top;${scale}`;
+          await check(`<div style="${style}">${at(x, 12)}</div>${conflict}`, visible);
+        }
+        const clip = `position:relative;width:80px;height:48px;overflow:hidden;transform-origin:left top;${scale}`;
+        await check(`<div style="${clip}">${at(x, 12)}</div>${conflict}`, visible);
+      }
+    }
+    for (const clip of ['content-box', 'inset(0) content-box', 'padding-box', 'border-box']) {
+      const frame = `position:relative;height:32px;width:320px;overflow:visible;clip-path:${clip}`;
+      const hidden = 'position:absolute;top:40px;left:0';
+      const label = '<dl><dt>工作目录</dt><dd>/work</dd></dl>';
+      for (const [top, visible] of [[40, false], [0, true]]) {
+        await page.setContent(`<section>${label}<div style="${frame}">` +
+          `<p role="status" style="position:absolute;margin:0;top:${top}px">${guide}</p></div></section>`);
+        const captured = await page.locator('section').evaluate(workspaceGuidance);
+        assert.equal(captured.includes(guide), visible, clip);
+        assert.equal(stoppedGuide(captured), visible, clip);
+      }
+      await check(`<div style="${frame}"><h3 style="${hidden};margin:0">凭据</h3></div>${conflict}`, false);
+      await check(`<div style="${frame}">${at(10, 40)}</div>${conflict}`, false);
+    }
+    for (const clip of ['content-box', 'padding-box', 'border-box', 'inset(0) content-box']) {
+      const frame = `${box};border-radius:50%;clip-path:${clip}`;
+      await check(`<div style="${frame}">${at(0, 0)}</div>${conflict}`, clip.startsWith('inset'));
+      await check(`<div style="${frame}">${at(74, 74)}</div>${conflict}`, true);
+    }
+    for (const degrees of [0, 90, -90, 45]) {
+      for (const rotation of ['transform:rotate(ANGLEdeg)', 'rotate:ANGLEdeg']) {
+        const turn = value => `transform-origin:0 0;${rotation.replace('ANGLE', value)}`;
+        const pair = `<div style="${turn(degrees)}">` +
+          `<div style="${turn(-degrees)};clip-path:inset(0)">${conflict}</div></div>`;
+        await check(pair, false);
+      }
+    }
+    const gutter = '<style>.scrollbox::-webkit-scrollbar{width:20px;height:20px}</style>';
+    for (const overflow of ['hidden', 'clip', 'scroll']) {
+      const frame = `${box};border-radius:80px;overflow-x:${overflow === 'scroll' ? 'hidden' : overflow};overflow-y:${overflow}`;
+      for (const [x, y, visible] of [[0, 0, false], [74, 74, true]]) {
+        await check(`${gutter}<div class="scrollbox" style="${frame}">${at(x, y)}</div>${conflict}`, visible);
+      }
+    }
+    for (const radius of [80, 9999]) {
+      const frame = `${box};border-left:40px solid transparent;border-radius:${radius}px`;
+      const corner = '<input style="position:absolute;left:0;top:0;width:20px;height:20px;padding:0;border:0;appearance:none;background:red">';
+      for (const clip of ['overflow:hidden', 'overflow:clip', 'clip-path:content-box', 'overflow-x:hidden;overflow-y:scroll']) {
+        await check(`${gutter}<div class="scrollbox" style="${frame};${clip}">${corner}</div>${conflict}`, true);
+      }
+    }
+    const status = '<dt style="clip-path:inset(calc(50% - 200px))">状态</dt>';
+    await check(`<dl><dt>凭据</dt><dd>已设置</dd>${status}<dd>${conflict}</dd></dl>`, true);
+    for (const direction of ['ltr', 'rtl']) {
+      for (const [x, visible] of [[144, false], [140, false], [139, true]]) {
+        const frame = `position:relative;width:160px;height:48px;overflow-x:hidden;overflow-y:scroll;direction:${direction}`;
+        const input = direction === 'ltr' ? at(x, 12) : at(x, 12).replace('left:', 'right:');
+        await check(`${gutter}<div class="scrollbox" style="${frame}">${input}<div style="height:120px"></div></div>${conflict}`, visible);
+        assert.equal(await page.locator('.scrollbox').evaluate(node => node.clientWidth), 140);
+      }
+    }
+    for (const [y, visible] of [[64, false], [60, false], [59, true]]) {
+      const frame = 'position:relative;width:160px;height:80px;overflow-x:scroll;overflow-y:hidden';
+      await check(`${gutter}<div class="scrollbox" style="${frame}">${at(12, y)}</div>${conflict}`, visible);
+      assert.equal(await page.locator('.scrollbox').evaluate(node => node.clientHeight), 60);
+    }
+    for (const angle of [30, 45, 90]) {
+      for (const [x, visible] of [[161, false], [160, false], [159, true]]) {
+        const frame = `position:relative;width:160px;height:80px;transform:rotate(${angle}deg)`;
+        for (const clip of ['overflow:hidden', 'clip-path:inset(0)', `clip-path:${full}`]) {
+          await check(`<div style="${frame};${clip}">${at(x, 14)}</div>${conflict}`, visible);
+        }
+      }
+    }
+    await page.close();
   }
 });
