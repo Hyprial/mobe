@@ -59,6 +59,7 @@ def forbidden(*args, **kwargs):
 @pytest.fixture
 def terminal(machine):
     app, agent, row, _, store, choice = machine
+    store.mark_launch(choice, started=True)
     app.stop_event = Event()
     app.epoch = "epoch"
     app.agents.require = app.agents.get
@@ -85,6 +86,23 @@ def terminal(machine):
             yield app, agent, row, launcher, supervisor, owner, channel, store, choice
         finally:
             owner.close()
+
+
+def test_pending_launch_survives_observation_without_opening_a_listener(terminal):
+    app, _, spec, launcher, core, _, _, store, choice = terminal
+    store.mark_launch(choice, started=False, launch="pending")
+    process = launcher.start(spec)
+    process.liveness()
+    assert not process._listening and process._identity() is None
+    assert not process.relay.path.exists() and not core.stops
+    with pytest.raises(PermissionError):
+        store.mark_launch(choice, started=True, launch="older")
+    assert process._identity() is None
+    store.mark_launch(choice, started=True, launch="pending")
+    process.liveness()
+    with connect_local_ipc(process.relay.path, 3) as stream:
+        assert Host(stream, app.signer).ask("open")["result"]["connected"]
+    assert len(core.launches) == 1 and not core.stops
 
 
 def test_one_fixed_command_and_no_host_grant_on_launch(terminal):

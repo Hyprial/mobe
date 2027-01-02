@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 import sqlite3
 
 from mobe.core.app.bootstrap.names import require_agent_name_available
+from mobe.core.app.composition import harness_launch_projection
 from mobe.core.app.terminals import terminal_errors
 from mobe.core.app.terminals.members import interrupted_connector, launch_resource_token, member_supervisor
 from mobe.core.app.terminals.supervisor.environment import validate_hc_socket_paths
@@ -17,6 +18,12 @@ from mobe.kernel import DaemonRequestError, HarnessLaunchSpec, ipc_errors
 from ..access import denied, local_subject
 from ..consent import Subject
 from ..selection import DispatchBusy, Selections
+
+_RELEASE_PREFIX = "release-v1:"
+
+
+def has_release_key(choice):
+    return choice.intent.target == "revoked" and choice.intent.source.startswith(_RELEASE_PREFIX)
 
 
 def unavailable():
@@ -53,8 +60,28 @@ class Source:
         base = self._fingerprint([])
         return ".".join([base, *(protocol.fingerprint(base, *handle) for handle in self._handles())])
 
+    @property
+    def release_key(self):
+        """An owner's withdrawal follows the original launch even if its terminal has exited."""
+        if not self.row or self.row.harness != "external":
+            return self.key
+        if not self.token or not self.version:
+            raise unavailable()
+        spec = harness_launch_projection(self.row)
+        base = protocol.fingerprint(self.subject.slot, self.version, self.token,
+                                    protocol.wire_bytes(spec.to_payload()).decode())
+        if not self.live:
+            return _RELEASE_PREFIX + base
+        terminal, = self.live
+        if terminal.key != MemberTerminalKey(self.agent.agent_id, self.subject.member, "tui"):
+            raise unavailable()
+        return _RELEASE_PREFIX + base + "." + protocol.fingerprint(base, *self._handles()[0])
+
     def retiring(self, approved):
         """Only after confirmation may a previously observed hc role already have stopped."""
+        if approved.startswith(_RELEASE_PREFIX):
+            expected = approved if self.live else approved.partition(".")[0]
+            return self.release_key == expected
         if "." not in approved:
             return approved == self._fingerprint(self._handles())
         expected, *handles = approved.split(".")
@@ -156,8 +183,9 @@ def source_for(app, name, *, stopping=None, releasing=False):
     if live and (not row or row.headless or (row.status != "running" and not failed_connector) or not token
                  or row.harness != "codex" and any(r.key.role != "tui" for r in live)):
         raise unavailable()
+    release_proof = row and row.harness == "external" and (releasing or (stopping and has_release_key(stopping)))
     return Source(agent, subject, login, version, attached_earlier(agent),
-                  row, token, live, _organizations(app, agent))
+                  row, token, live, [] if release_proof else _organizations(app, agent))
 
 
 def retired_connector(app, agent, choice, target, live):
@@ -168,13 +196,20 @@ def retired_connector(app, agent, choice, target, live):
     token = dict(target.deactivate_fences).get("harness")
     if (not token or not target.retire_observed_harness or target.expected_entity_token != agent.entity_token
             or subject != choice.intent.subject or target.actor != agent.uri or target.agent_name != agent.actor
-            or target.harness.connector_version != choice.intent.previous or len(live) != 1
-            or live[0].key != MemberTerminalKey(agent.agent_id, subject.member, "tui")):
+            or target.harness.harness != "external" or target.harness.connector_version != choice.intent.previous
+            or len(live) > 1 or (live and live[0].key != MemberTerminalKey(agent.agent_id, subject.member, "tui"))):
         raise unavailable()
     row = HarnessLaunchSpec.from_json(target.harness.to_payload(), "retired connector")
-    digest = live_member_digest(app, agent_id=agent.agent_id, member=agent.uri, live_spec=row,
-                                env_ref=None, policy_digest=None)
-    if live[0].spec_digest != digest:
+    if live and live[0].spec_digest != live_member_digest(
+        app, agent_id=agent.agent_id, member=agent.uri, live_spec=row, env_ref=None, policy_digest=None,
+    ):
+        raise unavailable()
+    if has_release_key(choice):
+        observed = Source(agent, subject, login, choice.intent.previous, False, row, token, live, [])
+        if not observed.retiring(choice.intent.source):
+            raise unavailable()
+        return live[0] if live else None
+    if not live:
         raise unavailable()
     orgs = _organizations(app, agent)
     for state in ("running", "failed"):

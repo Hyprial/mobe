@@ -9,7 +9,7 @@ from mobe.core.domain.cells.interface import begin_supervision
 from ..access import denied, local_subject, offers_for
 from ..selection import Selections
 from . import _deliveries
-from .source import current_launch, current_terminals, retired_connector, source_for, unavailable
+from .source import current_launch, current_terminals, has_release_key, retired_connector, source_for, unavailable
 
 
 def _fences(app, binding, source):
@@ -60,9 +60,10 @@ def _stop_verified(app, agent, choice):
         if current or Selections(app.state_dir).get(choice.intent.subject) != choice:
             raise unavailable()
         live = current_terminals(app, agent)
-        if live:
+        if live or has_release_key(choice):
             terminal = retired_connector(app, agent, choice, retired, live)
-            member_supervisor(app).stop_member_terminal(terminal)
+            if terminal:
+                member_supervisor(app).stop_member_terminal(terminal)
     binding = app._agent_liveness.binding(agent.uri)
     if binding:
         if (retired.expected_entity_token != agent.entity_token or retired.actor != agent.uri
@@ -128,7 +129,7 @@ def release(app, params):
             source = source_for(app, agent.actor, releasing=True)
             if source.subject != subject or source.version != previous:
                 raise denied()
-            choice = store.withdraw(subject, op, previous, source=source.key, retire=bool(source.row))
+            choice = store.withdraw(subject, op, previous, source=source.release_key, retire=bool(source.row))
         if choice.phase == "stopping":
             finish(app, store, agent, choice)
         return connection_status(app, {"name": agent.actor, "operation": op})
