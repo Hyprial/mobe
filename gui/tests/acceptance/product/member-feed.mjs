@@ -1,6 +1,7 @@
 /** F25.01. Current organization, group admission and the post's own scope are separate facts. */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { chatPage, recentConversation } from '../support/browser.mjs';
 import { delay, waitFor } from '../support/home.mjs';
 import { visibleText } from './daily-checks.mjs';
@@ -175,7 +176,7 @@ export function readerPage(target, post, read, manager = false) {
   if (!Array.isArray(entries)) return false;
   const matching = entries.filter(original(target));
   return matching.length === 1 && matching[0].ref === post.ref && exactPost(target, matching[0], manager) &&
-    matching[0].author.displayName === post.author.displayName;
+    matching[0].author.displayName === post.author.displayName && isDeepStrictEqual(matching[0].tags, post.tags);
 }
 
 function recoveryList(read, org) {

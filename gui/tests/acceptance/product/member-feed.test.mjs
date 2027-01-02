@@ -5,7 +5,7 @@ import { emptyEvidence, memberSource, readerCard, readerPage, readerStatus, reco
 const target = { org: 'group-a', conversationId: 'g.1', blockId: 'r1', title: '一起核对', message: '本周进展', author: 'user:writer' };
 const by = { id: target.author, kind: 'user', displayName: '甲' };
 const post = { org: target.org, conversationId: target.conversationId, blockId: target.blockId, message: target.message,
-  ref: 'ref1', conversationKind: 'group', conversationTitle: target.title, author: by, publishedBy: by, canUnpublish: false };
+  ref: 'ref1', tags: [], conversationKind: 'group', conversationTitle: target.title, author: by, publishedBy: by, canUnpublish: false };
 const row = { messageId: 'r1', conversationId: 'g.1', message: post.message, kind: 'recap', published: true, from: by.id, blockId: 'r1', author: by.id, publishedBy: by.id };
 const label = { title: target.title, message: target.message, publisher: by.displayName, key: 'g.1/r1', count: 1 };
 
@@ -150,7 +150,8 @@ test('a correct refreshed member page cannot compensate for an earlier missing o
   const valid = recovery('partial', 't1', {}, [post]);
   const later = recovery('complete', 't2', {}, [post]);
   assert.ok(recoverySequence([valid, later], target.org, match));
-  for (const items of [[], [post, post], [{ ...post, ref: 'old' }]]) {
+  for (const items of [[], [post, post], [{ ...post, ref: 'old' }], [{ ...post, tags: ['错误'] }],
+    [{ ...post, tags: undefined }]]) {
     assert.equal(recoverySequence([recovery('partial', 't1', {}, items), later], target.org, match), false);
   }
 });
