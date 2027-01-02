@@ -155,6 +155,46 @@ def test_legacy_expose_discards_a_timed_out_receipt_before_reusing_the_wire() ->
     assert controller._replies._untagged_waiter is None
 
 
+@pytest.mark.parametrize("late", [False, True])
+def test_legacy_exposure_ignores_notifications_between_replies(late: bool) -> None:
+    controller = _legacy_controller()
+    controller._timeout = 0.01
+    controller._terminate_owned_process = lambda: pytest.fail("a notification retired a live sidecar")
+    commands = []
+    controller._send = commands.append
+    request = {"v": 8, "op": "expose", "port": 8447}
+    if late:
+        with pytest.raises(ForwardingSidecarError, match="timed out"):
+            controller._request(request, "exposed")
+    roster = controller._replies.register("roster")
+
+    def notify():
+        controller._replies.deliver({"event": "membership-changed", "revision": 4})
+        controller._replies.deliver({"requestId": "roster", "event": "membership-status"})
+        controller._replies.deliver({"event": "readiness", "readiness": {"member": True}})
+
+    if late:
+        notify()
+        controller._replies.deliver({"event": "exposed", "port": 8447})
+
+    def submit(payload):
+        commands.append(payload)
+        if not late:
+            notify()
+        controller._replies.deliver({"event": "error", "code": "INTERNAL"})
+
+    controller._send = submit
+    with pytest.raises(ForwardingSidecarError) as refused:
+        controller._request(request, "exposed")
+    assert refused.value.code == "INTERNAL"
+    assert commands == [request] * (2 if late else 1)
+    assert roster.mailbox.get_nowait() == {"requestId": "roster", "event": "membership-status"}
+    assert roster.mailbox.empty()
+    assert controller._replies.fatal is None
+    assert controller._replies._untagged_waiter is None
+    controller._replies.unregister(roster)
+
+
 def test_missing_legacy_reply_prevents_an_ambiguous_second_write() -> None:
     controller = _legacy_controller()
     controller._timeout = 0.01
