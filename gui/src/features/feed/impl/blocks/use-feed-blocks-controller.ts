@@ -399,10 +399,15 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       if (!mounted.current) return;
       markPending(blockKey, 'unpublish', false);
       if (outcome.status === 'accepted') {
-        if (viewKey.current === view && outcome.value.published === false) {
+        const current = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
+        const sameVersion = current?.publishedAtMs === item.publishedAtMs
+          && current?.publishedVersionMs === item.publishedVersionMs;
+        if (viewKey.current === view && outcome.value.published === false && sameVersion) {
           withdrawn.current.set(blockKey, item.publishedAtMs);
           generation.current += 1;
           setState((s) => withoutItem(s, blockKey));
+        } else if (viewKey.current === view && outcome.value.published === false && current) {
+          void reread(block, false, view);
         }
         toast(FEED_COPY.unpublished);
         void refreshFeedStatus(feed, viewedOrg);

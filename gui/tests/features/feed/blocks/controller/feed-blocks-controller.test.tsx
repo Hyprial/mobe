@@ -201,6 +201,46 @@ describe('like, save and unpublish', () => {
     await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unknownWriteRead));
   });
 
+  it('does not let a delayed unpublish answer remove a newer publication version', async () => {
+    const held = holdBack();
+    let refresh = false;
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({
+        ...api,
+        list: async (params) => {
+          const outcome = await api.list(params);
+          if (!refresh || outcome.status !== 'ok') return outcome;
+          return {
+            ...outcome,
+            value: {
+              ...outcome.value,
+              items: outcome.value.items.map((item) => (
+                feedBlockKey(item) === RELEASE_KEY
+                  ? { ...item, publishedAtMs: item.publishedAtMs + 1, publishedVersionMs: item.publishedVersionMs + 1 }
+                  : item
+              )),
+            },
+          };
+        },
+        setPublished: async (params) => {
+          await held.gate;
+          return api.setPublished(params);
+        },
+      }),
+    });
+    await view.settled();
+    act(() => view.current().actions.onUnpublish?.(RELEASE_KEY));
+    refresh = true;
+    view.rerender({ route: { filter: { kind: 'liked' } } });
+    await view.settled();
+    view.rerender({ route: {} });
+    await view.settled();
+    expect(view.current().model.cards.some((card) => card.blockKey === RELEASE_KEY)).toBe(true);
+    await held.open();
+    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unpublished));
+    expect(view.current().model.cards.some((card) => card.blockKey === RELEASE_KEY)).toBe(true);
+  });
+
   it('removes an accepted unpublish after the list refreshes itself meanwhile', async () => {
     const held = holdBack();
     let recovered = 0;
