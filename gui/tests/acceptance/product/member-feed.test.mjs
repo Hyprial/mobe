@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { emptyEvidence, memberSource, readerCard, readerPage, readerStatus, withdrawnForReader } from './member-feed.mjs';
+import { emptyEvidence, memberSource, readerCard, readerPage, readerStatus, recoverySequence, withdrawnForReader } from './member-feed.mjs';
 
 const target = { org: 'group-a', conversationId: 'g.1', blockId: 'r1', title: '一起核对', message: '本周进展', author: 'user:writer' };
 const by = { id: target.author, kind: 'user', displayName: '甲' };
@@ -119,4 +119,38 @@ test('empty list may be scoped only to the current reader organization', () => {
   assert.equal(emptyEvidence(read, shown, 'current'), true);
   assert.equal(emptyEvidence(read, shown, 'other'), false);
   assert.equal(emptyEvidence(read, shown), false);
+});
+
+const recovery = (state, ticket, query = {}, items = []) => {
+  const method = 'feed.blocks.recover';
+  return { method, params: { org: target.org, limit: 20, ...query }, status: 200,
+    body: { ok: true, schemaVersion: 1, dispatch: 'dispatched', method, result: { state, ticket, items } } };
+};
+
+test('an independent group refresh after an empty terminal page starts its own recovery', () => {
+  const empty = read => emptyEvidence(read, { count: 0, empty: 0, retry: 1, label: '当前仅显示本机动态。' }, target.org);
+  const first = recovery('unpaired', 'local');
+  const later = recovery('unpaired', 'local');
+  assert.ok(recoverySequence([first, later], target.org, empty));
+  const syncing = recovery('syncing', 't');
+  const done = recovery('unpaired', 't', { ticket: 't' });
+  assert.ok(recoverySequence([first, syncing, done, later], target.org, empty));
+  for (const invalid of [[], [null], [done], [syncing], [syncing, later], [first, done],
+    [syncing, { ...done, params: { ...done.params, ticket: 'other' } }],
+    [syncing, recovery('unpaired', 'other', { ticket: 't' })],
+    [recovery('syncing', 't', { org: 'other' }), done], [recovery('syncing', ''), later],
+    [recovery('unpaired', 'local', { list: 'liked' }), later], [recovery('unpaired', 'local', {}, [post]), later],
+    [{ ...first, status: 500 }, later], [{ ...first, body: { ...first.body, dispatch: 'unknown' } }, later]]) {
+    assert.equal(recoverySequence(invalid, target.org, empty), false);
+  }
+});
+
+test('a correct refreshed member page cannot compensate for an earlier missing or wrong post', () => {
+  const match = read => readerPage(target, post, read);
+  const valid = recovery('partial', 't1', {}, [post]);
+  const later = recovery('complete', 't2', {}, [post]);
+  assert.ok(recoverySequence([valid, later], target.org, match));
+  for (const items of [[], [post, post], [{ ...post, ref: 'old' }]]) {
+    assert.equal(recoverySequence([recovery('partial', 't1', {}, items), later], target.org, match), false);
+  }
 });
