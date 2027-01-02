@@ -24,12 +24,18 @@ export interface NotificationsViewModel {
   readonly items: readonly NotificationItemViewModel[];
   readonly hasMore: boolean;
   readonly loadingMore: boolean;
+  readonly hasUnseen: boolean;
+  readonly unseenCount: number;
+  readonly markingAllSeen: boolean;
+  readonly unseenOnly: boolean;
 }
 
 export interface NotificationsActions {
   readonly onOpenItem?: (id: string) => void;
   readonly onShowAll?: () => void;
   readonly onLoadMore?: () => void;
+  readonly onMarkAllSeen?: () => void;
+  readonly onToggleUnseen?: () => void;
   readonly onRetry?: () => void;
 }
 
@@ -41,6 +47,8 @@ export const NOTIFICATIONS_COPY = {
   failed: '通知加载失败',
   retry: '重试',
   loadMore: '加载更多',
+  markAll: '全部标为已读',
+  unreadEmpty: '暂无未读通知',
 } as const;
 
 const DEVICE_SECTIONS: readonly DeviceSection[] = ['overview', 'provider-keys', 'platforms', 'diagnostics', 'updates'];

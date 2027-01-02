@@ -59,6 +59,12 @@
   min-width: 0;
 }
 
+.notifications-filter {
+  display: flex;
+  gap: var(--ui-space-1);
+  align-items: center;
+}
+
 .notifications-list {
   display: flex;
   flex-direction: column;

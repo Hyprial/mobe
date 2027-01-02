@@ -52,8 +52,8 @@ describe('member identity in the shared person panel', () => {
 
 function roster(...accounts: string[]) {
   return peopleFromMembers({
-    members: accounts.map(account => ({ user: `user:${account}` })),
-    spaceOwner: 'user:me', selfOwner: 'user:me', devices: [],
+    members: accounts.map(account => ({ user: `user:${account}`, spaceId: 'space-docs' })),
+    spaceId: 'space-docs', spaceOwner: 'user:me', selfOwner: 'user:me', devices: [],
   });
 }
 

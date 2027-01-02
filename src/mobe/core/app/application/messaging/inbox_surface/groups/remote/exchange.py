@@ -69,6 +69,8 @@ def _project(read, route):
             continue
         if item.entry_id not in visible:
             continue
+        if item.recap_admission is not None:
+            item = replace(item, recap_admission=None)
         if item.sender == read.state.created_by:
             item = replace(item, from_address=item.sender)
         if item.reply_to and item.reply_to.message_id not in visible:

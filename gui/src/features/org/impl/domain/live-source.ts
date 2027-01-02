@@ -338,6 +338,7 @@ function detailFor(
   filesStatus: 'ready' | 'error',
   healthy: boolean,
   acceptRequests: boolean | null,
+  membersStatus: OrgDetail['membersStatus'],
 ): OrgDetail {
   const hostStatus = new Map(hosts.map((host) => [host.nodeId, host.status]));
   const rows = network?.directory?.[org] ?? [];
@@ -376,12 +377,14 @@ function detailFor(
       : agents.map((agent) => ({ ...agent, mine: sameUser(agent.ownerLabel, selfOwner) }));
   const people = peopleFromMembers({
     members: members?.rows ?? null,
+    spaceId: spaceId ?? '',
     spaceOwner,
     devices: rows,
     selfOwner,
     agents,
   });
   return {
+    membersStatus,
     people,
     seatConflict: !spaceOwner && selfOwner?.trim() && members && !members.identityError
       ? members.rows.filter(row => sameUser(row.user, selfOwner)).length !== 1 : undefined,
@@ -424,6 +427,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       const agentsByOrg = new Map<string, readonly OrgAgentRecord[] | null>();
       const rosterAccess = createRosterAccess(agentsByOrg);
       const detailLoadGeneration = new Map<string, symbol>();
+      const detailReadPending = new Map<string, symbol>();
       const confirmedPolicyByOrg = new Map<string, { accept: boolean; write: symbol | undefined }>();
       let listReadGeneration: symbol | undefined;
       let joinInFlight = false;
@@ -479,22 +483,32 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         const healthy = statusR.status === 'fulfilled' && statusR.value !== null &&
           spacesR.status === 'fulfilled' && nodesR.status === 'fulfilled';
         const network = networkR.status === 'fulfilled' ? networkR.value : null;
+        const membersValue = membersR.status === 'fulfilled' ? membersR.value : null;
+        const membersMatchSpace = membersValue !== null && spaceId !== null
+          && membersValue.rows.every((member) => member.spaceId === spaceId);
+        const membersStatus: OrgDetail['membersStatus'] = membersValue !== null
+          && membersValue.rows !== null
+          && membersMatchSpace
+          && membersValue.identityError === undefined
+          ? 'ready' : 'error';
         const detail = detailFor(
           org,
           spaceId,
           network,
           hostsR.status === 'fulfilled' ? hostsR.value.hosts : [],
           spacesR.status === 'fulfilled' ? spacesR.value : [],
-          membersR.status === 'fulfilled' ? membersR.value : null,
+          membersValue,
           agents,
           nodesR.status === 'fulfilled' ? nodesR.value : [],
           nodesR.status === 'fulfilled' ? 'ready' : 'error',
           healthy,
           readAcceptRequests(org, network),
+          membersStatus,
         );
         const code = membersR.status === 'fulfilled' ? membersR.value?.identityError : undefined;
         const identityIssue = membersR.status === 'rejected' ? identityFailure(membersR.reason)
           : code ? identityMessage(code)
+          : !membersMatchSpace ? '未能确认成员所属空间。请刷新组织后重试。'
           : networkR.status === 'rejected' ? '未能读取组织设备信息。请检查网络后重试。'
           : spacesR.status === 'rejected' || !spaceId ? '未能读取组织目录。请刷新组织列表后重试。'
           : missingSeat(detail.people);
@@ -519,16 +533,22 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           const detail = state.details[orgId];
           const people = peopleFromMembers({
             members: result?.rows ?? null,
+            spaceId: pending.spaceId,
             spaceOwner: pending.spaceOwner,
             selfOwner: pending.selfOwner,
             devices: (detail.machines ?? []).map(machine => ({ deviceId: machine.id, owner: machine.ownerLabel })),
             agents: detail.agents,
           });
-          const identityIssue = read.status === 'rejected' ? identityFailure(read.reason) : identityMessage(read.value.identityError) ?? missingSeat(people);
           const next: OrgDetail = {
             ...detail,
             people,
-            identityIssue,
+            membersStatus: read.status === 'fulfilled' && result !== null && result.identityError === undefined && result.rows !== null
+              && result.rows.every((member) => member.spaceId === pending.spaceId)
+              ? 'ready' as const : 'error' as const,
+            identityIssue: read.status === 'rejected' ? identityFailure(read.reason)
+              : result === null || !result.rows.every((member) => member.spaceId === pending.spaceId)
+                ? '未能确认成员所属空间。请刷新组织后重试.'
+                : identityMessage(read.value.identityError),
             identityError: read.status === 'rejected' ? errorCode(read.reason) : read.value.identityError,
             pendingRoster: result?.identityError === 'ROSTER_ROLLBACK' ? pending : undefined,
           };
@@ -541,6 +561,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       }
 
       let membershipRead: Promise<OrgResult> | undefined;
+      let activeListRead: { readonly key: string | null; readonly promise: Promise<OrgResult> } | undefined;
 
       function invalidateMembershipCheck() {
         if (!membershipRead) return;
@@ -548,10 +569,20 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         listReadGeneration = undefined;
       }
 
-      function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly requireApplied?: boolean; readonly receipt?: OrgSummary }): Promise<OrgResult> {
+      function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly requireApplied?: boolean; readonly receipt?: OrgSummary; readonly shared?: boolean }): Promise<OrgResult> {
         if (!options?.checkEmpty || options.receipt) {
+          const key = orgId ?? store.get().currentOrgId;
+          if (options?.shared && activeListRead && activeListRead.key === key) return activeListRead.promise;
+          if (!options?.shared) activeListRead = undefined;
           membershipRead = undefined;
           const read = readList(orgId, false, options?.listOnly, options?.receipt);
+          if (options?.shared && !options?.receipt) {
+            const tracked = read.finally(() => {
+              if (activeListRead?.promise === tracked) activeListRead = undefined;
+            });
+            activeListRead = { key, promise: tracked };
+            return options?.requireApplied ? tracked : tracked.then<OrgResult>(result => result.kind === 'skipped' ? { kind: 'ok', value: undefined } : result);
+          }
           if (options?.requireApplied) return read;
           return read.then<OrgResult>(result => result.kind === 'skipped' ? { kind: 'ok', value: undefined } : result);
         }
@@ -571,7 +602,20 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         const stale: OrgResult = { kind: 'skipped', message: '' };
         const generation = Symbol();
         listReadGeneration = generation;
-        if (!checkEmpty) store.update((state) => ({ ...state, status: 'loading', readError: null }));
+        if (!checkEmpty) {
+          const targetBefore = orgId ?? before.currentOrgId;
+          store.update((state) => {
+            const detail = targetBefore === null ? undefined : state.details[targetBefore];
+            return {
+              ...state,
+              status: 'loading',
+              readError: null,
+              ...(detail && targetBefore !== null
+                ? { details: { ...state.details, [targetBefore]: { ...detail, membersStatus: 'loading' } } }
+                : {}),
+            };
+          });
+        }
         try {
           const { orgs: rows, leftOrgs } = await api.listOrgs();
           if (listReadGeneration !== generation) return stale;
@@ -645,7 +689,9 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
               nextAgentsByOrg.get(target) ?? null,
               nextSpaceByOrg.get(target) ?? null,
             );
-            if (detailLoadGeneration.get(target) === detailGeneration) accepted = read;
+            if (detailLoadGeneration.get(target) === detailGeneration) {
+              accepted = read;
+            }
           }
           if (listReadGeneration !== generation) return stale;
           spaceByOrg.clear();
@@ -775,6 +821,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
 
       return {
         refresh,
+        refreshShared: (orgId: string | null) => refresh(orgId, { shared: true }),
         ...requestActions,
         async verifyMembership(org, owner, isCurrent = () => true) {
           const refusal = orgMethodRefusal(access, 'verifyMembership');
@@ -820,20 +867,40 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           const stale: OrgResult = recheck?.requireApplied
             ? { kind: 'skipped', message: '' } : { kind: 'ok', value: undefined };
           const generation = beginDetailRead(orgId);
+          detailReadPending.set(orgId, generation);
+          store.update((state) => {
+            const detail = state.details[orgId];
+            return detail ? { ...state, details: { ...state.details, [orgId]: { ...detail, membersStatus: 'loading' } } } : state;
+          });
           try {
             const read = await loadDetail(orgId, agentsByOrg.get(orgId) ?? null);
             if (detailLoadGeneration.get(orgId) !== generation) {
+              if (detailReadPending.get(orgId) === generation) detailReadPending.delete(orgId);
               return stale;
             }
+            if (detailReadPending.get(orgId) === generation) detailReadPending.delete(orgId);
             store.update((state) => rosterAccess.visible({
               ...state,
               details: { ...state.details, [orgId]: confirmedDetail(orgId, read, state.details[orgId]) },
             }));
             return { kind: 'ok', value: undefined };
           } catch (error) {
-            if (detailLoadGeneration.get(orgId) !== generation) return stale;
+            if (detailLoadGeneration.get(orgId) !== generation) {
+              if (detailReadPending.get(orgId) === generation) detailReadPending.delete(orgId);
+              return stale;
+            }
+            if (detailReadPending.get(orgId) === generation) detailReadPending.delete(orgId);
+            store.update((state) => {
+              const detail = state.details[orgId];
+              return detail
+                ? { ...state, details: { ...state.details, [orgId]: { ...detail, membersStatus: 'error', identityIssue: identityFailure(error) } } }
+                : state;
+            });
             return withMessage(failed(error), ORG_COPY.refreshFailed(reasonFor(error)));
           }
+        },
+        isDetailReadPending(orgId) {
+          return detailReadPending.has(orgId);
         },
         async createOrg(name, parent, requestedSpaceId) {
           invalidateMembershipCheck();

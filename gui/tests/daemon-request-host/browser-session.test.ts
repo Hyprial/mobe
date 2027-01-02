@@ -554,6 +554,33 @@ describe('browser same-origin bootstrap', () => {
     expect(storage.getItem('mobe.gui.session-view')).toBe(VIEW);
   });
 
+  it('retries a not-dispatched HTTP_BUSY refresh handshake without retrying unknown dispatch', async () => {
+    vi.useFakeTimers();
+    try {
+      const busy = () => new Response(JSON.stringify({ ok: false, code: 'HTTP_BUSY', message: 'busy', dispatch: 'not-dispatched' }), { status: 502 });
+      const storage = new MemoryStorage();
+      storage.setItem('mobe.gui.session-view', VIEW);
+      const fetcher = vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(busy())
+        .mockResolvedValueOnce(sessionResponse({ generation: 'generation-2' }));
+      const opening = connectBrowserBackend(options({ storage, fetch: fetcher }));
+      await vi.advanceTimersByTimeAsync(250);
+      const bootstrap = await opening;
+      expect(bootstrap.session.generation).toBe('generation-2');
+      expect(fetcher).toHaveBeenCalledTimes(2);
+
+      const unknown = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(
+        JSON.stringify({ ok: false, code: 'HTTP_BUSY', message: 'busy', dispatch: 'unknown' }),
+        { status: 502 },
+      ));
+      const unknownStorage = new MemoryStorage();
+      unknownStorage.setItem('mobe.gui.session-view', VIEW);
+      await expect(connectBrowserBackend(options({ storage: unknownStorage, fetch: unknown })))
+        .rejects.toMatchObject({ code: 'HTTP_BUSY', status: 502 });
+      expect(unknown).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('fails closed without a launcher grant or retained view', async () => {
     const fetcher = vi.fn<typeof fetch>();
     const configured = options({ fetch: fetcher });

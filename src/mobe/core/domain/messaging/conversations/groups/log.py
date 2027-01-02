@@ -119,6 +119,11 @@ class GroupRead:
             raise RecordUnavailable("conflicting-group-organizations")
         return next(iter(scopes), None)
 
+    @cached_property
+    def first_admission(self) -> GroupEntry | None:
+        """The root admission observed by this write, independent of child clocks."""
+        return next((row for row in self.root_entries or self.entries if row.system and row.system.scope), None)
+
     def ended_join(self, member: str, end: GroupEntry) -> str | None:
         """Return the effective admission immediately before an end in this root."""
         if not self.entries or not self.entries[0].system or self.entries[0].system.event != EVENT_CREATED:
@@ -407,6 +412,9 @@ class GroupLog:
                             continue
                         if entry.sender_join:
                             self.require_post_membership(entry, live.state)
+                        if entry.kind == "recap":
+                            admission = live.first_admission
+                            entry = replace(entry, recap_admission=admission.entry_id if admission else None)
                         if entry.system and entry.system.seat:
                             manager = live.state.member(entry.sender)
                             if not manager or not manager.manager or any(

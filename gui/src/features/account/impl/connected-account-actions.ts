@@ -231,7 +231,9 @@ function ipcTimeout(error: unknown): boolean {
 }
 
 function transitionUnavailable(error: unknown): boolean {
-  return error instanceof ClientError && error.diagnostics.status === 503 && error.dispatch === 'not-dispatched'
+  if (!(error instanceof ClientError) || error.dispatch !== 'not-dispatched') return false;
+  if (error.diagnostics.status === 429 && error.code === 'HTTP_BUSY') return true;
+  return error.diagnostics.status === 503
     && ['DAEMON_UNAVAILABLE', 'DAEMON_RESTORING', 'HTTP_NOT_READY'].includes(error.code);
 }
 
