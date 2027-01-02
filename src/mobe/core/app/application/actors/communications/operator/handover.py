@@ -55,7 +55,7 @@ def _stop_verified(app, agent, choice):
     if result.state != "completed":
         raise unavailable()
     retired = app._state_persistence.settled_journal.load(operation).target
-    if choice.intent.target == "revoked" and retired.harness.harness == "external":
+    if retired.harness.harness == "external":
         current = current_launch(app, agent.actor)[0]
         if current or Selections(app.state_dir).get(choice.intent.subject) != choice:
             raise unavailable()
