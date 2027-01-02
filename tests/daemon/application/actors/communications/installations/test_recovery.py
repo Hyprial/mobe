@@ -11,6 +11,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from mobe.core.app.application.actors.communications import installations
 from mobe.core.app.application.actors.communications.selection import Selections
+from mobe.core.app.composition import AgentIdentityProjectionView
+from mobe.core.app.lifecycle_manager import LifecycleState
 from mobe.core.runtime.ports import TerminalEvidence, external_wire
 from mobe.kernel import DaemonRequestError
 from tests.daemon.application.actors.harness_args_lifecycle import test_restart_keeps_intent as restart
@@ -23,9 +25,74 @@ from tests.identity.agents.registry.entity.support import (
 
 from ..operator.rig import external, status, supervised as supervised
 from ..operator.support import operator as operator, prepare
-from ..operator.test_switch import release, resume, start
+from ..operator.test_switch import release, resume, start, switch
 from .test_admission import issuer as issuer, reopen, submit
 from .test_operator_readback import ASSIGNMENT, invoke
+
+
+def change_time_on_relock(operator, monkeypatch, at):
+    connect = sqlite3.connect
+
+    class TimedConnection(sqlite3.Connection):
+        locks = 0
+
+        def execute(self, sql, *args):
+            result = super().execute(sql, *args)
+            if sql == "BEGIN IMMEDIATE":
+                self.locks += 1
+                if self.locks == 2:
+                    operator.time = at
+            return result
+
+    def timed_connect(path, *args, **kwargs):
+        if "external-installations.sqlite3" in str(path):
+            kwargs["factory"] = TimedConnection
+        return connect(path, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", timed_connect)
+
+
+@pytest.mark.parametrize("replay", [False, True])
+def test_activation_expiring_while_reacquiring_write_lock_is_rejected(operator, issuer, monkeypatch, replay):
+    submit(operator, issuer, expiresAtMs=200 if replay else 300)
+    path = operator.app.state_dir / "external-installations.sqlite3"
+    with closing(sqlite3.connect(path)) as db:
+        original = db.execute("SELECT * FROM installations").fetchall()
+    operator.time = 180
+    with monkeypatch.context() as patch:
+        change_time_on_relock(operator, patch, 200)
+        with pytest.raises(DaemonRequestError) as error:
+            submit(operator, issuer, sequence=1 if replay else 2)
+    assert error.value.code == "CALLER_NOT_AUTHORIZED" and operator.time == 200
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT * FROM installations").fetchall() == original
+        assert db.execute("SELECT observed FROM installation_clock").fetchone() == (200,)
+    reopen(operator)
+    if replay:
+        with pytest.raises(DaemonRequestError):
+            prepare(operator)
+    else:
+        assert prepare(operator)["create"]
+        assert submit(operator, issuer, sequence=2, expiresAtMs=300)["sequence"] == 2
+
+
+@pytest.mark.parametrize("at", [170, 200])
+def test_failed_withdrawal_preserves_the_final_locked_observation(operator, issuer, monkeypatch, at):
+    submit(operator, issuer)
+    path = operator.app.state_dir / "external-installations.sqlite3"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("""CREATE TRIGGER refuse_declaration BEFORE INSERT ON installations
+                      BEGIN SELECT RAISE(ROLLBACK, 'cannot store declaration'); END""")
+    operator.time = 180
+    with monkeypatch.context() as patch:
+        change_time_on_relock(operator, patch, at)
+        with pytest.raises(DaemonRequestError) as error:
+            submit(operator, issuer, sequence=2, state="revoked")
+    assert error.value.code == "SERVICE_UNAVAILABLE" and operator.time == at
+    reopen(operator)
+    operator.time = 190
+    with pytest.raises(DaemonRequestError):
+        prepare(operator)
 
 
 @pytest.mark.parametrize("cause", ["login", "write"])
@@ -156,6 +223,97 @@ def interrupt_marker(rig, issuer, monkeypatch):
             rig.app.start_agent(request)
     assert len(rig.supervisor.launches) == 1
     return request, {"name": "foo", "version": request["connector"]["version"], "operation": "connect"}
+
+
+@pytest.mark.parametrize("retry", ["original", "resume"])
+def test_expired_marker_repair_requires_new_consent_even_after_renewal(supervised, issuer, monkeypatch, retry):
+    rig = supervised
+    request, query = interrupt_marker(rig, issuer, monkeypatch)
+    version = query["version"]
+    agent = rig.app.agents.require("foo")
+    original, = rig.supervisor.rows
+    rig.time = 200
+    with pytest.raises(DaemonRequestError):
+        if retry == "original":
+            rig.app.start_agent(request)
+        else:
+            resume(rig, version)
+    reopen(rig)
+    rig.time = 205
+    submit(rig, issuer, sequence=2, issuedAtMs=201, expiresAtMs=300)
+    with pytest.raises(DaemonRequestError):
+        rig.app.start_agent(request)
+    with pytest.raises(DaemonRequestError):
+        resume(rig, version)
+    assert rig.store.phase_for(agent) == "needs-recovery"
+    assert status(rig) == status(rig, operation="connect") == {
+        "ok": True, "operation": "connect", "version": version, "state": "needs-recovery",
+    }
+    with pytest.raises(DaemonRequestError):
+        invoke(rig, ASSIGNMENT, query)
+    assert rig.app._member_terminal_connector.communication(agent.uri)._identity() is None
+    assert len(rig.supervisor.launches) == 1 and not rig.supervisor.removed
+    done = release(rig, version)
+    assert done["state"] == "revoked" and release(rig, version) == done
+    assert rig.supervisor.removed == [original] and not rig.supervisor.rows
+    fresh = switch(rig, done["version"])
+    assert rig.app.start_agent(fresh)["accepted"]
+    assert len(rig.supervisor.launches) == 2 and rig.app.agents.require("foo").uri == agent.uri
+
+
+@pytest.mark.parametrize("change", ["launch_id", "spec_digest", "core_id", "ref", "token", "incomplete"])
+def test_rejected_repair_only_releases_the_original_completed_launch(supervised, issuer, monkeypatch, change):
+    rig = supervised
+    _, query = interrupt_marker(rig, issuer, monkeypatch)
+    version = query["version"]
+    rig.time = 200
+    with pytest.raises(DaemonRequestError):
+        resume(rig, version)
+    journal = rig.app._state_persistence.settled_journal
+    original, = rig.supervisor.rows
+    with monkeypatch.context() as patch:
+        if change == "token":
+            patch.setattr(journal, "forward_resource_token", lambda *args: "different")
+        elif change == "incomplete":
+            result = journal.result
+
+            def incomplete(op):
+                receipt = result(op)
+                return replace(receipt, state=LifecycleState.FAILED) if op.startswith("lifecycle-start:") else receipt
+
+            patch.setattr(journal, "result", incomplete)
+        else:
+            patch.setattr(rig.supervisor, "rows", (replace(original, **{change: "different"}),))
+        with pytest.raises(DaemonRequestError):
+            release(rig, version)
+        assert not rig.supervisor.removed and status(rig)["state"] == "needs-recovery"
+    assert release(rig, version)["state"] == "revoked"
+    assert rig.supervisor.removed == [original]
+
+
+def test_reopened_daemon_can_release_a_rejected_launch(supervised, issuer, monkeypatch, tmp_path_factory):
+    rig = supervised
+    _, query = interrupt_marker(rig, issuer, monkeypatch)
+    version = query["version"]
+    rig.time = 200
+    with pytest.raises(DaemonRequestError):
+        resume(rig, version)
+    home = tmp_path_factory.mktemp("again")
+    restart._copy_restart_state(rig.app.state_db, home)
+    with monkeypatch.context() as patch:
+        app, launcher, close = restart._boot(home, patch)
+        try:
+            app._bound_grantor = lambda _: rig.login
+            app._member_terminal_supervisor = rig.supervisor
+            app._harnesses.actor._agent_identity = AgentIdentityProjectionView(app._agent_session_domains)
+            app._inbox.expire_member_retries = rig.app._inbox.expire_member_retries
+            app._inbox.member_deliveries = rig.app._inbox.member_deliveries
+            app._seed_agent_bindings()
+            assert Selections(app.state_dir).phase_for(app.agents.require("foo")) == "needs-recovery"
+            assert release(SimpleNamespace(app=app), version)["state"] == "revoked"
+            assert not launcher.launches and not rig.supervisor.rows and len(rig.supervisor.removed) == 1
+        finally:
+            close()
 
 
 def test_reopened_daemon_repairs_launch_with_durable_receipt(supervised, issuer, monkeypatch, tmp_path_factory):
