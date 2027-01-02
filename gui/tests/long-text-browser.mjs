@@ -310,7 +310,9 @@ test('long text stays inside the shell and page actions remain reachable', { tim
 });
 
 test('workspace guidance follows painted content across clipping and pointer settings', async t => {
-  const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
+  const browser = await chromium.launch({
+    executablePath: browserExecutable(), headless: true, ignoreDefaultArgs: ['--hide-scrollbars'],
+  });
   t.after(() => browser.close());
   const guide = '若要更改工作目录，请先停止 Agent。';
   const conflict = '当前 Agent 必须继续运行。';
@@ -403,6 +405,70 @@ test('workspace guidance follows painted content across clipping and pointer set
         }
         const clip = `position:relative;width:80px;height:48px;overflow:hidden;transform-origin:left top;${scale}`;
         await check(`<div style="${clip}">${at(x, 12)}</div>${conflict}`, visible);
+      }
+    }
+    for (const clip of ['content-box', 'inset(0) content-box', 'padding-box', 'border-box']) {
+      const frame = `position:relative;height:32px;width:320px;overflow:visible;clip-path:${clip}`;
+      const hidden = 'position:absolute;top:40px;left:0';
+      const label = '<dl><dt>工作目录</dt><dd>/work</dd></dl>';
+      for (const [top, visible] of [[40, false], [0, true]]) {
+        await page.setContent(`<section>${label}<div style="${frame}">` +
+          `<p role="status" style="position:absolute;margin:0;top:${top}px">${guide}</p></div></section>`);
+        const captured = await page.locator('section').evaluate(workspaceGuidance);
+        assert.equal(captured.includes(guide), visible, clip);
+        assert.equal(stoppedGuide(captured), visible, clip);
+      }
+      await check(`<div style="${frame}"><h3 style="${hidden};margin:0">凭据</h3></div>${conflict}`, false);
+      await check(`<div style="${frame}">${at(10, 40)}</div>${conflict}`, false);
+    }
+    for (const clip of ['content-box', 'padding-box', 'border-box', 'inset(0) content-box']) {
+      const frame = `${box};border-radius:50%;clip-path:${clip}`;
+      await check(`<div style="${frame}">${at(0, 0)}</div>${conflict}`, clip.startsWith('inset'));
+      await check(`<div style="${frame}">${at(74, 74)}</div>${conflict}`, true);
+    }
+    for (const degrees of [0, 90, -90, 45]) {
+      for (const rotation of ['transform:rotate(ANGLEdeg)', 'rotate:ANGLEdeg']) {
+        const turn = value => `transform-origin:0 0;${rotation.replace('ANGLE', value)}`;
+        const pair = `<div style="${turn(degrees)}">` +
+          `<div style="${turn(-degrees)};clip-path:inset(0)">${conflict}</div></div>`;
+        await check(pair, false);
+      }
+    }
+    const gutter = '<style>.scrollbox::-webkit-scrollbar{width:20px;height:20px}</style>';
+    for (const overflow of ['hidden', 'clip', 'scroll']) {
+      const frame = `${box};border-radius:80px;overflow-x:${overflow === 'scroll' ? 'hidden' : overflow};overflow-y:${overflow}`;
+      for (const [x, y, visible] of [[0, 0, false], [74, 74, true]]) {
+        await check(`${gutter}<div class="scrollbox" style="${frame}">${at(x, y)}</div>${conflict}`, visible);
+      }
+    }
+    for (const radius of [80, 9999]) {
+      const frame = `${box};border-left:40px solid transparent;border-radius:${radius}px`;
+      const corner = '<input style="position:absolute;left:0;top:0;width:20px;height:20px;padding:0;border:0;appearance:none;background:red">';
+      for (const clip of ['overflow:hidden', 'overflow:clip', 'clip-path:content-box', 'overflow-x:hidden;overflow-y:scroll']) {
+        await check(`${gutter}<div class="scrollbox" style="${frame};${clip}">${corner}</div>${conflict}`, true);
+      }
+    }
+    const status = '<dt style="clip-path:inset(calc(50% - 200px))">状态</dt>';
+    await check(`<dl><dt>凭据</dt><dd>已设置</dd>${status}<dd>${conflict}</dd></dl>`, true);
+    for (const direction of ['ltr', 'rtl']) {
+      for (const [x, visible] of [[144, false], [140, false], [139, true]]) {
+        const frame = `position:relative;width:160px;height:48px;overflow-x:hidden;overflow-y:scroll;direction:${direction}`;
+        const input = direction === 'ltr' ? at(x, 12) : at(x, 12).replace('left:', 'right:');
+        await check(`${gutter}<div class="scrollbox" style="${frame}">${input}<div style="height:120px"></div></div>${conflict}`, visible);
+        assert.equal(await page.locator('.scrollbox').evaluate(node => node.clientWidth), 140);
+      }
+    }
+    for (const [y, visible] of [[64, false], [60, false], [59, true]]) {
+      const frame = 'position:relative;width:160px;height:80px;overflow-x:scroll;overflow-y:hidden';
+      await check(`${gutter}<div class="scrollbox" style="${frame}">${at(12, y)}</div>${conflict}`, visible);
+      assert.equal(await page.locator('.scrollbox').evaluate(node => node.clientHeight), 60);
+    }
+    for (const angle of [30, 45, 90]) {
+      for (const [x, visible] of [[161, false], [160, false], [159, true]]) {
+        const frame = `position:relative;width:160px;height:80px;transform:rotate(${angle}deg)`;
+        for (const clip of ['overflow:hidden', 'clip-path:inset(0)', `clip-path:${full}`]) {
+          await check(`<div style="${frame};${clip}">${at(x, 14)}</div>${conflict}`, visible);
+        }
       }
     }
     await page.close();

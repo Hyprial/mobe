@@ -83,50 +83,119 @@ export function workspaceGuidance(region) {
   };
   const geometry = new Map();
   const number = value => parseFloat(value) || 0;
-  const referenceBox = (node, frame = 'border-box') => {
-    const bounds = node.getBoundingClientRect();
-    const style = getComputedStyle(node);
-    let scaleX = node.currentCSSZoom ?? 1, scaleY = scaleX;
+  const active = value => value && value !== 'none';
+  const projection = node => {
+    const zoom = node.currentCSSZoom ?? 1;
+    let matrix;
     for (let ancestor = node; ancestor; ancestor = ancestor.parentElement) {
       const css = getComputedStyle(ancestor);
-      if (css.transform && css.transform !== 'none') {
-        const transform = new DOMMatrixReadOnly(css.transform);
-        scaleX *= transform.a;
-        scaleY *= transform.d;
+      if (![css.transform, css.rotate, css.scale].some(active)) continue;
+      const layer = new DOMMatrix();
+      if (active(css.rotate)) {
+        const parts = css.rotate.split(/\s+/u);
+        const angle = number(parts.pop());
+        const axes = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+        const axis = parts.length === 3 ? parts.map(Number) : axes[parts[0] ?? 'z'];
+        layer.rotateAxisAngleSelf(...axis, angle);
       }
-      if (css.scale && css.scale !== 'none') {
-        const [x, y = x] = css.scale.split(/\s+/u).map(Number);
-        scaleX *= x;
-        scaleY *= y;
+      if (active(css.scale)) {
+        const [x, y = x, z = 1] = css.scale.split(/\s+/u).map(Number);
+        layer.scaleSelf(x, y, z);
       }
+      if (active(css.transform)) layer.multiplySelf(new DOMMatrixReadOnly(css.transform));
+      matrix = matrix ? layer.multiply(matrix) : layer;
     }
-    const edge = side => {
-      if (frame === 'border-box') return 0;
-      const border = number(style['border' + side + 'Width']);
-      return frame === 'content-box' ? border + number(style['padding' + side]) : border;
+    if (!matrix) return { a: zoom, b: 0, c: 0, d: zoom };
+    const { a, b, c, d } = matrix.scale(zoom);
+    return { a, b, c, d };
+  };
+  const referenceBox = (node, frame = 'border-box', scrollport = false) => {
+    const bounds = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const { a, b, c, d } = projection(node);
+    const border = side => number(style['border' + side + 'Width']);
+    const padding = side => number(style['padding' + side]);
+    const extent = (size, first, last, offset) => {
+      const value = number(style[size]);
+      if (style.boxSizing === 'border-box') return value;
+      const outer = value + padding(first) + padding(last) + border(first) + border(last);
+      return outer + Math.max(0, offset - Math.round(outer));
     };
-    const left = edge('Left'), top = edge('Top');
-    const x = (scaleX < 0 ? bounds.right : bounds.left) + scaleX * left;
-    const y = (scaleY < 0 ? bounds.bottom : bounds.top) + scaleY * top;
-    const width = Math.max(0, bounds.width / Math.abs(scaleX || 1) - left - edge('Right'));
-    const height = Math.max(0, bounds.height / Math.abs(scaleY || 1) - top - edge('Bottom'));
-    return { x, y, width, height, scaleX, scaleY };
+    const width = !c && a ? bounds.width / Math.abs(a) : !d && b ? bounds.height / Math.abs(b) :
+      extent('width', 'Left', 'Right', node.offsetWidth);
+    const height = !b && d ? bounds.height / Math.abs(d) : !a && c ? bounds.width / Math.abs(c) :
+      extent('height', 'Top', 'Bottom', node.offsetHeight);
+    const edge = side => {
+      if (frame === 'margin-box') return -number(style['margin' + side]);
+      if (frame === 'content-box' || frame === 'fill-box') return border(side) + padding(side);
+      return frame === 'padding-box' ? border(side) : 0;
+    };
+    let left = edge('Left'), top = edge('Top');
+    let innerWidth = width - left - edge('Right');
+    let innerHeight = height - top - edge('Bottom');
+    if (scrollport) {
+      const gutterX = Math.max(0, Math.round(innerWidth) - node.clientWidth);
+      const gutterY = Math.max(0, Math.round(innerHeight) - node.clientHeight);
+      left += Math.min(gutterX, Math.max(0, node.clientLeft - Math.round(left)));
+      top += Math.min(gutterY, Math.max(0, node.clientTop - Math.round(top)));
+      innerWidth -= gutterX;
+      innerHeight -= gutterY;
+    }
+    const e = bounds.left + bounds.width / 2 + a * (left - width / 2) + c * (top - height / 2);
+    const f = bounds.top + bounds.height / 2 + b * (left - width / 2) + d * (top - height / 2);
+    return {
+      matrix: { a, b, c, d, e, f }, width: Math.max(0, innerWidth), height: Math.max(0, innerHeight),
+      borderWidth: width, borderHeight: height, left, top,
+    };
   };
   const restrict = (area, frame, left, top, right, bottom, horizontal = true, vertical = true) => {
-    const { x, y, scaleX, scaleY } = frame;
+    const matrix = area.inverse ? area.inverse.multiply(frame.matrix) : frame.matrix;
+    const { a, b, c, d, e, f } = matrix;
+    if (Math.abs(b) > 1e-10 || Math.abs(c) > 1e-10) {
+      area.masks.push({ matrix, left, top, right, bottom, horizontal, vertical });
+      return;
+    }
     if (horizontal) {
-      area.left = Math.max(area.left, x + scaleX * (scaleX < 0 ? right : left));
-      area.right = Math.min(area.right, x + scaleX * (scaleX < 0 ? left : right));
+      area.left = Math.max(area.left, e + a * (a < 0 ? right : left));
+      area.right = Math.min(area.right, e + a * (a < 0 ? left : right));
     }
     if (vertical) {
-      area.top = Math.max(area.top, y + scaleY * (scaleY < 0 ? bottom : top));
-      area.bottom = Math.min(area.bottom, y + scaleY * (scaleY < 0 ? top : bottom));
+      area.top = Math.max(area.top, f + d * (d < 0 ? bottom : top));
+      area.bottom = Math.min(area.bottom, f + d * (d < 0 ? top : bottom));
     }
   };
   const distance = (value, size) => value.endsWith('%') ? parseFloat(value) * size / 100 : parseFloat(value);
+  const projectedMask = (shape, frame, rule = 'nonzero') => {
+    const outline = new Path2D();
+    outline.addPath(shape, frame.matrix);
+    return { outline, rule };
+  };
+  const roundedBox = (node, frame, extra = 0) => {
+    const style = getComputedStyle(node);
+    const { borderWidth, borderHeight, left, top, width, height } = frame;
+    const right = borderWidth - left - width, bottom = borderHeight - top - height;
+    const corners = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map(corner => {
+      const [x, y = x] = (style['border' + corner + 'Radius'] || '0').split(/\s+/u);
+      return { x: distance(x, borderWidth), y: distance(y, borderHeight) };
+    });
+    const [tl, tr, br, bl] = corners;
+    const fit = (size, sum) => sum > size ? size / sum : 1;
+    const scale = Math.min(fit(borderWidth, tl.x + tr.x), fit(borderWidth, bl.x + br.x),
+      fit(borderHeight, tl.y + bl.y), fit(borderHeight, tr.y + br.y));
+    const inner = (value, offset) => value ? Math.max(0, value * scale - offset + extra) : 0;
+    const radii = corners.map(({ x, y }, i) => ({
+      x: inner(x, i === 0 || i === 3 ? left : right),
+      y: inner(y, i < 2 ? top : bottom),
+    }));
+    if (!radii.some(point => point.x && point.y)) return null;
+    const shape = new Path2D();
+    shape.roundRect(-extra, -extra, width + 2 * extra, height + 2 * extra, radii);
+    return projectedMask(shape, frame);
+  };
   const outline = (frame, path) => {
     const { width, height } = frame;
-    const shape = new Path2D();
+    const vector = /^path\((?:(evenodd|nonzero),\s*)?"([^"]+)"\)$/u.exec(path);
+    const shape = vector ? new Path2D(vector[2]) : new Path2D();
     const polygon = /^polygon\((?:(evenodd|nonzero),\s*)?([^()]+)\)$/u.exec(path);
     const curved = /^(circle|ellipse)\(([^()]*)\)$/u.exec(path);
     const rounded = /^inset\(([^()]+) round ([^()]+)\)$/u.exec(path);
@@ -166,19 +235,27 @@ export function workspaceGuidance(region) {
       };
       const ys = expand(vertical, h);
       if (w > 0 && h > 0) shape.roundRect(left, top, w, h, expand(horizontal, w).map((x, i) => ({ x, y: ys[i] })));
-    } else return null;
-    const drawn = new Path2D();
-    const matrix = new DOMMatrix().translate(frame.x, frame.y).scale(frame.scaleX, frame.scaleY);
-    drawn.addPath(shape, matrix);
-    return { outline: drawn, rule: polygon?.[1] ?? 'nonzero' };
+    } else if (!vector) return null;
+    return projectedMask(shape, frame, vector?.[1] ?? polygon?.[1]);
+  };
+  const applyMask = (area, mask) => {
+    if (!mask) area.unknown = true;
+    else if (area.inverse) {
+      const outline = new Path2D();
+      outline.addPath(mask.outline, area.inverse);
+      area.masks.push({ outline, rule: mask.rule });
+    } else area.masks.push(mask);
   };
   const crop = (area, node, path) => {
     if (!geometry.has(node)) {
-      const ref = /\s+(border-box|padding-box|content-box)$/u.exec(path);
+      const ref = /(?:^|\s+)((?:margin|border|padding|content|fill|stroke|view)-box)$/u.exec(path);
       const frame = referenceBox(node, ref?.[1]);
       const clip = ref ? path.slice(0, ref.index) : path;
       const inset = /^inset\((?!.*round)([^()]+)\)$/u.exec(clip);
-      if (inset) {
+      if (!clip) {
+        const mask = roundedBox(node, frame);
+        geometry.set(node, mask ? { mask } : { frame, edges: [0, 0, frame.width, frame.height] });
+      } else if (inset) {
         const [top, right = top, bottom = top, left = right] = inset[1].trim().split(/\s+/u);
         const { width, height } = frame;
         const edges = [distance(left, width), distance(top, height), width - distance(right, width), height - distance(bottom, height)];
@@ -187,11 +264,12 @@ export function workspaceGuidance(region) {
     }
     const { mask, frame, edges } = geometry.get(node);
     if (edges) restrict(area, frame, ...edges);
-    else if (mask) area.masks.push(mask);
-    else area.unknown = true;
+    else applyMask(area, mask);
   };
   const limits = (node, container) => {
-    const area = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity, masks: [] };
+    const { a, b, c, d } = projection(node);
+    const inverse = b || c ? DOMMatrix.fromMatrix({ a, b, c, d }).inverse() : null;
+    const area = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity, masks: [], inverse };
     for (let box = node; box; box = box.parentElement) {
       const style = getComputedStyle(box);
       if (style.clipPath && style.clipPath !== 'none') crop(area, box, style.clipPath);
@@ -207,18 +285,41 @@ export function workspaceGuidance(region) {
       const amount = number(margin.split(' ').at(-1));
       const extendX = style.overflowX === 'clip';
       const extendY = style.overflowY === 'clip';
-      if (clipX) {
+      if (clipX && clipY && extendX === extendY) {
         const frame = referenceBox(box, extendX ? boxType : 'padding-box');
+        const mask = roundedBox(box, frame, extendX ? amount : 0);
+        if (mask) applyMask(area, mask);
+      }
+      if (clipX) {
+        const frame = referenceBox(box, extendX ? boxType : 'padding-box', !extendX);
         const extra = extendX ? amount : 0;
         restrict(area, frame, -extra, 0, frame.width + extra, 0, true, false);
       }
       if (clipY) {
-        const frame = referenceBox(box, extendY ? boxType : 'padding-box');
+        const frame = referenceBox(box, extendY ? boxType : 'padding-box', !extendY);
         const extra = extendY ? amount : 0;
         restrict(area, frame, 0, -extra, 0, frame.height + extra, false, true);
       }
     }
     return area;
+  };
+  const clipMask = (canvas, mask) => {
+    if (mask.outline) return canvas.clip(mask.outline, mask.rule);
+    const transform = canvas.getTransform();
+    const { a, b, c, d, e, f } = mask.matrix;
+    canvas.transform(a, b, c, d, e, f);
+    const inverse = canvas.getTransform().inverse();
+    const { width, height } = canvas.canvas;
+    const corners = [[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) => inverse.transformPoint({ x, y }));
+    const xs = corners.map(point => point.x), ys = corners.map(point => point.y);
+    const left = mask.horizontal ? mask.left : Math.min(...xs);
+    const right = mask.horizontal ? mask.right : Math.max(...xs);
+    const top = mask.vertical ? mask.top : Math.min(...ys);
+    const bottom = mask.vertical ? mask.bottom : Math.max(...ys);
+    canvas.beginPath();
+    canvas.rect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+    canvas.clip();
+    canvas.setTransform(transform);
   };
   let canvas;
   const exposed = (rect, area) => {
@@ -235,14 +336,33 @@ export function workspaceGuidance(region) {
     canvas.save();
     canvas.scale(size / (right - left), size / (bottom - top));
     canvas.translate(-left, -top);
-    for (const mask of area.masks) canvas.clip(mask.outline, mask.rule);
+    for (const mask of area.masks) clipMask(canvas, mask);
     canvas.fillRect(left, top, right - left, bottom - top);
     canvas.restore();
     return canvas.getImageData(0, 0, size, size).data.some(value => value > 0);
   };
+  const localRect = (inverse, rect, width, height) => {
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    const center = inverse.transformPoint({ x, y });
+    return { left: center.x - width / 2, top: center.y - height / 2, right: center.x + width / 2, bottom: center.y + height / 2 };
+  };
   const range = region.ownerDocument.createRange();
-  const fragment = (node, box) => {
+  const characterRect = (rect, inverse) => {
+    if (!inverse) return rect;
+    const { a, b, c, d } = inverse.inverse();
+    const caret = range.cloneRange();
+    caret.collapse(true);
+    const line = caret.getBoundingClientRect();
+    const width = Math.hypot(rect.width - line.width, rect.height - line.height) / Math.hypot(a, b);
+    const height = Math.hypot(line.width, line.height) / Math.hypot(c, d);
+    return localRect(inverse, rect, width, height);
+  };
+  const fragment = (node, box, evidence) => {
     const area = limits(box, box);
+    if (area.unknown && node.data.trim()) {
+      if (evidence) evidence.uncertain = true;
+      return '';
+    }
     if (!range.getClientRects) return exposed(box.getBoundingClientRect(), area) ? node.data : '';
     let value = '';
     for (const { index, 0: char } of node.data.matchAll(/./gsu)) {
@@ -252,38 +372,47 @@ export function workspaceGuidance(region) {
       }
       range.setStart(node, index);
       range.setEnd(node, index + char.length);
-      if (Array.from(range.getClientRects()).some(rect => exposed(rect, area))) value += char;
+      if (Array.from(range.getClientRects()).some(rect => exposed(characterRect(rect, area.inverse), area))) value += char;
     }
     return value;
   };
   let end;
-  const text = node => {
+  const text = (node, evidence) => {
     if (end && (node === end || end.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) return '';
     if (node.nodeType === 3) {
       let box = node.parentElement;
       if (getComputedStyle(box).visibility !== 'visible') return '';
       while (box && getComputedStyle(box).display === 'contents') box = box.parentElement;
       if (!box?.checkVisibility({ checkOpacity: true })) return '';
-      return fragment(node, box);
+      return fragment(node, box, evidence);
     }
     if (node.nodeType !== 1) return '';
     if (node.matches('br')) return shown(node) ? '\n' : '';
     if (getComputedStyle(node).display !== 'contents' && !node.checkVisibility({ checkOpacity: true })) return '';
-    const value = Array.from(node.childNodes, text).join('').trim();
+    const value = Array.from(node.childNodes, child => text(child, evidence)).join('').trim();
     return value && node.matches('p,li,div') && !node.closest('dt') ? '。' + value + '。' : value;
+  };
+  const read = nodes => {
+    const evidence = { uncertain: false };
+    const words = Array.from(nodes, node => text(node, evidence)).join('');
+    return evidence.uncertain ? '' : words;
   };
   const labels = Array.from(region.querySelectorAll('dt')).filter(node => text(node).replace(/\s+/gu, '') === '工作目录');
   if (labels.length > 1) return '';
   const [label] = labels;
   if (!label) {
     const related = /目录|路径|运行|停|修改|更改|编辑|调整|切换|选择/u;
-    return Array.from(region.childNodes, text).join('').split(/(?<=。)/u).filter(part => related.test(part)).join('');
+    return read(region.childNodes).split(/(?<=。)/u).filter(part => related.test(part)).join('');
   }
   const controls = 'input,textarea,select';
   const visibleControl = node => {
     if (!shown(node)) return false;
     const area = limits(node, parentBox(node));
-    return !area.unknown && exposed(node.getBoundingClientRect(), area);
+    if (area.unknown) return false;
+    const rect = node.getBoundingClientRect();
+    if (!area.inverse) return exposed(rect, area);
+    const { width, height } = referenceBox(node);
+    return exposed(localRect(area.inverse, rect, width, height), area);
   };
   const fields = controls + ',dt,dl,label,fieldset,legend,h1,h2,h3,h4,h5,h6,[role="heading"],.ui-field';
   end = Array.from(region.querySelectorAll(fields)).find(node => {
@@ -300,7 +429,7 @@ export function workspaceGuidance(region) {
       } else description.push(node);
     }
   }
-  return description.map(text).join('');
+  return read(description);
 }
 
 export function stoppedGuide(text) {
