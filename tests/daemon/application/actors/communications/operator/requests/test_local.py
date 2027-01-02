@@ -57,6 +57,7 @@ def test_approve_query_and_release_over_ipc(supervised):
     assert result["accepted"] and "sessionRef" not in result
     def status():
         return invoke(rig, "agent.connector.status", {"name": "foo"})
+    rig.supervisor.report(rig.supervisor.rows[0].launch_id, "blocked")
     wait_for(lambda: status().get("endpoint"))
     assert status()["state"] == "offline"
     assert status()["version"] == prepared["version"]

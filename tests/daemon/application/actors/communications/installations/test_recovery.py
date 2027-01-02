@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from mobe.core.app.application.actors.communications import installations
 from mobe.core.app.application.actors.communications.selection import Selections
-from mobe.core.runtime.ports import TerminalEvidence
+from mobe.core.runtime.ports import TerminalEvidence, external_wire
 from mobe.kernel import DaemonRequestError
 from tests.daemon.application.actors.harness_args_lifecycle import test_restart_keeps_intent as restart
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
@@ -209,7 +209,32 @@ def test_completed_launch_does_not_publish_a_pending_listener(supervised, issuer
         version = start(rig)
         assert status(rig) == {"ok": True, "operation": "connect", "version": version, "state": "needs-recovery"}
     rig.app._member_terminal_connector.communication(rig.app.agents.require("foo").uri).bind_if_confirmed()
+    rig.supervisor.report(rig.supervisor.rows[0].launch_id, "blocked")
     assert status(rig)["state"] == "offline" and status(rig)["endpoint"]
+
+
+def test_host_endpoint_requires_the_current_program_to_report_its_listener(supervised, issuer):
+    rig = supervised
+    submit(rig, issuer)
+    version = start(rig)
+    process = rig.app._member_terminal_connector.communication(rig.app.agents.require("foo").uri)
+    assert process._listening
+    rig.supervisor.report("previous-launch", "blocked")
+    waiting = {"ok": True, "operation": "connect", "version": version, "state": "offline"}
+    assert status(rig) == status(rig, operation="connect") == waiting
+    query = {"name": "foo", "operation": "connect", "version": version}
+    assigned = invoke(rig, ASSIGNMENT, query)
+    launch = process.observed.launch_id
+    rig.supervisor.report(launch, "working")
+    assert status(rig) == waiting
+    rig.supervisor.report(launch, "blocked")
+    ready = status(rig, operation="connect")
+    assert ready == {**waiting, "endpoint": str(external_wire.host_path(process.relay.path))}
+    rig.supervisor.report(launch, "idle")
+    assert status(rig) == ready
+    rig.supervisor.status.clear()
+    assert status(rig) == waiting
+    assert invoke(rig, ASSIGNMENT, query) == assigned and len(rig.supervisor.launches) == 1
 
 
 @pytest.mark.parametrize("retry", ["original", "resume"])
@@ -220,6 +245,7 @@ def test_launch_receipt_repairs_missing_marker_without_second_start(supervised, 
     assert (resume(rig, version) if retry == "resume" else rig.app.start_agent(request))["accepted"]
     assert rig.app.start_agent(request)["accepted"]
     assert invoke(rig, ASSIGNMENT, query)["agent"] == rig.app.agents.require("foo").uri
+    rig.supervisor.report(rig.supervisor.rows[0].launch_id, "blocked")
     assert status(rig)["state"] == "offline" and status(rig).get("endpoint")
     assert rig.app._member_terminal_connector.communication(rig.app.agents.require("foo").uri)._listening
     assert len(rig.supervisor.launches) == 1 and not rig.supervisor.removed
