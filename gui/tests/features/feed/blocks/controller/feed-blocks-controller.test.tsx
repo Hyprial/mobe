@@ -154,6 +154,8 @@ describe('like, save and unpublish', () => {
       conversationId: RELEASE_BLOCK.conversationId,
       blockId: RELEASE_BLOCK.blockId,
       published: false,
+      expectedPublishedAtMs: 1790000365000,
+      expectedPublishedVersionMs: 1790000365000,
     });
     expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unpublished);
   });

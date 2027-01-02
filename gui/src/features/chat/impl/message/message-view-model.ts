@@ -209,16 +209,14 @@ function recapModelOf(
   context: ChatItemsContext,
 ): RecapBlockModel {
   const authorId = message.authorId ?? (mine ? context.selfId ?? null : null);
-  const currentOverlay = overlay === undefined
-    || overlay.editedAtMs === undefined
-    || message.editedAtMs === undefined
-    || overlay.editedAtMs >= message.editedAtMs
-    ? overlay : undefined;
+  const currentOverlay = currentRecapOverlay(message, overlay);
   const editedAtMs = currentOverlay?.editedAtMs ?? message.editedAtMs ?? null;
   const published = currentOverlay?.published ?? message.published ?? false;
   const publishedBy = currentOverlay?.publishedBy !== undefined ? currentOverlay.publishedBy : (message.publishedBy ?? null);
   const publishedAtMs = currentOverlay?.publishedAtMs !== undefined ? currentOverlay.publishedAtMs : (message.publishedAtMs ?? null);
-  const publishedVersionMs = message.publishedVersionMs ?? null;
+  const publishedVersionMs = currentOverlay?.publishedVersionMs !== undefined
+    ? currentOverlay.publishedVersionMs
+    : message.publishedVersionMs ?? null;
   const publishedByLabel = currentOverlay?.publishedByLabel !== undefined
     ? publisherName(publishedBy, currentOverlay.publishedByLabel)
     : publishedBy === null
@@ -247,6 +245,17 @@ function recapModelOf(
   };
 }
 
+function currentRecapOverlay(
+  message: ConversationMessage,
+  overlay: RecapBlockOverlay | undefined,
+): RecapBlockOverlay | undefined {
+  return overlay === undefined
+    || overlay.editedAtMs === undefined
+    || message.editedAtMs === undefined
+    || overlay.editedAtMs >= message.editedAtMs
+    ? overlay : undefined;
+}
+
 /** The chat stream: time separators, event lines and message rows, in history order. */
 export function chatItems(messages: readonly ConversationMessage[], context: ChatItemsContext): readonly ChatItem[] {
   const items: ChatItem[] = [];
@@ -271,10 +280,11 @@ export function chatItems(messages: readonly ConversationMessage[], context: Cha
     const key = authorKey(message);
     const isRecap = message.blockKind === 'recap';
     const overlay = isRecap ? context.recapOverlays?.get(message.id) : undefined;
-    const recap = isRecap ? recapModelOf(message, overlay, mine, context) : undefined;
+    const currentOverlay = isRecap ? currentRecapOverlay(message, overlay) : undefined;
+    const recap = isRecap ? recapModelOf(message, currentOverlay, mine, context) : undefined;
     const quotedRecap = message.replyTo !== undefined && recapIds.has(message.replyTo.messageId);
     const name = mine ? '我' : context.kind === 'direct' ? context.peerName : message.authorName ?? message.authorId ?? context.peerName;
-    const text = overlay?.text ?? message.text;
+    const text = currentOverlay?.text ?? message.text;
     items.push({
       kind: 'message',
       ...(atMs === null ? {} : { atMs }),

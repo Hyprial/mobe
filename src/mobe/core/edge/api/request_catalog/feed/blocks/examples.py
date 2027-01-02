@@ -69,6 +69,7 @@ def _item(conversation_id: str, block_id: str, **fields: object) -> dict:
         "tags": [],
         "editedAtMs": None,
         "publishedBy": ALICE,
+        "publishedVersionMs": _PUBLISHED_AT_MS,
         "canUnpublish": True,
         "likeCount": 0,
         "liked": False,
@@ -104,6 +105,7 @@ DIRECT_ITEM = _item(
     createdAtMs=_DIRECT_AT_MS - 10000,
     editedAtMs=None,
     publishedAtMs=_DIRECT_AT_MS,
+    publishedVersionMs=_DIRECT_AT_MS,
     saved=True,
     unread=True,
 )

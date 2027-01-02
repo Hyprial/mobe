@@ -389,7 +389,13 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     const block: FeedBlockRef = { conversationId: item.conversationId, blockId: item.blockId };
     const view = viewKey.current;
     markPending(blockKey, 'unpublish', true);
-    void feed.setPublished({ conversationId: item.conversationId, blockId: item.blockId, published: false }).then((outcome) => {
+    void feed.setPublished({
+        conversationId: item.conversationId,
+        blockId: item.blockId,
+        published: false,
+        expectedPublishedAtMs: item.publishedAtMs,
+        expectedPublishedVersionMs: item.publishedVersionMs,
+    }).then((outcome) => {
       if (!mounted.current) return;
       markPending(blockKey, 'unpublish', false);
       if (outcome.status === 'accepted') {

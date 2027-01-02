@@ -496,6 +496,8 @@ describe('Recap in the connected chat', () => {
       conversationId: GROUP,
       blockId: 'b.recap1',
       published: false,
+      expectedPublishedAtMs: NOW,
+      expectedPublishedVersionMs: null,
     }));
     await waitFor(() => expect(within(card).queryByRole('button', { name: '查看动态' })).toBeNull());
   });

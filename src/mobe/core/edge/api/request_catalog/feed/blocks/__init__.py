@@ -78,6 +78,7 @@ FEED_ITEM = obj(
     editedAtMs=nullable(AT_MS),
     publishedBy=PARTY,
     publishedAtMs=AT_MS,
+    publishedVersionMs=AT_MS,
     canUnpublish={"type": "boolean"},
     likeCount=COUNT,
     liked={"type": "boolean"},

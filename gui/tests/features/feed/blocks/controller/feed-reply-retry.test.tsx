@@ -19,6 +19,7 @@ const ITEM: FeedItem = {
   editedAtMs: null,
   publishedBy: { id: 'user:alice', kind: 'user', displayName: 'Alice' },
   publishedAtMs: 1,
+  publishedVersionMs: 1,
   canReply: true,
   canUnpublish: false,
   likeCount: 0,
@@ -120,6 +121,28 @@ describe('feed reply retry identity', () => {
     act(() => view.result.current.submit(ITEM));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(view.result.current.threads.get('g.reply-test/recap-1')?.composer.operationKey).toBe(operationKey);
+  });
+
+  it('keeps the operation key when only the reply display name changes', async () => {
+    const operationKey = 'd'.repeat(43);
+    const post = vi.fn<FeedReplyPort['post']>()
+      .mockResolvedValueOnce({ status: 'unknown', operationKey, reason: 'dispatch-unknown', notice: 'unknown' })
+      .mockResolvedValueOnce({ status: 'accepted', operationKey, notice: 'ok' });
+    const view = renderReply({ post }, 'reply-author-rename');
+
+    act(() => view.result.current.open(BLOCK, { messageId: 'parent-a', author: '旧名称' }));
+    await waitFor(() => expect(view.result.current.threads.get('g.reply-test/recap-1')?.status).toBe('ready'));
+    act(() => view.result.current.setDraft('g.reply-test/recap-1', '继续推进'));
+    act(() => view.result.current.submit(ITEM));
+    await waitFor(() => expect(view.result.current.threads.get('g.reply-test/recap-1')?.composer.operationKey).toBe(operationKey));
+
+    act(() => view.result.current.open(BLOCK, { messageId: 'parent-a', author: '新名称' }));
+    act(() => view.result.current.submit(ITEM));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(view.result.current.threads.get('g.reply-test/recap-1')?.composer).toMatchObject({
+      operationKey,
+      notice: '续写结果未知；请在对话中确认是否已发出。',
+    });
   });
 
   it('drops the old key when the draft changes after an unknown answer', async () => {

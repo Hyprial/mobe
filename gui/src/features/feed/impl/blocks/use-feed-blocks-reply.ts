@@ -100,7 +100,7 @@ function notifyReplyListeners(key: string): void {
 }
 
 function sameReplyTarget(left: ReplyTarget | null, right: ReplyTarget | null): boolean {
-  return left?.messageId === right?.messageId && left?.author === right?.author;
+  return left?.messageId === right?.messageId;
 }
 
 export function sentToast(item: FeedItem): string {

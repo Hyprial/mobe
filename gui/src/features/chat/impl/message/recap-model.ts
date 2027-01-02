@@ -92,7 +92,13 @@ export interface RecapActions {
     readonly publishedAtMs?: number | null;
     readonly publishedVersionMs?: number | null;
   }) => void;
-  readonly onUnpublishRecap?: (blockId: string) => void;
+  readonly onUnpublishRecap?: (blockId: string, confirmation?: {
+    readonly message: string;
+    readonly tags: readonly string[];
+    readonly editedAtMs: number | null;
+    readonly publishedAtMs?: number | null;
+    readonly publishedVersionMs?: number | null;
+  }) => void;
   readonly onOpenPublication?: (sourceId?: string) => void;
   readonly onViewFeedBlock?: (blockId: string) => void;
 }

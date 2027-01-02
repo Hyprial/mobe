@@ -371,6 +371,7 @@ class FeedService:
             "editedAtMs": int(edited_at) if isinstance(edited_at, int) else None,
             "publishedBy": self._party_for(indexed, publisher_id),
             "publishedAtMs": published_at,
+            "publishedVersionMs": int(entry.get("publishedVersionMs") or entry.get("publishedAtMs") or created_at),
             "canUnpublish": bool(can_manage or viewer in (author_id, publisher_id)),
             "likeCount": len(likers),
             "liked": viewer in likers,

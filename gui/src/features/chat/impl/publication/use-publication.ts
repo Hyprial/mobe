@@ -30,6 +30,14 @@ type Draft = {
   expectedEditedAtMs?: number | null;
   expectedPublishedVersionMs?: number | null;
   awaitingConfirmation?: boolean;
+  confirmed?: {
+    readonly text: string;
+    readonly tags: string;
+    readonly retryKey?: string;
+    readonly block?: string;
+    readonly expectedEditedAtMs?: number | null;
+    readonly expectedPublishedVersionMs?: number | null;
+  };
   notice?: string;
   revision?: number;
 };
@@ -89,6 +97,36 @@ async function inspect(input: PublicationInput, choice: Choice): Promise<'unavai
 }
 
 const VERIFY = '发布结果还不确定，请核对群聊记录。再次确认会先检查原记录。';
+
+function saveConfirmed(draft: Draft): void {
+  draft.confirmed = {
+    text: draft.text,
+    tags: draft.tags,
+    ...(draft.retryKey ? { retryKey: draft.retryKey } : {}),
+    ...(draft.block ? { block: draft.block } : {}),
+    ...(draft.expectedEditedAtMs !== undefined ? { expectedEditedAtMs: draft.expectedEditedAtMs } : {}),
+    ...(draft.expectedPublishedVersionMs !== undefined
+      ? { expectedPublishedVersionMs: draft.expectedPublishedVersionMs } : {}),
+  };
+}
+
+function restoreConfirmed(draft: Draft): void {
+  const confirmed = draft.confirmed;
+  if (!confirmed) return;
+  draft.text = confirmed.text;
+  draft.tags = confirmed.tags;
+  draft.retryKey = confirmed.retryKey;
+  draft.block = confirmed.block;
+  draft.expectedEditedAtMs = confirmed.expectedEditedAtMs;
+  draft.expectedPublishedVersionMs = confirmed.expectedPublishedVersionMs;
+  draft.awaitingConfirmation = true;
+}
+
+function sameContent(text: string, tags: string, confirmed: Draft['confirmed']): boolean {
+  return confirmed !== undefined
+    && text.trim() === confirmed.text.trim()
+    && JSON.stringify(parseRecapTags(tags)) === JSON.stringify(parseRecapTags(confirmed.tags));
+}
 
 export function usePublication(input: PublicationInput) {
   const [selected, setSelected] = useState<Choice>();
@@ -153,6 +191,7 @@ export function usePublication(input: PublicationInput) {
         settle?.(result.status);
         if (result.status === 'unknown') {
           draft.retryKey = result.operationKey ?? draft.retryKey;
+          saveConfirmed(draft);
           draft.awaitingConfirmation = true;
           draft.notice = VERIFY;
           if (active()) await inspect(input, choice);
@@ -176,6 +215,7 @@ export function usePublication(input: PublicationInput) {
         draft.block = result.messageId;
         draft.expectedEditedAtMs = null;
         draft.expectedPublishedVersionMs = null;
+        saveConfirmed(draft);
         draft.awaitingConfirmation = false;
         input.refresh();
         if (!active()) return;
@@ -207,6 +247,7 @@ export function usePublication(input: PublicationInput) {
         return finish();
       }
       if (result.status === 'unknown' || result.status === 'accepted') {
+        saveConfirmed(draft);
         draft.notice = VERIFY;
       } else {
         draft.notice = '小结已发到群里，未能发布到动态。再次确认只会发布原小结。';
@@ -227,18 +268,10 @@ export function usePublication(input: PublicationInput) {
     busy: !!draft.busy, locked: !!(draft.busy || ((draft.block || draft.retryKey) && !draft.awaitingConfirmation)),
     change: (text: string, tags: string) => {
       if (draft.busy || live.current.choice !== current || !valid(current, input)) return;
-      const sameConfirmedContent = text.trim() === draft.text.trim()
-        && JSON.stringify(parseRecapTags(tags)) === JSON.stringify(parseRecapTags(draft.tags));
-      if (draft.block || draft.retryKey) {
-        if (!draft.awaitingConfirmation || !sameConfirmedContent) {
-          if (!draft.awaitingConfirmation) return;
-          draft.block = undefined;
-          draft.retryKey = undefined;
-          draft.expectedEditedAtMs = undefined;
-          draft.expectedPublishedVersionMs = undefined;
-          draft.awaitingConfirmation = false;
-        }
-      } else if (draft.awaitingConfirmation && !sameConfirmedContent) {
+      if ((draft.block || draft.retryKey) && !draft.awaitingConfirmation) return;
+      if (sameContent(text, tags, draft.confirmed)) {
+        restoreConfirmed(draft);
+      } else if (draft.block || draft.retryKey || draft.awaitingConfirmation) {
         draft.block = undefined;
         draft.retryKey = undefined;
         draft.expectedEditedAtMs = undefined;

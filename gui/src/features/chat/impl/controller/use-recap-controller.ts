@@ -131,12 +131,14 @@ class RecapSession {
       conversationId: this.conversationId,
       blockId,
       published,
-      ...(published && confirmation ? {
-        expectedMessage: confirmation.message,
-        expectedTags: confirmation.tags,
-        expectedEditedAtMs: confirmation.editedAtMs,
+      ...(confirmation ? {
         expectedPublishedAtMs: confirmation.publishedAtMs,
         expectedPublishedVersionMs: confirmation.publishedVersionMs,
+        ...(published ? {
+          expectedMessage: confirmation.message,
+          expectedTags: confirmation.tags,
+          expectedEditedAtMs: confirmation.editedAtMs,
+        } : {}),
       } : {}),
     });
     if (visit !== this.visit) {
@@ -228,7 +230,9 @@ export function useRecapController(input: RecapInput): {
       onPublishRecap: ports?.setPublished ? (blockId, confirmation) => {
         void session.setPublished(blockId, true, input, confirmation);
       } : undefined,
-      onUnpublishRecap: ports?.setPublished ? (blockId) => { void session.setPublished(blockId, false, input); } : undefined,
+      onUnpublishRecap: ports?.setPublished ? (blockId, confirmation) => {
+        void session.setPublished(blockId, false, input, confirmation);
+      } : undefined,
       onViewFeedBlock: viewBlock,
     } : {},
   };

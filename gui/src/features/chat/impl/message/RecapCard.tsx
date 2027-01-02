@@ -103,7 +103,13 @@ export function RecapCard({ item, text, actions, children }: {
           )}
           {canUnpublish && (
             <WithdrawPostButton key={JSON.stringify([item.blockId, item.publishedAtMs])}
-              busy={busy} onConfirm={() => actions.onUnpublishRecap?.(item.blockId)} />
+              busy={busy} onConfirm={() => actions.onUnpublishRecap?.(item.blockId, {
+                message: text,
+                tags: item.tags,
+                editedAtMs: item.editedAtMs,
+                publishedAtMs: item.publishedAtMs,
+                publishedVersionMs: item.publishedVersionMs,
+              })} />
           )}
         </div>
       )}

@@ -33,6 +33,7 @@ export interface FeedItem {
   readonly editedAtMs: number | null;
   readonly publishedBy: FeedParty;
   readonly publishedAtMs: number;
+  readonly publishedVersionMs: number;
   readonly canReply: boolean;
   readonly canUnpublish: boolean;
   readonly remoteOnly?: boolean;

@@ -123,6 +123,23 @@ it('keeps the confirmation edit version fixed across a later history reread', as
   expect(publish).toHaveBeenNthCalledWith(2, expect.objectContaining({ expectedEditedAtMs: null }));
 });
 
+it('restores the original block after a temporary edit instead of reposting the recap', async () => {
+  const { dialog, open, post, publish, history, write, confirm } = setup();
+  publish.mockResolvedValueOnce({ status: 'unknown' });
+  open(); write(); await confirm();
+  expect(post).toHaveBeenCalledTimes(1);
+
+  act(() => dialog().change('新的正文', '进度'));
+  act(() => dialog().change('草稿', '进度'));
+  publish.mockResolvedValueOnce(published);
+  await confirm();
+
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledTimes(2);
+  expect(publish.mock.calls[1]?.[0]).toMatchObject({ blockId: 'block', published: true });
+  expect(history).toHaveBeenCalled();
+});
+
 it('blocks an unknown post without a key until the user changes its content', async () => {
   const { dialog, open, post, history, write, confirm } = setup();
   post.mockResolvedValueOnce({

@@ -19,6 +19,7 @@ from .index import decode_cursor, encode_cursor, parse_feed_ref
 _FIELDS = (
     "conversationId", "blockId", "ref", "conversationKind", "conversationTitle", "org",
     "author", "message", "tags", "createdAtMs", "editedAtMs", "publishedBy", "publishedAtMs",
+    "publishedVersionMs",
 )
 _UNAVAILABLE = (OSError, StorageError, RecordUnavailable, DaemonRequestError, HandoffError, RuntimeError)
 _MAX_ITEMS = 1280
@@ -93,10 +94,17 @@ def _verified_rows(pages, peer, allowed):
         if not isinstance(items, list) or len(items) > 20:
             raise HandoffError("invalid page")
         for raw in items:
-            row = _content(raw)
-            if set(raw) != set(_FIELDS) or parse_feed_ref(row["ref"]) != _key(row):
+            if not isinstance(raw, dict):
+                raise HandoffError("invalid feed row")
+            legacy = dict(raw)
+            if "publishedVersionMs" not in legacy and type(legacy.get("publishedAtMs")) is int:
+                legacy["publishedVersionMs"] = legacy["publishedAtMs"]
+            if set(legacy) != set(_FIELDS):
                 raise HandoffError("invalid reference")
-            if type(row["publishedAtMs"]) is not int or not isinstance(row["tags"], list):
+            row = _content(legacy)
+            if parse_feed_ref(row["ref"]) != _key(row):
+                raise HandoffError("invalid reference")
+            if type(row["publishedAtMs"]) is not int or type(row["publishedVersionMs"]) is not int or not isinstance(row["tags"], list):
                 raise HandoffError("invalid feed row")
             org = row["org"]
             if org is not None:
