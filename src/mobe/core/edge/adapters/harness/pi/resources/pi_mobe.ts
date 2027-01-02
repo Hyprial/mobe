@@ -1,18 +1,15 @@
 /**
- * mobe mobe extension for daemon-managed headless pi workers.
+ * mobe tools for daemon-managed Pi terminals.
  *
- * Pi has no MCP support by design, so a managed pi worker cannot receive the
- * mobe MCP server that a Claude worker gets.  This extension is the
- * pi carrier for the same capability: it registers the harness_* toolset and
- * answers each call with ONE request against the owning daemon's version-1
- * newline-delimited JSON IPC (the exact wire `mobe.mcp.unix.UnixDaemonConnection`
- * speaks), signed with the worker's own canonical actor + session ref.
+ * The extension registers harness_* tools. Each call sends one version-1
+ * newline-delimited JSON IPC request to the owning daemon, signed with the
+ * terminal member's canonical actor and session ref.
  *
- * Identity and daemon pinning arrive through the environment the launcher
- * injects (see `WorkerChannel.pi_environment`):
+ * The launcher injects the identity and daemon location:
  *
  *   MOBE_WORKER_ACTOR        the worker's canonical agent URI
  *   MOBE_WORKER_SESSION_REF  the session ref the daemon's fence accepts
+ *   MOBE_WORKER_SESSION_REF_FILE  identity file for a ref published after launch
  *   MOBE_HOME / HARNESS_STATE_DIR  locate THIS daemon's socket, never an
  *                           ambient production daemon
  *
@@ -33,7 +30,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
-  callDaemon, DaemonIpcError, identityFromEnv, type DaemonResult,
+  callDaemon, DaemonIpcError, DaemonTransportError, identityFromEnv, type DaemonResult,
 } from "./pi_daemon_ipc.ts";
 
 function textResult(value: DaemonResult) {
@@ -44,8 +41,8 @@ function textResult(value: DaemonResult) {
   };
 }
 
-function errorResult(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
+function errorResult(error: string | DaemonIpcError | DaemonTransportError) {
+  const message = typeof error === "string" ? error : error.message;
   const details = {
     error: message,
     ...(error instanceof DaemonIpcError ? {
@@ -79,64 +76,28 @@ const UNMANAGED =
   "harness tools are unavailable: MOBE_WORKER_ACTOR / MOBE_WORKER_SESSION_REF " +
   "are not set, so this pi session was not launched as a managed mobe worker";
 
-/** Lets a carrier see every tool call's verdict on the session. */
-export interface BridgeObserver {
-  result(result: Record<string, unknown>): void;
-  rejection(message: string): void;
-}
-
-export default function (pi: ExtensionAPI, observer?: BridgeObserver, request = callDaemon) {
+export default function (pi: ExtensionAPI) {
   /** Shared call path: identity check, daemon call, error mapping. */
   async function invoke(
     method: string,
     params: Record<string, unknown>,
     mutation: boolean,
   ) {
-    const identity = identityFromEnv();
-    if (identity === null) return errorResult(UNMANAGED);
     try {
-      const result = await request(
+      const identity = identityFromEnv();
+      if (identity === null) return errorResult(UNMANAGED);
+      const result = await callDaemon(
         method,
         { actor: identity.actor, sessionRef: identity.sessionRef, ...params },
         mutation,
       );
-      observer?.result(result);
       return textResult(result);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      observer?.rejection(message);
-      return errorResult(error);
+      if (error instanceof DaemonIpcError || error instanceof DaemonTransportError) {
+        return errorResult(error);
+      }
+      return errorResult("IPC_FAILED: daemon request could not be completed");
     }
-  }
-
-  if (!observer && !process.env.MOBE_PI_TERMINAL && identityFromEnv() !== null) {
-    pi.registerTool({
-      name: "harness_route",
-      label: "Choose a cell connection",
-      description:
-        "For one current Harness Network request, explicitly hand work to the next " +
-        "member on a configured connection. Use done for 完成后交给 or ask for " +
-        "需要帮助时问. Use once, then finish the turn. This stages the decision until " +
-        "the turn succeeds. Do not reply or acknowledge that request yourself. " +
-        "For ordinary completion without a handoff, do not call this tool.",
-      parameters: Type.Object({
-        messageId: Type.String({ description: "Exact messageId of the current request" }),
-        label: Type.Union([Type.Literal("done"), Type.Literal("ask")]),
-        message: Type.String({ description: "Work or question for the next member" }),
-      }),
-      async execute(_toolCallId, { messageId, label, message }) {
-        if (identityFromEnv() === null) return errorResult(UNMANAGED);
-        if (typeof messageId !== "string" || !messageId.trim() ||
-            typeof message !== "string" || !message.trim() ||
-            (label !== "done" && label !== "ask")) {
-          return errorResult("Expected a messageId, a done or ask label and a non-empty message");
-        }
-        return {
-          content: [{ type: "text" as const, text: "Choice staged. Finish the turn to request routing." }],
-          details: { route: { messageId, label, message } },
-        };
-      },
-    });
   }
 
   pi.registerTool({

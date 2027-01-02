@@ -1,6 +1,5 @@
 /**
- * Shared daemon IPC for mobe's pi extensions (mobe tools and the
- * interactive attach carrier).
+ * Daemon IPC for mobe's Pi terminal tools.
  *
  * Decision record (W1E-1, 2026-11-21):
  * - sessionRefFromFile drops the POSIX-only group/other mode-bit mask check per
@@ -10,15 +9,7 @@
  * - daemonSocketPath resolves the default home directory fallback via Node's
  *   `os.homedir()` instead of an ambient POSIX home environment variable.
  *
- * Decision record (S9): the attach carrier runs in member mode only.
- * - readMemberConfig always requires MOBE_PI_MEMBER_CONFIG; an unset, missing
- *   or malformed configuration throws, so the extension refuses at load and
- *   never falls back to the daemon's legacy session protocol.
- * - processBirthIdentity (and its ps / PowerShell readers) is gone with the
- *   legacy session.register payload, its only caller; the member relay
- *   checks the peer process daemon-side.
- *
- * Both extensions answer with ONE request against the owning daemon's
+ * Each tool answers with one request against the owning daemon's
  * version-1 newline-delimited JSON IPC (the exact wire
  * `mobe.mcp.unix.UnixDaemonConnection` speaks), signed with the session's own
  * canonical actor + session ref, read from the injected environment:
@@ -34,7 +25,6 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute } from "node:path";
 
 import { connectLocalIpc } from "./pi_local_ipc.ts";
 
@@ -60,6 +50,10 @@ export class DaemonIpcError extends Error {
     this.data = data;
   }
 }
+
+export class DaemonTransportError extends Error {}
+
+const DAEMON_UNAVAILABLE = "DAEMON_UNAVAILABLE: Harness daemon is not reachable";
 
 function sessionRefFromFile(path: string): string | null {
   let descriptor: number | null = null;
@@ -102,58 +96,35 @@ export function daemonSocketPath(): string {
   return `${homedir()}/.mobe/state/daemon.sock`;
 }
 
-export interface MemberConfig {
-  member: string;
-  relay: string;
-  reportToken: string;
-  channelBuildVersion: string;
-  channelProtocolVersion: number;
-}
-
-export function readMemberConfig(): MemberConfig {
-  const path = process.env.MOBE_PI_MEMBER_CONFIG;
-  let descriptor: number | undefined;
-  try {
-    if (!path || !isAbsolute(path) || !lstatSync(path).isFile()) throw new Error();
-    descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const info = fstatSync(descriptor);
-    if (!info.isFile() || info.size > 8192) throw new Error();
-    if (process.platform !== "win32" && info.uid !== process.geteuid?.()) throw new Error();
-    const config = JSON.parse(readFileSync(descriptor, "utf8"));
-    if (!config || typeof config.member !== "string" || !config.member ||
-        typeof config.relay !== "string" || !isAbsolute(config.relay) ||
-        typeof config.reportToken !== "string" || !/^[a-f0-9]{64}$/.test(config.reportToken) ||
-        typeof config.channelBuildVersion !== "string" || !config.channelBuildVersion ||
-        !Number.isInteger(config.channelProtocolVersion) || config.channelProtocolVersion < 0) throw new Error();
-    return config;
-  } catch {
-    throw new Error("Invalid Pi member launch configuration");
-  } finally {
-    if (descriptor !== undefined) closeSync(descriptor);
-  }
-}
-
 export function callDaemon(
   method: string,
   params: Record<string, unknown>,
   mutation: boolean,
-  endpoint = daemonSocketPath(),
-  requestId = mutation ? randomUUID() : null,
 ): Promise<DaemonResult> {
   return new Promise((resolve, reject) => {
     const frame = {
       version: IPC_VERSION,
-      id: requestId,
+      id: mutation ? randomUUID() : null,
       method,
       params,
     };
-    const socket = connectLocalIpc(endpoint);
+    let socket: ReturnType<typeof connectLocalIpc>;
+    try {
+      const endpoint = daemonSocketPath();
+      socket = connectLocalIpc(endpoint);
+    } catch (error) {
+      const message = error instanceof Error && "code" in error
+        ? DAEMON_UNAVAILABLE
+        : "IPC_INVALID_ENDPOINT: invalid local daemon IPC endpoint";
+      reject(new DaemonTransportError(message));
+      return;
+    }
     let buffer = Buffer.alloc(0);
     let settled = false;
     const timer = setTimeout(() => {
       finish(() =>
         reject(
-          new Error(`IPC_TIMEOUT: timed out waiting for daemon method ${method}`),
+          new DaemonTransportError("IPC_TIMEOUT: timed out waiting for the daemon"),
         ),
       );
     }, IPC_TIMEOUT_MS);
@@ -172,7 +143,7 @@ export function callDaemon(
       if (buffer.length > IPC_MAX_BYTES) {
         finish(() =>
           reject(
-            new Error("IPC_RESPONSE_TOO_LARGE: daemon IPC response exceeded 8 MiB"),
+            new DaemonTransportError("IPC_RESPONSE_TOO_LARGE: daemon IPC response exceeded 8 MiB"),
           ),
         );
         return;
@@ -184,11 +155,11 @@ export function callDaemon(
       try {
         document = JSON.parse(line);
       } catch {
-        finish(() => reject(new Error("daemon returned invalid JSON")));
+        finish(() => reject(new DaemonTransportError("daemon returned invalid JSON")));
         return;
       }
       if (!document || document.version !== IPC_VERSION) {
-        finish(() => reject(new Error("daemon returned an invalid IPC envelope")));
+        finish(() => reject(new DaemonTransportError("daemon returned an invalid IPC envelope")));
         return;
       }
       const failure = document.error;
@@ -201,23 +172,17 @@ export function callDaemon(
       }
       const result = document.result;
       if (!result || typeof result !== "object" || Array.isArray(result)) {
-        finish(() => reject(new Error("daemon result must be an object")));
+        finish(() => reject(new DaemonTransportError("daemon result must be an object")));
         return;
       }
       finish(() => resolve(result as DaemonResult));
     });
-    socket.on("error", (error: Error) => {
-      finish(() =>
-        reject(
-          new Error(
-            `DAEMON_UNAVAILABLE: Harness daemon is not reachable (${error.message})`,
-          ),
-        ),
-      );
+    socket.on("error", () => {
+      finish(() => reject(new DaemonTransportError(DAEMON_UNAVAILABLE)));
     });
     socket.on("end", () => {
       finish(() =>
-        reject(new Error("DAEMON_DISCONNECTED: daemon closed IPC before responding")),
+        reject(new DaemonTransportError("DAEMON_DISCONNECTED: daemon closed IPC before responding")),
       );
     });
   });

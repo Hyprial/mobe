@@ -251,11 +251,11 @@ def start(
             _interactive_actor_name(name)
             _reject_claude_session_identity_args(runtime_args)
             _interactive_claude_plugin_plan()
-        elif attach_mechanism in {"extension", "app_server"}:
+        elif harness_kind == "pi" or attach_mechanism == "app_server":
             from mobe.cli.commands.agent.runtime.interactive import _announce_plugin_skips, _plugin_skip_warnings
             from mobe.cli.commands.agent.runtime import sessions
 
-            if attach_mechanism == "extension":
+            if harness_kind == "pi":
                 sessions._reject_pi_session_identity_args(runtime_args)
                 plan = sessions._interactive_pi_plugin_plan()
             else:

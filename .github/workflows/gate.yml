@@ -169,6 +169,7 @@ jobs:
           version: ${{ env.UV_VERSION }}
       - name: Structural limits
         run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_structural_limits.py
+      - run: uv run --no-project --python "${PYTHON_VERSION}" python3 -I -B scripts/ci/check_hc_old_paths.py
       - name: Signing certificate expiry (warns only)
         run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_signing_cert_expiry.py expiry
       - name: Native resident source verification
