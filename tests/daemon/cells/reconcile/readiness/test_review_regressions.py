@@ -8,12 +8,14 @@ from queue import SimpleQueue
 
 import pytest
 
-from mobe.core.domain.cells.reconcile import MemberEffectAction, MemberEffectCompletion
+from mobe.core.domain.cells.reconcile import MemberEffectAction, MemberEffectCompletion, MemberTurnSet
 from mobe.core.domain.cells.reconcile.actor import (
     INDEX_REPLAY_LIMIT, MAILBOX_CAPACITY, RECONCILE_ACTOR_GROUP, _CellReconcileHandler,
 )
 from mobe.core.domain.cells.reconcile.core import _CellReconcileCore
-from mobe.core.domain.cells.reconcile.requests import CompleteEffectCommand, FinishWorkCommand, ReconcileRequest
+from mobe.core.domain.cells.reconcile.requests import (
+    CompleteEffectCommand, FinishWorkCommand, RecheckTurnsCommand, ReconcileRequest,
+)
 from mobe.kernel import ActorEventKind, ActorState, AdmissionResult
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.reconcile.test_recovery import _NoOpenWork, _agent_cell, _complete, _facts, _readiness_probe
@@ -377,3 +379,139 @@ def test_native_finish_releases_slot_without_applying_policy_before_pending_remo
     assert effects[-1].spec is None
     _complete(coordinator, effects[-1])
     wait_until(lambda: not coordinator.snapshot(key).members)
+
+
+def _observe_removal(monkeypatch, removed):
+    applied = []
+    apply = _CellReconcileCore.apply_document
+
+    def record(core, cell, **options):
+        result = apply(core, cell, **options)
+        if cell is removed:
+            applied.append(result)
+        return result
+
+    monkeypatch.setattr(_CellReconcileCore, "apply_document", record)
+    return applied
+
+
+def _assert_removal_settles(coordinator, actor, removed, earlier, applied):
+    key = removed.cell_id
+    wait_until(lambda: coordinator._get_last_cell(key) is removed)
+    actor.ask(object(), timeout=5.0)
+    effects = coordinator._effects_port.intents
+    expected = [*earlier, (MemberEffectAction.STOP, removed.revision, False)]
+    assert [(intent.action, intent.fence.revision, intent.spec is not None) for intent in effects] == expected
+    assert len(applied) == 1 and applied[0] is not None and applied[0].effective_revision == removed.revision
+    stop = effects[-1]
+    _complete(coordinator, stop)
+    wait_until(lambda: not coordinator.snapshot(key).members)
+    actor.ask(object(), timeout=5.0)
+    assert len(effects) == len(expected) and len(applied) == 1
+    return stop
+
+
+@pytest.mark.parametrize("outcome", ["ensure-failure", "ensure-failure-full", "ensure-adopted", "policy-failure"])
+def test_native_non_stop_completion_cannot_pass_pending_removal(hosted_index, monkeypatch, outcome):
+    host, coordinator, v1, _ = hosted_index
+    key, aid = v1.cell_id, v1.binding.value
+    monkeypatch.setattr(coordinator, "_facts_port", _NoOpenWork({(aid, "w1"): _facts(aid, "w1")}))
+    assert coordinator.reconcile_cell(v1) is not None
+    effects = coordinator._effects_port.intents
+    current = v1
+    earlier = [(MemberEffectAction.ENSURE, 1, True)]
+    if outcome == "policy-failure":
+        coordinator.complete_effect(_ensure_completion(coordinator))
+        wait_until(lambda: coordinator.can_admit_work(key, "w1"))
+        current = _agent_cell(aid, cell_members={"w1": {"kind": "claude", "allow": ["Read"]}}, revision=2)
+        assert coordinator.reconcile_cell(current) is not None
+        earlier.append((MemberEffectAction.POLICY_APPLY, 2, True))
+    assert [(intent.action, intent.fence.revision, intent.spec is not None) for intent in effects] == earlier
+    pending = effects[-1]
+    assert coordinator.reconcile_cell(current, recheck=("w1",)) is not None
+    assert effects[-1] is pending and len(effects) == len(earlier)
+
+    adopted = outcome == "ensure-adopted"
+    receipt = MemberEffectCompletion(
+        pending.fence, pending.attempt_id, pending.action, adopted,
+        adopted=adopted, reported_digest="0" * 64 if adopted else None,
+    )
+    removed = _agent_cell(aid, members=(), revision=current.revision + 1)
+    actor = host.find(RECONCILE_ACTOR_GROUP, key)
+    assert actor is not None
+    marker, entered, release = _hold_mailbox(monkeypatch)
+    applied = _observe_removal(monkeypatch, removed)
+    tell, complete = type(actor).tell, _CellReconcileCore.complete_effect
+    admissions, settled = [], []
+
+    def capture(target, command, **options):
+        admission = tell(target, command, **options)
+        if isinstance(command, CompleteEffectCommand) and command.completion == receipt:
+            admissions.append(admission)
+        return admission
+
+    def track(core, completion):
+        result = complete(core, completion)
+        settled.append((completion.attempt_id, result is not None))
+        return result
+
+    monkeypatch.setattr(type(actor), "tell", capture)
+    monkeypatch.setattr(_CellReconcileCore, "complete_effect", track)
+    full = outcome == "ensure-failure-full"
+    try:
+        assert actor.tell(marker) is AdmissionResult.ACCEPTED and entered.wait(5.0)
+        _stage_member_removal(coordinator, actor, current, removed)
+        if full:
+            for _ in range(MAILBOX_CAPACITY - INDEX_REPLAY_LIMIT):
+                assert actor.tell(object()) is AdmissionResult.ACCEPTED
+        coordinator.complete_effect(receipt)
+        assert admissions == [AdmissionResult.OVERLOADED if full else AdmissionResult.ACCEPTED]
+    finally:
+        release.set()
+    stop = _assert_removal_settles(coordinator, actor, removed, earlier, applied)
+    assert admissions.count(AdmissionResult.ACCEPTED) == 1
+    assert settled == [(receipt.attempt_id, False), (stop.attempt_id, True)]
+
+
+def test_native_carrier_recheck_cannot_pass_pending_removal(hosted_index, monkeypatch):
+    host, coordinator, v1, _ = hosted_index
+    key, aid = v1.cell_id, v1.binding.value
+    facts = _NoOpenWork({(aid, "w1"): _facts(aid, "w1")})
+    turn_open = True
+    timers = []
+    monkeypatch.setattr(facts, "turns_for", lambda spec: MemberTurnSet(complete=not turn_open))
+    monkeypatch.setattr(threading.Timer, "start", lambda timer: timers.append(timer))
+    monkeypatch.setattr(coordinator, "_facts_port", facts)
+    assert coordinator.reconcile_cell(v1) is not None
+    coordinator.complete_effect(_ensure_completion(coordinator))
+    wait_until(lambda: coordinator.can_admit_work(key, "w1"))
+    v2 = _agent_cell(aid, cell_members={"w1": {"kind": "claude", "model": "opus"}}, revision=2)
+    snapshot = coordinator.reconcile_cell(v2)
+    assert snapshot is not None and snapshot.members[0].waiting_for_restart_turn
+    (timer,) = timers
+    assert len(coordinator._effects_port.intents) == 1
+
+    removed = _agent_cell(aid, members=(), revision=3)
+    actor = host.find(RECONCILE_ACTOR_GROUP, key)
+    assert actor is not None
+    marker, entered, release = _hold_mailbox(monkeypatch)
+    applied = _observe_removal(monkeypatch, removed)
+    admissions = []
+    tell = type(actor).tell
+
+    def capture(target, command, **options):
+        admission = tell(target, command, **options)
+        if isinstance(command, RecheckTurnsCommand):
+            admissions.append(admission)
+        return admission
+
+    monkeypatch.setattr(type(actor), "tell", capture)
+    try:
+        assert actor.tell(marker) is AdmissionResult.ACCEPTED and entered.wait(5.0)
+        _stage_member_removal(coordinator, actor, v2, removed)
+        turn_open = False
+        timer.function(*timer.args, **timer.kwargs)
+        assert admissions == [AdmissionResult.ACCEPTED]
+    finally:
+        release.set()
+    _assert_removal_settles(coordinator, actor, removed, [(MemberEffectAction.ENSURE, 1, True)], applied)

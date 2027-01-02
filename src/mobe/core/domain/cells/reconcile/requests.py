@@ -81,17 +81,20 @@ class FinishWorkCommand:
     index_through: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class RecheckTurnsCommand:
+    epoch: str
+    index_through: int = field(default=0, compare=False)
+
+
 def drain_index_boundary(command: object, current_epoch: str) -> int:
     if isinstance(command, FinishWorkCommand):
         return command.index_through
     if isinstance(command, CompleteEffectCommand) and command.completion.fence.epoch == current_epoch:
         return command.index_through
+    if isinstance(command, RecheckTurnsCommand) and command.epoch == current_epoch:
+        return command.index_through
     return 0
-
-
-@dataclass(frozen=True, slots=True)
-class RecheckTurnsCommand:
-    epoch: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,8 +273,7 @@ class _ActorIncarnation:
         if completion.fence.epoch != self.epoch:
             actor.tell(CompleteEffectCommand(completion))
             return
-        boundary = index_through if completion.action is MemberEffectAction.STOP else 0
-        command = CompleteEffectCommand(completion, boundary)
+        command = CompleteEffectCommand(completion, index_through)
         if self.pending_completions or actor.tell(command) is AdmissionResult.OVERLOADED:
             key = (completion.fence, completion.attempt_id, completion.action)
             self.pending_completions.setdefault(key, command)

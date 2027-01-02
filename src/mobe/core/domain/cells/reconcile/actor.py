@@ -990,9 +990,10 @@ class CellReconcileCoordinator:
             snapshot = self._snapshots[cell_id]
             if self._host is None:
                 self._publish_snapshot(cell_id, self._cores[cell_id].recheck_turns())
-            else:
-                actor = self._actors.get(cell_id)
-                if actor is not None and actor.tell(RecheckTurnsCommand(snapshot.epoch)) is not AdmissionResult.ACCEPTED:
+            elif (actor := self._actors.get(cell_id)) is not None:
+                restart = self._actor_restarts.get(cell_id)
+                command = RecheckTurnsCommand(snapshot.epoch, restart.pending_boundary if restart is not None else 0)
+                if actor.tell(command) is not AdmissionResult.ACCEPTED:
                     self._schedule_turn_recheck(cell_id, snapshot)
 
 
