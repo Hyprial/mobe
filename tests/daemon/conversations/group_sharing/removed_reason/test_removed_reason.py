@@ -67,6 +67,7 @@ def pair(golden_daemon, monkeypatch):
 def _join(pair, *, agent=False):
     pair.boot.call(ADD, conversationId=pair.cid, member="org/support/" + GUEST, idempotencyKey="join")
     if agent:
+        pair.guest.agents.get = lambda key: SimpleNamespace(uri=ADDRESS, actor="bot") if key == BOT else None
         pair.boot.call(ADD, conversationId=pair.cid, member="org/support/" + ADDRESS, idempotencyKey="agent")
     pair.source.sync()
     assert pair.cid in pair.receiver.current()
@@ -437,8 +438,9 @@ def test_a_new_device_without_this_account_still_pins_the_organization(pair, mon
         patch.setattr(exchange.seats, "scope", lambda value: "other-scope")
         assert removal.accept_snapshot(pair.guest, route, pair.cid, newer) is False
     assert pair.receiver.receive(route, pair.cid, "snapshot", lines) is True
-    assert _history(pair)["ok"] is True
     assert asked == [False]
+    assert _history(pair)["ok"] is True
+    assert asked == [False, False]
 
 
 @pytest.mark.parametrize("point", ["before-the-row-is-read", "after-the-row-is-read"])

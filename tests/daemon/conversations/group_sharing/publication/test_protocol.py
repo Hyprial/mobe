@@ -233,3 +233,66 @@ def test_authenticated_group_publication_contract_sample(shared, monkeypatch):
         return values.get(value, value)
 
     assert expand(template) == {'request': request, 'response': response}
+
+
+def test_pruning_and_expiry_preserve_the_revision_until_a_new_admission(shared, monkeypatch):
+    change(shared, True)
+    _, _, old = snapshot(shared)
+    change(shared, False)
+    receiver = shared.receiver
+    direct = receiver.channel.direct
+    for prune in (True, False):
+        if prune:
+            with monkeypatch.context() as patch:
+                patch.setattr(direct, "_current", lambda route: False)
+                receiver.sync()
+        else:
+            stamp, route, read = receiver.views[shared.cid]
+            receiver.views[shared.cid] = stamp - 60, route, read
+            receiver.sync()
+        assert shared.cid not in receiver.current()
+        shared.source.sent.clear()
+        shared.source.sync()
+        with monkeypatch.context() as patch:
+            patch.setattr(receiver.channel, "send", lambda *args: old)
+            receiver.sync()
+        assert not card(shared)["published"] and eligible(shared)[0] is None
+        shared.source.sent.clear()
+        shared.source.sync()
+        receiver.sync()
+        assert eligible(shared) == ("support", {shared.block})
+        assert not card(shared)["published"]
+
+
+def test_slow_publication_probes_yield_to_history_and_rotate_across_groups(shared, monkeypatch):
+    clock = [100.0]
+    timer = SimpleNamespace(monotonic=lambda: clock[0])
+    monkeypatch.setattr(exchange, "time", timer)
+    monkeypatch.setattr(sync, "time", timer)
+    receiver = shared.receiver
+    events = []
+    original = receiver.local
+    route = shared.route
+    read = receiver.views[shared.cid][2]
+    monkeypatch.setattr(sync.store, "blocked", lambda app, cid, join: False)
+    receiver.views.clear()
+    receiver.publications.by_group.clear()
+    receiver.publications.last_probe = None
+    for cid in ("alpha", "beta", "gamma"):
+        receiver.views[cid] = clock[0], route, read
+        receiver.publications.received(cid, route, read)
+
+    def timeout(route, cid, action, body):
+        assert action == "snapshot-v2"
+        events.append(cid)
+        clock[0] += 5
+
+    def owned():
+        events.append("local")
+        return original()
+
+    monkeypatch.setattr(receiver.channel, "send", timeout)
+    monkeypatch.setattr(receiver, "local", owned)
+    for _ in range(3):
+        receiver.sync()
+    assert events == ["local", "alpha", "local", "beta", "local", "gamma"]

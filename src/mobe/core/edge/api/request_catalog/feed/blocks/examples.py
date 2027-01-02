@@ -217,14 +217,6 @@ EXAMPLES = (
                 _page("items", [DIRECT_ITEM, RELEASE_ITEM], total=2),
             ),
             success(
-                "guest-group", "a confirmed publication in a shared root group", {"conversationId": GROUP_ID},
-                _page("items", [GUEST_ITEM], total=1),
-            ),
-            success(
-                "pending-group", "another group is awaiting publication confirmation", {"list": "all"},
-                _page("items", [DIRECT_ITEM], total=1, partial=True),
-            ),
-            success(
                 "liked",
                 "the published recap blocks alice likes",
                 {"list": "liked"},
@@ -247,6 +239,14 @@ EXAMPLES = (
                 "the published recap blocks from the release group, five a page",
                 {"list": "all", "conversationId": GROUP_ID, "limit": 5},
                 _page("items", [RELEASE_ITEM], total=1),
+            ),
+            success(
+                "guest-group", "a confirmed publication in a shared root group", {"conversationId": GROUP_ID, "org": ORG},
+                _page("items", [GUEST_ITEM], total=1),
+            ),
+            success(
+                "pending-group", "another group is awaiting publication confirmation", {"list": "all", "limit": 1},
+                _page("items", [DIRECT_ITEM], total=1, partial=True),
             ),
             empty(
                 "no-items",

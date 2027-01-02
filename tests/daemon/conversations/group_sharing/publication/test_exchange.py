@@ -91,6 +91,7 @@ def test_reader_on_the_same_device_cannot_inherit_earlier_publications(shared):
     shared.boot.advance()
     shared.boot.call(ADD, conversationId=shared.cid, member="org/support/" + ADDRESS, idempotencyKey="agent")
     change(shared, True)
+    shared.guest.agents.get = lambda key: SimpleNamespace(uri=ADDRESS, agent_id=BOT) if key == BOT else None
     guest = requests.read_for_member(shared.guest, shared.cid, GUEST)
     agent = requests.read_for_member(shared.guest, shared.cid, BOT)
     assert guest.overlays.publishes[shared.block].published
@@ -169,9 +170,9 @@ def test_an_agent_must_still_belong_to_the_receiving_device(shared):
 
     assert bot_read().overlays.publishes[shared.block].published
     shared.guest.agents.get = lambda key: SimpleNamespace(uri=ADDRESS.replace("node-b", "node-c"), agent_id=BOT)
-    assert not bot_read().overlays.publishes
+    assert _refused(bot_read).code == "CONVERSATION_NOT_MEMBER"
     shared.guest.agents.get = lambda key: None
-    assert not bot_read().overlays.publishes
+    assert _refused(bot_read).code == "CONVERSATION_NOT_MEMBER"
     assert card(shared)["published"]
 
 
@@ -186,3 +187,56 @@ def test_departure_cancel_cannot_restore_prior_publication_receipt(shared):
     assert not card(shared)["published"]
     shared.receiver.sync()
     assert card(shared)["published"]
+
+
+def test_stale_route_cannot_read_history_or_heads_before_the_next_sync(shared, monkeypatch):
+    from mobe.core.app.application.messaging.inbox_surface.groups.heads import group_heads
+
+    change(shared, True)
+    assert card(shared)["published"]
+    assert group_heads(shared.guest, GUEST)[0]
+    monkeypatch.setattr(shared.receiver.channel.direct, "_current", lambda route: False)
+    assert _refused(lambda: _history(shared)).code == "DAEMON_UNAVAILABLE"
+    assert not group_heads(shared.guest, GUEST)[0]
+    shared.receiver.publications.invalidate(shared.cid)
+    assert _refused(lambda: _history(shared)).code == "DAEMON_UNAVAILABLE"
+
+
+def test_feed_subscriber_gets_publication_only_changes_and_loss_of_freshness(shared, monkeypatch):
+    from mobe.core.app.application.messaging.subscription.hub import SubscriptionHub
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote import exchange
+    from mobe.core.app.application.messaging.inbox_surface.groups.remote.publication import sync
+
+    clock = [500.0]
+    timer = SimpleNamespace(monotonic=lambda: clock[0])
+    monkeypatch.setattr(exchange, "time", timer)
+    monkeypatch.setattr(sync, "time", timer)
+    hub = SubscriptionHub()
+    monkeypatch.setattr(shared.guest, "_subscriptions", hub)
+    with hub.open(document=None, root=None, state=shared.guest._subscription_state,
+                  authorize=lambda: None, groups=True) as sub:
+        def event():
+            assert sub._groups_dirty
+            assert sub.next_frame(lambda: False)["result"]["type"] == "groups"
+
+        assert sub.next_frame(lambda: False)["result"]["reason"] == "open"
+        change(shared, True)
+        event()
+        change(shared, False)
+        event()
+        change(shared, True)
+        event()
+        shared.receiver._peer_online(SimpleNamespace(actor=shared.route.peer["deviceId"], generation=2, sequence=1))
+        event()
+        shared.receiver.sync()
+        event()
+        clock[0] += 20
+        shared.source.sync()
+        shared.receiver.sync()
+        assert not sub._groups_dirty
+        clock[0] += 40
+        shared.source.sync()
+        clock[0] += 20
+        shared.receiver.current()
+        event()
+        assert not card(shared)["published"]

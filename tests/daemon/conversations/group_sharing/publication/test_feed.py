@@ -121,3 +121,24 @@ def test_paired_source_cannot_relabel_a_guest_post_as_local(account):
     _remove(account)
     result = call(account, 'recover')
     assert result['items'] == [] and result['state'] == 'partial'
+
+
+def test_pending_group_does_not_hide_a_paired_recovery_in_progress(account):
+    change(account, True)
+    account.receiver.publications.invalidate(account.cid)
+    queue = []
+    channel = SimpleNamespace(peers=lambda: (), stamp=lambda: "paired")
+    reads = recovery.FeedReads(account.guest, channel, allowed=lambda *args: True, submit=queue.append)
+    account.guest._owner_device_endpoint = SimpleNamespace(feed_reads=reads, close=reads.close)
+    try:
+        first = call(account, "recover")
+        assert first["state"] == "syncing" and first["total"] is None
+        queue.pop()()
+        second = call(account, "recover", ticket=first["ticket"])
+        assert second["state"] == "partial" and second["total"] is None
+        account.receiver.sync()
+        final = call(account, "recover", ticket=first["ticket"])
+        assert final["state"] == "complete" and final["total"] == 1
+        assert not queue
+    finally:
+        reads.close()

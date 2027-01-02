@@ -81,3 +81,99 @@ it('discards a late clipboard failure after changing accounts even with the same
   await gate.open();
   expect(view.current().model.shareDialog).toBeNull();
 });
+
+it('forgets an expired publication, its share and pending replies before the same id returns', async () => {
+  const first = holdBack();
+  const second = holdBack();
+  let loads = 0;
+  let visible = true;
+  vi.useFakeTimers();
+  try {
+    const view = await renderFeed({ selection, wrap: base => ({
+      ...base,
+      recover: async () => {
+        const page = await base.list({ list: 'all' });
+        if (page.status !== 'ok') return page;
+        return { status: 'ok', value: { ...page.value, state: 'complete', ticket: 'live',
+          items: visible ? page.value.items : [] } };
+      },
+      replies: async request => {
+        await (++loads === 1 ? first : second).gate;
+        return base.replies(request);
+      },
+    }) }, { draftOwner: 'member' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    act(() => {
+      view.current().actions.onToggleReplies?.(RELEASE_KEY);
+      view.current().actions.onShare?.(RELEASE_KEY);
+    });
+    expect(view.current().model.shareDialog?.link).toBe(RELEASE_REF);
+    visible = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(view.current().model.cards).toHaveLength(0);
+    visible = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(view.current().model.shareDialog).toBeNull();
+    expect(view.current().model.cards[0].replies).toBeNull();
+    act(() => view.current().actions.onToggleReplies?.(RELEASE_KEY));
+    vi.useRealTimers();
+    await first.open();
+    expect(view.current().model.cards[0].replies?.status).toBe('loading');
+    await second.open();
+    expect(view.current().model.cards[0].replies?.status).toBe('ready');
+    view.hook.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('preserves paired results while asking for a new ticket and follows that ticket until completion', async () => {
+  vi.useFakeTimers();
+  try {
+    const tickets: (string | undefined)[] = [];
+    const view = await renderFeed({ wrap: base => ({
+      ...base,
+      recover: async params => {
+        tickets.push(params.ticket);
+        const page = await base.list({ list: 'all' });
+        if (page.status !== 'ok') return page;
+        const syncing = tickets.length === 2;
+        const items = syncing ? [] : page.value.items.map(item => ({ ...item, remoteOnly: true }));
+        return { status: 'ok', value: { items, ticket: tickets.length === 1 ? 'first' : 'second',
+          state: syncing ? 'syncing' : 'partial', total: null, nextCursor: null } };
+      },
+    }) }, { draftOwner: 'member' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(view.current().model.cards).toHaveLength(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(view.current().model.cards).toHaveLength(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+    expect(tickets).toEqual([undefined, undefined, 'second']);
+    expect(view.current().model.cards).toHaveLength(2);
+    view.hook.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('rechecks a complete empty list when push and device recovery are unavailable', async () => {
+  vi.useFakeTimers();
+  try {
+    let count = 0;
+    const view = await renderFeed({ selection, wrap: base => ({
+      ...base,
+      list: async params => ++count === 1
+        ? { status: 'ok', value: { items: [], total: 0, nextCursor: null } } : base.list(params),
+    }) });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(view.current().model.status).toBe('empty');
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(view.current().model.cards[0]?.blockKey).toBe(RELEASE_KEY);
+    act(() => view.current().actions.onShare?.(RELEASE_KEY));
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(view.current().model.shareDialog?.link).toBe(RELEASE_REF);
+    view.hook.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});

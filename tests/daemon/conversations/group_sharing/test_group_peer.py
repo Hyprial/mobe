@@ -521,6 +521,7 @@ def test_rejoining_reader_does_not_inherit_same_device_history(golden_daemon, mo
     boot, cid = _setup(golden_daemon, monkeypatch)
     first, second, _, _ = _pair(boot, monkeypatch)
     guest = second.app
+    guest.agents.get = lambda key: SimpleNamespace(uri=ADDRESS, actor="bot") if key == BOT else None
     reader = "user:guest"
     guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author=reader, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=module_actor_host_registry)))
     guest._direct_messages = SimpleNamespace(groups=second)

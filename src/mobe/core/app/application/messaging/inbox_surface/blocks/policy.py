@@ -35,7 +35,7 @@ from mobe.kernel import (
 )
 
 from ...subscription import notify_history
-from ..groups import member_id_of, owner_member_id, read_group_for_blocks, write_refused
+from ..groups import member_id_of, owner_member_id, publication_changed, read_group_for_blocks, write_refused
 from ..history import conversation_authority, conversation_subject, direct_block_sources
 
 _B32 = frozenset("abcdefghijklmnopqrstuvwxyz234567")
@@ -165,9 +165,8 @@ def mutate_overlay(
     except (RecordUnavailable, StorageError) as error:
         raise write_refused(error, _block_unavailable()) from None
     notify_history(app, conversation_id, reset=True)
-    exchange = getattr(getattr(app, "_direct_messages", None), "groups", None)
-    if exchange is not None and is_group_id_segment(conversation_id):
-        exchange.changed.set()
+    if is_group_id_segment(conversation_id):
+        publication_changed(app)
 
 
 def read_overlays(app: Any, conversation_id: str) -> BlockOverlays:

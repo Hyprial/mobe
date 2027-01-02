@@ -8,7 +8,7 @@ import { admissionStatus, expectedRoster, verifyDenial, verifyReceipt, verifyRos
 import { admission, history, until } from './paired-session.mjs';
 import { openList } from './post-room.mjs';
 import { beforeRemoval, follow, removedChat, withReaderChat } from './reader-actions.mjs';
-import { sameSource } from './reader-evidence.mjs';
+import { readerReload, sameSource } from './reader-evidence.mjs';
 import { operator, source } from './reader-identity.mjs';
 
 const [writerRoot, readerRoot, conversationId, blockId, org, mode] = process.argv.slice(2);
@@ -59,6 +59,34 @@ async function remove({ writer, reader, original }) {
   assert.ok(removed);
 }
 
+async function reopenFeed(page) {
+  const origin = new URL(page.url()).origin;
+  const reads = new WeakMap();
+  const [response] = await Promise.all([
+    page.waitForResponse(async response => {
+      const request = response.request();
+      const url = new URL(response.url());
+      const method = url.pathname.split('/').at(-1);
+      if (url.origin !== origin || request.method() !== 'POST' ||
+          !['feed.blocks.recover', 'feed.blocks.list'].includes(method)) return false;
+      const state = readerReload(conversationId, org, {
+        method, main: request.frame() === page.mainFrame(), params: request.postDataJSON(),
+        status: response.status(), body: await response.json().catch(() => null),
+      });
+      if (state === null) return false;
+      reads.set(response, state);
+      return true;
+    }),
+    openList(page),
+  ]);
+  const feed = feedPage(page);
+  await feed.waitFor();
+  const state = reads.get(response);
+  if (state === 'list') await feed.locator('.feed-list').waitFor();
+  else if (state === 'local') await feed.getByRole('status').getByText('当前仅显示本机动态。', { exact: true }).waitFor();
+  else await feed.getByText(/^(暂无动态|还没有动态。)$/).waitFor();
+}
+
 async function hidden(lab) {
   const { writer, reader, post, page, parent, answer, link } = lab;
   const refused = request => verifyDenial(request, conversationId, 'removed');
@@ -92,10 +120,7 @@ async function hidden(lab) {
   await absent();
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.locator(CONNECTED_READY).waitFor();
-  await openList(page);
-  const feed = feedPage(page);
-  await feed.waitFor();
-  await feed.locator('.feed-list').or(feed.getByText(/^(暂无动态|还没有动态。)$/)).first().waitFor();
+  await reopenFeed(page);
   await absent();
   if (mode === 'link') await follow(page, post, link, false);
   await absent();

@@ -5,7 +5,7 @@ import { render } from '@testing-library/react';
 import { ToastHost } from '../../../src/components/ToastHost.tsx';
 import { sameSource, applyReaderEvidence, flashCount, readInterval, selectedGroup,
   observedFlashes, unreadPageIds, oldNoticeEvidence, chatCleared, reloadEntry, reloadRead,
-  reloadDirectory, reopenedState, freshNoticeResult, noticeRead, noticeSurface } from './reader-evidence.mjs';
+  readerReload, reloadDirectory, reopenedState, freshNoticeResult, noticeRead, noticeSurface } from './reader-evidence.mjs';
 
 const animation = { frames: ['0', '0.45', '0.45', '0'], repeats: 2, active: true, duration: 600,
   target: true, finished: true, offsets: [0, .4, .6, 1] };
@@ -431,5 +431,23 @@ test('lost read access cannot prove the separate restriction on replying', async
   for (const mode of ['comment', 'retry']) {
     assert.deepEqual(await status({ ...complete, mode }, mode), { recovery: 'blocked' });
     assert.deepEqual(await status({ ...complete, mode, removed: false }, mode), { recovery: 'fail' });
+  }
+});
+
+test('reloaded reader needs a final response with no removed group content and matching notice', () => {
+  const page = { method: 'feed.blocks.recover', status: 200, main: true, params: { org: 'support', limit: 20 },
+    body: { ok: true, result: { state: 'unpaired', ticket: 'read', items: [], nextCursor: null } } };
+  const result = page.body.result;
+  const changed = update => ({ ...page, body: { ok: true, result: { ...result, ...update } } });
+  assert.equal(readerReload('g', 'support', page), 'local');
+  assert.equal(readerReload('g', 'support', changed({ state: 'complete' })), 'empty');
+  assert.equal(readerReload('g', 'support', changed({ items: [{ conversationId: 'other', blockId: 'ok' }] })), 'list');
+  for (const invalid of [null, { ...page, status: 503 }, { ...page, main: false }, { ...page, body: { ok: false, result } },
+    { ...page, params: { org: 'other' } }, { ...page, params: { tag: 'narrow' } }, { ...page, params: { cursor: 'later' } },
+    { ...page, params: { conversationId: 'other' } }, { ...page, params: { list: 'saved' } },
+    changed({ state: 'partial' }), changed({ state: 'syncing' }), changed({ ticket: '' }),
+    changed({ items: [{ conversationId: 'g', blockId: 'old' }] }), changed({ items: [null] }),
+    changed({ nextCursor: 'more' }), changed({ items: null })]) {
+    assert.equal(readerReload('g', 'support', invalid), null);
   }
 });

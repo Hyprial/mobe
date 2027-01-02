@@ -193,6 +193,8 @@ def _viewer_read(app: Any, log: GroupLog, cid: str, viewer: str | None, *, compl
         exchange = getattr(log, "exchange", None)
         if read.projected_joins is not None and getattr(exchange, "publications", None) is not None:
             read = exchange.publications.for_reader(cid, read, viewer)
+            if read is None:
+                raise _unavailable()
         return read, state
     except DaemonRequestError as error:
         if error.code != ipc_errors.CONVERSATION_NOT_FOUND or viewer != owner_member_id(app):
@@ -432,11 +434,18 @@ def _detail(group_id: str, read: GroupRead, member: GroupMember, can_manage: boo
             "self": member.member_id, "canManageMembers": can_manage}
 
 
+def publication_changed(app: Any) -> None:
+    """Schedule a shared root refresh after the local document commit."""
+    exchange = getattr(group_log(app), "exchange", None)
+    if exchange is not None:
+        exchange.changed.set()
+
+
 def has_remote_membership(app: Any, cid: str) -> bool:
     """A paired device may never fill in a guest group, including a past admission."""
     from .remote.leave import store
 
-    exchange = getattr(getattr(app, "_direct_messages", None), "groups", None)
+    exchange = getattr(group_log(app), "exchange", None)
     if exchange is not None and cid in exchange.current():
         return True
     if not getattr(app, "state_dir", None):

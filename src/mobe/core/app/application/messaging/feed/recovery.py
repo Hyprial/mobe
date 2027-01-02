@@ -284,7 +284,7 @@ def recover(app, params, origin):
     read = reads.request(params.get("ticket")) if reads else _Read("local", "unpaired")
     local, partial, admissions = _local(service, identity, origin)
     result, state = _merge(service, local, read, reader)
-    if partial:
+    if partial and state != "syncing":
         state = "partial"
     rows = [
         row for row in result.values()

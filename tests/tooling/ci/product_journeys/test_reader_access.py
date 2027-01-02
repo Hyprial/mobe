@@ -44,3 +44,29 @@ def test_access_requires_matching_browser_receipt(feed, monkeypatch, mode, verif
     assert result["hidden"] is None
     report.update(mode="unrelated")
     assert feed.reader_check(lab, "group", "post", mode, samples)["stage"] == "waiting-for-shared-post"
+
+
+@pytest.mark.parametrize('partial,listed,published,error,wait', [
+    (True, False, False, 'DAEMON_UNAVAILABLE', True),
+    (False, False, False, 'DAEMON_UNAVAILABLE', False),
+    (True, True, False, 'DAEMON_UNAVAILABLE', False),
+    (True, False, True, 'DAEMON_UNAVAILABLE', False),
+    (True, False, False, 'IPC_TIMEOUT', False),
+    (True, False, False, 'CONVERSATION_NOT_MEMBER', False),
+])
+def test_wait_only_for_an_unconfirmed_publication(feed, partial, listed, published, error, wait):
+    user = {'conversationId': 'g1', 'from': 'user:member'}
+    item = {'conversationId': 'g1', 'blockId': 'post', 'message': 'original'}
+
+    def request(method, params):
+        if method == 'feed.blocks.list':
+            return {'partial': partial, 'items': [item] if listed else []}
+        assert method == 'feed.blocks.get' and params == {**user, 'blockId': 'post'}
+        raise feed.ScenarioFailure(f'{method}: {error}')
+
+    daemon = SimpleNamespace(request=request)
+    if wait:
+        assert feed.visible_publication(daemon, user, 'post', 'original', published) is False
+    else:
+        with pytest.raises(feed.ScenarioFailure, match=error):
+            feed.visible_publication(daemon, user, 'post', 'original', published)

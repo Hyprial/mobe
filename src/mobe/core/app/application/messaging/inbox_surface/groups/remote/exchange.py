@@ -20,7 +20,7 @@ from mobe.core.domain.messaging.interface import (
 )
 from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, message_limits, parse_agent_uri
 
-from ....subscription import notify_history
+from ....subscription import notify_history, notify_publication
 from ..requests import EVENT_MEMBER_ADDED, EVENT_MEMBER_REMOVED
 from . import seats
 from .channel import FAILURES, GroupChannel, PostTooLarge
@@ -200,7 +200,7 @@ class GroupExchange:
             for cid in affected:
                 self.publications.invalidate(cid)
         for cid in affected:
-            notify_history(self.app, cid, reset=True)
+            notify_publication(self.app, cid)
         self.changed.set()
 
     def close(self):
@@ -212,6 +212,7 @@ class GroupExchange:
             removed = tuple(self.views)
             self.views.clear()
             self.publications.by_group.clear()
+            self.publications.inactive.clear()
         for cid in removed:
             notify_history(self.app, cid, reset=True, membership=True)
         self.channel.close()
@@ -241,7 +242,7 @@ class GroupExchange:
                 if self.views.get(cid) is not view:
                     continue
                 del self.views[cid]
-                self.publications.forget(cid)
+                self.publications.suspend(cid)
             notify_history(self.app, cid, reset=True, membership=True)
 
     def sync(self):
@@ -251,7 +252,11 @@ class GroupExchange:
                 self.departures.one(self)
             except FAILURES as error:
                 self._delayed(type(error).__name__)
-        self.publications.sync()
+        self._sync_owned()
+        if not self.stop.is_set():
+            self.publications.sync()
+
+    def _sync_owned(self):
         log = self.local()
         groups = []
         for cid in log.groups():
@@ -338,11 +343,11 @@ class GroupExchange:
             expired = [cid for cid, view in self.views.items() if now - view[0] >= 60]
             for cid in expired:
                 del self.views[cid]
-                self.publications.forget(cid)
+                self.publications.suspend(cid)
             hidden = self.publications.expire(now)
             views = dict(self.views)
         for cid in hidden:
-            notify_history(self.app, cid, reset=True)
+            notify_publication(self.app, cid)
         for cid in expired:
             notify_history(self.app, cid, reset=True, membership=True)
         return views
@@ -426,7 +431,9 @@ class GroupExchange:
                     return False
                 self.views[cid] = time.monotonic(), route, read
                 self.reconnects.setdefault(route.peer["deviceId"], (-1, -1))
-                self.publications.received(cid, route, read)
+                hidden = self.publications.received(cid, route, read)
+        if hidden:
+            notify_publication(self.app, cid)
         if accepted is removal.ACCESS_RESTORED:
             from .leave.progress import notify
 
@@ -519,19 +526,22 @@ class SharedLog(GroupLog):
         if remote and not read.pending and read.state.created_by is None:
             from .leave import store
 
-            view = remote[2]
-            reader = _owner(self.exchange.app)
-            join = dict(view.projected_joins or ()).get(reader)
+            stamp, route, view = remote
+            publications = self.exchange.publications
             try:
-                blocked = join and store.blocked(self.exchange.app, group_id, join)
+                if not publications.current_route(route, view):
+                    raise RecordUnavailable("group-route")
+                allowed = tuple((reader, join) for reader, join in view.projected_joins or ()
+                                if publications.current_member(group_id, view, reader, join))
             except store.Unavailable as error:
                 raise RecordUnavailable("group-membership-store") from error
-            if blocked:
-                allowed = tuple(item for item in view.projected_joins if item[0] != reader)
-                if not allowed:
+            except FAILURES as error:
+                raise RecordUnavailable("group-route") from error
+            with self.exchange.lock:
+                if self.exchange.views.get(group_id) is not remote or time.monotonic() - stamp >= 60:
                     return read
-                return replace(view, projected_joins=allowed)
-            return view
+            if allowed:
+                return view if allowed == view.projected_joins else replace(view, projected_joins=allowed)
         return read
 
     def append(self, group_id, entries, *, feed_block_id=None, member_snapshot=None):

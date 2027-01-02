@@ -1,13 +1,16 @@
 """Reader-specific publication state. Its lifetime is independent of group heartbeat renewals."""
 
+from bisect import bisect_right
+from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 import time
+from typing import Any
 from uuid import uuid4
 
 from mobe.core.runtime.ports import StorageError
 from mobe.kernel import canonical_user_uri, parse_agent_uri
 
-from .....subscription import notify_history
+from .....subscription import notify_publication
 from .. import seats
 from ..channel import FAILURES
 from ..leave import store
@@ -17,7 +20,8 @@ from . import projection
 @dataclass
 class Confirmation:
     scope: dict
-    records: dict[str, projection.Publication] = field(default_factory=dict)
+    records: dict[str, Any] = field(default_factory=dict)
+    epoch: str = ""
     confirmed: float | None = None
     due: float = 0
     querying: bool = False
@@ -47,9 +51,22 @@ class PublicationSync:
     def __init__(self, exchange):
         self.exchange = exchange
         self.by_group = {}
+        self.inactive = OrderedDict()
+        self.last_probe = None
 
     def forget(self, cid):
         self.by_group.pop(cid, None)
+        self.inactive.pop(cid, None)
+
+    def suspend(self, cid):
+        """Preserve only revision metadata across a transient loss of route or history."""
+        readers = self.by_group.pop(cid, {})
+        retained = {key: Confirmation(item.scope, item.records, item.epoch)
+                    for key, item in readers.items() if item.records}
+        if retained:
+            self.inactive[cid] = retained
+            while len(self.inactive) > 256:
+                self.inactive.popitem(last=False)
 
     def invalidate(self, cid, reader=None):
         """Fence responses in flight without losing this admission's revision history."""
@@ -57,27 +74,31 @@ class PublicationSync:
             current = self.by_group.get(cid, {})
             for key, item in current.items():
                 if reader is None or key == reader:
-                    current[key] = Confirmation(item.scope, item.records)
+                    current[key] = Confirmation(item.scope, item.records, item.epoch)
 
     def received(self, cid, route, read):
-        previous = self.by_group.get(cid, {})
+        previous = self.by_group.get(cid) or self.inactive.pop(cid, {})
+        epoch = projection.epoch(read, route)
         current = {}
+        changed = False
         for reader, join in read.projected_joins or ():
             scope = projection.request(read, route, reader, join)
             item = previous.get(reader)
-            if item is None:
-                item = Confirmation(scope)
+            if item is None or item.epoch != epoch:
+                item = Confirmation(scope, epoch=epoch)
             elif item.scope != scope:
                 same_admission = {**item.scope, 'routePin': route.pin} == scope
-                item = Confirmation(scope, item.records if same_admission else {})
+                item = Confirmation(scope, item.records if same_admission else {}, epoch)
             else:
                 item.due = 0
-                matches = projection.overlays(read, item.records).publishes
+                matches = read.publication_overlays(item.records).publishes
                 if len(matches) != len(item.records):
-                    item.hide()
+                    changed |= item.hide()
             current[reader] = item
         self.by_group[cid] = current
         self.exchange.changed.set()
+        return changed or any(item.confirmed is not None and current.get(key) is not item
+                              for key, item in previous.items())
 
     def expire(self, now):
         expired = set()
@@ -88,38 +109,52 @@ class PublicationSync:
                     expired.add(cid)
         return expired
 
-    def _current(self, cid, route, read, reader):
+    def current_route(self, route, read):
         app = self.exchange.app
-        if (route.local.get('owner') != app.owner or route.local.get('deviceId') != app.node_id
-                or read.member_scope != seats.scope(route) or not seats.authority_matches(read, route, receiving=True)
-                or not self.exchange.channel.direct._current(route) or not seats.owns(app, route, route.peer['owner'])):
-            return False
-        placement = getattr(app, '_conversation_placement', None)
-        if placement is None:
-            return False
-        directory = placement.org_spaces().get(route.org)
-        if directory is None or directory.space_id != route.view['spaceId']:
-            return False
-        join = dict(read.projected_joins or ()).get(reader)
+        return (route.local.get("owner") == app.owner and route.local.get("deviceId") == app.node_id
+                and read.member_scope == seats.scope(route) and seats.authority_matches(read, route, receiving=True)
+                and self.exchange.channel.direct._current(route) and seats.owns(app, route, route.peer["owner"]))
+
+    def current_member(self, cid, read, reader, join):
+        app = self.exchange.app
         if not join or dict(read.state.join_ids).get(reader) != join:
             return False
         if reader == canonical_user_uri(app.owner):
-            return route.local['uid'] == app.trusted_owner_uid() and not store.blocked(app, cid, join)
+            return not store.blocked(app, cid, join)
         member = read.state.member(reader)
         agent = app.agents.get(reader)
         return bool(member and agent and str(agent.uri) == member.address
-                    and parse_agent_uri(member.address or '') == (app.owner, app.node_id, reader))
+                    and parse_agent_uri(member.address or "") == (app.owner, app.node_id, reader))
+
+    def _directory(self, route):
+        app = self.exchange.app
+        placement = getattr(app, "_conversation_placement", None)
+        if placement is None or route.local["uid"] != app.trusted_owner_uid():
+            return False
+        directory = placement.org_spaces().get(route.org)
+        return directory is not None and directory.space_id == route.view["spaceId"]
+
+    def _current(self, cid, route, read, reader):
+        join = dict(read.projected_joins or ()).get(reader)
+        return (self.current_route(route, read) and self.current_member(cid, read, reader, join)
+                and self._directory(route))
 
     def sync(self):
         exchange = self.exchange
-        for cid, view in exchange.current().items():
-            for reader, _ in view[2].projected_joins or ():
-                if exchange.stop.is_set():
-                    return
-                try:
-                    self._probe(cid, view, reader)
-                except (StorageError, *FAILURES) as error:
-                    exchange._delayed(type(error).__name__)
+        views = exchange.current()
+        keys = sorted((cid, reader) for cid, view in views.items() for reader, _ in view[2].projected_joins or ())
+        start = bisect_right(keys, self.last_probe) if self.last_probe else 0
+        deadline = time.monotonic() + 5
+        for cid, reader in keys[start:] + keys[:start]:
+            if exchange.stop.is_set() or time.monotonic() >= deadline:
+                break
+            self.last_probe = cid, reader
+            try:
+                self._probe(cid, views[cid], reader)
+            except (StorageError, *FAILURES) as error:
+                exchange._delayed(type(error).__name__)
+        if time.monotonic() >= deadline:
+            exchange.current()
 
     def _probe(self, cid, view, reader):
         exchange = self.exchange
@@ -136,7 +171,7 @@ class PublicationSync:
                 with exchange.lock:
                     changed = item.hide()
                 if changed:
-                    notify_history(exchange.app, cid, reset=True)
+                    notify_publication(exchange.app, cid)
                 return
             reply = exchange.channel.send(route, cid, 'snapshot-v2', item.scope)
             if not reply or not self._current(cid, route, read, reader):
@@ -148,30 +183,32 @@ class PublicationSync:
                     return
                 changed = item.install(records, time.monotonic())
             if changed:
-                notify_history(exchange.app, cid, reset=True)
+                notify_publication(exchange.app, cid)
         finally:
             with exchange.lock:
                 item.querying = False
 
     def for_reader(self, cid, read, reader):
+        """The shared log has checked membership. Refuse a view replaced during that read."""
         exchange = self.exchange
         with exchange.lock:
             view = exchange.views.get(cid)
+            if not view or view[2].entries is not read.entries:
+                return None
             item = self.by_group.get(cid, {}).get(reader)
-            if not view or not item or item.confirmed is None or read.entries is not view[2].entries:
+            if item is None or item.confirmed is None:
                 return read
         try:
-            current = self._current(cid, view[1], read, reader)
+            current = self._directory(view[1])
         except (StorageError, *FAILURES):
             current = False
         with exchange.lock:
             now = time.monotonic()
-            if (not current or exchange.views.get(cid) is not view or item.confirmed is None
-                    or now - item.confirmed >= 60 or now - view[0] >= 60
+            if exchange.views.get(cid) is not view or now - view[0] >= 60:
+                return None
+            if (not current or item.confirmed is None or now - item.confirmed >= 60
                     or self.by_group.get(cid, {}).get(reader) is not item):
-                if not current:
-                    item.hide()
                 return read
             records = item.records
             origin = view[1].org, item.version
-        return replace(read, overlays=projection.overlays(read, records), publication_origin=origin)
+        return replace(read, overlays=read.publication_overlays(records), publication_origin=origin)

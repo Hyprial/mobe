@@ -140,6 +140,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   const [pending, setPending] = useState<ReadonlyMap<string, { like: boolean; save: boolean; unpublish: boolean }>>(new Map());
   const [dialog, setShareDialog] = useState<{ blockKey: string; link: string } | null>(null);
   const shareDialog = dialog && state.items.some(item => feedBlockKey(item) === dialog.blockKey) ? dialog : null;
+  const shareRequest = useRef<FeedItem | null>(null);
   const [copiedBlockKey, setCopiedBlockKey] = useState<string | null>(null);
   const [targetedBlockKey, setTargetedBlockKey] = useState<string | null>(null);
   const [focused, setFocused] = useState(windowFocused);
@@ -195,6 +196,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     generation.current += 1;
     setState(LOADING);
     setLoadedKey(listKey);
+    shareRequest.current = null;
     setShareDialog(null);
     setCopiedBlockKey(null);
     setTargetedBlockKey(null);
@@ -214,8 +216,10 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       const query = { org: params.org, tag: params.tag, conversationId: params.conversationId, limit: params.limit };
       let timer: ReturnType<typeof setTimeout> | undefined;
       let failures = 0;
+      let pairedUntil = 0;
       const update = async (ticket?: string): Promise<void> => {
-        const outcome = await recover({ ...query, ...(ticket ? { ticket } : {}) });
+        const limit = Math.min(100, Math.max(query.limit ?? 20, stateRef.current.items.length));
+        const outcome = await recover({ ...query, limit, ...(ticket ? { ticket } : {}) });
         if (!live) return;
         if (outcome.status !== 'ok') {
           setState({ ...LOADING, ...failedRead(outcome) });
@@ -223,11 +227,15 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
         }
         const { items, nextCursor, total, state: recovery, ticket: current } = outcome.value;
         const pendingRead = recovery === 'syncing';
-        if (!pendingRead || ticket === undefined) {
-          generation.current += 1;
-          setState({ ...LOADING, status: items.length === 0 ? 'empty' : 'ready', items, recovery, ticket: current,
-            nextCursor: pendingRead ? null : nextCursor, total });
-        }
+        if (!pendingRead) pairedUntil = Date.now() + 25000;
+        const present = new Set(items.map(feedBlockKey));
+        const paired = pendingRead && Date.now() < pairedUntil
+          ? stateRef.current.items.filter(item => item.remoteOnly && !isGroupProjection(item) && !present.has(feedBlockKey(item)))
+          : [];
+        const shown = paired.length ? [...items, ...paired].sort((a, b) => b.publishedAtMs - a.publishedAtMs) : items;
+        generation.current += 1;
+        setState({ ...LOADING, status: shown.length === 0 ? 'empty' : 'ready', items: shown, recovery, ticket: current,
+          nextCursor: pendingRead ? null : nextCursor, total });
         if (recovery === 'partial') failures += 1;
         else if (recovery === 'complete') failures = 0;
         const delay = pendingRead ? 450 : recovery === 'partial' ? Math.min(30000, 2500 * 2 ** failures) : 15000;
@@ -251,10 +259,36 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   }, [feed, key, viewedOrg, listKey, reload, failedRead, recover, readRelated]);
 
   useEffect(() => {
-    if (state.ticket || !feed || (state.recovery !== 'partial' && !state.items.some(isGroupProjection))) return undefined;
-    const timer = setTimeout(() => setReload(value => value + 1), state.recovery === 'partial' ? 5000 : 15000);
-    return () => clearTimeout(timer);
-  }, [feed, state.items, state.recovery, state.ticket]);
+    if (!feed || state.ticket || state.loadingMore || (state.status !== 'ready' && state.status !== 'empty')) return;
+    if (input.watchGroupList && state.recovery !== 'partial' && !state.items.some(isGroupProjection)) return;
+    let live = true;
+    const refresh = async () => {
+      const params = feedListParams(route.filter, viewedOrg);
+      const limit = Math.min(100, Math.max(20, state.items.length, state.related.length));
+      if (!params) {
+        const outcome = await feed.related({ limit, org: viewedOrg ?? undefined });
+        if (!live) return;
+        if (outcome.status !== 'ok') {
+          setState({ ...LOADING, ...failedRead(outcome) });
+          return;
+        }
+        const { items, nextCursor } = outcome.value;
+        setState({ ...LOADING, status: items.length ? 'ready' : 'empty', related: items, nextCursor });
+        return;
+      }
+      const outcome = await feed.list({ ...params, limit });
+      if (!live) return;
+      if (outcome.status !== 'ok') {
+        setState({ ...LOADING, ...failedRead(outcome) });
+        return;
+      }
+      const { items, nextCursor, total, partial } = outcome.value;
+      setState({ ...LOADING, status: items.length ? 'ready' : 'empty', items, nextCursor,
+        total: partial ? null : total, recovery: partial ? 'partial' : undefined });
+    };
+    const timer = setTimeout(() => void refresh(), state.recovery === 'partial' ? 5000 : 15000);
+    return () => { live = false; clearTimeout(timer); };
+  }, [feed, input.watchGroupList, route.filter, viewedOrg, failedRead, loaded, listKey]);
 
   const loadMore = useCallback(() => {
     const current = stateRef.current;
@@ -617,6 +651,20 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     onSent: (block) => { void reread(block); },
   });
 
+  const groups = useRef(new Map<string, FeedItem>());
+  useEffect(() => {
+    const visible = new Map(state.items.filter(isGroupProjection).map(item => [feedBlockKey(item), item]));
+    for (const [id, old] of groups.current) {
+      const item = visible.get(id);
+      if (item && item.publishedAtMs === old.publishedAtMs && item.publishedBy.id === old.publishedBy.id) continue;
+      if (shareRequest.current && feedBlockKey(shareRequest.current) === id) shareRequest.current = null;
+      setShareDialog(current => current?.blockKey === id ? null : current);
+      setCopiedBlockKey(current => current === id ? null : current);
+      reply.discard(id);
+    }
+    groups.current = visible;
+  }, [state.items, reply.discard]);
+
   const avatarKeys = useMemo(
     () => feedAvatarKeys(state.items, reply.allReplies, state.related),
     [state.items, state.related, reply.allReplies],
@@ -627,7 +675,8 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
     if (!item || (item.remoteOnly && !isGroupProjection(item))) return;
     const view = viewKey.current;
-    const current = () => mounted.current && viewKey.current === view
+    shareRequest.current = item;
+    const current = () => mounted.current && shareRequest.current === item && viewKey.current === view
       && stateRef.current.items.some(entry => feedBlockKey(entry) === blockKey && entry.ref === item.ref);
     const open = () => setShareDialog({ blockKey, link: item.ref });
     if (!clipboard) {
@@ -643,8 +692,9 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   const copyShareLink = useCallback(() => {
     const dialog = shareDialog;
     if (!dialog || !clipboard) return;
+    const request = shareRequest.current;
     clipboard.writeText(dialog.link).then(() => {
-      if (!mounted.current) return;
+      if (!mounted.current || shareRequest.current !== request) return;
       setShareDialog(null);
       setCopiedBlockKey(dialog.blockKey);
     }, () => {});

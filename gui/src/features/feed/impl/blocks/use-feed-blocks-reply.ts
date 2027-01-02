@@ -72,6 +72,7 @@ export interface FeedReplyController {
   readonly allReplies: readonly FeedReply[];
   readonly toggle: (block: FeedBlockRef) => void;
   readonly retry: (blockKey: string) => void;
+  readonly discard: (blockKey: string) => void;
   readonly open: (block: FeedBlockRef, replyTo: ReplyTarget | null) => void;
   readonly replyTo: (blockKey: string, target: ReplyTarget | null) => void;
   readonly setDraft: (blockKey: string, text: string) => void;
@@ -144,6 +145,10 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     });
   }, []);
 
+  const discard = useCallback((blockKey: string) => {
+    update(blockKey, () => null);
+  }, [update]);
+
   const load = useCallback(async (block: FeedBlockRef) => {
     if (!feed) return;
     const blockKey = feedBlockKey(block);
@@ -151,12 +156,15 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     if (!mounted.current || activeScope.current !== accessScope) return;
     if (outcome.status === 'method-refused') {
       notifyUnavailable('评论', { source: outcome.source, code: outcome.code });
-      update(blockKey, (thread) => ({ ...thread, status: 'error', refused: true }));
+      update(blockKey, thread => thread.block === block ? { ...thread, status: 'error', refused: true } : thread);
       return;
     }
-    update(blockKey, (thread) => (outcome.status === 'ok'
-      ? { ...thread, status: 'ready', replies: outcome.value.replies }
-      : { ...thread, status: 'error' }));
+    update(blockKey, thread => {
+      if (thread.block !== block) return thread;
+      return outcome.status === 'ok'
+        ? { ...thread, status: 'ready', replies: outcome.value.replies }
+        : { ...thread, status: 'error' };
+    });
   }, [accessScope, feed, notifyUnavailable, update]);
 
   const open = useCallback((block: FeedBlockRef, replyTo: ReplyTarget | null) => {
@@ -230,7 +238,7 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
       if (outcome.status === 'accepted') {
         update(blockKey, (current) => ({ ...current, composer: EMPTY_COMPOSER }));
         toast(sentToast(target));
-        void load(block);
+        void load(thread.block);
         onSent(block);
         return;
       }
@@ -258,5 +266,5 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
 
   const allReplies = [...threads.values()].flatMap((thread) => thread.replies);
 
-  return { threads, repliesFor, allReplies, toggle, retry, open, replyTo, setDraft, submit };
+  return { threads, repliesFor, allReplies, toggle, retry, discard, open, replyTo, setDraft, submit };
 }

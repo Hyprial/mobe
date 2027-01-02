@@ -52,6 +52,23 @@ def reader_check(scenario, group, message_id, access, samples):
     return {**result, "samples": samples}
 
 
+def visible_publication(daemon, user, mid, body, published):
+    group = user["conversationId"]
+    listing = daemon.request("feed.blocks.list", {"from": user["from"], "list": "all"})
+    rows = [row for row in listing["items"] if row["blockId"] == mid and row["conversationId"] == group]
+    try:
+        found = daemon.request("feed.blocks.get", {**user, "blockId": mid})["item"]
+    except ScenarioFailure as exc:
+        if str(exc) == "feed.blocks.get: BLOCK_NOT_FOUND":
+            return False
+        if (str(exc) == "feed.blocks.get: DAEMON_UNAVAILABLE" and listing.get("partial") is True
+                and not rows and published is False):
+            return False
+        raise
+    return (found["conversationId"] == group and found["blockId"] == mid and found["message"] == body
+            and len(rows) == 1 and rows[0]["message"] == body)
+
+
 def exercise(scenario, leave=False, *, quotes=False, draft=False, comment=False, access=None):
     owner = canonical_user_uri(scenario.devices["a"].owner)
     viewer = canonical_user_uri(scenario.devices["b"].owner)
@@ -80,18 +97,6 @@ def exercise(scenario, leave=False, *, quotes=False, draft=False, comment=False,
         rows = daemon.request("conversations.history", {**user, "mode": "tail", "limit": 20})["entries"]
         return [row for row in rows if row["messageId"] == mid and row.get("message") == body]
 
-    def visible(daemon, user):
-        listing = daemon.request("feed.blocks.list", {"from": user["from"], "list": "all"})["items"]
-        try:
-            found = daemon.request("feed.blocks.get", {**user, "blockId": mid})["item"]
-        except ScenarioFailure as exc:
-            if "BLOCK_NOT_FOUND" not in str(exc):
-                raise
-            return False
-        return found["conversationId"] == group and found["blockId"] == mid and found["message"] == body and any(
-            row["blockId"] == mid and row["conversationId"] == group for row in listing
-        )
-
     started = time.monotonic()
     while time.monotonic() - started < 50:
         try:
@@ -107,7 +112,7 @@ def exercise(scenario, leave=False, *, quotes=False, draft=False, comment=False,
     if draft:
         return browser_check(scenario, group, mid)
     assert writer.request("feed.blocks.publish", {**sender, "blockId": mid, "published": True})["published"]
-    assert visible(writer, sender)
+    assert visible_publication(writer, sender, mid, body, True)
     if quotes:
         chain = [(mid, body)]
         for _ in range(2):
@@ -125,7 +130,7 @@ def exercise(scenario, leave=False, *, quotes=False, draft=False, comment=False,
         time.sleep(max(0, start + offset - time.monotonic()))
         replica = source(reader, recipient)
         assert len(replica) == 1
-        seen = visible(reader, recipient)
+        seen = visible_publication(reader, recipient, mid, body, replica[0].get("published"))
         samples.append([offset, replica[0].get("published"), seen])
         if seen and (not access or samples[-1][1] is True) and (
             not quotes or (samples[-1][1] is True and has_quotes(reader, recipient, chain))

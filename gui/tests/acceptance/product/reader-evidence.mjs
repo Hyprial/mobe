@@ -65,6 +65,23 @@ export function oldNoticeEvidence({ unique, visible, disabled, clicked, observed
   return null;
 }
 
+export function readerReload(group, org, read) {
+  const params = read?.params;
+  const result = read?.body?.result;
+  if (!group || read?.main !== true || read.status !== 200 || read.body?.ok !== true || !params ||
+      !['feed.blocks.list', 'feed.blocks.recover'].includes(read.method) ||
+      (params.org !== undefined && params.org !== org) || (params.list !== undefined && params.list !== 'all') ||
+      params.cursor !== undefined || params.tag !== undefined || params.conversationId !== undefined ||
+      params.blockId !== undefined || !Array.isArray(result?.items) || result.nextCursor !== null ||
+      result.items.some(row => !row?.conversationId || !row.blockId || row.conversationId === group)) return null;
+  if (read.method === 'feed.blocks.recover') {
+    if (!['unpaired', 'complete'].includes(result.state) || typeof result.ticket !== 'string' || !result.ticket.trim() ||
+        (params.ticket !== undefined && params.ticket !== result.ticket)) return null;
+    if (result.state === 'unpaired' && !result.items.length) return 'local';
+  } else if (result.partial || params.ticket !== undefined) return null;
+  return result.items.length ? 'list' : 'empty';
+}
+
 export function reloadEntry(state) {
   if (!state || !['ready', 'empty'].includes(state.status) || state.errors !== 0) return null;
   if (state.rows === 0) return 'removed';
