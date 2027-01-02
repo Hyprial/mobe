@@ -6,7 +6,6 @@ from uuid import uuid4
 from mobe.core.app.composition import harness_launch_projection
 from mobe.core.app.composition.cells import nudge_member_reconcile
 from mobe.core.app.lifecycle_manager import LifecycleKind, LifecycleOperation, LifecycleState
-from mobe.core.runtime.ports import external_wire
 from mobe.kernel import HarnessLaunchSpec
 
 from ..access import approved, denied, local_subject
@@ -48,8 +47,8 @@ def _status(app, params):
             row, _ = current_launch(app, subject.member)
             stopped = row.status == "stopped" if row else started
             response["state"] = "stopped" if stopped else "needs-recovery"
-        if process:
-            response["endpoint"] = str(external_wire.host_path(process.relay.path))
+        elif endpoint := process.host_endpoint():
+            response["endpoint"] = str(endpoint)
     return response
 
 

@@ -38,6 +38,13 @@ class ConnectedMember(MemberProcess):
     def _listen(self):
         self.relay.start()
 
+    def host_endpoint(self):
+        """The fixed program reports blocked or idle only after opening its own listener."""
+        status = self.supervisor.member_status(self.observed)
+        if not self._closed and self._listening and status and status[0] in ("blocked", "idle"):
+            return wire.host_path(self.relay.path)
+        return None
+
     def _unlisten(self):
         self.prompts.close()
         self.relay.close()

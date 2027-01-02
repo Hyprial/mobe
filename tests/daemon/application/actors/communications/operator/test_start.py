@@ -48,6 +48,7 @@ def test_launch(supervised, existing):
     row, = app.desired_state.load().harnesses
     assert row.harness == "external" and row.connector_version == request["connector"]["version"]
     assert row.session_ref and app._worker_session_ref(record.uri) == row.session_ref
+    rig.supervisor.report(process.observed.launch_id, "blocked")
     before = status(rig)
     assert before["state"] == "offline" and before["version"] == row.connector_version
     assert before["endpoint"] and row.session_ref not in json.dumps(before)
