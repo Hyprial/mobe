@@ -493,6 +493,40 @@ it('can still open a verified paired-only group when this device has no local co
   view.hook.unmount();
 });
 
+it('keeps other confirmed posts from the paired device while resolving a missing local group', async () => {
+  const gate = holdBack();
+  let pending = false;
+  const view = await renderFeed({ wrap: base => ({
+    ...base,
+    resolveRef: async () => ({ status: 'error', code: 'CONVERSATION_NOT_FOUND' }),
+    recover: async params => {
+      const result = await base.list({ list: 'all' });
+      if (result.status !== 'ok') return result;
+      const row = result.value.items.find(item => item.ref === RELEASE_REF)!;
+      const target = { ...row, remoteOnly: true, message: params.blockId ? '原帖更新' : '原帖' };
+      const other = { ...target, ref: `mobe://feed/${GROUP_ID}/other`, blockId: 'other', message: '同群另一帖' };
+      if (params.blockId) {
+        pending = true;
+        await gate.gate;
+      }
+      const items = params.blockId ? [target] : [other, target];
+      return { status: 'ok', value: { items, total: items.length, nextCursor: null, ticket: 'paired', state: 'complete' } };
+    },
+  }) }, { draftOwner: 'reader' });
+  await view.settled();
+  view.rerender({ route: { shareLink: RELEASE_REF } });
+  await waitFor(() => expect(pending).toBe(true));
+  const during = view.current().model.cards.map(row => row.message);
+  await gate.open();
+  expect(during).toContain('同群另一帖');
+  expect(view.effects.navigate).toHaveBeenCalledWith({ page: 'feed', block: RELEASE_BLOCK });
+  view.rerender({ route: { block: RELEASE_BLOCK } });
+  expect(view.current().model.cards).toMatchObject([
+    { message: '同群另一帖', targeted: false }, { message: '原帖更新', targeted: true },
+  ]);
+  view.hook.unmount();
+});
+
 it('coalesces a first group reset queued during subscription and revalidates after a later reset', async () => {
   let notify = () => {};
   const watchGroupList = (listener: () => void) => {

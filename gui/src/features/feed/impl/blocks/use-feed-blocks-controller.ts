@@ -72,10 +72,14 @@ interface ListState {
 const LOADING: ListState = { status: 'loading', errorText: null, items: [], related: [], total: null, nextCursor: null, loadingMore: false };
 const NO_PENDING = { like: false, save: false, unpublish: false };
 
-function visibleList(state: ListState, restricted?: readonly string[]): ListState {
+function isPairedOnly(item: FeedItem): boolean {
+  return item.remoteOnly === true && !isGroupProjection(item);
+}
+
+function visibleList(state: ListState, restricted?: readonly string[], keepPaired = false): ListState {
   if (!restricted?.length) return state;
   const hidden = new Set(restricted);
-  const items = state.items.filter(item => !hidden.has(item.conversationId));
+  const items = state.items.filter(item => !hidden.has(item.conversationId) || (keepPaired && isPairedOnly(item)));
   const related = state.related.filter(event => !hidden.has(event.conversationId));
   if (items.length === state.items.length && related.length === state.related.length) return state;
   const empty = !items.length && !related.length && !state.nextCursor && state.status === 'ready';
@@ -309,7 +313,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       }
       if (syncing && Date.now() < pairedUntil) {
         const present = new Set(items.map(feedBlockKey));
-        const paired = stateRef.current.items.filter(item => item.remoteOnly && !isGroupProjection(item)
+        const paired = stateRef.current.items.filter(item => isPairedOnly(item)
           && !present.has(feedBlockKey(item)));
         if (paired.length) items = [...items, ...paired].sort((a, b) => b.publishedAtMs - a.publishedAtMs);
       }
@@ -677,15 +681,18 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
         if (local.status !== 'error' || !['CONVERSATION_NOT_FOUND', 'BLOCK_NOT_FOUND'].includes(local.code ?? '')) return local;
         localMiss = true;
         if (current()) {
-          setState(previous => local.code === 'CONVERSATION_NOT_FOUND'
-            ? visibleList(previous, [conversationId])
-            : withoutItem(previous, feedBlockKey({ conversationId, blockId })));
+          const target = feedBlockKey({ conversationId, blockId });
+          setState(previous => {
+            if (local.code === 'CONVERSATION_NOT_FOUND') return visibleList(previous, [conversationId], true);
+            if (previous.items.some(item => feedBlockKey(item) === target && isPairedOnly(item))) return previous;
+            return withoutItem(previous, target);
+          });
         }
       }
       const result = await recoverTarget(recover, { conversationId, blockId }, viewedOrg, state.ticket, current);
       if (result.status !== 'ok') return result;
       const item = result.value;
-      if (item.ref !== ref || (group && (!item.remoteOnly || isGroupProjection(item)))) {
+      if (item.ref !== ref || (group && !isPairedOnly(item))) {
         return { status: 'error' as const, code: 'BLOCK_NOT_FOUND' };
       }
       return { ...result, recovered: item };
@@ -707,8 +714,13 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
           }
           const item = outcome.recovered;
           const target = feedBlockKey(item);
-          setState(previous => ({ ...previous, status: 'ready',
-            items: [item, ...previous.items.filter(row => feedBlockKey(row) !== target)] }));
+          setState(previous => {
+            const items = previous.items.slice();
+            const index = items.findIndex(row => feedBlockKey(row) === target);
+            if (index < 0) items.unshift(item);
+            else items[index] = item;
+            return { ...previous, status: 'ready', items };
+          });
         }
         navigate(feedRoute(undefined, { conversationId: outcome.value.conversationId, blockId: outcome.value.blockId }));
         return;

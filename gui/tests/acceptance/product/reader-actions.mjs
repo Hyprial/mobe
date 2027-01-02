@@ -157,6 +157,7 @@ async function entryState(chat, group) {
 async function reopened(chat, group, messages) {
   const history = [];
   let completeList = null;
+  let latestDirectory = null;
   let navigation = 0;
   let pending = 0;
   let opened = false;
@@ -175,7 +176,11 @@ async function reopened(chat, group, messages) {
     const directory = url.pathname.endsWith('/conversations.list');
     if (!directory && !url.pathname.endsWith('/conversations.history')) return;
     const params = request.postDataJSON();
-    if (!directory && params?.conversationId !== group) return;
+    if (directory) {
+      if (params?.cursor !== undefined || !Array.isArray(params?.kinds) || !params.kinds.includes('group')) return;
+      latestDirectory = request;
+      completeList = null;
+    } else if (params?.conversationId !== group) return;
     const page = navigation;
     const firstRead = !directory && opened && params.cursor === undefined && (params.mode === undefined || params.mode === 'tail');
     const index = history.length;
@@ -185,8 +190,9 @@ async function reopened(chat, group, messages) {
       if (!response) return;
       const body = await response.json();
       if (directory) {
-        const list = response.ok() && reloadDirectory(group, params, body);
-        if (page === navigation && list) completeList = list;
+        if (page === navigation && request === latestDirectory && response.ok()) {
+          completeList = reloadDirectory(group, params, body);
+        }
       } else {
         const result = reloadRead(group, params.conversationId, body, messages, response.status());
         if (result === 'exposed') exposed = true;

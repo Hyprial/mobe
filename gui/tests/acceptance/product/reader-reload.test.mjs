@@ -145,6 +145,21 @@ test('a late group directory supersedes an early direct-only response', async ()
   }), null);
 });
 
+test('a stale absence cannot supersede a newer group listing or an interrupted refresh', async () => {
+  const groups = { kinds: ['group'] };
+  for (const status of [200, 500]) {
+    assert.equal(await observe({ entry: 'removed', before: (_, post) => {
+      post('list', groups, list(false), { lag: 500 });
+      post('list', groups, list(true), { status });
+    } }), null);
+  }
+  assert.equal(await observe({ entry: 'removed', before: (_, post) => {
+    post('list', groups, list(true), { lag: 500 });
+    post('list', groups, list(false));
+    post('list', { kinds: ['direct'] }, list(true));
+  } }), 'removed');
+});
+
 test('a history retry needs a complete initial page or an exact denial', async () => {
   assert.equal(await observe({ after: emit => emit(denial, {}, { status: 500 }) }), null);
   assert.equal(await observe({ after: emit => emit({ ok: false, error: denial }) }), null);
