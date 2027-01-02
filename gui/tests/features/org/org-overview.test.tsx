@@ -4,7 +4,7 @@
  * 文件页签只读，以及旧账号邀请入口在契约过渡时隐藏。
  */
 import type { ReactNode } from 'react';
-import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DomainError, type RequestDiagnostics } from '../../../src/client';
 import { createUnwiredGateway, OrgDomainProvider, UNWIRED_SNAPSHOT, useViewedOrgDetail, type OrgDetail, type OrgGateway, type OrgResult, type OrgSummary } from '../../../src/features/org';
@@ -173,6 +173,51 @@ function detailHarness(loadOrgDetail: OrgGateway['loadOrgDetail']) {
 }
 
 describe('viewed organisation detail', () => {
+  it('recovers an autoload source after the same-window connection returns', async () => {
+    const refresh = vi.fn<OrgGateway['refresh']>().mockResolvedValue({ kind: 'failed', message: 'offline' });
+    const source = {
+      autoload: true,
+      initial: { ...UNWIRED_SNAPSHOT, status: 'error' as const, readError: 'offline' },
+      createGateway: () => ({ ...createUnwiredGateway(), refresh }),
+    };
+    render(<OrgDomainProvider source={source}><div /></OrgDomainProvider>);
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    refresh.mockClear();
+
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(refresh).toHaveBeenCalledWith(null);
+  });
+
+  it('rechecks a failed member detail when the visible shell regains focus', async () => {
+    const refresh = vi.fn<OrgGateway['refresh']>().mockResolvedValue({ kind: 'ok', value: undefined });
+    const loadOrgDetail = vi.fn<OrgGateway['loadOrgDetail']>().mockResolvedValue({ kind: 'ok', value: undefined });
+    const org: OrgSummary = {
+      id: 'group-a', name: 'group-a', kind: 'work', role: 'member', lifecycle: 'active', ownerLabel: null,
+      authorityDevice: null, deviceCount: 1, parentId: null, tailnetId: null, spaceId: 'space-a',
+    };
+    const source = {
+      autoload: true,
+      initial: {
+        ...UNWIRED_SNAPSHOT,
+        status: 'ready' as const,
+        orgs: [org],
+        details: {
+          'group-a': {
+            membersStatus: 'error' as const, people: null, agents: null, machines: null, spaces: null,
+            files: {}, trash: {}, config: null, routes: null, stats: null, updatedAt: null,
+          },
+        },
+      },
+      createGateway: () => ({ ...createUnwiredGateway(), refresh, loadOrgDetail }),
+    };
+    render(<OrgDomainProvider source={source}><div /></OrgDomainProvider>);
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(loadOrgDetail).toHaveBeenCalledWith('group-a', { requireApplied: true }));
+  });
+
   it('keeps a cached members page unconfirmed until the current navigation refresh succeeds', async () => {
     let finish!: (result: OrgResult) => void;
     const refresh = vi.fn<OrgGateway['refresh']>().mockImplementation(() => new Promise<OrgResult>(resolve => { finish = resolve; }));
@@ -197,6 +242,28 @@ describe('viewed organisation detail', () => {
     await act(async () => finish({ kind: 'failed', message: 'refresh failed' }));
     await waitFor(() => expect(hook.result.current.membersReadStatus).toBe('error'));
     expect(hook.result.current.membersReadStatus).not.toBe('ready');
+  });
+
+  it('does not reuse a locally ready roster after the provider marks the detail read failed', async () => {
+    const refresh = vi.fn<OrgGateway['refresh']>().mockResolvedValue({ kind: 'ok', value: undefined });
+    const org: OrgSummary = {
+      id: 'group-a', name: 'group-a', kind: 'work', role: 'member', lifecycle: 'active', ownerLabel: null,
+      authorityDevice: null, deviceCount: 1, parentId: null, tailnetId: null, spaceId: 'space-a',
+    };
+    const detail: OrgDetail = {
+      membersStatus: 'error',
+      people: [{ id: 'me', displayName: 'Me', account: 'user:me', role: 'member', source: 'orgfs', sync: 'synced', isMe: true, machineIds: [], agentIds: [] }],
+      agents: [], machines: [], network: null, spaces: [], files: {}, trash: {}, filesStatus: 'ready', config: null, routes: null, stats: null, updatedAt: null,
+    };
+    const source = {
+      initial: { ...UNWIRED_SNAPSHOT, status: 'ready' as const, orgs: [org], details: { 'group-a': detail } },
+      createGateway: () => ({ ...createUnwiredGateway(), refresh }),
+    };
+    const hook = renderHook(() => useViewedOrgDetail({ currentOrgId: null }, 'group-a', 'members', 9), {
+      wrapper: ({ children }: { readonly children: ReactNode }) => <OrgDomainProvider source={source}>{children}</OrgDomainProvider>,
+    });
+    await waitFor(() => expect(hook.result.current.detailMembersStatus).toBe('error'));
+    expect(hook.result.current.detailMembersStatus).toBe('error');
   });
 
   it('starts a fresh detail read when returning to an organisation whose read failed', async () => {

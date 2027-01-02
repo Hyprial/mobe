@@ -36,6 +36,7 @@ const HANDSHAKE_PATH = '/daemon/session';
 const STATUS_PATH = '/daemon/session/status';
 const SESSION_CONTRACT_HEADER = 'x-mobe-session-contract';
 const SESSION_CONTRACT_VERSION = 2;
+const SESSION_RETRY_MAX_MS = 15_000;
 
 function generatedMutates(method: string): boolean {
   const metadata = (methodMetadata as Readonly<Record<string, { readonly mutates: boolean }>>)[method];
@@ -118,6 +119,19 @@ function record(value: unknown): JsonRecord | null {
 
 function nonempty(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, ms); });
+}
+
+function retryableSessionBusy(response: Response, body: unknown, grant: string | null, storedView: string | null): boolean {
+  const payload = record(body);
+  return grant === null
+    && nonempty(storedView)
+    && response.status === 502
+    && payload?.code === 'HTTP_BUSY'
+    && payload?.dispatch === 'not-dispatched';
 }
 
 function takeLaunchGrant(
@@ -284,30 +298,34 @@ export async function openBrowserSession(options: BrowserSessionOptions = {}): P
   });
   if (grant === null && storedView) headers.set('x-mobe-view', storedView);
   let response: Response;
-  try {
-    response = await fetcher(new URL(HANDSHAKE_PATH, location.origin), {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(grant === null ? {} : { grant }),
-      credentials: 'omit',
-      redirect: 'error',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch {
-    throw new BrowserBootstrapError('BOOTSTRAP_UNAVAILABLE', 'the same-origin host could not be reached');
-  }
   let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    throw new BrowserBootstrapError('BOOTSTRAP_INVALID_RESPONSE', 'the host returned an unreadable session response', response.status);
-  }
-  if (!response.ok) {
-    const error = clientError(body, response.status);
-    if (grant === null && error.code !== 'SESSION_REQUIRED'
-      && (response.status === 401 || response.status === 403)) storage.removeItem(VIEW_STORAGE_KEY);
-    throw error;
+  for (let retryDelay = 250; ; retryDelay *= 2) {
+    try {
+      response = await fetcher(new URL(HANDSHAKE_PATH, location.origin), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(grant === null ? {} : { grant }),
+        credentials: 'omit',
+        redirect: 'error',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch {
+      throw new BrowserBootstrapError('BOOTSTRAP_UNAVAILABLE', 'the same-origin host could not be reached');
+    }
+    try {
+      body = await response.json();
+    } catch {
+      throw new BrowserBootstrapError('BOOTSTRAP_INVALID_RESPONSE', 'the host returned an unreadable session response', response.status);
+    }
+    if (response.ok) break;
+    if (retryDelay > SESSION_RETRY_MAX_MS || !retryableSessionBusy(response, body, grant, storedView)) {
+      const error = clientError(body, response.status);
+      if (grant === null && error.code !== 'SESSION_REQUIRED'
+        && (response.status === 401 || response.status === 403)) storage.removeItem(VIEW_STORAGE_KEY);
+      throw error;
+    }
+    await sleep(retryDelay);
   }
   const payload = record(body);
   if (!payload) throw new BrowserBootstrapError('BOOTSTRAP_INVALID_RESPONSE', 'the host returned an invalid session');

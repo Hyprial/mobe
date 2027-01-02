@@ -563,13 +563,15 @@ export interface OrgGateway {
   configureAuthorities?(orgId: string, change: AuthorityChange): Promise<OrgResult>;
   setRequestPolicy?(orgId: string, accept: boolean): Promise<OrgResult<OrgRequestPolicyView>>;
   refresh(orgId: string, options: { readonly requireApplied: true; readonly checkEmpty?: false; readonly listOnly?: false }): Promise<OrgResult>;
-  refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly receipt?: OrgSummary }): Promise<OrgResult>;
+  refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly receipt?: OrgSummary; readonly shared?: boolean }): Promise<OrgResult>;
+  refreshShared?(orgId: string | null): Promise<OrgResult>;
   verifyMembership?(org: OrgSummary | { readonly requestedSpaceId: string }, owner: string, isCurrent?: () => boolean): Promise<OrgResult>;
   /**
    * 只读取指定组织的明细并合并缓存；不改变当前组织或列表。
    * 切换查看对象时由页面显式调用，绝不自动调用 org.fetch。
    */
   loadOrgDetail(orgId: string, recheck?: { readonly roster: PendingRoster; readonly signal: AbortSignal } | { readonly requireApplied: true }): Promise<OrgResult>;
+  isDetailReadPending?(orgId: string): boolean;
   previewRemoveMember(orgId: string, personId: string): Promise<OrgResult<RemovalPreview>>;
   removeMember(orgId: string, personId: string, revision: number): Promise<OrgResult>;
   previewLeave(orgId: string): Promise<OrgResult<LeavePreview>>;

@@ -51,6 +51,7 @@ export interface OrgOverviewController {
   readonly onRequestJoin?: () => void;
   readonly identityRetry: 'idle' | 'pending' | 'done';
   readonly identityIssue?: string;
+  readonly detailMembersStatus?: 'loading' | 'ready' | 'error';
   readonly onRetry: () => void;
 }
 
@@ -67,7 +68,10 @@ export interface ViewedOrgDetail {
   readonly retryState: OrgOverviewController['identityRetry'];
   readonly viewedId: string | null;
   readonly detailError: string | null;
+  readonly detailMembersStatus?: 'loading' | 'ready' | 'error';
   readonly membersReadStatus: 'loading' | 'ready' | 'error';
+  readonly readToken: number;
+  readonly isCurrentRead: (token: number) => boolean;
   readonly retry: () => void;
 }
 
@@ -88,6 +92,8 @@ export function useViewedOrgDetail(
   const checking = useVisibleRoster(viewedId, listed && !(manualRead?.scope === scope && manualRead.pending));
   const [failure, setFailure] = useState<{ readonly scope: typeof scope; readonly message: string } | null>(null);
   const [membersRead, setMembersRead] = useState<{ readonly scope: typeof scope; readonly status: ViewedOrgDetail['membersReadStatus'] }>({ scope, status: 'loading' });
+  const readToken = useRef(0);
+  const detailMembersStatus = viewedId === null ? undefined : snapshot.details[viewedId]?.membersStatus;
 
   useEffect(() => () => {
     request.current = null;
@@ -103,7 +109,10 @@ export function useViewedOrgDetail(
     const tabName = tab as string | undefined;
     if (tabName !== 'overview' && tabName !== 'members' && tabName !== 'machines' && tabName !== 'roster' && tabName !== 'contacts') return;
     if (tabName === 'contacts' && firstListing) return;
-    void gateway.refresh(viewedId, { requireApplied: true }).then(result => {
+    const refresh = gateway.refreshShared
+      ? gateway.refreshShared(viewedId)
+      : gateway.refresh(viewedId, { requireApplied: true });
+    void refresh.then(result => {
       if (visit.current?.scope === scope) setMembersRead({ scope, status: result.kind === 'ok' ? 'ready' : 'error' });
     });
   }, [gateway, listed, loaded, scope, snapshot.status, tab, viewedId]);
@@ -135,8 +144,12 @@ export function useViewedOrgDetail(
     viewedId,
     retryState: manualRead?.scope !== scope ? 'idle' : manualRead.pending ? 'pending' : 'done',
     detailError: failure?.scope === scope ? failure.message : null,
+    detailMembersStatus,
     membersReadStatus: membersRead.scope === scope ? membersRead.status : 'loading',
+    readToken: readToken.current,
+    isCurrentRead: (token) => token === readToken.current,
     retry: () => {
+      readToken.current += 1;
       if (snapshot.status === 'loading' || checking) return;
       if (snapshot.status === 'error' || !listed || viewedId === null || membershipRevoked(snapshot.details[viewedId])) {
         setMembersRead({ scope, status: 'loading' });
@@ -157,6 +170,8 @@ export function useMemberChat(shell: OrgEntryShell, viewed: ViewedOrgDetail, vis
   const { viewedId, retry, detailError } = viewed;
   const { snapshot, gateway } = useOrgDomain();
   const unavailable = useNotifyUnavailable();
+  const live = useRef({ snapshot, viewedId, detailError, retryState: viewed.retryState, readToken: viewed.readToken });
+  live.current = { snapshot, viewedId, detailError, retryState: viewed.retryState, readToken: viewed.readToken };
   const pending = visible && viewedId && !detailError && snapshot.status === 'ready' && viewed.retryState !== 'pending'
     ? snapshot.details[viewedId]?.pendingRoster : undefined;
   useEffect(() => {
@@ -180,13 +195,17 @@ export function useMemberChat(shell: OrgEntryShell, viewed: ViewedOrgDetail, vis
     };
   }, [gateway, pending, viewedId]);
 
-  return (targetUri: string | undefined) => {
-    if (!viewedId || snapshot.status !== 'ready' || detailError || !isCanonicalUserUri(targetUri)) {
+  return (targetUri: string | undefined, expectedReadToken = live.current.readToken) => {
+    const current = live.current;
+    if (!current.viewedId || current.detailError
+      || current.retryState === 'pending' || !viewed.isCurrentRead(expectedReadToken)
+      || gateway.isDetailReadPending?.(current.viewedId)
+      || !isCanonicalUserUri(targetUri)) {
       unavailable('成员私聊');
       retry();
       return;
     }
-    shell.navigate({ page: 'chat', targetUri, orgId: viewedId });
+    shell.navigate({ page: 'chat', targetUri, orgId: viewedId ?? undefined });
   };
 }
 
@@ -249,6 +268,7 @@ export function useOrgOverview(
       : undefined,
     identityRetry: viewed.retryState,
     identityIssue: detailError ?? (viewedId ? snapshot.details[viewedId]?.identityIssue : undefined),
+    detailMembersStatus: viewed.detailMembersStatus,
     onRetry: retry,
   };
 }

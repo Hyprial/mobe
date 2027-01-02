@@ -8,8 +8,10 @@
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { createNotificationsPortFromClient, type NotificationsPort } from '../../../src/features/notifications/impl/notifications-api';
+import { createNotificationsPortFromClient, type NoticeItem, type NotificationsPort } from '../../../src/features/notifications/impl/notifications-api';
+import { contractExamples } from '../../../src/dev/contract-mock';
 import { NOTIFICATIONS_COPY } from '../../../src/features/notifications/impl/notifications-view-model';
+import { notificationsStoreFor, presentPendingNotification } from '../../../src/features/notifications/impl/notifications-store';
 import {
   useNotificationsController,
   type NotificationsControllerInput,
@@ -73,6 +75,42 @@ describe('the notifications controller', () => {
     act(() => view.current().actions.onOpenItem?.(first.id));
     expect(view.effects.navigate).toHaveBeenCalledWith({ page: 'device', deviceId: 'host-studio-0001', section: 'platforms' });
     expect(view.effects.closePopover).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the clicked row bound when a same-filter reload returns only the first page', async () => {
+    const source = contractExamples('notifications.list').find((item) => item.name === 'three-kinds')?.result as {
+      readonly items: readonly NoticeItem[];
+    };
+    const first = source.items[0];
+    const later: NoticeItem = { ...first, id: 'notification-later', seq: first.seq - 10 };
+    const seen = vi.fn(async () => ({ status: 'ok' as const, value: { unseenCount: 0 } }));
+    const port: NotificationsPort = {
+      list: async (params) => params.cursor !== undefined
+        ? { status: 'ok' as const, value: { items: [later], nextCursor: null } }
+        : { status: 'ok' as const, value: { items: [first], nextCursor: 'page-2' } },
+      seen,
+      status: async () => ({ status: 'ok' as const, value: { unseenCount: 2 } }),
+    };
+    const effects = { navigate: vi.fn(), closePopover: vi.fn(), notifyUnavailable: vi.fn(), toast: vi.fn() };
+    const hook = renderHook(() => useNotificationsController({
+      port,
+      mode: 'page',
+      sessionIdentity: 'controller-race-session',
+      ...effects,
+    }));
+    await waitFor(() => expect(hook.result.current.model.status).toBe('ready'));
+    act(() => hook.result.current.actions.onLoadMore?.());
+    await waitFor(() => expect(hook.result.current.model.items.some((item) => item.id === later.id)).toBe(true));
+    act(() => hook.result.current.actions.onOpenItem?.(later.id));
+    const store = notificationsStoreFor(port);
+    await store.load(false);
+    const target = first.target as { readonly deviceId: string; readonly section?: string };
+    presentPendingNotification(
+      'controller-race-session',
+      1,
+      JSON.stringify({ page: 'device', deviceId: target.deviceId, ...(target.section ? { section: target.section } : {}) }),
+    );
+    await waitFor(() => expect(seen).toHaveBeenCalledWith({ eventId: later.id }));
   });
 
   it('opens the page from 全部 and closes the popover', async () => {

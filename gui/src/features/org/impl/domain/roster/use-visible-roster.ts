@@ -16,7 +16,7 @@ export function useVisibleRoster(orgId: string | null, enabled: boolean) {
     let reading = false;
     let last = -Infinity;
     const check = () => {
-      if (reading || document.visibilityState === 'hidden' || performance.now() - last < 750) return;
+      if (reading || gateway.isDetailReadPending?.(orgId) || document.visibilityState === 'hidden' || performance.now() - last < 750) return;
       reading = true;
       setChecking(roster);
       void gateway.loadOrgDetail(orgId, { roster, signal }).finally(() => {

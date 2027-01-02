@@ -101,12 +101,12 @@ it('keeps the notification unread when the requested member list fails', async (
   expect(seen()).toEqual([]);
 });
 
-it('hides the roster on a first identity mismatch and keeps the notification unread', async () => {
+it('keeps the notification unread when the roster contradicts the signed-in account', async () => {
   const { show, seen } = await openMemberNotification({ networkSelfOwner: 'user:other@example.invalid' });
   await act(async () => show({ members: [
     { user: account, mode: 'ro', space_id: spaceId, added_by: account, added_at: '2026-12-09T09:30:00Z' },
   ] }));
-  expect(screen.queryByText(/test@example.invalid/)).toBeNull();
+  await waitFor(() => expect(screen.queryByText(/test@example.invalid/)).toBeNull());
   expect(seen()).toEqual([]);
 });
 
@@ -123,7 +123,7 @@ it('keeps the notification unread when identity and isMe belong to different ros
   ]) {
     const { show, seen } = await openMemberNotification({ networkSelfOwner: 'user:other@example.invalid' });
     await act(async () => show({ members }));
-    await waitFor(() => expect(screen.getByText(/test@example.invalid/)).toBeVisible());
+    await waitFor(() => expect(screen.queryByText(/test@example.invalid/)).toBeNull());
     expect(seen()).toEqual([]);
     cleanup();
   }
@@ -134,6 +134,15 @@ it('keeps the notification unread when the network snapshot excludes the target 
   await act(async () => show({ members: [
     { user: account, mode: 'ro', space_id: spaceId, added_by: account, added_at: '2026-12-09T09:30:00Z' },
   ] }));
-  await waitFor(() => expect(screen.getByText(/test@example.invalid/)).toBeVisible());
+  await waitFor(() => expect(screen.queryByText(/test@example.invalid/)).toBeNull());
+  expect(seen()).toEqual([]);
+});
+
+it('keeps the notification unread when the presented roster belongs to another space', async () => {
+  const { show, seen } = await openMemberNotification();
+  await act(async () => show({ members: [
+    { user: account, mode: 'ro', space_id: 'space-other', added_by: account, added_at: '2026-12-09T09:30:00Z' },
+  ] }));
+  await waitFor(() => expect(screen.queryByText(/test@example\.invalid/)).toBeNull());
   expect(seen()).toEqual([]);
 });

@@ -41,7 +41,13 @@ function Title({ org }: { readonly org: OverviewOrg }) {
   );
 }
 
-function TabBody({ controller }: { readonly controller: OrgOverviewController }) {
+function TabBody({
+  controller,
+  people,
+}: {
+  readonly controller: OrgOverviewController;
+  readonly people?: OrgOverviewController['model']['people'];
+}) {
   const { model, avatars } = controller;
   if (model.status === 'revoked') return null;
   switch (model.tab) {
@@ -55,7 +61,7 @@ function TabBody({ controller }: { readonly controller: OrgOverviewController })
         <MembersTab
           key={model.org?.id}
           orgName={model.org?.name ?? ''}
-          people={model.people ?? []}
+          people={people ?? model.people ?? []}
           avatars={avatars}
           onMessage={controller.onMessage}
           onManage={controller.onManage}
@@ -90,7 +96,15 @@ function TabBody({ controller }: { readonly controller: OrgOverviewController })
   }
 }
 
-function Body({ controller }: { readonly controller: OrgOverviewController }): ReactNode {
+function Body({
+  controller,
+  people,
+  memberPresentationIssue,
+}: {
+  readonly controller: OrgOverviewController;
+  readonly people?: OrgOverviewController['model']['people'];
+  readonly memberPresentationIssue?: string;
+}): ReactNode {
   const { model } = controller;
   switch (model.status) {
     case 'loading':
@@ -136,14 +150,16 @@ function Body({ controller }: { readonly controller: OrgOverviewController }): R
           />
           <section className="org-overview__panel" role="tabpanel" aria-label={ORG_TAB_LABELS[model.tab]} data-org-section={model.tab}>
             {(model.tab === 'overview' || model.tab === 'members') &&
-              (controller.identityIssue || (controller.onMessage && model.people?.some(person => person.target === undefined))) && (
+              (controller.identityIssue || memberPresentationIssue || (controller.onMessage && model.people?.some(person => person.target === undefined))) && (
                 <MemberChatRecovery
                   state={controller.identityRetry}
-                  issue={controller.identityIssue && model.people ? `旧名单，仅供查看。${controller.identityIssue}` : controller.identityIssue}
+                  issue={controller.identityIssue && model.people
+                    ? `旧名单，仅供查看。${controller.identityIssue}`
+                    : memberPresentationIssue ?? controller.identityIssue}
                   onRetry={controller.onRetry}
                 />
               )}
-            <TabBody controller={controller} />
+            <TabBody controller={controller} people={people} />
           </section>
         </>
       );
@@ -155,12 +171,44 @@ export interface OrgOverviewViewProps {
   readonly notice?: ReactNode;
   readonly onMembersPresented?: (proof: MemberPresentationProof, isLive?: () => boolean) => void;
   readonly expectedOrgId?: string;
+  readonly expectedSpaceId?: string | null;
   readonly expectedAccount?: string | null;
+  readonly notificationTarget?: boolean;
 }
 
-export function OrgOverviewView({ controller, notice, onMembersPresented, expectedOrgId, expectedAccount }: OrgOverviewViewProps) {
+export function OrgOverviewView({ controller, notice, onMembersPresented, expectedOrgId, expectedSpaceId, expectedAccount, notificationTarget = false }: OrgOverviewViewProps) {
   const { model } = controller;
   const org = model.org;
+  const readable = expectedAccount !== null && expectedAccount !== undefined
+    && model.people?.some((person) => person.isMe && sameUser(person.owner, expectedAccount)) === true;
+  const rowsMatchSpace = model.people?.every((person) => person.spaceId === org?.spaceId) === true;
+  const networkMatchesOrg = model.networkOrgIds?.includes(org?.id ?? '') === true
+    && !model.networkUnavailableOrgs.some((item) => item.org === org?.id);
+  const memberPresentationIsVerified = notificationTarget
+    && model.status === 'ready'
+    && model.tab === 'members'
+    && org !== null
+    && (expectedOrgId === undefined || org.id === expectedOrgId)
+    && expectedSpaceId !== undefined
+    && expectedSpaceId !== null
+    && org.spaceId !== null
+    && org.spaceId === expectedSpaceId
+    && model.people !== null
+    && model.membersReadStatus === 'ready'
+    && controller.detailMembersStatus === 'ready'
+    && readable
+    && rowsMatchSpace
+    && networkMatchesOrg
+    && controller.identityIssue === undefined;
+  const memberPresentationIssue = notificationTarget
+    && model.status === 'ready'
+    && model.tab === 'members'
+    && !memberPresentationIsVerified
+    ? controller.identityIssue
+      ? `成员名册无法核验。${controller.identityIssue}`
+      : '成员名册尚未通过当前账号、组织和空间核验，请重新读取。'
+    : undefined;
+  const people = notificationTarget && model.tab === 'members' && !memberPresentationIsVerified ? [] : model.people;
   const presentationLive = useRef(true);
   useEffect(() => {
     presentationLive.current = true;
@@ -168,34 +216,18 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
   }, []);
   useEffect(() => {
     const currentOrg = model.org;
-    const readable = expectedAccount !== null && expectedAccount !== undefined
-      && model.people?.some((person) => person.isMe && sameUser(person.owner, expectedAccount)) === true;
-    const rowsMatchSpace = model.people?.every((person) => person.spaceId === currentOrg?.spaceId) === true;
-    const networkMatchesOrg = model.networkOrgIds?.includes(currentOrg?.id ?? '') === true
-      && !model.networkUnavailableOrgs.some((item) => item.org === currentOrg?.id);
-    if (
-      model.status === 'ready'
-      && model.tab === 'members'
-      && currentOrg !== null
-      && currentOrg.id === expectedOrgId
-      && currentOrg.spaceId
-      && model.people !== null
-      && model.membersReadStatus === 'ready'
-      && readable
-      && rowsMatchSpace
-      && networkMatchesOrg
-      && controller.identityIssue === undefined
-      && expectedOrgId
-    ) {
+    if (memberPresentationIsVerified && currentOrg !== null && currentOrg.spaceId && expectedOrgId) {
       const proof: MemberPresentationProof = {
         orgId: expectedOrgId,
         spaceId: currentOrg.spaceId,
         readable,
       };
-      onMembersPresented?.(proof, () => presentationLive.current);
+      onMembersPresented?.(proof, () => presentationLive.current
+        && memberPresentationIsVerified
+        && model.membersReadStatus === 'ready'
+        && controller.detailMembersStatus === 'ready');
     }
-  }, [expectedAccount, expectedOrgId, model.membersReadStatus, model.networkOrgIds, model.networkUnavailableOrgs,
-    model.org, model.people, model.tab, onMembersPresented]);
+  }, [expectedOrgId, memberPresentationIsVerified, model.org, onMembersPresented]);
   const headerInvite = model.tab === 'members' ? undefined : controller.onInvite;
   return (
     <ShellPage
@@ -213,7 +245,7 @@ export function OrgOverviewView({ controller, notice, onMembersPresented, expect
       {controller.checking ? <LoadingState title="正在核对组织成员资格" /> : null}
       <div className="org-overview__body" data-page="org" hidden={controller.checking} inert={controller.checking}>
         {model.status === 'revoked' ? null : notice}
-        <Body controller={controller} />
+        <Body controller={controller} people={people} memberPresentationIssue={memberPresentationIssue} />
       </div>
     </ShellPage>
   );
@@ -227,11 +259,14 @@ export interface OrgOverviewScreenProps {
   readonly notice?: ReactNode;
   readonly onMembersPresented?: (proof: MemberPresentationProof, isLive?: () => boolean) => void;
   readonly expectedOrgId?: string;
+  readonly expectedSpaceId?: string | null;
   readonly expectedAccount?: string | null;
   readonly navigationInstance?: number;
+  readonly notificationTarget?: boolean;
 }
 
-export function OrgOverviewScreen({ shell, route, access, avatarPorts, notice, onMembersPresented, expectedAccount, navigationInstance }: OrgOverviewScreenProps) {
+export function OrgOverviewScreen({ shell, route, access, avatarPorts, notice, onMembersPresented, expectedAccount, expectedSpaceId, navigationInstance, notificationTarget }: OrgOverviewScreenProps) {
   return <OrgOverviewView controller={useOrgOverview(shell, route, access, avatarPorts, navigationInstance)} notice={notice}
-    onMembersPresented={onMembersPresented} expectedOrgId={route.orgId} expectedAccount={expectedAccount} />;
+    onMembersPresented={onMembersPresented} expectedOrgId={route.orgId} expectedSpaceId={expectedSpaceId} expectedAccount={expectedAccount}
+    notificationTarget={notificationTarget} />;
 }

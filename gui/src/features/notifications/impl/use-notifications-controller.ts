@@ -99,9 +99,11 @@ export function useNotificationsController(input: NotificationsControllerInput):
         JSON.stringify(route),
         id,
         (eventId, isLive) => {
-          const live = () => (isLive?.() ?? true)
-            && presentationToken !== null
-            && store.isPresentationTokenCurrent(presentationToken, eventId);
+          const live = () => {
+            return (isLive?.() ?? true)
+              && presentationToken !== null
+              && store.isPresentationTokenCurrent(presentationToken, eventId);
+          };
           store.markSeenWhenReady(eventId, live);
         },
         route.page === 'org' && route.orgId

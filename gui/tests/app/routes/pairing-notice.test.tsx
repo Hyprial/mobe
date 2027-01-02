@@ -48,18 +48,18 @@ describe('local pairing notices', () => {
     fireEvent.click(await screen.findByRole('button', { name: '通知，3 条未读' }));
     await screen.findByText('laptop has been offline since 09:12.');
     expect(screen.getAllByText('手机请求连接这台电脑')).toHaveLength(1);
-    await waitFor(() => expect(seen).not.toHaveBeenCalled());
-    expect(screen.getByText('laptop has been offline since 09:12.')).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: /通知/ }));
+    fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }));
+    await waitFor(() => expect(seen).toHaveBeenCalledExactlyOnceWith({ throughSeq: 3 }));
+    fireEvent.click(await screen.findByRole('button', { name: '通知' }));
     await waitFor(() => expect(screen.queryByText('手机请求连接这台电脑')).toBeNull());
     await act(async () => { window.dispatchEvent(new Event('focus')); });
-    expect(screen.getByRole('button', { name: /通知，2 条未读/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '通知' })).toBeInTheDocument();
     status.mockResolvedValue(request('2'.repeat(32)));
     await act(async () => { window.dispatchEvent(new Event('focus')); });
-    await screen.findByRole('button', { name: '通知，3 条未读' });
+    await screen.findByRole('button', { name: '通知，1 条未读' });
     expect(confirm).not.toHaveBeenCalled();
     expect(reject).not.toHaveBeenCalled();
-    expect(seen).not.toHaveBeenCalled();
+    expect(seen).toHaveBeenCalledTimes(1);
   });
 
   it('preserves an ordinary list retry while the pairing notice is active', async () => {

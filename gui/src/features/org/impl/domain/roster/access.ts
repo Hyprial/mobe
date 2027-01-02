@@ -1,7 +1,7 @@
 import type { OrgNetworkResult } from '../../../../../client/generated/types';
 import { isCanonicalUserUri } from '../../../../../lib/user-address';
 import { sameUser } from '../selectors';
-import type { OrgAgentRecord, OrgDetail, OrgDomainSnapshot } from '../types';
+import type { OrgAgentRecord, OrgDetail, OrgDomainSnapshot, OrgPerson } from '../types';
 import { missingSeat, sameRosterScope } from './identity';
 
 export function membershipRevoked(detail?: OrgDetail): boolean {
@@ -28,11 +28,7 @@ interface Refusal {
   readonly uid: string | undefined;
 }
 
-function redacted(
-  detail: OrgDetail,
-  seatConflict: boolean,
-  presentationRoster?: readonly NonNullable<OrgDetail['people']>[number][],
-): OrgDetail {
+function redacted(detail: OrgDetail, seatConflict: boolean, presentationRoster?: readonly OrgPerson[]): OrgDetail {
   return {
     seatConflict,
     identityError: detail.identityError,
@@ -77,7 +73,8 @@ export function createRosterAccess(agents: Map<string, readonly OrgAgentRecord[]
     if (membershipRevoked(detail) || seatConflict || (prior && (detail.identityIssue || !detail.people))) {
       const scope = prior?.scope ?? previous?.rosterScope ?? detail.rosterScope;
       const people = previous?.previousRoster ?? previous?.people;
-      const clean = redacted(detail, Boolean(seatConflict), previous?.previousRoster ?? previous?.people ?? undefined);
+      const presentationRoster = people ?? detail.people ?? undefined;
+      const clean = redacted(detail, Boolean(seatConflict), presentationRoster);
       refused.set(id, {
         detail: clean, scope,
         spaceId: prior?.spaceId ?? scope?.spaceId ?? listing.orgs?.find(org => org.id === id)?.spaceId,
