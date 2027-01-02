@@ -25,7 +25,7 @@ from mobe.core.engine.effects import (
     OwnerGone,
 )
 from mobe.core.engine.port.cell import ActorCell
-from mobe.core.engine.port.config import ActorEngineConfig
+from mobe.core.engine.port.config import ActorBackendUnavailableError, ActorEngineConfig
 from mobe.core.engine.port.contracts import ActorPoolSpec
 from mobe.core.engine.port.engine import (
     TimerService,
@@ -45,6 +45,13 @@ class ActorHost:
     @property
     def engine(self) -> object:
         return self._engine
+
+    def require_retained_mailbox_support(self) -> None:
+        """Validate the optional isolation status and guarded admission before spawning."""
+        require = getattr(self._engine, "require_retained_mailbox_support", None)
+        if not callable(require):
+            raise ActorBackendUnavailableError("actor backend lacks retained mailbox support")
+        require()
 
     def spawn(self, spec: ActorSpec) -> ActorCell:
         handle = self._engine.spawn(spec)

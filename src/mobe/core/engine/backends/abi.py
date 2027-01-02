@@ -47,7 +47,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 from mobe.core.engine.contracts import (
     ActorAdmissionError,
@@ -70,7 +70,7 @@ from mobe.core.engine.policies import (
     SupervisionPolicy,
     freeze_policy_catalog,
 )
-from mobe.core.engine.port.config import ActorEngineConfig
+from mobe.core.engine.port.config import ActorBackendUnavailableError, ActorEngineConfig
 from mobe.core.engine.port.contracts import (
     ActorPoolSpec,
     ActorSpawnRefused,
@@ -260,13 +260,20 @@ class AbiEngine:
         return self._register(actor_id, spec.name, "pool")
 
     def tell(self, handle: ActorHandle, command: object) -> AdmissionResult:
+        return self._tell(handle, command, self._native.tell)
+
+    def tell_to_retained_mailbox(self, handle: ActorHandle, command: object) -> AdmissionResult:
+        native_tell = cast(Callable[[str, str, object], int], self._require_native_method("tell_to_retained_mailbox"))
+        return self._tell(handle, command, native_tell)
+
+    def _tell(
+        self, handle: ActorHandle, command: object, native_tell: Callable[[str, str, object], int],
+    ) -> AdmissionResult:
         record = self._serial(handle)
         if record is None:
             return AdmissionResult.CLOSED
         try:
-            code = self._native.tell(
-                record.handle.actor_id, record.handle.name, command
-            )
+            code = native_tell(record.handle.actor_id, record.handle.name, command)
         except KeyError:
             return AdmissionResult.CLOSED
         admission = _ADMISSION.get(code, AdmissionResult.CLOSED)
@@ -319,6 +326,26 @@ class AbiEngine:
             in_flight=in_flight,
             failures_in_window=failures,
         )
+
+    def supervision_status(self, handle: ActorHandle) -> tuple[ActorState, int, int | None]:
+        record = self._serial(handle)
+        if record is None:
+            raise KeyError(f"unknown serial actor handle: {_handle_id(handle)}")
+        query = cast(Callable[[str, str], tuple[str, int, int | None]], self._require_native_method("supervision_status"))
+        state, generation, last_isolated_generation = query(record.handle.actor_id, record.handle.name)
+        return ActorState(state), generation, last_isolated_generation
+
+    def require_retained_mailbox_support(self) -> None:
+        self._require_native_method("supervision_status")
+        self._require_native_method("tell_to_retained_mailbox")
+
+    def _require_native_method(self, name: str) -> Callable[..., object]:
+        method = getattr(self._native, name, None)
+        if not callable(method):
+            raise ActorBackendUnavailableError(
+                f"native actor engine lacks {name} support; rebuild the native extension"
+            )
+        return method
 
     def stop(self, handle: ActorHandle, timeout: float) -> bool:
         record = self._find(handle)

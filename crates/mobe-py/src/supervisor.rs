@@ -140,6 +140,7 @@ impl SupervisorActor {
                 match inner.budget.record(Instant::now()) {
                     BudgetOutcome::Quarantine => {
                         inner.state = CellState::Quarantined;
+                        inner.last_quarantined_generation = Some(inner.generation);
                         inner.pump = None;
                         if let Some(handle) = inner.restart_timer.take() {
                             handle.abort();
@@ -294,6 +295,7 @@ impl SupervisorActor {
                                 false
                             } else {
                                 inner.generation += 1;
+                                inner.last_quarantined_generation = None;
                                 inner.state = CellState::Running;
                                 inner.pump = Some(pump_ref.clone());
                                 engine.remember_pump(pump_ref.get_id(), cell.clone());

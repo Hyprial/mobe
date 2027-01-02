@@ -275,6 +275,7 @@ impl EngineInner {
             inner: Mutex::new(CellInner {
                 state: CellState::Running,
                 generation: 1,
+                last_quarantined_generation: None,
                 queue: VecDeque::new(),
                 in_flight: false,
                 budget: RestartBudget::new(policy.max_restarts, policy.restart_window),

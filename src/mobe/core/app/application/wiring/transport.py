@@ -260,23 +260,34 @@ class _HarnessActorRegistration:
                 )
 
 
+_OpenResult = tuple[Any, tuple[str, ...], str | None]
+
+
 class _WiringTransportMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     def _start_runtime(self) -> None:
-        """Compose the runtime graph in explicit semantic startup phases.
+        """Keep the session private until bridge adoption or a failed startup."""
+        pending = None
 
-        Construction and rollback authority is unchanged: each phase owns a
-        boundary the rollback path (``retain_runtime_composition`` plus
-        ``run``'s finally) already relied on, and ``_StartupGraph`` carries
-        only startup-scoped wiring values between the phases.
-        """
-        desired = self._startup_prepare_state()
-        transport, forwarding_listen = self._startup_open_transport()
-        graph = self._startup_compose_delivery_plane(transport, forwarding_listen)
-        self._startup_compose_runtime_bridge(graph, desired)
-        self._startup_adopt_domain_services(graph)
-        self._startup_finalize_runtime(graph)
+        def retain(result: _OpenResult) -> _OpenResult:
+            """Capture ownership before even the phase completion log can fail."""
+            nonlocal pending
+            pending = result[0]
+            return result
+
+        try:
+            desired = self._startup_prepare_state()
+            transport, forwarding_listen = self._startup_open_transport(retain=retain)
+            graph = self._startup_compose_delivery_plane(transport, forwarding_listen)
+            self._startup_compose_runtime_bridge(graph, desired)
+            pending = None
+            self._startup_adopt_domain_services(graph)
+            self._startup_finalize_runtime(graph)
+        except BaseException:
+            if pending is not None and self._transport is None:
+                self._transport = pending
+            raise
 
     def _hook_config_path(self, actor: str) -> Path:
         name = self.agents.local_actor(actor) or actor
@@ -315,7 +326,9 @@ class _WiringTransportMixin:
             )
         return desired
 
-    def _startup_open_transport(self) -> tuple[Any, tuple[str, ...]]:
+    def _startup_open_transport(
+        self, *, retain: Callable[[_OpenResult], _OpenResult] = lambda result: result,
+    ) -> tuple[Any, tuple[str, ...]]:
         """Resolve endpoints (isolation, derivation, discovery) and open zenoh."""
         listen, connect = _zenoh_endpoints(
             env_listen=self.zenoh_listen,
@@ -418,75 +431,30 @@ class _WiringTransportMixin:
             gossip_scouting=self._gossip_for_startup(),
         )
         transport, forwarding_listen, derived_error = self._startup_step(
-            lambda: _open_transport(
-                config,
-                forwarding_listen,
-                derived_listen=derived_listen,
-                event_sink=lambda event, fields: self._log(
-                    "info", "zenoh", event, **fields
-                ),
-                actor_host=self._actor_hosts.host_for("zenoh-transport"),
+            lambda: retain(
+                _open_transport(
+                    config,
+                    forwarding_listen,
+                    derived_listen=derived_listen,
+                    event_sink=lambda event, fields: self._log(
+                        "info", "zenoh", event, **fields
+                    ),
+                    actor_host=self._actor_hosts.host_for("zenoh-transport"),
+                )
             ),
             DaemonStartupPhase.ACTOR_RUNTIME_TRANSPORT,
         )
-        if forwarding_listen and forwarding_listen != listen:
-            self._rebind_forwarding_endpoint(forwarding_listen[0])
-        poll = getattr(self._forwarding_backend(), "last_poll", None)
-        if isinstance(poll, dict) and isinstance(poll.get("peers"), dict):
-            transport.set_endpoint_peers(poll["peers"])
-        # Retain what the opened session actually uses.  Only a forwarding-port
-        # re-pick or the derived-listener fallback can change the config, so
-        # read it back only then; otherwise the requested listen set stands.
-        self.zenoh_listen = (
-            transport.config.listen
-            if forwarding_listen or derived_error is not None
-            else listen
+        from mobe.core.app.application.wiring.startup_transport import apply_transport_open_result
+
+        apply_transport_open_result(
+            self,
+            transport,
+            listen=listen,
+            forwarding_listen=forwarding_listen,
+            connect=connect,
+            derived_listen=derived_listen,
+            derived_error=derived_error,
         )
-        if derived_error is not None:
-            self._startup_network["listenDerived"] = False
-            self._log(
-                "warn",
-                "zenoh",
-                "zenoh.listen.derived_unavailable",
-                endpoint=derived_listen,
-                error=derived_error,
-                reason="DERIVED_LISTEN_OPEN_FAILED",
-                detail=(
-                    "the session could not open with the best-effort derived "
-                    "listener; reopened once without it"
-                ),
-            )
-        if not self.zenoh_listen:
-            # Distinct from the isolation warning below, which asks whether
-            # this node can reach out.  Nothing previously asked whether
-            # anyone can reach IN, and that is the question whose silence
-            # hid member-to-member blindness: every affected node looked
-            # healthy to itself.
-            self._log(
-                "warn",
-                "zenoh",
-                "zenoh.listen.absent",
-                detail=(
-                    "this node has no listen endpoint, so other nodes cannot "
-                    "connect to it and it will not appear in their targets -- "
-                    "it will still see peers it dials, so this is not "
-                    "observable from here"
-                ),
-            )
-        if not self.zenoh_listen and not connect:
-            # Fail loudly at the log level without blocking startup:
-            # single-node local development without endpoints is legitimate,
-            # but an endpoint-less node in a mesh is silently isolated.
-            self._log(
-                "warn",
-                "zenoh",
-                "zenoh.endpoints.unset",
-                detail=(
-                    "no explicit listen/connect endpoints and discovery is "
-                    "disabled; this node is isolated from every other node "
-                    "until endpoints are configured"
-                ),
-            )
         return transport, forwarding_listen
 
     def _startup_compose_delivery_plane(self, transport: Any, forwarding_listen: tuple[str, ...]) -> _StartupGraph:
@@ -495,6 +463,7 @@ class _WiringTransportMixin:
             transport, observation_sink=self._trace_presence_observation,
             actor_host=self._actor_hosts.host_for("zenoh-presence"),
         )
+        self._directory = directory
         presence = _LocalPresence(
             directory,
             self.node_id,
@@ -948,28 +917,10 @@ class _WiringTransportMixin:
             raise
         assert recipient_wakes is not None
         assert stop_recipient_wake_observer is not None
-        self._transport = graph.transport
+        retain_runtime_composition()
         fetch_receipts_host = self._agent_session_domains.actor_hosts.host_for("fetch-receipts")
         self._fetch_receipt_publisher = FetchReceiptPublisher(graph.transport, actor_host=fetch_receipts_host, logger=self._log)
-        self._directory = graph.directory
-        self._presence = graph.presence
-        self._inbox = graph.inbox
-        self._inbox_coordinator = graph.inbox_coordinator
-        self._recipient_wakes = recipient_wakes
-        self._stop_recipient_wake_observer = stop_recipient_wake_observer
-        self._harnesses = graph.harnesses
-        self._adapters = graph.adapters
-        self._lark_events = graph.lark_events
-        self._lark_client = graph.lark_client
-        self._endpoint = endpoint
-        self._status_endpoint = status_endpoint
-        self._user_endpoint = user_endpoint
-        self._user_delivery = user_delivery
         self._user_delivery_settled = True
-        self._org_endpoint = graph.org_endpoint
-        self._actor_token = actor_token
-        self._duplicate_watch = duplicate_watch
-        self._runtime = runtime
         self._subscriptions.readiness_changed()
         self._start_owner_device_endpoint(graph.transport, user_keys)
         if callable(getattr(graph.transport, "declare_query_handler", None)):

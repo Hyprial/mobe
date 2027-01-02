@@ -1,6 +1,6 @@
 # zenoh 搬进 Rust：会话、断线恢复与会话管理
 
-当前状态：部分实现（S1 至 S4a 已由 #1610 合入 dev（`a6cc8988c0`，2026-12-24），默认仍为 Python；未实现：S5 调用方切换、S6 测试与脚本、S4b 默认改为 Rust、紧接着 S7 与 S4c 删除 Python 实现）
+当前状态：部分实现（S1 至 S4a 已由 #1610 合入 dev（`a6cc8988c0`，2026-12-24），#3536 完成 S5 中 `wiring/transport.py` 的会话打开结果拆分并补齐启动回滚，默认仍为 Python；未实现：S5 其余调用方切换与 presence 迁移、S6 测试与脚本、S4b 默认改为 Rust、内部版验证通过后紧接着 S7 与 S4c 删除 Python 实现）
 
 #1556（父议题 #1555）· 2026-12-20（2026-12-21 按评审修订）· 已批准 · [决策](../reference/decisions.md#d-zenoh-rust)
 
