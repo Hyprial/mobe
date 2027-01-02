@@ -553,3 +553,82 @@ def test_codex_overrides_parse_in_the_app_server_position(tmp_path: Path) -> Non
 
     assert completed.returncode == 0, completed.stderr
     assert "unexpected argument" not in completed.stderr.lower(), completed.stderr
+
+
+@pytest.fixture
+def cli_start_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[str, dict[str, object]]]:
+    from mobe.cli.commands.common import support
+
+    monkeypatch.setenv("MOBE_HOME", str(tmp_path))
+    monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def request(method: str, params: dict[str, object], **_kwargs: object) -> dict[str, object]:
+        calls.append((method, params.copy()))
+        assert method == "agent.start"
+        return {"launchId": "launch"}
+
+    def unexpected_spawn(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("the CLI must not spawn a local process")
+
+    monkeypatch.setattr(support, "_daemon_request", request)
+    monkeypatch.setattr(subprocess, "Popen", unexpected_spawn)
+    return calls
+
+
+def test_cli_pi_start_reports_plugin_skip(
+    installed_skill: Path, tmp_path: Path, cli_start_calls: list[tuple[str, dict[str, object]]],
+) -> None:
+    from typer.testing import CliRunner
+
+    import mobe.cli.runtime.entry as cli
+
+    _write_manifest(tmp_path, {"version": 1, "plugins": [
+        {"name": "extra-mcp", "kind": "mcp", "server": {"command": "mcp-fixture"}},
+    ]})
+    result = CliRunner().invoke(
+        cli.app, ["agent", "start", "pi", "--name", "worker", "--cwd", str(tmp_path), "--json"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert cli_start_calls == [("agent.start", {
+        "name": "worker", "harness": "pi", "cwd": str(tmp_path.resolve()),
+    })]
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is True
+    assert payload["launchId"] == "launch"
+    assert payload["attachCommand"] == "mobe agent tui attach worker"
+    reason = "pi extension plugin injection cannot load kind 'mcp'"
+    assert payload.get("warnings", []) == [{
+        "code": "PLUGIN_SKIPPED",
+        "message": f"plugin 'extra-mcp' was not loaded: {reason}",
+        "data": {"plugin": "extra-mcp", "reason": reason},
+    }]
+
+
+def test_cli_agy_start_bypasses_pi_preflight(
+    installed_skill: Path, tmp_path: Path, cli_start_calls: list[tuple[str, dict[str, object]]],
+) -> None:
+    from typer.testing import CliRunner
+
+    import mobe.cli.runtime.entry as cli
+
+    installed_skill.unlink()
+    result = CliRunner().invoke(
+        cli.app, ["agent", "start", "agy", "--name", "worker", "--cwd", str(tmp_path),
+                  "--json", "--", "--mode", "plan"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert cli_start_calls == [("agent.start", {
+        "name": "worker", "harness": "agy", "cwd": str(tmp_path.resolve()),
+        "args": ["--mode", "plan"],
+    })]
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is True
+    assert payload["launchId"] == "launch"
+    assert payload["attachCommand"] == "mobe agent tui attach worker"
+    assert payload.get("warnings", []) == []
+    assert "mobe: warning:" not in result.stderr
