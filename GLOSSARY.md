@@ -213,6 +213,9 @@ cell 是实体如何组织，PAC 是任务如何运行（见「产品与架构�
 | PASS / FAIL / BLOCKED | 验证三态；BLOCKED = 未执行任何断言 | **BLOCKED 不是 PASS，skip 不是结论** | ROADMAP.md |
 | WORM | write-once-read-many：证据只追加不篡改 | notes/evidence 适用 | docs/notes/ |
 | 只声明方法（declared-only） | 契约里已有 `MethodSpec` 与例子、daemon 尚未实现的方法：handler 绑定为 `DeclaredOnly`，`daemon.catalog` 报 `unsupported`/`DECLARED_ONLY`，HTTP 入口不建路由，IPC 调用答 `METHOD_NOT_FOUND`（`data.reason` 为 `DECLARED_ONLY`） | Contract Mock 照常按例子作答，不代表 daemon 已实现；实现时换掉绑定即可 | src/mobe/core/edge/api/request_catalog/daemon/declared.py |
+| Agent 提议（Proposal） | 目标 daemon 按 owner 保存的结构化创建草稿及采用决定 | 源回复由 conversation 证明，采用与创建分别记账 | [设计](docs/design/agent-proposal-hooks-2027-01-02.md) |
+| `ProposalView` | L2 方法声明投影出的提议视图，提供可读回复锚点、修订、状态与待决定的静态草稿 | GUI 消费生成 DTO | [设计](docs/design/agent-proposal-hooks-2027-01-02.md) |
+| `creationAttemptId` | 创建权威使用的操作对账键，绑定提交范围和最终创建参数 | 经独立创建权限核对，保留未知结果的恢复依据 | [设计](docs/design/agent-proposal-hooks-2027-01-02.md) |
 
 ## 仓库治理
 

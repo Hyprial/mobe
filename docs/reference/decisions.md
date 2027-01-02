@@ -52,6 +52,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
+| <a id="d-agent-proposal-hooks"></a>Agent 提议在后端经已提交回复证明进入 owner 私有裁决；工具与 daemon 规则复用既有 v2 Hook 架构和同一候选命令，规则默认零额外送模 | 2027-01-02 | 负责人批准架构并裁定后端与 GUI #3559 分线 · [设计与现状](../design/agent-proposal-hooks-2027-01-02.md) | 方向已批准，未实现 | conversation 公共面、ProposalService、L2 MethodSpec、agent.create 对账 | 只经 L2 MethodSpec 与生成 `ProposalView` 交接，TaskHint S4/S5 归下游；来源或创建恢复证据不足保持关闭；旧 recap 入口退役范围见 [Hook 核查](../design/agent-proposal-hooks-2027-01-02.md#existing-hooks-and-recap) |
 | <a id="d-direct-quote"></a>[F12.03 私聊引用保留原消息并独立追问](../design/direct-quote-2026-12-30.md) | 2026-12-30 | #3482 | 提案 | 私聊与执行结果 | 待契约与编号验收 |
 | <a id="d-chat-read-copy"></a>本人待处理标记独立于已读进度，复制只取当前可读消息的正文 | 2026-12-29 | #3178、[设计 #3329](../design/chat-read-and-copy-2026-12-29.md) | 部分实现，单条复制与本对话查找、详情已接入 | 共享对话页、本人阅读状态 | #3328 先确认 conversation 接口与私聊能力，实测离线、失权与手动复制 |
 | <a id="d-local-operator-topology"></a>仅限 owner 的 daemon 方法只接受本机操作者进程拓扑；拓扑拒绝返回 `LOCAL_OPERATOR_REQUIRED`，身份参数与 worker 来源仍返回 `CALLER_NOT_AUTHORIZED` | 2026-12-21 | 协调者裁定（#1582、#1593）；[请求契约](../../contract/daemon-request/README.md#local-operator-topology)、[KP-308](known-problems.md#kp-308-成员终端-attach投递重试与设备审批的进程拓扑检查以-caller_not_authorized-拒绝) | 被 [本机 Agent 以用户身份行事](#d-agent-acts-as-user) 取代：撤销本机拓扑判定，只按来源区分；#1637 合入前代码仍按本行 | 服务商与模型方法、`userKey.*`、经预览确认的删除（Agent、平台）、设备审批、投递重试、成员终端 attach | 收紧 R29 对这些方法的「本机 IPC 不区分 agent 与操作者」；受管调用方经确认请求代办（#1579）已撤销；`daemon.proxy.*`、`autoupdate.configure`、`user.profile.*`、`daemon.subscribe` 的拓扑拒绝仍为旧码，登记于 KP-308 |

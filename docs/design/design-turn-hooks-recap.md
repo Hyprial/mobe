@@ -1,5 +1,7 @@
 # Turn hooks and recap: mechanism in the daemon, policy outside it
 
+当前状态：旧 `turn-hooks.json` 入口已退役（`d4f2ccb809`），后续剩余 `recaps.jsonl` 写入与交付时 recap 注入由 `f138c6db09` 删除并经 `d9568c0c6e` 合入。现状见 [Hook 与 Recap 核查](agent-proposal-hooks-2027-01-02.md#existing-hooks-and-recap) 和 [小结块决策](../reference/decisions.md#d-recap-blocks)。第 2 节的机制与策略分离约束继续适用。下文保留原设计。
+
 Author and owner: org-improver (organisation-optimisation line; Allen 2026-09-26: «不对，这个问题请你接手自己处理，不要转交，这属于组织优化的工作»).
 Implementation is dispatched through PAC; mobe-cli-developer (PAC/daemon owner) may be asked to review the daemon seam.
 Status: requirement and design draft, **not** an implementation.
