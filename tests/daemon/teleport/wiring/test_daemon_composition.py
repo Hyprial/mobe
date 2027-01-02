@@ -29,7 +29,7 @@ import os
 import socket
 from collections.abc import Callable
 from pathlib import Path
-from textwrap import dedent
+from textwrap import dedent, indent
 
 import pytest
 
@@ -137,11 +137,23 @@ def test_close_closes_the_teleport_registration(app: DaemonApplication) -> None:
 def _direct_calls(method: Callable[..., None]) -> set[str]:
     (definition,) = ast.parse(dedent(inspect.getsource(method))).body
     assert isinstance(definition, ast.FunctionDef)
-    return {
-        ast.unparse(statement.value)
-        for statement in definition.body
-        if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)
-    }
+    calls: set[str] = set()
+
+    def collect(body: list[ast.stmt], *, allow_try: bool) -> None:
+        """Follow the straight-line prefix and at most one rollback guard."""
+        for statement in body:
+            if isinstance(statement, ast.Try) and allow_try:
+                collect(statement.body, allow_try=False)
+                return
+            if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
+                calls.add(ast.unparse(statement.value))
+            elif isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant):
+                continue
+            elif not isinstance(statement, (ast.Assign, ast.FunctionDef, ast.Pass)):
+                return
+
+    collect(definition.body, allow_try=True)
+    return calls
 
 
 def test_startup_wiring_calls_the_teleport_target_start() -> None:
@@ -151,3 +163,31 @@ def test_startup_wiring_calls_the_teleport_target_start() -> None:
     assert "self._start_teleport_target(graph.transport)" in _direct_calls(
         DaemonApplication._startup_finalize_runtime
     )
+
+
+@pytest.mark.parametrize(("body", "expected"), [
+    pytest.param("start(graph)", {"start(graph)"}, id="direct"),
+    pytest.param(
+        "pending = None\ndef retain():\n    hidden()\ntry:\n    start(graph)\nexcept Exception:\n    raise",
+        {"start(graph)"}, id="rollback",
+    ),
+    pytest.param("try:\n    start(other)\nfinally:\n    cleanup()", {"start(other)"}, id="argument"),
+    pytest.param("try:\n    pass\nexcept Exception:\n    start(graph)", set(), id="except"),
+    pytest.param("try:\n    pass\nfinally:\n    start(graph)", set(), id="finally"),
+    pytest.param("try:\n    pass\nexcept Exception:\n    raise\nelse:\n    start(graph)", set(), id="else"),
+    pytest.param("try:\n    def inner():\n        start(graph)\nfinally:\n    pass", set(), id="nested"),
+    pytest.param("try:\n    if False:\n        start(graph)\nfinally:\n    pass", set(), id="branch"),
+    pytest.param("try:\n    return\n    start(graph)\nfinally:\n    pass", set(), id="return"),
+    pytest.param("try:\n    raise RuntimeError\n    start(graph)\nfinally:\n    pass", set(), id="raise"),
+    pytest.param("return\ntry:\n    start(graph)\nfinally:\n    pass", set(), id="unreachable-try"),
+    pytest.param("try: result = start(graph)\nfinally: pass", set(), id="assignment"),
+    pytest.param("try: return\nfinally: pass\nstart(graph)", set(), id="after-returning-try"),
+    pytest.param("try:\n    try: start(graph)\n    finally: pass\nfinally: pass", set(), id="inner-try"),
+])
+def test_direct_calls_only_counts_unconditional_startup_statements(monkeypatch, body, expected):
+    source = "def startup(graph):\n" + indent(body, "    ")
+    method = DaemonApplication._start_runtime
+    original = inspect.getsource
+    with monkeypatch.context() as patch:
+        patch.setattr(inspect, "getsource", lambda obj: source if obj is method else original(obj))
+        assert _direct_calls(method) == expected
