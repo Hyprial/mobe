@@ -16,6 +16,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -416,13 +417,13 @@ def _transport_handler(caller, source):
     call = statement.value
     assert [n for n in ast.walk(caller) if isinstance(n, ast.Name) and n.id == _TRANSPORT] == [call.func], "transport alias"
     assert call.args and ast.unparse(call.args[0]) == "self", "wrong receiver"
-    assert not any(isinstance(n, (ast.Return, ast.Raise)) for n in handler.body[:-1]), "early transport handler exit"
     nodes = list(ast.walk(handler))
     direct = {n.func for n in nodes if isinstance(n, ast.Call)}
     attributes = {n.value: n for n in nodes if isinstance(n, ast.Attribute)}
     nested = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.GeneratorExp)
     for n in nodes:
         assert n is handler or not isinstance(n, nested), "nested scope"
+        assert n is handler.body[-1] or not isinstance(n, (ast.Return, ast.Raise)), "early transport handler exit"
         assert not isinstance(n, (ast.Yield, ast.YieldFrom)), "generator handler"
         if isinstance(n, ast.Name) and n.id == "app":
             assert n in attributes, "indirect app access"
@@ -473,40 +474,25 @@ def _scan_startup_events(source: str, transport_source: str | None = None) -> _S
             if isinstance(node.func, ast.Name) and node.func.id == _ENVELOPE_HELPER:
                 event = _literal(node.args[0]) if node.args else None
                 if event is None:
-                    unclassifiable.add(
-                        f"{_ENVELOPE_HELPER}(...) at {name}:{node.lineno} "
-                        "with a non-literal event"
-                    )
+                    unclassifiable.add(f"{_ENVELOPE_HELPER}(...) at {name}:{node.lineno} with a non-literal event")
                 else:
                     producers.add((name, event))
                 continue
             func = node.func
-            if not (
-                isinstance(func, ast.Attribute)
-                and isinstance(func.value, ast.Name)
-                and func.value.id == receiver
-            ):
+            if not (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == receiver):
                 continue
             attr = func.attr
             if attr in ("_log", "_log_trace"):
                 level = _literal(node.args[0]) if node.args else None
                 event_index = 2 if attr == "_log" else 1
-                event = (
-                    _literal(node.args[event_index])
-                    if len(node.args) > event_index
-                    else None
-                )
+                event = _literal(node.args[event_index]) if len(node.args) > event_index else None
                 if level in _LEVELS_QUIET:
                     continue
                 if level in _LEVELS_LOUD and event is not None:
                     event_sites.add((event, name, node.lineno))
                     continue
                 segment = ast.get_source_segment(origin, node)
-                unclassifiable.add(
-                    " ".join(segment.split())
-                    if segment is not None
-                    else f"{attr} call at {name}:{node.lineno}"
-                )
+                unclassifiable.add(" ".join(segment.split()) if segment is not None else f"{attr} call at {name}:{node.lineno}")
             elif attr.startswith("_"):
                 if attr in methods:
                     stack.append(attr)
@@ -588,6 +574,18 @@ def test_startup_event_names_reconciled_with_whitelist() -> None:
     assert {"zenoh.listen.derived_unavailable", "zenoh.listen.absent", "zenoh.endpoints.unset"} <= emitted
 
 
+@pytest.mark.parametrize("connect", [(), ("tcp/127.0.0.1:7447",)], ids=["isolated", "dial-only"])
+def test_plain_missing_listener_warnings(connect: tuple[str, ...]) -> None:
+    events: list[tuple[str, ...]] = []
+    app = SimpleNamespace(_forwarding_backend=lambda: None, _log=lambda *args, **kwargs: events.append(args))
+    apply_transport_open_result(app, object(), listen=(), forwarding_listen=(), connect=connect,
+                                derived_listen=None, derived_error=None)
+    expected = [("warn", "zenoh", "zenoh.listen.absent")]
+    if not connect:
+        expected.append(("warn", "zenoh", "zenoh.endpoints.unset"))
+    assert events == expected
+
+
 def test_transport_events_require_a_real_startup_call() -> None:
     source, anchor = inspect.getsource(apply_transport_open_result), '"zenoh.listen.absent"'
     scan = _scan_startup_events(_APPLICATION_SOURCE, source.replace(anchor, '"test.transport.failed"'))
@@ -613,6 +611,8 @@ def test_transport_events_require_a_real_startup_call() -> None:
     for mutation, reason in (
         (signature + ') -> None:\n    app._logger.bind(component="zenoh").log("warn", "test.extra.failed")' + body, "raw app logger bypasses startup event scanning"),
         (signature + ") -> None:\n    return" + body, "early transport handler exit"),
+        (signature + ") -> None:\n    if not forwarding_listen: return" + body, "early transport handler exit"),
+        (signature + ") -> None:\n    if not forwarding_listen: raise RuntimeError" + body, "early transport handler exit"),
         (signature + ") -> None:\n    app = other" + body, "invalid app binding"),
         (signature + ') -> None:\n    emit = app._log\n    emit("warn", "zenoh", "test.extra.failed")' + body, "indirect log"),
         (signature + ') -> None:\n    getattr(app, "_log")("warn", "zenoh", "test.extra.failed")' + body, "indirect app access"),

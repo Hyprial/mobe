@@ -30,6 +30,7 @@ import socket
 from collections.abc import Callable
 from pathlib import Path
 from textwrap import dedent, indent
+from types import CodeType
 
 import pytest
 
@@ -135,8 +136,13 @@ def test_close_closes_the_teleport_registration(app: DaemonApplication) -> None:
 
 
 def _direct_calls(method: Callable[..., None]) -> set[str]:
-    (definition,) = ast.parse(dedent(inspect.getsource(method))).body
+    tree = ast.parse(dedent(inspect.getsource(method)))
+    (definition,) = tree.body
     assert isinstance(definition, ast.FunctionDef)
+    constants = compile(tree, "<startup>", "exec").co_consts
+    (code,) = (c for c in constants if isinstance(c, CodeType) and c.co_name == definition.name)
+    if code.co_flags & inspect.CO_GENERATOR:
+        return set()
     calls: set[str] = set()
 
     def collect(body: list[ast.stmt], *, allow_try: bool) -> None:
@@ -167,6 +173,11 @@ def test_startup_wiring_calls_the_teleport_target_start() -> None:
 
 @pytest.mark.parametrize(("body", "expected"), [
     pytest.param("start(graph)", {"start(graph)"}, id="direct"),
+    pytest.param("start(graph)\nyield graph", set(), id="direct-yield"),
+    pytest.param("start(graph)\nreturn\nyield from ()", set(), id="direct-yield-from"),
+    pytest.param("try: start(graph)\nfinally: pass\nyield graph", set(), id="rollback-yield"),
+    pytest.param("try: start(graph)\nfinally: pass\nyield from ()", set(), id="rollback-yield-from"),
+    pytest.param("def inner(): yield graph\nstart(graph)", {"start(graph)"}, id="nested-generator"),
     pytest.param(
         "pending = None\ndef retain():\n    hidden()\ntry:\n    start(graph)\nexcept Exception:\n    raise",
         {"start(graph)"}, id="rollback",
