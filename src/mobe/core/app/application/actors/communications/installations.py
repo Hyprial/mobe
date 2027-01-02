@@ -126,7 +126,7 @@ class _Evidence:
         }
 
 
-def _verify(statement: dict, signature: str, principal) -> _Evidence:
+def _verify(statement: dict, signature: str, principal, *, historical_key: bytes | None = None) -> _Evidence:
     if type(statement) is not dict or statement.keys() != _FIELDS:
         raise ValueError("Invalid installation fields")
     s = statement
@@ -147,6 +147,8 @@ def _verify(statement: dict, signature: str, principal) -> _Evidence:
     key = _decode(s["publicKey"], 32)
     proof = _decode(signature, 64)
     publisher = PUBLISHERS.get((s["signer"], s["keyId"]))
+    if historical_key is not None and (not publisher or publisher.key != historical_key):
+        publisher = Publisher(historical_key, host[:2], plugin[:2], frozenset())
     if (
         not publisher
         or host[:2] != publisher.host
@@ -208,23 +210,35 @@ class Installations:
         return bound[0], bound[1], self.app.node_id, bound[2]
 
     @staticmethod
-    def _time(db):
-        """Sample under the ledger lock so concurrent observations cannot reorder the clock."""
+    def _clock(db):
         row = db.execute("SELECT observed, invalid_through FROM installation_clock WHERE id=1").fetchone()
         if row is None:
             raise PermissionError("Missing installation clock")
         observed, invalid_through = row
         if type(observed) is not int or type(invalid_through) is not int or not -1 <= invalid_through <= observed:
             raise PermissionError("Invalid installation clock")
-        now = now_ms()
-        if now < observed:
-            invalid_through = observed
-        if now > observed or invalid_through != row["invalid_through"]:
-            db.execute(
-                "UPDATE installation_clock SET observed=?, invalid_through=? WHERE id=1",
-                (max(now, observed), invalid_through),
-            )
-        return now, invalid_through
+        return observed, invalid_through
+
+    @classmethod
+    def _time(cls, db, *, before_write=False):
+        """Commit a new observation before risking a rollback of the declaration transaction."""
+        previous = cls._clock(db)
+        while True:
+            observed, invalid_through = previous
+            now = now_ms()
+            current = max(now, observed), observed if now < observed else invalid_through
+            if current == previous:
+                return now, invalid_through
+            update = db.execute("UPDATE installation_clock SET observed=?, invalid_through=? WHERE id=1", current)
+            if update.rowcount != 1:
+                raise sqlite3.OperationalError("Cannot record installation clock")
+            if not before_write:
+                return now, current[1]
+            db.commit()
+            db.execute("BEGIN IMMEDIATE")
+            previous = cls._clock(db)
+            if previous == current:
+                return now, current[1]
 
     @contextmanager
     def _db(self, *, create=False):
@@ -242,7 +256,7 @@ class Installations:
                 db.execute("""CREATE TABLE IF NOT EXISTS installations (
                     host TEXT PRIMARY KEY, statement BLOB NOT NULL, signature TEXT NOT NULL,
                     digest TEXT NOT NULL, generation INTEGER NOT NULL, recorded INTEGER NOT NULL,
-                    highest INTEGER NOT NULL
+                    highest INTEGER NOT NULL, signing_key BLOB
                 ) WITHOUT ROWID""")
                 if not db.execute("PRAGMA user_version").fetchone()[0]:
                     db.execute("""CREATE TABLE installation_clock (
@@ -251,21 +265,28 @@ class Installations:
                     db.execute("""INSERT INTO installation_clock
                         SELECT 1, COALESCE(MAX(recorded), 0), COALESCE(MAX(recorded), -1) FROM installations""")
                     db.execute("PRAGMA user_version=1")
+            if "signing_key" not in {r[1] for r in db.execute("PRAGMA table_info(installations)")}:
+                db.execute("ALTER TABLE installations ADD COLUMN signing_key BLOB")
             yield db
 
-    def _read(self, db, host, principal):
+    def _read(self, db, host, principal, *, history=False):
         row = db.execute("SELECT * FROM installations WHERE host=?", (host,)).fetchone()
         if row is None:
             return None
-        evidence = _verify(json.loads(row["statement"]), row["signature"], principal)
+        key = row["signing_key"]
+        evidence = _verify(json.loads(row["statement"]), row["signature"], principal,
+                           historical_key=key if history else None)
         if (
             evidence.statement["host"] != host
+            or (key is not None and evidence.publisher.key != key)
             or row["digest"] != evidence.digest
             or row["statement"] != evidence.wire
             or not 0 < row["generation"] <= evidence.statement["sequence"] <= row["highest"]
             or (evidence.statement["state"] == "active" and evidence.statement["sequence"] != row["highest"])
         ):
             raise PermissionError("Invalid installation record")
+        if key is None:
+            db.execute("UPDATE installations SET signing_key=? WHERE host=?", (evidence.publisher.key, host))
         return _Stored(evidence, row["generation"], row["recorded"], row["highest"])
 
     def resolve(self, host: str) -> Installation | None:
@@ -299,17 +320,21 @@ class Installations:
             if s["issuedAtMs"] > now or (not revoked and not entry.usable(now)):
                 raise PermissionError("Expired or unapproved release")
         with self._db(create=True) as db:
-            prior = self._read(db, s["host"], principal)
-            now, rollback = self._time(db)
+            now, rollback = self._time(db, before_write=True)
+            prior = self._read(db, s["host"], principal, history=True)
             record = _replacement(prior, entry, now, rollback)
             if self._principal() != principal:
                 raise PermissionError("Login changed")
             if record is not None and record is not prior:
-                db.execute(
-                    "INSERT OR REPLACE INTO installations (host, statement, signature, digest, generation, recorded, highest) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (s["host"], entry.wire, entry.signature, entry.digest, record.generation, now, record.highest),
+                written = db.execute(
+                    "INSERT OR REPLACE INTO installations "
+                    "(host, statement, signature, digest, generation, recorded, highest, signing_key) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (s["host"], entry.wire, entry.signature, entry.digest, record.generation, now, record.highest,
+                     entry.publisher.key),
                 )
+                if written.rowcount != 1:
+                    raise sqlite3.OperationalError("Cannot store installation declaration")
         if record is None:
             raise PermissionError("Expired or superseded installation")
         if prior and record is not prior and s["sequence"] <= prior.highest:

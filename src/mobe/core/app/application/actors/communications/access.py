@@ -47,14 +47,14 @@ def local_subject(app, agent):
     return Subject(issuer, uid, app.owner, app.node_id, agent.uri, str(agent.entity_token), agent.actor), login
 
 
-def approved(app, agent, spec, *, launching=False):
+def approved(app, agent, spec, *, launching=False, require_started=False):
     if (agent is None or attached_earlier(agent) or spec.harness != "external" or spec.member != agent.actor
             or spec.name != agent.actor or spec.pinned_owner not in (None, app.owner)):
         raise denied()
     try:
         subject, login = local_subject(app, agent)
         store = Selections(app.state_dir)
-        binding = store.authorized(subject, spec.connector_version)
+        binding = store.authorized(subject, spec.connector_version, require_started=require_started)
         if binding is None:
             raise denied()
         try:

@@ -57,7 +57,7 @@ class ConnectedMember(MemberProcess):
         try:
             row = self.spec
             actor = app.agents.get(row.name)
-            binding, login, installation = approved(app, actor, row)
+            binding, login, installation = approved(app, actor, row, require_started=True)
             state = self.connector.desired.load()
             if (binding.agent != self.worker_channel.actor or not app.epoch or row not in state.harnesses
                     or launch_resource_token(state, row) != self.token or self._terminal() is None):
