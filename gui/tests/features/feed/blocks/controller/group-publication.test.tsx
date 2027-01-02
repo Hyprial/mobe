@@ -177,3 +177,128 @@ it('rechecks a complete empty list when push and device recovery are unavailable
     vi.useRealTimers();
   }
 });
+
+function windowOf<T>(rows: readonly T[], params: { cursor?: string; limit?: number }) {
+  const start = Number(params.cursor ?? 0);
+  const end = start + (params.limit ?? 20);
+  return { items: rows.slice(start, end), nextCursor: end < rows.length ? String(end) : null, total: rows.length };
+}
+
+for (const via of ['list', 'recover']) {
+  it(`rechecks a routed post outside the first page without losing its share via ${via}`, async () => {
+    vi.useFakeTimers();
+    try {
+      let visible = true;
+      let ticket = 0;
+      const tickets: (string | undefined)[] = [];
+      const view = await renderFeed({ selection, wrap: base => {
+        const rows = async () => {
+          const page = await base.list({ list: 'all' });
+          if (page.status !== 'ok') throw new Error('group fixture');
+          const target = page.value.items[0];
+          const earlier = Array.from({ length: 21 }, (_, i) => ({ ...target, blockId: `other-${i}` }));
+          return visible ? [...earlier, target] : earlier;
+        };
+        return {
+          ...base,
+          list: async params => ({ status: 'ok', value: windowOf(await rows(), params) }),
+          get: async () => {
+            const item = (await rows()).find(row => row.blockId === RELEASE_BLOCK.blockId);
+            return item ? { status: 'ok', value: { item } } : { status: 'error', code: 'CONVERSATION_NOT_MEMBER' };
+          },
+          recover: async params => {
+            const all = await rows();
+            if (params.blockId) tickets.push(params.ticket);
+            else ticket += 1;
+            const result = windowOf(params.blockId ? all.filter(row => row.blockId === params.blockId) : all, params);
+            return { status: 'ok', value: { ...result, ticket: String(ticket), state: 'complete' } };
+          },
+        };
+      } }, { route: { block: RELEASE_BLOCK }, draftOwner: via === 'recover' ? 'reader' : undefined });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      act(() => view.current().actions.onShare?.(RELEASE_KEY));
+      expect(view.current().model.shareDialog?.link).toBe(RELEASE_REF);
+      await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+      const ids = () => view.current().model.cards.map(card => card.blockKey);
+      expect(ids().filter(key => key === RELEASE_KEY)).toHaveLength(1);
+      expect(view.current().model.shareDialog?.link).toBe(RELEASE_REF);
+      expect(view.current().model.cards.find(card => card.blockKey === RELEASE_KEY)?.targeted).toBe(false);
+      visible = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+      expect(ids()).not.toContain(RELEASE_KEY);
+      expect(view.current().model.shareDialog).toBeNull();
+      if (via === 'recover') expect(tickets).toEqual(['1', '2', '3']);
+      view.hook.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+}
+
+for (const via of ['list', 'recover', 'related']) {
+  it(`revalidates all six loaded pages including the last 20 rows via ${via}`, async () => {
+    vi.useFakeTimers();
+    try {
+      let count = 123;
+      let ticket = 0;
+      const view = await renderFeed({ selection, wrap: base => {
+        const rows = async () => {
+          const page = await base.list({ list: 'all' });
+          if (page.status !== 'ok') throw new Error('group fixture');
+          return Array.from({ length: count }, (_, i) => ({ ...page.value.items[0], blockId: `item-${i}` }));
+        };
+        return {
+          ...base,
+          list: async params => ({ status: 'ok', value: windowOf(await rows(), params) }),
+          related: async params => {
+            const page = await base.related({});
+            if (page.status !== 'ok') return page;
+            const events = Array.from({ length: count }, (_, i) => ({ ...page.value.items[0], eventId: `event-${i}` }));
+            return { status: 'ok', value: windowOf(events, params) };
+          },
+          recover: async params => {
+            if (!params.cursor) ticket++;
+            else if (params.ticket !== String(ticket)) return { status: 'error', code: 'INVALID_ARGUMENT' };
+            const result = windowOf(await rows(), params);
+            return { status: 'ok', value: { ...result, ticket: String(ticket), state: 'complete' } };
+          },
+        };
+      } }, { route: via === 'related' ? { filter: { kind: 'related' } } : {}, draftOwner: via === 'recover' ? 'reader' : undefined });
+      const ids = () => via === 'related' ? view.current().model.related.map(row => row.eventId)
+        : view.current().model.cards.map(card => card.blockKey);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      for (let i = 0; i < 5; i++) {
+        await act(async () => { view.current().actions.onLoadMore?.(); await vi.advanceTimersByTimeAsync(1); });
+      }
+      const loaded = ids();
+      expect(loaded).toHaveLength(120);
+      await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+      expect(ids()).toEqual(loaded);
+      expect(view.current().model.hasMore).toBe(true);
+      count = 106;
+      await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+      expect(ids()).toEqual(loaded.slice(0, 106));
+      expect(view.current().model.hasMore).toBe(false);
+      view.hook.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+}
+
+it('uses the initial group subscription signal for the first read without issuing a second ticket', async () => {
+  let notify = () => {};
+  const watchGroupList = (listener: () => void) => {
+    notify = listener;
+    listener();
+    return () => {};
+  };
+  const view = await renderFeed({}, { draftOwner: 'reader', watchGroupList });
+  await view.settled();
+  const starts = () => view.calls.filter(c => c.method === 'feed.blocks.recover' && !(c.params as { ticket?: string }).ticket);
+  expect(starts()).toHaveLength(1);
+  act(() => notify());
+  await view.settled();
+  expect(starts()).toHaveLength(2);
+  view.hook.unmount();
+});

@@ -93,7 +93,8 @@ def test_lost_confirmation_is_incomplete_and_invalidates_the_cursor(account):
     assert call(account, "list")["total"] == 2
 
 
-def test_restored_identical_content_does_not_revalidate_a_previous_recovery_cursor(account):
+@pytest.mark.parametrize("interruption", ["reconnect", "route", "directory"])
+def test_restored_identical_content_does_not_revalidate_a_previous_recovery_cursor(account, interruption, monkeypatch):
     change(account, True)
     account.boot.advance()
     account.block = send(account.boot, account.cid, 'second', kind='recap', key='second')['messageId']
@@ -101,7 +102,16 @@ def test_restored_identical_content_does_not_revalidate_a_previous_recovery_curs
     first = call(account, 'recover', limit=1)
     args = {'cursor': first['nextCursor'], 'ticket': first['ticket']}
     assert len(call(account, 'recover', **args)['items']) == 1
-    account.receiver._peer_online(SimpleNamespace(actor=account.route.peer['deviceId'], generation=2, sequence=1))
+    if interruption == 'reconnect':
+        account.receiver._peer_online(SimpleNamespace(actor=account.route.peer['deviceId'], generation=2, sequence=1))
+    elif interruption == 'route':
+        with monkeypatch.context() as patch:
+            patch.setattr(account.receiver.channel.direct, '_current', lambda route: False)
+            assert _refused(lambda: card(account)).code == 'DAEMON_UNAVAILABLE'
+    else:
+        with monkeypatch.context() as patch:
+            patch.setattr(account.guest._conversation_placement, 'org_spaces', lambda: {})
+            assert not card(account)['published']
     account.receiver.sync()
     assert call(account, 'recover', limit=1)['items'] == first['items']
     assert _refused(lambda: call(account, 'recover', **args)).code == 'INVALID_ARGUMENT'

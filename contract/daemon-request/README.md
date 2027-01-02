@@ -1572,7 +1572,9 @@ account's other devices. A notice cannot create an admission or end a later
 one. An independently admitted agent may still receive snapshots. A pending
 device must not downgrade to a build without these local restrictions.
 
-**Removal reason.** The authority device repeats a removal notice until the
+**Removal reason.** HTTP maps `CONVERSATION_NOT_MEMBER` to 403. A refusal from
+the daemon carries `dispatch=dispatched`, with `code` and `data` at the top
+level of the error envelope. The authority device repeats a removal notice until the
 member device acknowledges it, sending at most one repeat per sharing round. The
 member device durably keeps the newest fact about its own account in each group
 (joined, left or removed), pinned to the authority's account, organization scope

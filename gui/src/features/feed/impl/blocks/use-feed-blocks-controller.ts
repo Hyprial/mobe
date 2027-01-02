@@ -13,9 +13,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAvatars, type AvatarPorts } from '../../../avatar';
 import type { FeedBlockRef, FeedFilter, GuiRoute } from '../../../../state/routes';
-import type { FeedBlocksApi, RecoveryState } from './feed-blocks-api';
+import type { FeedBlocksApi, FeedGetAnswer, RecoveryState } from './feed-blocks-api';
 import { FEED_COPY, NOT_JOINED, isBlockGone, type FeedReadOutcome, type FeedWriteOutcome } from './feed-blocks-outcomes';
-import { feedBlockKey, feedHeader, feedListOf, feedListParams, feedRoute, routeForList, type FeedList } from './feed-blocks-filter';
+import { FEED_PAGE_SIZE, feedBlockKey, feedHeader, feedListOf, feedListParams, feedRoute, routeForList, type FeedList } from './feed-blocks-filter';
 import { isFeedRef } from './feed-blocks-ref';
 import { refreshFeedStatus } from './feed-blocks-store';
 import {
@@ -121,6 +121,42 @@ function filterKey(filter: FeedFilter | undefined): string {
   return filter.kind;
 }
 
+async function readWindow<Page extends { items: readonly unknown[]; nextCursor: string | null; ticket?: string }>(
+  size: number,
+  read: (limit: number, cursor?: string, ticket?: string) => Promise<FeedReadOutcome<Page>>,
+  live: () => boolean,
+): Promise<FeedReadOutcome<Page>> {
+  const first = await read(Math.min(size, 100));
+  if (first.status !== 'ok' || size <= 100) return first;
+  const items = [...first.value.items];
+  const visited = new Set<string>();
+  let nextCursor = first.value.nextCursor;
+  while (live() && nextCursor && items.length < size) {
+    if (visited.has(nextCursor)) return { status: 'error', code: 'INVALID_ARGUMENT' };
+    visited.add(nextCursor);
+    const page = await read(Math.min(size - items.length, 100), nextCursor, first.value.ticket);
+    if (page.status !== 'ok') return page;
+    if (page.value.ticket !== first.value.ticket || (!page.value.items.length && page.value.nextCursor)) {
+      return { status: 'error', code: 'INVALID_ARGUMENT' };
+    }
+    items.push(...page.value.items);
+    nextCursor = page.value.nextCursor;
+  }
+  return { status: 'ok', value: { ...first.value, items, nextCursor } };
+}
+
+async function readTarget(
+  feed: FeedBlocksApi, block: FeedBlockRef, org: string | null, ticket?: string, recovery?: RecoveryState,
+): Promise<FeedReadOutcome<FeedGetAnswer>> {
+  if (!feed.recover || !ticket || recovery === 'unpaired') return feed.get(block, org);
+  const page = await feed.recover({ ...block, ticket, org: org ?? undefined });
+  if (page.status !== 'ok') return page;
+  if (page.value.ticket !== ticket) return { status: 'error', code: 'INVALID_ARGUMENT' };
+  const item = page.value.items.find(row => feedBlockKey(row) === feedBlockKey(block));
+  if (item) return { status: 'ok', value: { item } };
+  return { status: 'error', code: page.value.state === 'complete' ? 'BLOCK_NOT_FOUND' : null };
+}
+
 export function useFeedBlocksController(input: FeedControllerInput): { readonly model: FeedViewModel; readonly actions: FeedActions } {
   const { feed, route, viewedOrg, navigate, toast, notifyUnavailable } = input;
   const now = input.now ?? Date.now;
@@ -146,8 +182,10 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   const [focused, setFocused] = useState(windowFocused);
   const stateRef = useRef(state);
   stateRef.current = state;
-  const routedBlockKey = useRef(focusBlockKey);
-  routedBlockKey.current = focusBlockKey;
+  const routedBlock = useRef(route.block);
+  routedBlock.current = route.block;
+  const windowKey = JSON.stringify([input.draftOwner, viewedOrg, key]);
+  const range = useRef({ key: windowKey, size: FEED_PAGE_SIZE });
   const generation = useRef(0);
   /* The list also refreshes itself, so only this tells whether the user left the view. */
   const activeAccess = useRef(accessScope);
@@ -161,11 +199,15 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   }, []);
 
   useEffect(() => {
-    if (!feed) return undefined;
-    return input.watchGroupList?.(() => {
+    if (!feed || !input.watchGroupList) return undefined;
+    let subscribed = false;
+    const stop = input.watchGroupList(() => {
+      if (!subscribed) return;
       generation.current += 1;
       setRevision(value => value + 1);
     });
+    subscribed = true;
+    return stop;
   }, [feed, input.watchGroupList]);
 
   const setItems = useCallback((change: (items: readonly FeedItem[]) => readonly FeedItem[]) => {
@@ -200,105 +242,83 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     setShareDialog(null);
     setCopiedBlockKey(null);
     setTargetedBlockKey(null);
+    if (range.current.key !== windowKey) range.current = { key: windowKey, size: FEED_PAGE_SIZE };
     const params = feedListParams(route.filter, viewedOrg);
-    if (params === null) {
-      const started = generation.current;
-      void readRelated().then((outcome) => {
-        if (!live || generation.current !== started || outcome === null) return;
-        if (outcome.status !== 'ok') {
-          setState({ ...LOADING, ...failedRead(outcome) });
-          return;
-        }
-        const { items, nextCursor } = outcome.value;
-        setState({ ...LOADING, status: items.length === 0 ? 'empty' : 'ready', related: items, nextCursor });
-      });
-    } else if (params.list === 'all' && recover) {
-      const query = { org: params.org, tag: params.tag, conversationId: params.conversationId, limit: params.limit };
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let failures = 0;
-      let pairedUntil = 0;
-      const update = async (ticket?: string): Promise<void> => {
-        const limit = Math.min(100, Math.max(query.limit ?? 20, stateRef.current.items.length));
-        const outcome = await recover({ ...query, limit, ...(ticket ? { ticket } : {}) });
-        if (!live) return;
-        if (outcome.status !== 'ok') {
-          setState({ ...LOADING, ...failedRead(outcome) });
-          return;
-        }
-        const { items, nextCursor, total, state: recovery, ticket: current } = outcome.value;
-        const pendingRead = recovery === 'syncing';
-        if (!pendingRead) pairedUntil = Date.now() + 25000;
-        const present = new Set(items.map(feedBlockKey));
-        const paired = pendingRead && Date.now() < pairedUntil
-          ? stateRef.current.items.filter(item => item.remoteOnly && !isGroupProjection(item) && !present.has(feedBlockKey(item)))
-          : [];
-        const shown = paired.length ? [...items, ...paired].sort((a, b) => b.publishedAtMs - a.publishedAtMs) : items;
-        generation.current += 1;
-        setState({ ...LOADING, status: shown.length === 0 ? 'empty' : 'ready', items: shown, recovery, ticket: current,
-          nextCursor: pendingRead ? null : nextCursor, total });
-        if (recovery === 'partial') failures += 1;
-        else if (recovery === 'complete') failures = 0;
-        const delay = pendingRead ? 450 : recovery === 'partial' ? Math.min(30000, 2500 * 2 ** failures) : 15000;
-        timer = setTimeout(() => { if (live) void update(pendingRead ? current : undefined); }, delay);
-      };
-      void update();
-      return () => { live = false; clearTimeout(timer); };
-    } else {
-      void feed.list(params).then((outcome) => {
-        if (!live) return;
-        if (outcome.status !== 'ok') {
-          setState({ ...LOADING, ...failedRead(outcome) });
-          return;
-        }
-        const { items, nextCursor, total, partial } = outcome.value;
-        setState({ ...LOADING, status: items.length === 0 ? 'empty' : 'ready', items, nextCursor,
-          total: partial ? null : total, recovery: partial ? 'partial' : undefined });
-      });
-    }
-    return () => { live = false; };
-  }, [feed, key, viewedOrg, listKey, reload, failedRead, recover, readRelated]);
-
-  useEffect(() => {
-    if (!feed || state.ticket || state.loadingMore || (state.status !== 'ready' && state.status !== 'empty')) return;
-    if (input.watchGroupList && state.recovery !== 'partial' && !state.items.some(isGroupProjection)) return;
-    let live = true;
-    const refresh = async () => {
-      const params = feedListParams(route.filter, viewedOrg);
-      const limit = Math.min(100, Math.max(20, state.items.length, state.related.length));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+    let pairedUntil = 0;
+    const readList = async (ticket?: string): Promise<FeedReadOutcome<ListState>> => {
+      const size = range.current.size;
+      const current = () => live && viewKey.current === listKey;
       if (!params) {
-        const outcome = await feed.related({ limit, org: viewedOrg ?? undefined });
-        if (!live) return;
-        if (outcome.status !== 'ok') {
-          setState({ ...LOADING, ...failedRead(outcome) });
-          return;
-        }
+        const outcome = await readWindow(size, (limit, cursor) => feed.related({ limit,
+          ...(viewedOrg === null ? {} : { org: viewedOrg }), ...(cursor ? { cursor } : {}) }), current);
+        if (outcome.status !== 'ok') return outcome;
         const { items, nextCursor } = outcome.value;
-        setState({ ...LOADING, status: items.length ? 'ready' : 'empty', related: items, nextCursor });
-        return;
+        return { status: 'ok', value: { ...LOADING, status: items.length ? 'ready' : 'empty', related: items, nextCursor } };
       }
-      const outcome = await feed.list({ ...params, limit });
-      if (!live) return;
+      const query = { org: params.org, tag: params.tag, conversationId: params.conversationId };
+      const outcome = params.list === 'all' && recover
+        ? await readWindow(size, (limit, cursor, active = ticket) => recover({ ...query, limit,
+          ...(cursor ? { cursor } : {}), ...(active ? { ticket: active } : {}) }), current)
+        : await readWindow(size, (limit, cursor) => feed.list({ ...params, limit, ...(cursor ? { cursor } : {}) }), current);
+      if (outcome.status !== 'ok') return outcome;
+      const page = outcome.value;
+      const recovery = 'state' in page ? page.state : page.partial ? 'partial' : undefined;
+      const active = 'ticket' in page ? page.ticket : undefined;
+      const syncing = recovery === 'syncing';
+      let items = page.items;
+      if (syncing && Date.now() < pairedUntil) {
+        const present = new Set(items.map(feedBlockKey));
+        const paired = stateRef.current.items.filter(item => item.remoteOnly && !isGroupProjection(item)
+          && !present.has(feedBlockKey(item)));
+        if (paired.length) items = [...items, ...paired].sort((a, b) => b.publishedAtMs - a.publishedAtMs);
+      }
+      const block = routedBlock.current;
+      if (current() && block && stateRef.current.status === 'ready' && !items.some(item => feedBlockKey(item) === feedBlockKey(block))) {
+        const target = await readTarget(feed, block, viewedOrg, active, recovery);
+        if (target.status === 'ok' && block === routedBlock.current) items = [target.value.item, ...items];
+        if (target.status === 'error' && target.code === NOT_JOINED) return target;
+      }
+      return { status: 'ok', value: { ...LOADING, status: items.length ? 'ready' : 'empty', items, recovery,
+        ticket: active, nextCursor: syncing ? null : page.nextCursor, total: recovery === 'partial' ? null : page.total } };
+    };
+    const update = async (ticket?: string): Promise<void> => {
+      const start = generation.current;
+      const retry = () => { timer = setTimeout(() => void update(ticket), 450); };
+      if (stateRef.current.loadingMore) return retry();
+      const outcome = await readList(ticket);
+      if (!live || viewKey.current !== listKey) return;
+      if (generation.current !== start || stateRef.current.loadingMore) return retry();
       if (outcome.status !== 'ok') {
         setState({ ...LOADING, ...failedRead(outcome) });
         return;
       }
-      const { items, nextCursor, total, partial } = outcome.value;
-      setState({ ...LOADING, status: items.length ? 'ready' : 'empty', items, nextCursor,
-        total: partial ? null : total, recovery: partial ? 'partial' : undefined });
+      const page = outcome.value;
+      generation.current += 1;
+      setState(page);
+      if (!page.ticket && input.watchGroupList && page.recovery !== 'partial' && !page.items.some(isGroupProjection)) return;
+      const syncing = page.recovery === 'syncing';
+      if (!syncing) pairedUntil = Date.now() + 25000;
+      failures = page.recovery === 'partial' ? failures + 1 : 0;
+      const delay = syncing ? 450 : failures ? Math.min(30000, 2500 * 2 ** failures) : 15000;
+      timer = setTimeout(() => void update(syncing ? page.ticket : undefined), delay);
     };
-    const timer = setTimeout(() => void refresh(), state.recovery === 'partial' ? 5000 : 15000);
+    void update();
     return () => { live = false; clearTimeout(timer); };
-  }, [feed, input.watchGroupList, route.filter, viewedOrg, failedRead, loaded, listKey]);
+  }, [feed, key, viewedOrg, listKey, windowKey, reload, failedRead, recover, input.watchGroupList]);
 
   const loadMore = useCallback(() => {
     const current = stateRef.current;
     if (!feed || current.nextCursor === null || current.loadingMore) return;
     const cursor = current.nextCursor;
+    generation.current += 1;
     const started = generation.current;
     setState((s) => ({ ...s, loadingMore: true }));
     const params = feedListParams(route.filter, viewedOrg, cursor);
     const done = (outcome: FeedReadOutcome<unknown>, change: (s: ListState) => Partial<ListState>) => {
       if (!mounted.current || generation.current !== started) return;
+      if (outcome.status === 'ok') range.current.size += FEED_PAGE_SIZE;
       setState((s) => ({ ...s, loadingMore: false, ...(outcome.status === 'ok' ? change(s) : {}) }));
       if (outcome.status === 'method-refused') refused('动态', outcome);
       else if (outcome.status === 'error') toast(FEED_COPY.loadFailed);
@@ -553,16 +573,8 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       return;
     }
     const started = generation.current;
-    const fetchTarget = async () => {
-      if (!recover || !state.ticket || state.recovery === 'unpaired') return feed.get(block, viewedOrg);
-      const page = await recover({ ...block, ticket: state.ticket, org: viewedOrg ?? undefined });
-      if (page.status !== 'ok') return page;
-      const item = page.value.items.find(row => feedBlockKey(row) === blockKey);
-      if (item) return { status: 'ok' as const, value: { item } };
-      return { status: 'error' as const, code: page.value.state === 'complete' ? 'BLOCK_NOT_FOUND' : null };
-    };
-    void fetchTarget().then((outcome) => {
-      if (!mounted.current || generation.current !== started || routedBlockKey.current !== blockKey) return;
+    void readTarget(feed, block, viewedOrg, state.ticket, state.recovery).then((outcome) => {
+      if (!mounted.current || generation.current !== started || !routedBlock.current || feedBlockKey(routedBlock.current) !== blockKey) return;
       if (outcome.status === 'ok') {
         const item = outcome.value.item;
         setState((s) => ({

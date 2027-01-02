@@ -7,7 +7,7 @@ import { input, open, send, submit } from './feed-comments.mjs';
 import { bar, button, postCard } from './journey.mjs';
 import { chatCleared, observeClick, reloadDirectory, reloadEntry, reloadRead, reopenedState } from './reader-evidence.mjs';
 import { admission, history } from './paired-session.mjs';
-import { refusedAs } from './paired-membership.mjs';
+import { membershipRefusal } from './paired-membership.mjs';
 import { openList, quoted, replies } from './post-room.mjs';
 import { item, select } from './publication.mjs';
 
@@ -48,7 +48,8 @@ export async function follow(page, post, link, allowed) {
   await button(bar(page), '搜索').click();
   const search = page.getByRole('searchbox', { name: '搜索对话', exact: true });
   const [response] = await Promise.all([
-    page.waitForResponse(r => r.url().endsWith('/feed.blocks.ref.resolve') && r.request().postDataJSON()?.ref === link),
+    page.waitForResponse(r => r.url() === new URL('/daemon/request/feed.blocks.ref.resolve', page.url()).href &&
+      r.request().method() === 'POST' && r.request().frame() === page.mainFrame() && r.request().postDataJSON()?.ref === link),
     search.evaluate((field, ref) => {
       const clipboardData = new DataTransfer();
       clipboardData.setData('text/plain', ref);
@@ -64,7 +65,7 @@ export async function follow(page, post, link, allowed) {
     await card.and(page.locator('.feed-card--target')).waitFor();
     assert.ok((await card.innerText()).includes(post.message));
   } else {
-    assert.ok(refusedAs(body.error, post.conversationId, 'removed'));
+    assert.ok(membershipRefusal(response.status(), body, 'feed.blocks.ref.resolve', post.conversationId, 'removed'));
     assert.ok(!(await page.locator('body').innerText()).includes(post.message));
     await page.keyboard.press('Escape');
     assert.equal(await card.count(), 0);
@@ -185,7 +186,7 @@ async function reopened(chat, group, messages) {
         const list = response.ok() && reloadDirectory(group, params, body);
         if (page === navigation && list) completeList = list;
       } else {
-        const result = reloadRead(group, params.conversationId, body, messages);
+        const result = reloadRead(group, params.conversationId, body, messages, response.status());
         if (result === 'exposed') exposed = true;
         if (page === navigation && firstRead && result && (response.ok() || result !== 'read')) history.push(result);
       }

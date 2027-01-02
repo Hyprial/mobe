@@ -1,7 +1,6 @@
 """Reader-specific publication state. Its lifetime is independent of group heartbeat renewals."""
 
 from bisect import bisect_right
-from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 import time
 from typing import Any
@@ -26,6 +25,7 @@ class Confirmation:
     due: float = 0
     querying: bool = False
     version: str = ""
+    retrying: bool = False
 
     def hide(self):
         changed = self.confirmed is not None
@@ -42,6 +42,7 @@ class Confirmation:
         self.records = records
         self.confirmed = now
         self.due = now + 20
+        self.retrying = False
         return changed
 
 
@@ -51,7 +52,7 @@ class PublicationSync:
     def __init__(self, exchange):
         self.exchange = exchange
         self.by_group = {}
-        self.inactive = OrderedDict()
+        self.inactive = {}
         self.last_probe = None
 
     def forget(self, cid):
@@ -59,22 +60,31 @@ class PublicationSync:
         self.inactive.pop(cid, None)
 
     def suspend(self, cid):
-        """Preserve only revision metadata across a transient loss of route or history."""
+        """Keep each admission's revision floor until replacement, departure or shutdown."""
         readers = self.by_group.pop(cid, {})
         retained = {key: Confirmation(item.scope, item.records, item.epoch)
                     for key, item in readers.items() if item.records}
         if retained:
             self.inactive[cid] = retained
-            while len(self.inactive) > 256:
-                self.inactive.popitem(last=False)
 
     def invalidate(self, cid, reader=None):
         """Fence responses in flight without losing this admission's revision history."""
+        changed = False
         with self.exchange.lock:
             current = self.by_group.get(cid, {})
             for key, item in current.items():
                 if reader is None or key == reader:
+                    changed |= item.confirmed is not None
                     current[key] = Confirmation(item.scope, item.records, item.epoch)
+        return changed
+
+    def revoke(self, cid, view, reader=None):
+        exchange = self.exchange
+        with exchange.lock:
+            if exchange.views.get(cid) is not view or not self.invalidate(cid, reader):
+                return
+        exchange.changed.set()
+        notify_publication(exchange.app, cid)
 
     def received(self, cid, route, read):
         previous = self.by_group.get(cid) or self.inactive.pop(cid, {})
@@ -134,21 +144,55 @@ class PublicationSync:
         directory = placement.org_spaces().get(route.org)
         return directory is not None and directory.space_id == route.view["spaceId"]
 
-    def _current(self, cid, route, read, reader):
-        join = dict(read.projected_joins or ()).get(reader)
-        return (self.current_route(route, read) and self.current_member(cid, read, reader, join)
-                and self._directory(route))
+    def allowed(self, cid, view):
+        _, route, read = view
+        try:
+            if not self.current_route(route, read):
+                self.revoke(cid, view)
+                return None
+            allowed = []
+            for reader, join in read.projected_joins or ():
+                if self.current_member(cid, read, reader, join):
+                    allowed.append((reader, join))
+                else:
+                    self.revoke(cid, view, reader)
+            return tuple(allowed)
+        except (StorageError, *FAILURES):
+            self.revoke(cid, view)
+            raise
+
+    def _placed(self, cid, view):
+        try:
+            if self._directory(view[1]):
+                return True
+        except (StorageError, *FAILURES):
+            pass
+        self.revoke(cid, view)
+        return False
+
+    def _current(self, cid, view, reader):
+        return reader in dict(self.allowed(cid, view) or ()) and self._placed(cid, view)
 
     def sync(self):
         exchange = self.exchange
         views = exchange.current()
         keys = sorted((cid, reader) for cid, view in views.items() for reader, _ in view[2].projected_joins or ())
         start = bisect_right(keys, self.last_probe) if self.last_probe else 0
-        deadline = time.monotonic() + 5
-        for cid, reader in keys[start:] + keys[:start]:
+        now = time.monotonic()
+        deadline = now + 5
+        with exchange.lock:
+            renewals = {}
+            for cid, readers in self.by_group.items():
+                for reader, item in readers.items():
+                    if item.confirmed is not None and not item.retrying and now - item.confirmed >= 20:
+                        renewals[cid, reader] = item.confirmed
+        ordered = keys[start:] + keys[:start]
+        ordered.sort(key=lambda key: renewals.get(key, now))
+        for cid, reader in ordered:
             if exchange.stop.is_set() or time.monotonic() >= deadline:
                 break
-            self.last_probe = cid, reader
+            if (cid, reader) not in renewals:
+                self.last_probe = cid, reader
             try:
                 self._probe(cid, views[cid], reader)
             except (StorageError, *FAILURES) as error:
@@ -165,16 +209,13 @@ class PublicationSync:
                     or time.monotonic() < item.due):
                 return
             item.querying = True
+            item.retrying = True
             item.due = time.monotonic() + 5
         try:
-            if not self._current(cid, route, read, reader):
-                with exchange.lock:
-                    changed = item.hide()
-                if changed:
-                    notify_publication(exchange.app, cid)
+            if not self._current(cid, view, reader):
                 return
             reply = exchange.channel.send(route, cid, 'snapshot-v2', item.scope)
-            if not reply or not self._current(cid, route, read, reader):
+            if not self._current(cid, view, reader) or not reply:
                 return
             records = projection.verify(read, route, item.scope, reply)
             with exchange.lock:
@@ -196,12 +237,9 @@ class PublicationSync:
             if not view or view[2].entries is not read.entries:
                 return None
             item = self.by_group.get(cid, {}).get(reader)
-            if item is None or item.confirmed is None:
+            if item is None or (item.confirmed is None and not item.querying):
                 return read
-        try:
-            current = self._directory(view[1])
-        except (StorageError, *FAILURES):
-            current = False
+        current = self._placed(cid, view)
         with exchange.lock:
             now = time.monotonic()
             if exchange.views.get(cid) is not view or now - view[0] >= 60:

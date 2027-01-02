@@ -18,6 +18,7 @@ from mobe.core.domain.messaging.interface import (
     ENTRY_MAX_BYTES, EVENT_CREATED, GroupEntry, GroupLog, GroupRead, MEMBER_USER,
     RecordOutcomeUnknown, RecordUnavailable, fold_group, ordered,
 )
+from mobe.core.runtime.ports import StorageError
 from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, message_limits, parse_agent_uri
 
 from ....subscription import notify_history, notify_publication
@@ -395,6 +396,8 @@ class GroupExchange:
                     if gone:
                         del self.views[cid]
                         self.publications.forget(cid)
+                    elif accepted and old is None:
+                        self.publications.forget(cid)
             if accepted or gone:
                 notify_history(self.app, cid, reset=True, membership=True)
                 if (hub := getattr(self.app, "_subscriptions", None)) is not None:
@@ -406,7 +409,7 @@ class GroupExchange:
                 if not old or old[1].pin != route.pin:
                     return False
                 del self.views[cid]
-                self.publications.forget(cid)
+                self.publications.suspend(cid)
             notify_history(self.app, cid, reset=True, membership=True)
             return True
         if action != "snapshot" or cid in self.local().groups():
@@ -526,16 +529,14 @@ class SharedLog(GroupLog):
         if remote and not read.pending and read.state.created_by is None:
             from .leave import store
 
-            stamp, route, view = remote
-            publications = self.exchange.publications
+            stamp, _, view = remote
             try:
-                if not publications.current_route(route, view):
+                allowed = self.exchange.publications.allowed(group_id, remote)
+                if allowed is None:
                     raise RecordUnavailable("group-route")
-                allowed = tuple((reader, join) for reader, join in view.projected_joins or ()
-                                if publications.current_member(group_id, view, reader, join))
             except store.Unavailable as error:
                 raise RecordUnavailable("group-membership-store") from error
-            except FAILURES as error:
+            except (StorageError, *FAILURES) as error:
                 raise RecordUnavailable("group-route") from error
             with self.exchange.lock:
                 if self.exchange.views.get(group_id) is not remote or time.monotonic() - stamp >= 60:

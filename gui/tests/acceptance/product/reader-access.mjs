@@ -2,13 +2,13 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { launchBrowser } from '../support/browser.mjs';
-import { CONNECTED_READY } from '../support/home.mjs';
+import { CONNECTED_READY, waitFor } from '../support/home.mjs';
 import { feedPage, inBrowser, postCard } from './journey.mjs';
 import { admissionStatus, expectedRoster, verifyDenial, verifyReceipt, verifyRoster } from './paired-membership.mjs';
 import { admission, history, until } from './paired-session.mjs';
 import { openList } from './post-room.mjs';
 import { beforeRemoval, follow, removedChat, withReaderChat } from './reader-actions.mjs';
-import { readerReload, sameSource } from './reader-evidence.mjs';
+import { readerExposure, readerReload, sameSource } from './reader-evidence.mjs';
 import { operator, source } from './reader-identity.mjs';
 
 const [writerRoot, readerRoot, conversationId, blockId, org, mode] = process.argv.slice(2);
@@ -59,36 +59,79 @@ async function remove({ writer, reader, original }) {
   assert.ok(removed);
 }
 
-async function reopenFeed(page) {
+function watchRemovedPost({ key, texts }) {
+  window.removedPostExposed = false;
+  const contains = node => node.getAttribute?.('data-block-key') === key ||
+    Array.from(node.querySelectorAll?.('[data-block-key]') ?? []).some(card => card.dataset.blockKey === key) ||
+    texts.some(text => node.textContent?.includes(text));
+  const observer = new MutationObserver(changes => {
+    if (changes.some(change => [...change.addedNodes, ...change.removedNodes].some(contains) ||
+      (change.type === 'characterData' && (contains(change.target) || texts.some(text => change.oldValue?.includes(text)))))) {
+      window.removedPostExposed = true;
+      observer.disconnect();
+    }
+  });
+  observer.observe(document, { childList: true, subtree: true, characterData: true, characterDataOldValue: true });
+}
+
+async function reopenFeed({ page, post, parent, answer, link }, absent) {
   const origin = new URL(page.url()).origin;
-  const reads = new WeakMap();
-  const [response] = await Promise.all([
-    page.waitForResponse(async response => {
-      const request = response.request();
-      const url = new URL(response.url());
-      const method = url.pathname.split('/').at(-1);
-      if (url.origin !== origin || request.method() !== 'POST' ||
-          !['feed.blocks.recover', 'feed.blocks.list'].includes(method)) return false;
-      const state = readerReload(conversationId, org, {
-        method, main: request.frame() === page.mainFrame(), params: request.postDataJSON(),
-        status: response.status(), body: await response.json().catch(() => null),
-      });
-      if (state === null) return false;
-      reads.set(response, state);
-      return true;
-    }),
-    openList(page),
-  ]);
-  const feed = feedPage(page);
-  await feed.waitFor();
-  const state = reads.get(response);
-  if (state === 'list') await feed.locator('.feed-list').waitFor();
-  else if (state === 'local') await feed.getByRole('status').getByText('当前仅显示本机动态。', { exact: true }).waitFor();
-  else await feed.getByText(/^(暂无动态|还没有动态。)$/).waitFor();
+  const tracker = readerExposure(post, [parent, answer]);
+  let pending = 0;
+  let incomplete = false;
+  let opened = false;
+  let state = null;
+  function observe(request) {
+    const url = new URL(request.url());
+    const method = url.pathname.split('/').at(-1);
+    if (url.origin !== origin || request.method() !== 'POST' || request.frame() !== page.mainFrame() ||
+        (!method.startsWith('feed.blocks.') && method !== 'conversations.history')) return;
+    const params = request.postDataJSON();
+    const afterOpen = opened;
+    pending++;
+    request.response().then(async response => {
+      if (!response) return;
+      const body = await response.json();
+      tracker.observe(method, params, body);
+      if (afterOpen) state = readerReload(conversationId, org, {
+        method, main: true, params, status: response.status(), body,
+      }) ?? state;
+    }).catch(() => { incomplete = true; }).finally(() => { pending--; });
+  }
+  async function clear() {
+    assert.equal(tracker.exposed(), false);
+    assert.equal(await page.evaluate(() => window.removedPostExposed), false);
+  }
+  await page.addInitScript(watchRemovedPost, { key: conversationId + '/' + blockId, texts: [post.message, parent, answer] });
+  page.on('request', observe);
+  try {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator(CONNECTED_READY).waitFor();
+    opened = true;
+    await openList(page);
+    const feed = feedPage(page);
+    await feed.waitFor();
+    await waitFor(async () => {
+      await clear();
+      if (pending || !state) return false;
+      if (state === 'list') return feed.locator('.feed-list').isVisible();
+      if (state === 'local') return feed.getByRole('status').getByText('当前仅显示本机动态。', { exact: true }).isVisible();
+      return feed.getByText(/^(暂无动态|还没有动态。)$/).isVisible();
+    }, 'a matching complete feed or local-only view after removal');
+    await absent();
+    if (mode === 'link') await follow(page, post, link, false);
+    await absent();
+    await waitFor(() => pending === 0, 'post-removal requests to settle');
+    await clear();
+    if (incomplete) throw new Error('Unconfirmed response after removal');
+  } finally {
+    page.off('request', observe);
+    assert.equal(tracker.exposed(), false);
+  }
 }
 
 async function hidden(lab) {
-  const { writer, reader, post, page, parent, answer, link } = lab;
+  const { writer, reader, post, page, parent, answer } = lab;
   const refused = request => verifyDenial(request, conversationId, 'removed');
   await refused(() => history(reader, conversationId));
   await refused(() => reader.call('feed.blocks.get', target));
@@ -118,12 +161,7 @@ async function hidden(lab) {
     for (const value of [post.message, parent, answer]) assert.ok(!text.includes(value));
   };
   await absent();
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.locator(CONNECTED_READY).waitFor();
-  await reopenFeed(page);
-  await absent();
-  if (mode === 'link') await follow(page, post, link, false);
-  await absent();
+  await reopenFeed(lab, absent);
   if (lab.chat && !groupState) throw new Error('Original group entry or read result unconfirmed after reload');
 }
 

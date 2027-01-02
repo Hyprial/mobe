@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { bar, button, feedPage, postCard } from './journey.mjs';
 import { admission, history, pairedProduct, requireLab, until } from './paired-session.mjs';
 import {
-  admissionStatus, expectedRoster, refusedAs, verifyDenial, verifyReceipt, verifyRoster,
+  admissionStatus, expectedRoster, membershipRefusal, verifyDenial, verifyReceipt, verifyRoster,
 } from './paired-membership.mjs';
 import { openList } from './post-room.mjs';
 
@@ -143,7 +143,8 @@ async function searchAfterExit(page, post, phase) {
   await page.locator('[data-chat-search="empty"], [data-chat-search="ready"]').waitFor();
   assert.equal(await page.locator('[data-search-conversation-id="' + post.conversationId + '"]').count(), 0);
   const [response] = await Promise.all([
-    page.waitForResponse(r => r.url().endsWith('/feed.blocks.ref.resolve')),
+    page.waitForResponse(r => r.url() === new URL('/daemon/request/feed.blocks.ref.resolve', page.url()).href &&
+      r.request().method() === 'POST' && r.request().frame() === page.mainFrame() && r.request().postDataJSON()?.ref === post.ref),
     search.evaluate((input, value) => {
       const clipboardData = new DataTransfer();
       clipboardData.setData('text/plain', value);
@@ -151,8 +152,7 @@ async function searchAfterExit(page, post, phase) {
     }, post.ref),
   ]);
   const result = await response.json();
-  assert.equal(result.ok, false);
-  assert.ok(refusedAs(result.error, post.conversationId, phase));
+  assert.ok(membershipRefusal(response.status(), result, 'feed.blocks.ref.resolve', post.conversationId, phase));
   await page.keyboard.press('Escape');
   assert.equal(await postCard(page, post).count(), 0);
 }

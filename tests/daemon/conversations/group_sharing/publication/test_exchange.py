@@ -174,6 +174,11 @@ def test_an_agent_must_still_belong_to_the_receiving_device(shared):
     shared.guest.agents.get = lambda key: None
     assert _refused(bot_read).code == "CONVERSATION_NOT_MEMBER"
     assert card(shared)["published"]
+    shared.guest.agents.get = lambda key: SimpleNamespace(uri=ADDRESS, agent_id=BOT) if key == BOT else None
+    assert not bot_read().overlays.publishes
+    assert card(shared)["published"]
+    shared.receiver.sync()
+    assert bot_read().overlays.publishes[shared.block].published
 
 
 def test_departure_cancel_cannot_restore_prior_publication_receipt(shared):
@@ -198,8 +203,33 @@ def test_stale_route_cannot_read_history_or_heads_before_the_next_sync(shared, m
     monkeypatch.setattr(shared.receiver.channel.direct, "_current", lambda route: False)
     assert _refused(lambda: _history(shared)).code == "DAEMON_UNAVAILABLE"
     assert not group_heads(shared.guest, GUEST)[0]
-    shared.receiver.publications.invalidate(shared.cid)
-    assert _refused(lambda: _history(shared)).code == "DAEMON_UNAVAILABLE"
+    monkeypatch.setattr(shared.receiver.channel.direct, "_current", lambda route: True)
+    assert not card(shared)["published"]
+    shared.receiver.sync()
+    assert card(shared)["published"]
+
+
+def test_a_missing_directory_revokes_an_inflight_confirmation_and_preserves_history(shared, monkeypatch):
+    change(shared, True)
+    receiver = shared.receiver
+    directory = shared.guest._conversation_placement
+    original = receiver.channel.send
+
+    def interrupt(*args):
+        response = original(*args)
+        with monkeypatch.context() as patch:
+            patch.setattr(directory, "org_spaces", lambda: {})
+            assert card(shared)["message"] == "original" and not card(shared)["published"]
+        return response
+
+    shared.source.sent.clear()
+    shared.source.sync()
+    with monkeypatch.context() as patch:
+        patch.setattr(receiver.channel, "send", interrupt)
+        receiver.sync()
+    assert not card(shared)["published"]
+    receiver.sync()
+    assert card(shared)["published"]
 
 
 def test_feed_subscriber_gets_publication_only_changes_and_loss_of_freshness(shared, monkeypatch):

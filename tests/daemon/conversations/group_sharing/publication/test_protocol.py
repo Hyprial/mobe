@@ -296,3 +296,52 @@ def test_slow_publication_probes_yield_to_history_and_rotate_across_groups(share
     for _ in range(3):
         receiver.sync()
     assert events == ["local", "alpha", "local", "beta", "local", "gamma"]
+
+
+def test_a_burst_of_expired_groups_preserves_all_same_admission_withdrawals(shared):
+    change(shared, True)
+    read, data, old = snapshot(shared)
+    change(shared, False)
+    publications = shared.receiver.publications
+    item = publications.by_group[shared.cid][GUEST]
+    for number in range(257):
+        cid = f"group-{number}"
+        publications.by_group[cid] = {GUEST: replace(item)}
+        publications.suspend(cid)
+    publications.received("group-0", shared.route, read)
+    resumed = publications.by_group["group-0"][GUEST]
+    resumed.install(projection.verify(read, shared.route, data, old), 200)
+    assert resumed.confirmed is None
+    publications.forget("group-1")
+    assert "group-1" not in publications.inactive
+
+
+def test_a_healthy_reader_stays_current_with_many_timing_out_peers(shared, monkeypatch):
+    clock = [100.0]
+    timer = SimpleNamespace(monotonic=lambda: clock[0])
+    monkeypatch.setattr(exchange, "time", timer)
+    monkeypatch.setattr(sync, "time", timer)
+    monkeypatch.setattr(sync.store, "blocked", lambda app, cid, join: False)
+    change(shared, True)
+    receiver = shared.receiver
+    original = receiver.channel.send
+    _, route, read = receiver.views[shared.cid]
+    slow = {f"slow-{i}" for i in range(13)}
+    attempted = set()
+
+    def send(route, cid, action, body):
+        if cid == shared.cid:
+            return original(route, cid, action, body)
+        attempted.add(cid)
+        clock[0] += 5
+        return None
+
+    monkeypatch.setattr(receiver.channel, "send", send)
+    for _ in range(18):
+        for cid in slow | {shared.cid}:
+            receiver.views[cid] = clock[0], route, read
+            receiver.publications.received(cid, route, read)
+        receiver.sync()
+        assert card(shared)["published"]
+        clock[0] += 1
+    assert attempted == slow
