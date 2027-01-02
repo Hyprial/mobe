@@ -1,9 +1,12 @@
 """Exercise interrupted installation updates, connection launches and withdrawals through their public requests."""
 
 from base64 import b64encode
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 import sqlite3
+from threading import Event
+from time import sleep
 from types import SimpleNamespace
 
 import pytest
@@ -87,11 +90,14 @@ def test_activation_expiring_while_reacquiring_write_lock_is_rejected(operator, 
         assert submit(operator, issuer, sequence=2, expiresAtMs=300)["sequence"] == 2
 
 
+@pytest.mark.parametrize("journal", ["delete", "wal"])
 @pytest.mark.parametrize("at", [150, 180])
-def test_final_observation_is_committed_without_a_competing_writer_gap(operator, issuer, monkeypatch, at):
+def test_final_observation_is_committed_without_a_competing_writer_gap(operator, issuer, monkeypatch, at, journal):
     submit(operator, issuer)
     path = operator.app.state_dir / "external-installations.sqlite3"
     connect = sqlite3.connect
+    with closing(connect(path)) as initial:
+        assert initial.execute(f"PRAGMA journal_mode={journal}").fetchone() == (journal,)
     attempts = []
 
     class Probe(sqlite3.Connection):
@@ -121,6 +127,49 @@ def test_final_observation_is_committed_without_a_competing_writer_gap(operator,
         other.execute("BEGIN IMMEDIATE")
         assert other.execute("SELECT observed FROM installation_clock").fetchone() == (at,)
         assert other.execute("SELECT highest FROM installations").fetchone() == (2,)
+
+
+@pytest.mark.parametrize("journal", ["delete", "wal"])
+def test_waiting_for_a_writer_does_not_block_its_commit_or_admit_elapsed_proof(operator, issuer, monkeypatch, journal):
+    submit(operator, issuer, expiresAtMs=300)
+    path = operator.app.state_dir / "external-installations.sqlite3"
+    connect = sqlite3.connect
+    with closing(connect(path)) as initial:
+        assert initial.execute(f"PRAGMA journal_mode={journal}").fetchone() == (journal,)
+    start, occupied = Event(), Event()
+
+    def writer():
+        assert start.wait(3)
+        with closing(connect(path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("UPDATE installation_clock SET observed=observed WHERE id=1")
+            occupied.set()
+            sleep(0.1)
+            operator.time = 200
+
+    class Contended(sqlite3.Connection):
+        def commit(self):
+            super().commit()
+            if not start.is_set():
+                start.set()
+                assert occupied.wait(3)
+
+    def instrument(database, **kwargs):
+        if "external-installations.sqlite3" in str(database):
+            kwargs["factory"] = Contended
+        return connect(database, **kwargs)
+
+    with ThreadPoolExecutor(max_workers=1) as pool, monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", instrument)
+        lock = pool.submit(writer)
+        with pytest.raises(DaemonRequestError) as error:
+            submit(operator, issuer, sequence=2)
+        lock.result(timeout=3)
+    assert error.value.code == "CALLER_NOT_AUTHORIZED"
+    with closing(connect(path)) as db:
+        assert db.execute("SELECT observed FROM installation_clock").fetchone() == (200,)
+        assert db.execute("SELECT highest FROM installations").fetchone() == (1,)
+    assert prepare(operator)["create"]
 
 
 @pytest.mark.parametrize("at", [170, 200])
@@ -366,6 +415,49 @@ def test_rejected_marker_rechecks_source_before_handover(configured, issuer, mon
         assert not rig.supervisor.removed and status(rig)["state"] == "needs-recovery"
     assert rig.app.start_agent(request)["accepted"]
     assert rig.supervisor.removed == [original]
+
+
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("changed", [False, True])
+def test_rejected_handover_rechecks_a_surviving_terminal_after_deactivation(
+    configured, issuer, monkeypatch, native, changed,
+):
+    rig = configured
+    app = rig.app
+    version = reject_repair(rig, issuer, monkeypatch)
+    original, = rig.supervisor.rows
+    uri = app.agents.require("foo").uri
+    app._member_terminal_connector.communication(uri).detach()
+    app._release_agent_binding(uri)
+    app._seed_agent_bindings()
+    assert app._agent_liveness.binding(uri) is None
+    rig.time = 205
+    submit(rig, issuer, sequence=2, issuedAtMs=201, expiresAtMs=300)
+    request = takeover(version) if native else switch(rig, version)
+    execute = app._run_lifecycle_operation
+
+    def surviving_terminal(operation):
+        result = execute(operation)
+        if operation.operation_id.startswith("member-handover:"):
+            assert rig.supervisor.rows == (original,) and not rig.supervisor.removed
+            if changed:
+                rig.supervisor.rows = (replace(original, ref="different"),)
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "_run_lifecycle_operation", surviving_terminal)
+        if changed:
+            with pytest.raises(DaemonRequestError):
+                app.start_agent(request)
+            assert not rig.supervisor.removed and status(rig)["state"] == "stopping"
+            rig.supervisor.rows = (original,)
+            if not native:
+                request = {"name": "foo", "harness": "external", "connector": {
+                    "resume": True, "version": request["connector"]["version"],
+                }}
+        assert app.start_agent(request)["accepted"]
+    assert rig.supervisor.removed == [original]
+    assert status(rig, operation="connect")["state"] == "superseded"
 
 
 @pytest.mark.parametrize("retry", ["original", "resume"])

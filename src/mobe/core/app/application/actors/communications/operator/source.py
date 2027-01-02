@@ -239,7 +239,7 @@ def source_for(app, name, *, stopping=None, releasing=False):
 
 
 def retired_connector(app, agent, choice, target, live):
-    """Match the precise terminal observed at release, including after a daemon restart."""
+    """Match the precise terminal approved for retirement, including after a daemon restart."""
     subject, login = local_subject(app, app.agents.get(agent.actor))
     token = dict(target.deactivate_fences).get("harness")
     if (not token or not target.retire_observed_harness or target.expected_entity_token != agent.entity_token

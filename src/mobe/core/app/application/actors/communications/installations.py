@@ -238,12 +238,19 @@ class Installations:
 
     @classmethod
     def _declaration_time(cls, db):
-        """Commit both observations before the declaration, retaining the final lock until close."""
+        """Keep the final lock across commits. WAL needs exclusive mode on entry.
+
+        With a rollback journal, wait for the current writer before retaining any read lock.
+        """
         cls._time(db)
+        wal = db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         db.commit()
+        if not wal:
+            db.execute("BEGIN EXCLUSIVE")
         if db.execute("PRAGMA locking_mode=EXCLUSIVE").fetchone()[0] != "exclusive":
             raise sqlite3.OperationalError("Cannot retain installation lock")
-        db.execute("BEGIN EXCLUSIVE")
+        if wal:
+            db.execute("BEGIN EXCLUSIVE")
         observation = cls._time(db)
         db.commit()
         db.execute("BEGIN IMMEDIATE")
