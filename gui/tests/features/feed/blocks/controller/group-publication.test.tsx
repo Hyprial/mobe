@@ -286,14 +286,14 @@ for (const via of ['list', 'recover', 'related']) {
   });
 }
 
-it('uses the initial group subscription signal for the first read without issuing a second ticket', async () => {
+it('uses a live group subscription once when Strict Mode remounts the feed', async () => {
   let notify = () => {};
   const watchGroupList = (listener: () => void) => {
     notify = listener;
     listener();
     return () => {};
   };
-  const view = await renderFeed({}, { draftOwner: 'reader', watchGroupList });
+  const view = await renderFeed({ reactStrictMode: true }, { draftOwner: 'reader', watchGroupList });
   await view.settled();
   const starts = () => view.calls.filter(c => c.method === 'feed.blocks.recover' && !(c.params as { ticket?: string }).ticket);
   expect(starts()).toHaveLength(1);
@@ -552,10 +552,12 @@ it('opens one recovery ticket when the subscription reset arrives after the rout
   };
   const view = await renderFeed({}, { draftOwner: 'reader', watchGroupList });
   const starts = () => view.calls.filter(call => call.method === 'feed.blocks.recover' && !(call.params as { ticket?: string }).ticket);
+  view.rerender({ viewedOrg: 'second' });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
   act(() => notify());
   await view.settled();
   expect(starts()).toHaveLength(1);
+  expect(starts()[0].params).toMatchObject({ org: 'second' });
   act(() => notify());
   await view.settled();
   expect(starts()).toHaveLength(2);
@@ -577,4 +579,25 @@ it('loads without an initial groups frame and cancels a pending first read on un
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('ignores a queued frame from an old connection while the new group subscription opens', async () => {
+  let previous = () => {};
+  const first = (listener: () => void) => {
+    previous = listener;
+    return () => {};
+  };
+  let next = () => {};
+  const second = (listener: () => void) => {
+    next = listener;
+    return () => {};
+  };
+  const view = await renderFeed({}, { draftOwner: 'reader', watchGroupList: first });
+  view.rerender({ watchGroupList: second });
+  await act(async () => previous());
+  expect(view.calls.some(call => call.method === 'feed.blocks.recover')).toBe(false);
+  act(() => next());
+  await view.settled();
+  expect(view.calls.filter(call => call.method === 'feed.blocks.recover')).toHaveLength(1);
+  view.hook.unmount();
 });

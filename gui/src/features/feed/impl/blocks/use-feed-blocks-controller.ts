@@ -242,13 +242,15 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   useEffect(() => {
     if (!feed || !input.watchGroupList) return undefined;
     openingGroups.current = true;
-    let subscribed = false;
+    let phase: 'subscribing' | 'active' | 'closed' = 'subscribing';
     const stop = input.watchGroupList(() => {
+      if (phase === 'closed') return;
       openingGroups.current = false;
-      if (subscribed) refreshAccess();
+      if (phase === 'active') refreshAccess();
     });
-    subscribed = true;
+    phase = 'active';
     return () => {
+      phase = 'closed';
       openingGroups.current = false;
       stop();
     };
@@ -367,6 +369,8 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
         openingGroups.current = false;
         void update();
       }, 150);
+    } else if (input.watchGroupList) {
+      queueMicrotask(() => { if (live) void update(); });
     } else void update();
     return () => { live = false; clearTimeout(timer); };
   }, [feed, key, viewedOrg, listKey, windowKey, reload, failedRead, recover, input.watchGroupList]);

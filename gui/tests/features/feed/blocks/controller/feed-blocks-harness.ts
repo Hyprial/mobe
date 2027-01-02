@@ -30,6 +30,7 @@ export interface FeedSetup {
   readonly without?: readonly string[];
   readonly wrap?: (api: FeedBlocksApi) => FeedBlocksApi;
   readonly withReply?: boolean;
+  readonly reactStrictMode?: boolean;
 }
 
 export async function connectFeed(setup: FeedSetup = {}) {
@@ -82,7 +83,7 @@ export async function renderFeed(setup: FeedSetup = {}, props: HarnessProps = {}
     const output = useFeedBlocksController(input);
     renders.push(output.model);
     return output;
-  }, { initialProps: initial });
+  }, { initialProps: initial, reactStrictMode: setup.reactStrictMode });
   const rerender = (change: HarnessProps) => hook.rerender({ ...initial, ...change });
   const settled = () => waitFor(() => expect(hook.result.current.model.status).not.toBe('loading'));
   return { hook, rerender, calls, effects, feed, settled, renders, current: () => hook.result.current };
