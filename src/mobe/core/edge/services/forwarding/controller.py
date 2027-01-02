@@ -76,6 +76,8 @@ class _ProtocolMismatch(ValueError):
 class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, MailboxWireMixin):
     """Own one candidate sidecar process and its closed v8 JSON-lines wire."""
 
+    _late_forwarding: tuple[ReplyWaiter, str] | None = None
+
     def __init__(
         self,
         command: Sequence[str],
@@ -215,6 +217,10 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
     @property
     def pid(self) -> int:
         return self._process.pid
+
+    @property
+    def exposure_expiry_capable(self) -> bool:
+        return self._expiry_capable
 
     @property
     def supports_service_connect(self) -> bool:
@@ -440,8 +446,34 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         finally:
             self._unregister_reply(waiter)
 
+    def _drain_legacy_reply(self) -> float | None:
+        """Consume the previous untagged reply before reusing this serial connection."""
+        if self._late_forwarding is None:
+            return None
+        deadline = time.monotonic() + self._timeout
+        waiter, expected = self._late_forwarding
+        self._late_forwarding = None
+        try:
+            late = self._next(waiter, deadline=deadline)
+            if late.get("event") not in (expected, "error"):
+                raise ForwardingSidecarError(
+                    "unexpected late forwarding reply", code="FORWARD_PROTOCOL", cause="invalid-reply"
+                )
+        except ForwardingSidecarError as error:
+            self._replies.fail(error)
+            self._terminate_owned_process()
+            raise
+        finally:
+            self._unregister_reply(waiter)
+        if time.monotonic() >= deadline:
+            raise ForwardingSidecarError(
+                "forwarding reply drain timed out", code="FORWARD_PROTOCOL", cause="response-timeout"
+            )
+        return deadline
+
     def _request(self, payload: Mapping[str, object], expected: str) -> dict[str, Any]:
         with self._lock:
+            deadline = self._drain_legacy_reply()
             request = dict(payload)
             request_id = None
             if getattr(self, "_forwarding_request_ids", False):
@@ -454,7 +486,8 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                 write_lock = getattr(self, "_write_lock", self._lock)
                 with write_lock:
                     self._send(request)
-                deadline = time.monotonic() + self._timeout
+                if deadline is None:
+                    deadline = time.monotonic() + self._timeout
                 event = self._next(waiter, deadline=deadline)
                 if event.get("event") == "error":
                     raise self._forwarding_error(event)
@@ -465,8 +498,13 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                         cause="invalid-reply",
                     )
                 return event
+            except ForwardingSidecarError as error:
+                if request_id is None and error.cause == "response-timeout":
+                    self._late_forwarding = waiter, expected
+                raise
             finally:
-                self._unregister_reply(waiter)
+                if self._late_forwarding is None:
+                    self._unregister_reply(waiter)
 
     def _note_slots_reported(self, event: Mapping[str, object]) -> None:
         """Remember the slot ids a ``state`` event names (tcp transport)."""
@@ -762,6 +800,9 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             if self._closing:
                 return
             self._closing = True
+            if self._late_forwarding is not None:
+                self._unregister_reply(self._late_forwarding[0])
+                self._late_forwarding = None
             if self._process.poll() is None:
                 waiter = self._register_reply(None, untagged="any")
                 try:

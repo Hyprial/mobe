@@ -119,6 +119,7 @@ from .models import (
     normalize_bare_owner,
     parse_device_target,
     received_grant_view,
+    validate_expiry,
     validate_grant_id,
 )
 from .queries import (
@@ -332,9 +333,8 @@ class ServiceGrantService:
             resolved_protocol = "tcp" if protocol is None else protocol
             if resolved_protocol not in GRANT_PROTOCOLS:
                 raise ValueError("protocol must be 'tcp' or 'http'")
-            if expires_at_ms is not None:
-                if type(expires_at_ms) is not int or expires_at_ms <= now:
-                    raise ValueError("expiresAtMs must be an integer in the future")
+            if expires_at_ms is not None and validate_expiry(expires_at_ms) <= now:
+                raise ValueError("expiresAtMs must be an integer in the future")
             endpoint = ServiceEndpoint(
                 device_id=self._local_device_id,
                 port=port,

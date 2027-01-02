@@ -531,10 +531,14 @@ func (e *Engine) acceptExposure(ctx context.Context, exposed *exposedPort) {
 func (e *Engine) handleExposure(ctx context.Context, exposed *exposedPort, remote net.Conn) {
 	pub, havePub := e.inboundPeerKey(remote)
 	dialer := net.Dialer{Timeout: dialTimeout}
-	e.forwardExposure(ctx, exposed, remote, pub, havePub, dialer.DialContext)
+	e.forwardExposure(ctx, exposed, remote, pub, havePub, &dialer)
 }
 
-func (e *Engine) forwardExposure(ctx context.Context, exposed *exposedPort, remote net.Conn, pub key.NodePublic, havePub bool, dial func(context.Context, string, string) (net.Conn, error)) {
+type exposureDialer interface {
+	DialContext(context.Context, string, string) (net.Conn, error)
+}
+
+func (e *Engine) forwardExposure(ctx context.Context, exposed *exposedPort, remote net.Conn, pub key.NodePublic, havePub bool, dialer exposureDialer) {
 	dialCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	pair := &connPair{left: remote, peerKey: pub, cancelDial: cancel}
@@ -559,7 +563,7 @@ func (e *Engine) forwardExposure(ctx context.Context, exposed *exposedPort, remo
 	}()
 
 	network, address := splitTarget(target)
-	local, err := dial(dialCtx, network, address)
+	local, err := dialer.DialContext(dialCtx, network, address)
 	if err != nil {
 		return
 	}

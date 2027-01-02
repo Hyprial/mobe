@@ -535,7 +535,7 @@ func TestMobileExposeWithMembershipDeliversProxyV2AndEnforcesGuards(t *testing.T
 	derivedPriv := derivedClientPrivateForTest(t, mobileMat, serverMat)
 	mobileClient := &tailcat.Client{Key: derivedPriv, Server: tailcat.Addr(addrText), Logf: func(string, ...any) {}}
 	defer mobileClient.Close()
-	stream := mobilefixture.OpenStream(t, mobileClient, derivedPriv.Public().String())
+	stream := openMobileStream(t, mobileClient, derivedPriv.Public().String())
 	defer stream.Close()
 
 	info, err := parseClientAddress(addrText)
@@ -560,26 +560,35 @@ func TestMobileExposeWithMembershipDeliversProxyV2AndEnforcesGuards(t *testing.T
 	if _, err := srv.MobileExpose(t.Context(), 7449, target); err != nil {
 		t.Fatalf("re-expose after withdrawal: %v", err)
 	}
-	second := mobilefixture.OpenStream(t, mobileClient, derivedPriv.Public().String())
+	second := openMobileStream(t, mobileClient, derivedPriv.Public().String())
 	defer second.Close()
 	srv.Down()
 	mobilefixture.RequireClosed(t, second)
 }
 
+func openMobileStream(t *testing.T, client *tailcat.Client, peer string) net.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	stream, err := client.DialTCPPort(ctx, 7449)
+	if err != nil {
+		t.Fatalf("mobile dial: %v", err)
+	}
+	t.Cleanup(func() { _ = stream.Close() })
+	_ = stream.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := stream.Write([]byte("ping-mobile")); err != nil {
+		t.Fatal(err)
+	}
+	reply := make([]byte, len("pong-mobile")+len(peer))
+	if _, err := io.ReadFull(stream, reply); err != nil || string(reply) != "pong-mobile"+peer {
+		t.Fatalf("reply and TLV 0xE0 = %q, %v", reply, err)
+	}
+	return stream
+}
+
 func tryMobileExposureChild(t *testing.T) {
 	t.Helper()
-	target, listener := mobilefixture.Listen(t)
-	otherTarget, _ := mobilefixture.Listen(t)
-	result := make(chan error, 1)
-	go func() {
-		for range 2 {
-			if err := mobilefixture.ServeStream(listener, proxyV2Signature); err != nil {
-				result <- err
-				return
-			}
-		}
-		result <- nil
-	}()
+	target, otherTarget, result := mobilefixture.StreamTargets(t, proxyV2Signature)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -599,26 +608,6 @@ func tryMobileExposureChild(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("parent did not receive both forwarded streams")
 	}
-}
-
-type mobileTestRemote struct{ net.Conn }
-
-func (remote *mobileTestRemote) RemoteAddr() net.Addr {
-	return &net.TCPAddr{IP: net.IPv6loopback, Port: 10000}
-}
-
-func (remote *mobileTestRemote) LocalAddr() net.Addr {
-	return &net.TCPAddr{IP: net.IPv6loopback, Port: 7449}
-}
-
-type blockedMobileHeader struct {
-	net.Conn
-	started chan struct{}
-}
-
-func (c *blockedMobileHeader) Write(data []byte) (int, error) {
-	close(c.started)
-	return c.Conn.Write(data)
 }
 
 type cancelBeforeHeader struct {
@@ -647,7 +636,7 @@ func TestMobileCanceledBeforeFirstWrite(t *testing.T) {
 	probe := &cancelBeforeHeader{Conn: local, cancel: cancel}
 	exposure := &mobileExposure{exposure: MobileExposure{Port: 7449}, streams: make(map[net.Conn]*connPair)}
 	engine := &Engine{up: true, mobileExposed: map[int]*mobileExposure{7449: exposure}}
-	engine.forwardMobileExposure(ctx, exposure, &mobileTestRemote{remote}, key.NewNode().Public(), func(context.Context, string) (net.Conn, error) {
+	engine.forwardMobileExposure(ctx, exposure, &mobilefixture.Remote{Conn: remote}, key.NewNode().Public(), func(context.Context, string) (net.Conn, error) {
 		return probe, nil
 	})
 	if ctx.Err() == nil || probe.wrote {
@@ -666,7 +655,7 @@ func TestMobileUnexposeCancelsDialAndHeader(t *testing.T) {
 			remote, remoteProbe := net.Pipe()
 			defer remote.Close()
 			defer remoteProbe.Close()
-			source := &mobileTestRemote{remote}
+			source := &mobilefixture.Remote{Conn: remote}
 			listener := newScriptedServiceListener(0)
 			exposure := &mobileExposure{
 				exposure: MobileExposure{Port: 7449}, listener: listener, cancel: cancel,
@@ -680,7 +669,7 @@ func TestMobileUnexposeCancelsDialAndHeader(t *testing.T) {
 					<-ctx.Done()
 					return local, nil
 				}
-				return &blockedMobileHeader{Conn: local, started: started}, nil
+				return &mobilefixture.BlockedHeader{Conn: local, Started: started}, nil
 			}
 			go func() {
 				defer close(exposure.done)
@@ -935,6 +924,12 @@ func derivedClientPrivateForTest(t *testing.T, client, server keys.Material) key
 	return derived
 }
 
+type exposureDialFunc func(context.Context, string, string) (net.Conn, error)
+
+func (f exposureDialFunc) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return f(ctx, network, address)
+}
+
 func TestExposureStopsPendingDialAndProxyHeader(t *testing.T) {
 	for _, phase := range []string{"revoke", "regrant", "expire", "shorten", "header"} {
 		t.Run(phase, func(t *testing.T) {
@@ -964,7 +959,7 @@ func TestExposureStopsPendingDialAndProxyHeader(t *testing.T) {
 			done := make(chan struct{})
 			dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
 				if phase == "header" {
-					return &blockedMobileHeader{Conn: local, started: started}, nil
+					return &mobilefixture.BlockedHeader{Conn: local, Started: started}, nil
 				}
 				close(started)
 				<-ctx.Done()
@@ -973,7 +968,7 @@ func TestExposureStopsPendingDialAndProxyHeader(t *testing.T) {
 			}
 			go func() {
 				defer close(done)
-				server.forwardExposure(t.Context(), port, &mobileTestRemote{remote}, peer, true, dial)
+				server.forwardExposure(t.Context(), port, &mobilefixture.Remote{Conn: remote}, peer, true, exposureDialFunc(dial))
 			}()
 			select {
 			case <-started:

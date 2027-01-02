@@ -258,6 +258,9 @@ exposure）；撤销 key 只关闭该 key 的受限连接，any 服务上的连�
 `status`、peer、allow 与 exposure 操作发送唯一 `requestId`，成功事件和 `error`
 回显同一 ID。未宣告该 capability 的兼容边车继续使用无 ID 形状；daemon 将无 ID
 错误只归给当前串行 forwarding 操作，绝不归给并发 service 请求。
+兼容边车的操作若超时，原等待者继续接收这次答复。下个操作在自身时限内先丢弃迟到的
+原答复，才能发出新请求。若仍未收到或收到不相符的事件，控制连接已无法可靠配对，
+由监督器恢复该实例。带请求编号的操作仍按编号独立匹配。
 
 ## derp-map-v1
 

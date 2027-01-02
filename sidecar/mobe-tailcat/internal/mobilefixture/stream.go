@@ -2,7 +2,6 @@
 package mobilefixture
 
 import (
-	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -10,11 +9,9 @@ import (
 	"net"
 	"testing"
 	"time"
-
-	"github.com/tailscale/tailcat"
 )
 
-func ServeStream(listener net.Listener, proxyV2Signature [12]byte) error {
+func serveStream(listener net.Listener, proxyV2Signature [12]byte) error {
 	conn, err := listener.Accept()
 	if err != nil {
 		return err
@@ -47,24 +44,21 @@ func ServeStream(listener net.Listener, proxyV2Signature [12]byte) error {
 	return nil
 }
 
-func OpenStream(t *testing.T, client *tailcat.Client, peer string) net.Conn {
+func StreamTargets(t *testing.T, signature [12]byte) (string, string, <-chan error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
-	stream, err := client.DialTCPPort(ctx, 7449)
-	if err != nil {
-		t.Fatalf("mobile dial: %v", err)
-	}
-	t.Cleanup(func() { _ = stream.Close() })
-	_ = stream.SetDeadline(time.Now().Add(10 * time.Second))
-	if _, err := stream.Write([]byte("ping-mobile")); err != nil {
-		t.Fatal(err)
-	}
-	reply := make([]byte, len("pong-mobile")+len(peer))
-	if _, err := io.ReadFull(stream, reply); err != nil || string(reply) != "pong-mobile"+peer {
-		t.Fatalf("reply and TLV 0xE0 = %q, %v", reply, err)
-	}
-	return stream
+	target, listener := Listen(t)
+	otherTarget, _ := Listen(t)
+	result := make(chan error, 1)
+	go func() {
+		for range 2 {
+			if err := serveStream(listener, signature); err != nil {
+				result <- err
+				return
+			}
+		}
+		result <- nil
+	}()
+	return target, otherTarget, result
 }
 
 func RequireClosed(t *testing.T, stream net.Conn) {
@@ -75,4 +69,24 @@ func RequireClosed(t *testing.T, stream net.Conn) {
 	if n != 0 || err == nil || (errors.As(err, &netErr) && netErr.Timeout()) {
 		t.Fatalf("stream did not close promptly: n=%d err=%v", n, err)
 	}
+}
+
+type Remote struct{ net.Conn }
+
+func (remote *Remote) RemoteAddr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv6loopback, Port: 10000}
+}
+
+func (remote *Remote) LocalAddr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv6loopback, Port: 7449}
+}
+
+type BlockedHeader struct {
+	net.Conn
+	Started chan struct{}
+}
+
+func (c *BlockedHeader) Write(data []byte) (int, error) {
+	close(c.Started)
+	return c.Conn.Write(data)
 }

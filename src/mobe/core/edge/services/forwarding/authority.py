@@ -262,6 +262,10 @@ class ForwardingControllerAuthority:
         return addr.strip() or None if isinstance(addr, str) else None
 
     @property
+    def exposure_expiry_capable(self) -> bool:
+        return getattr(self._controller, "exposure_expiry_capable", False) is True
+
+    @property
     def supports_service_connect(self) -> bool:
         return getattr(self._controller, "supports_service_connect", False) is True
 

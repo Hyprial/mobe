@@ -82,7 +82,7 @@ may be absent.
 | `recipient.deviceId` | string | identifier |
 | `grantedAtMs` | integer or null | non-negative Unix milliseconds of the first grant; unchanged by in-place updates; null only in a revoked tombstone |
 | `updatedAtMs` | integer or null | non-negative Unix milliseconds of the last in-place update; null when the document was never updated in place |
-| `expiresAtMs` | integer or null | non-negative Unix milliseconds; null means no expiry; later than the grantor's clock when written |
+| `expiresAtMs` | integer or null | Unix milliseconds from 0 through 9223372036854775807. A new deadline must be later than the grantor's clock. Null means no expiry |
 | `revokedAtMs` | integer or null | non-negative Unix milliseconds; null while not revoked |
 | `credential` | object or null | one sealed envelope (see [Sealed credential](#sealed-credential)); always null when `recipient` is `"@members"` and when `revokedAtMs` is set |
 
@@ -108,7 +108,10 @@ Meaning:
   The forwarding sidecar enforces the cutoff on new connections and on
   reads and writes of established connections without waiting for another
   scan. Bytes already forwarded cannot be recalled. When the sidecar lacks
-  `expose-expiry-v1`, the daemon withholds keys covered only by timed grants.
+  `expose-expiry-v1`, the daemon excludes timed grants before comparing or
+  recording the rules for that sidecar. A stored expiry outside the signed
+  64-bit range invalidates only its own grant. Other grants and revocations
+  on the same listener still take effect.
 - **Admission updates**. Each listener accepts one update at a time. A newer
   derivation supersedes queued work. The reply must belong to the current
   sidecar and request. After a lost reply, even a rule identical to the last

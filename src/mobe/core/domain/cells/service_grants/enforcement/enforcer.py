@@ -191,6 +191,7 @@ class _Snapshot:
     ) -> None:
         self.generation = generation
         self.backend = backend
+        self.exposure_expiry_capable = getattr(backend.controller, "exposure_expiry_capable", False) is True
         self.server_public = server_public
         self.changes = 0
         listed = [
@@ -214,13 +215,14 @@ class _Snapshot:
         return self._exposures[port]
 
     def admits(self, item: StoredServiceGrant) -> bool:
-        """Whether ``item`` targets a listed port exposed under the kind it records."""
+        """Whether this sidecar can enforce the grant on a listed port of the matching kind."""
 
         service = item.grant.service
         return (
             service is not None
             and service.port in self._kinds
             and self._kinds[service.port] == service.kind
+            and (item.grant.expires_at_ms is None or self.exposure_expiry_capable)
         )
 
     def same_kind(

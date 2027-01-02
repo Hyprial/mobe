@@ -120,6 +120,66 @@ def _wait_for_untagged_waiter(controller: ForwardingSidecarController):
     return controller._replies._untagged_waiter
 
 
+def test_legacy_expose_discards_a_timed_out_receipt_before_reusing_the_wire() -> None:
+    controller = _legacy_controller()
+    controller._timeout = 0.01
+    controller._expose_capable = True
+    controller._expiry_capable = False
+    port = {"port": 8447, "target": "tcp:127.0.0.1:8447", "proxyProtocol": "none"}
+    old = "nodekey:" + "a" * 64
+    new = "nodekey:" + "b" * 64
+    writes = []
+    controller._send = writes.append
+    with pytest.raises(ForwardingSidecarError, match="timed out"):
+        controller.expose(port, admission="keys", keys=[old])
+    assert len(writes) == 1
+    assert "requestId" not in writes[0]
+    receive = controller._next
+    delivered = []
+
+    def receive_late(waiter, *, deadline):
+        if not delivered:
+            controller._replies.deliver({"event": "exposed", **port, "admission": "keys", "keyCount": 1})
+            delivered.append("old")
+        if len(writes) == 2:
+            controller._replies.deliver({"event": "error", "code": "INTERNAL"})
+            delivered.append("new")
+        return receive(waiter, deadline=deadline)
+
+    controller._next = receive_late
+    with pytest.raises(ForwardingSidecarError) as refused:
+        controller.expose(port, admission="keys", keys=[new])
+    assert refused.value.code == "INTERNAL"
+    assert [item["keys"] for item in writes] == [[old], [new]]
+    assert delivered == ["old", "new"]
+    assert controller._replies._untagged_waiter is None
+
+
+def test_missing_legacy_reply_prevents_an_ambiguous_second_write() -> None:
+    controller = _legacy_controller()
+    controller._timeout = 0.01
+    writes, retired = [], []
+    controller._send = writes.append
+    controller._terminate_owned_process = lambda: retired.append(True)
+    with pytest.raises(ForwardingSidecarError, match="timed out"):
+        controller._request({"v": 8, "op": "status"}, "state")
+    assert retired == []
+    with pytest.raises(ForwardingSidecarError, match="timed out"):
+        controller._request({"v": 8, "op": "unexpose", "port": 8447}, "unexposed")
+    assert writes == [{"v": 8, "op": "status"}]
+    assert retired == [True]
+    assert controller._replies._untagged_waiter is None
+
+
+def test_close_after_a_legacy_timeout_releases_the_waiter() -> None:
+    controller = _legacy_controller()
+    controller._timeout = 0.01
+    with pytest.raises(ForwardingSidecarError, match="timed out"):
+        controller._request({"v": 8, "op": "status"}, "state")
+    controller.close()
+    assert controller._replies._untagged_waiter is None
+
+
 def test_legacy_status_ignores_late_tagged_replies() -> None:
     controller = _legacy_controller()
     status_result: list[dict[str, object]] = []
