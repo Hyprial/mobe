@@ -5,6 +5,8 @@
  * - Like, save and unpublish show the daemon's accepted answer, never a guess. Unpublish calls
  *   `feed.blocks.publish({ conversationId, blockId, published: false })` and removes the card from the feed immediately
  *   while leaving the original recap block in its conversation.
+ * - Leaving chat reopens the group subscription. Start the first list read on its initial signal, or after
+ *   150 ms for connections without group frames. Later permission changes always invalidate the active view.
  * - Unread clears only after the dwell rule (1200 ms fully visible, window focused, no popover open) through
  *   unified `feed.blocks.read({ items: [{ conversationId, blockId }] })` (for related events `blockId = event.messageId`).
  * - `route.shareLink` resolves `mobe://feed/<conversationId>/<blockId>` via `feed.blocks.ref.resolve` and lands on
@@ -236,14 +238,20 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     setRevision(value => value + 1);
   }, []);
 
+  const openingGroups = useRef(false);
   useEffect(() => {
     if (!feed || !input.watchGroupList) return undefined;
+    openingGroups.current = true;
     let subscribed = false;
     const stop = input.watchGroupList(() => {
+      openingGroups.current = false;
       if (subscribed) refreshAccess();
     });
-    queueMicrotask(() => { subscribed = true; });
-    return stop;
+    subscribed = true;
+    return () => {
+      openingGroups.current = false;
+      stop();
+    };
   }, [feed, input.watchGroupList, refreshAccess]);
 
   const setItems = useCallback((change: (items: readonly FeedItem[]) => readonly FeedItem[]) => {
@@ -353,8 +361,13 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       const delay = syncing ? 450 : failures ? Math.min(30000, 2500 * 2 ** failures) : 15000;
       timer = setTimeout(() => void update(syncing ? page.ticket : undefined), delay);
     };
-    if (input.watchGroupList) queueMicrotask(() => { if (live) void update(); });
-    else void update();
+    if (openingGroups.current) {
+      timer = setTimeout(() => {
+        if (!openingGroups.current) return;
+        openingGroups.current = false;
+        void update();
+      }, 150);
+    } else void update();
     return () => { live = false; clearTimeout(timer); };
   }, [feed, key, viewedOrg, listKey, windowKey, reload, failedRead, recover, input.watchGroupList]);
 

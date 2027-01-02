@@ -543,3 +543,38 @@ it('coalesces a first group reset queued during subscription and revalidates aft
   expect(starts()).toHaveLength(2);
   view.hook.unmount();
 });
+
+it('opens one recovery ticket when the subscription reset arrives after the route changed', async () => {
+  let notify = () => {};
+  const watchGroupList = (listener: () => void) => {
+    notify = listener;
+    return () => {};
+  };
+  const view = await renderFeed({}, { draftOwner: 'reader', watchGroupList });
+  const starts = () => view.calls.filter(call => call.method === 'feed.blocks.recover' && !(call.params as { ticket?: string }).ticket);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  act(() => notify());
+  await view.settled();
+  expect(starts()).toHaveLength(1);
+  act(() => notify());
+  await view.settled();
+  expect(starts()).toHaveLength(2);
+  view.hook.unmount();
+});
+
+it('loads without an initial groups frame and cancels a pending first read on unmount', async () => {
+  const watchGroupList = () => () => {};
+  vi.useFakeTimers();
+  try {
+    const closed = await renderFeed({}, { draftOwner: 'reader', watchGroupList });
+    closed.hook.unmount();
+    const active = await renderFeed({}, { draftOwner: 'reader', watchGroupList });
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    expect(closed.calls.some(call => call.method === 'feed.blocks.recover')).toBe(false);
+    expect(active.calls.filter(call => call.method === 'feed.blocks.recover')).toHaveLength(1);
+    expect(active.current().model.status).not.toBe('loading');
+    active.hook.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
