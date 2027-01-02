@@ -260,34 +260,14 @@ impl EngineInner {
         cell: &Arc<Cell>,
         command: Py<PyAny>,
         reply: Option<std::sync::mpsc::Sender<AskOutcome>>,
+        require_retained_mailbox: bool,
     ) -> Admission {
         // Global admission gate: an engine-wide drain or shutdown closes
         // every cell's external admission (5.5, 9.5).
         if self.lifecycle() != Lifecycle::Active {
             return Admission::Closed;
         }
-        {
-            let mut inner = lock(&cell.inner);
-            match inner.state {
-                CellState::Stopping | CellState::Stopped | CellState::Quarantined => {
-                    return Admission::Closed
-                }
-                CellState::Running | CellState::RestartPending => {}
-            }
-            // ADM-03: a draining cell closes EXTERNAL admission.
-            // Engine-internal completion custody goes through `tell_internal`
-            // instead (DRN-09).
-            if inner.draining {
-                return Admission::Closed;
-            }
-            // ADM-02: only queued counts against capacity; in_flight does not.
-            if inner.queue.len() >= cell.capacity {
-                return Admission::Overloaded;
-            }
-            inner.queue.push_back(QueueEntry { command, reply });
-        }
-        cell.wake();
-        Admission::Accepted
+        cell.external_admit(QueueEntry { command, reply }, require_retained_mailbox)
     }
 
     /// Engine-internal admission (completion custody, fired timer payloads):
@@ -553,11 +533,21 @@ impl Engine {
     /// outcomes (E-1).
     fn tell(&self, actor_id: &str, name: &str, command: Py<PyAny>) -> u8 {
         if let Some(cell) = self.inner.find_cell(actor_id, name) {
-            return self.inner.external_admit(&cell, command, None).code();
+            return self
+                .inner
+                .external_admit(&cell, command, None, false)
+                .code();
         }
         // Pool targets classify as closed (EFF-11); so do unknown handles.
         let _ = self.inner.find_pool(actor_id, name);
         Admission::Closed.code()
+    }
+
+    fn tell_to_retained_mailbox(&self, actor_id: &str, name: &str, command: Py<PyAny>) -> u8 {
+        let Some(cell) = self.inner.find_cell(actor_id, name) else {
+            return Admission::Closed.code();
+        };
+        self.inner.external_admit(&cell, command, None, true).code()
     }
 
     fn ask(
@@ -576,7 +566,7 @@ impl Engine {
             return Err(ActorAdmissionError::new_err("closed"));
         };
         let (tx, rx) = std::sync::mpsc::channel();
-        match self.inner.external_admit(&cell, command, Some(tx)) {
+        match self.inner.external_admit(&cell, command, Some(tx), false) {
             Admission::Overloaded => return Err(ActorAdmissionError::new_err("overloaded")),
             Admission::Closed => return Err(ActorAdmissionError::new_err("closed")),
             Admission::Accepted => {}
@@ -764,6 +754,17 @@ impl Engine {
             return Ok(pool.snapshot_tuple());
         }
         Err(PyKeyError::new_err(format!("unknown actor {actor_id:?}")))
+    }
+
+    fn supervision_status(
+        &self,
+        actor_id: &str,
+        name: &str,
+    ) -> PyResult<(String, u64, Option<u64>)> {
+        self.inner
+            .find_cell(actor_id, name)
+            .map(|cell| cell.supervision_status())
+            .ok_or_else(|| PyKeyError::new_err(format!("unknown serial actor {actor_id:?}")))
     }
 
     fn stop(&self, py: Python<'_>, actor_id: &str, name: &str, timeout: f64) -> bool {
