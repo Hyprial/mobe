@@ -9,6 +9,8 @@
 - Pi 告知用户已发出回执测试。Pi 的当前轮已结束，但没有核实 Claude 收到任务。
 - 原 Claude 成员与 Agent 共用地址。源码规定，Agent 地址由当前入口收取。
 - 新增具名 Claude 成员后，可以为该成员配置独立模型并启动终端。启动返回成功时，Claude 可能仍停在工作目录信任提示。信任确认后，终端由 `blocked/trust` 变为 `done`。
+- Pi 向具名 Claude 成员发出测试任务。用户在飞书收到了原样回执。尚未验证 Claude 执行长任务时，Pi 能否回复新消息。
+- 原 Claude 成员失去入口后，尝试向 Pi 发起独立消息。服务明确拒绝，返回 `UNSUPPORTED_TARGET`。原 Claude 成员和 Agent 地址共用收件地址，回执将由 Pi 读取。
 
 ## 待评审方案
 
