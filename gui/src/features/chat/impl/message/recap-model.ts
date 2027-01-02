@@ -35,7 +35,7 @@ export interface RecapPublishResult {
   readonly published: boolean;
   readonly publishedBy: RecapPublishParty | null;
   readonly publishedAtMs: number | null;
-  readonly publishedVersionMs: number | null;
+  readonly publishedVersionMs?: number | null;
 }
 
 export interface RecapPublishParams {
