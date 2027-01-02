@@ -11,7 +11,7 @@ import { accessRefusal, type MethodAccess } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
 import type { FeedBlocksRecoverParams, FeedBlocksRecoverResult } from '../../../../client/generated/types';
 import type { FeedBlockRef } from '../../../../state/routes';
-import type { FeedItem, FeedParty, FeedRelatedEvent, FeedReply } from './feed-blocks-view-model';
+import { isGroupProjection, type FeedItem, type FeedParty, type FeedRelatedEvent, type FeedReply } from './feed-blocks-view-model';
 import { readFailure, writeFailure, type FeedReadOutcome, type FeedWriteOutcome } from './feed-blocks-outcomes';
 
 export interface FeedListQuery {
@@ -24,6 +24,7 @@ export interface FeedListQuery {
 }
 
 export interface FeedListPage {
+  readonly partial?: boolean;
   readonly items: readonly FeedItem[];
   readonly total: number;
   readonly nextCursor: string | null;
@@ -173,7 +174,7 @@ export function createFeedBlocksApiFromClient(client: FeedClient, options: FeedB
             ...item,
             canReply: !item.remoteOnly && item.canReply,
             canUnpublish: !item.remoteOnly && item.canUnpublish,
-            unread: !item.remoteOnly && Boolean(item.unread),
+            unread: (!item.remoteOnly || isGroupProjection(item)) && Boolean(item.unread),
             liked: Boolean(item.liked),
             saved: Boolean(item.saved),
             likeCount: item.likeCount ?? 0,

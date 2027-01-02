@@ -8,7 +8,8 @@ const author = [
   { messageId: 'first', message: 'original' },
   { messageId: 'second', message: 'comment', replyTo: { messageId: 'first' } },
 ];
-const denial = { ok: false, error: { code: 'CONVERSATION_NOT_MEMBER', data: { conversationId: 'g', reason: 'removed' } } };
+const denial = { ok: false, schemaVersion: 1, requestId: 'denied-read', method: 'conversations.history', dispatch: 'dispatched',
+  code: 'CONVERSATION_NOT_MEMBER', data: { conversationId: 'g', reason: 'removed' } };
 const clean = { ok: true, result: { ok: true, conversationId: 'g', entries: [], pageCompleteness: 'complete' } };
 const list = present => ({ ok: true, result: { ok: true, conversations: present ? [{ conversationId: 'g' }] : [], nextCursor: null } });
 const original = { ...clean, result: { ...clean.result, entries: [{ conversationId: 'g', messageId: 'first' }] } };
@@ -19,13 +20,13 @@ async function observe({ entry = 'open', directory = { kinds: ['group'] }, befor
   const frame = {};
   let clicked = false;
   let signal;
-  function post(name, params, body, { origin = chat.url(), lag = 0, child = false } = {}) {
+  function post(name, params, body, { origin = chat.url(), lag = 0, child = false, status = body.ok ? 200 : 403 } = {}) {
     chat.emit('request', {
       method: () => 'POST', url: () => origin + '/request/conversations.' + name,
       postDataJSON: () => params, frame: () => child ? {} : frame,
       response: async () => {
         if (lag > 0) await new Promise(resolve => setTimeout(resolve, lag));
-        return { ok: () => body.ok, json: async () => {
+        return { status: () => status, ok: () => status >= 200 && status < 300, json: async () => {
           if (name === 'history') onRead?.(body);
           return body;
         } };
@@ -144,7 +145,24 @@ test('a late group directory supersedes an early direct-only response', async ()
   }), null);
 });
 
+test('a stale absence cannot supersede a newer group listing or an interrupted refresh', async () => {
+  const groups = { kinds: ['group'] };
+  for (const status of [200, 500]) {
+    assert.equal(await observe({ entry: 'removed', before: (_, post) => {
+      post('list', groups, list(false), { lag: 500 });
+      post('list', groups, list(true), { status });
+    } }), null);
+  }
+  assert.equal(await observe({ entry: 'removed', before: (_, post) => {
+    post('list', groups, list(true), { lag: 500 });
+    post('list', groups, list(false));
+    post('list', { kinds: ['direct'] }, list(true));
+  } }), 'removed');
+});
+
 test('a history retry needs a complete initial page or an exact denial', async () => {
+  assert.equal(await observe({ after: emit => emit(denial, {}, { status: 500 }) }), null);
+  assert.equal(await observe({ after: emit => emit({ ok: false, error: denial }) }), null);
   const partial = { ok: true, result: { ok: true, entries: [], conversationId: 'g' } };
   const pending = { ...partial, result: { ...partial.result, pageCompleteness: 'syncing' } };
   assert.equal(await observe({ after: emit => emit(partial) }), null);
@@ -152,4 +170,17 @@ test('a history retry needs a complete initial page or an exact denial', async (
   assert.equal(await observe({ after: emit => emit(clean, { mode: 'after', cursor: 'later' }) }), null);
   assert.equal(await observe({ after: emit => { emit(pending); emit(clean, {}, { lag: 250 }); } }), 'read');
   assert.equal(await observe({ after: emit => { emit(partial); emit(denial); } }), 'denied');
+});
+
+test('the last history request must succeed even when a prior denial arrives late', async () => {
+  for (const lag of [0, 500]) {
+    assert.equal(await observe({ after: emit => {
+      emit(denial, {}, { lag });
+      emit(clean, {}, { status: 500 });
+    } }), null);
+    assert.equal(await observe({ after: emit => {
+      emit(denial, {}, { lag });
+      emit(clean);
+    } }), 'read');
+  }
 });

@@ -196,17 +196,23 @@ def test_feed_blocks_contracts_use_block_identity_without_legacy_post_id() -> No
 
     list_spec = METHOD_REGISTRY.get("feed.blocks.list").spec  # type: ignore[union-attr]
     assert set(list_spec.result_schema["required"]) == {"items", "total", "nextCursor"}
-    item_props = set(list_spec.result_schema["properties"]["items"]["items"]["properties"])
-    assert item_props == {
+    assert list_spec.result_schema["properties"]["partial"] == {"type": "boolean"}
+    item = list_spec.result_schema["properties"]["items"]["items"]
+    item_props = item["properties"]
+    assert set(item_props) == {
         "conversationId", "blockId", "ref", "conversationKind", "conversationTitle",
         "org", "canReply", "author", "message", "tags", "createdAtMs", "editedAtMs",
         "publishedBy", "publishedAtMs", "canUnpublish", "likeCount", "liked", "saved",
-        "replyCount", "unread",
+        "replyCount", "unread", "remoteOnly", "remoteSource",
     }
+    assert set(item_props) - set(item["required"]) == {"remoteOnly", "remoteSource"}
+    assert item_props["remoteOnly"] == {"type": "boolean"}
+    assert tuple(item_props["remoteSource"]["enum"]) == ("group",)
 
     get_spec = METHOD_REGISTRY.get("feed.blocks.get").spec  # type: ignore[union-attr]
     assert set(get_spec.params_schema["required"]) == {"conversationId", "blockId"}
     assert set(get_spec.result_schema["required"]) == {"item"}
+    assert get_spec.result_schema["properties"]["item"] == item
 
     read_spec = METHOD_REGISTRY.get("feed.blocks.read").spec  # type: ignore[union-attr]
     assert set(read_spec.params_schema["required"]) == {"items"}

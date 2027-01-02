@@ -1,0 +1,33 @@
+{
+  "request": ["mobe.group.v1", "$sentAt", "$group", "snapshot-v2", {
+    "version": 2,
+    "rootId": "$root",
+    "scope": "$scope",
+    "seat": "$seat",
+    "reader": "user:guest",
+    "joinId": "$join",
+    "routePin": "$pin"
+  }],
+  "response": ["mobe.group.v1", "$answeredAt", "$group", "snapshot-v2-result", "snapshot-v2", "$requestDigest", {
+    "version": 2,
+    "rootId": "$root",
+    "scope": "$scope",
+    "seat": "$seat",
+    "reader": "user:guest",
+    "joinId": "$join",
+    "routePin": "$pin",
+    "authorityEpoch": "$epoch",
+    "lines": "$groupLines",
+    "publishedBlocks": [{
+      "conversationId": "$group",
+      "blockId": "$block",
+      "author": "$author",
+      "editedAtMs": null,
+      "contentRevision": "$contentDigest",
+      "publicationRevision": "$publishedAt",
+      "published": true,
+      "publishedBy": "$author",
+      "publishedAtMs": "$publishedAt"
+    }]
+  }]
+}

@@ -8,13 +8,14 @@ from functools import cached_property
 import json
 from typing import Any, Protocol
 
+from mobe.core.domain.messaging.conversations.groups import publication
 from mobe.core.domain.messaging.conversations.groups.membership import (
     RESULT_PREFIX, LeaveCheck, MemberCheck, MemberConflict, MemberIdentityChanged, MemberResult, RetryMemberWrite,
     apply_member_change, apply_self_leave, member_result,
 )
 from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, EVENT_CREATED, GroupEntry, GroupState, fold_group, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import (
-    ENTRY_MAX_BYTES, ROOT as GROUPS_ROOT, SUFFIX, append_blocks, bind_root, read_blocks, update_blocks,
+    ENTRY_MAX_BYTES, ROOT as GROUPS_ROOT, SUFFIX, append_blocks, bind_root, conversation_orgs, read_blocks, update_blocks,
 )
 from mobe.core.domain.messaging.conversations.record.contracts import RecordUnavailable, after_save, record_failure
 from mobe.core.domain.messaging.conversations.record.kinds import (
@@ -56,6 +57,7 @@ class GroupRead:
     member_results: tuple[tuple[str, str], ...] = ()
     received_order: tuple[int, str] | None = field(default=None, compare=False)
     left_out: tuple[tuple[int, str], ...] = ()
+    publication_origin: tuple[str, str] | None = None
 
     @property
     def newest_order(self) -> tuple[int, str]:
@@ -123,6 +125,19 @@ class GroupRead:
     def first_admission(self) -> GroupEntry | None:
         """The root admission observed by this write, independent of child clocks."""
         return next((row for row in self.root_entries or self.entries if row.system and row.system.scope), None)
+
+    def document_org(self, placement) -> str | None:
+        _, documents = conversation_orgs(placement)
+        return documents.get(self.entries[0].conversation_id)
+
+    def published(self, rows: Sequence[GroupEntry], admission: str) -> list[dict[str, Any]]:
+        return publication.published(self, rows, admission)
+
+    def verify_publications(self, rows: Sequence[GroupEntry], records: list) -> dict[str, publication.Publication] | None:
+        return publication.verify(rows, records)
+
+    def publication_overlays(self, records: dict[str, publication.Publication]) -> BlockOverlays:
+        return publication.overlays(self, records)
 
     def ended_join(self, member: str, end: GroupEntry) -> str | None:
         """Return the effective admission immediately before an end in this root."""

@@ -108,6 +108,19 @@ class _ConversationView:
     can_reply: bool
     entries: tuple[dict[str, Any], ...]
     published_recaps: dict[str, dict[str, Any]]
+    remote_group: bool
+    publication_version: str | None
+
+    @property
+    def incomplete(self) -> bool:
+        return self.remote_group and self.publication_version is None
+
+
+def _admissions(readable: list[tuple[_ConversationView, bool]]) -> str | None:
+    groups = sorted((view.conversation_id, view.publication_version) for view, _ in readable if view.remote_group)
+    if not groups:
+        return None
+    return hashlib.sha256(json.dumps(groups).encode()).hexdigest()
 
 
 def _version_fingerprint(
@@ -259,20 +272,28 @@ class FeedService:
         member_kinds: dict[str, str] = {}
         org = reader.orgs.get(conversation_id)
         eligible = None
+        remote_group = False
+        publication_version = None
         if is_group:
             detail, org, eligible = group or self._read_group_detail(conversation_id, reader)
+            remote_group = detail.get("remoteSource") == "group"
+            publication_version = detail.get("publicationVersion")
             title = str(detail.get("title") or "") or None
             can_manage = bool(detail.get("canManageMembers"))
             for member in detail.get("members") or ():
                 mid = str(member["memberId"])
                 member_names[mid] = str(member.get("displayName") or mid)
                 member_kinds[mid] = str(member.get("kind") or "agent")
-        doc_version = self._blocks.doc_version(conversation_id)
-        entries, history_names = self._read_all_history_entries(
-            conversation_id, identity, trusted_origin,
-        )
-        for mid, name in history_names.items():
-            member_names.setdefault(mid, name)
+        if remote_group:
+            doc_version = None
+            entries = detail.get("entries", ())
+        else:
+            doc_version = self._blocks.doc_version(conversation_id)
+            entries, history_names = self._read_all_history_entries(
+                conversation_id, identity, trusted_origin,
+            )
+            for mid, name in history_names.items():
+                member_names.setdefault(mid, name)
         if not is_group and head is None and not entries:
             raise DaemonRequestError(
                 ipc_errors.CONVERSATION_NOT_FOUND,
@@ -300,12 +321,12 @@ class FeedService:
         if not is_group and entries:
             row = entries[-1]
             peer = row["to"] if self._canonical_id(row["from"]) == viewer else row["from"]
-        can_reply = bool(published_recaps) and can_send_message(
+        can_reply = not remote_group and bool(published_recaps) and can_send_message(
             self._app, identity, trusted_origin, conversation_id, member_kinds, peer,
         )
         return _ConversationView(
             conversation_id, "group" if is_group else "direct", title, org, member_names, member_kinds,
-            can_reply, tuple(entries), published_recaps,
+            can_reply, tuple(entries), published_recaps, remote_group, publication_version,
         ), can_manage
 
     def _canonical_id(self, principal: str) -> str:
@@ -356,7 +377,8 @@ class FeedService:
             "editedAtMs": int(edited_at) if isinstance(edited_at, int) else None,
             "publishedBy": self._party_for(indexed, publisher_id),
             "publishedAtMs": published_at,
-            "canUnpublish": bool(can_manage or viewer in (author_id, publisher_id)),
+            "canUnpublish": not indexed.remote_group and (can_manage or viewer in (author_id, publisher_id)),
+            **({"remoteOnly": True, "remoteSource": "group"} if indexed.remote_group else {}),
             "likeCount": len(likers),
             "liked": viewer in likers,
             "saved": personal.saved(cid, bid),
@@ -377,7 +399,9 @@ class FeedService:
             view, can_manage = self._load_conversation(
                 conversation_id, reader=reader,
             )
-            return [] if org is not None and view.org != org else [(view, can_manage)]
+            if org is not None and view.org != org and not view.incomplete:
+                return []
+            return [(view, can_manage)]
         results: list[tuple[_ConversationView, bool]] = []
         seen_cids: set[str] = set()
         for head in self._list_readable_heads(reader.identity, reader.origin):
@@ -386,22 +410,19 @@ class FeedService:
                 continue
             seen_cids.add(cid)
             conv_org = reader.orgs.get(cid)
-            if org is not None and conv_org != org and (conv_org is not None or not is_group_id_segment(cid)):
-                continue
-            doc_version = self._blocks.doc_version(cid)
-            if doc_version is not None:
-                cached = self._index.get(cid)
-                if (
-                    cached is not None
-                    and not cached.blocks
-                    and cached.version_fingerprint == _version_fingerprint(head, doc_version, conv_org)
-                ):
-                    continue
             try:
                 group = None
-                if org is not None and is_group_id_segment(cid):
+                if is_group_id_segment(cid):
                     group = self._read_group_detail(cid, reader)
-                    if group[1] != org:
+                    conv_org = group[1]
+                uncertain = group and group[0].get("remoteSource") == "group" and conv_org is None
+                if org is not None and conv_org != org and not uncertain:
+                    continue
+                if group is None or group[2] is None:
+                    doc_version = self._blocks.doc_version(cid)
+                    cached = self._index.get(cid)
+                    if (doc_version is not None and cached is not None and not cached.blocks
+                            and cached.version_fingerprint == _version_fingerprint(head, doc_version, conv_org)):
                         continue
                 view, can_manage = self._load_conversation(
                     cid, reader=reader, head=head, group=group,
@@ -410,7 +431,7 @@ class FeedService:
                 if error.code in (ipc_errors.CONVERSATION_NOT_FOUND, ipc_errors.CONVERSATION_NOT_MEMBER):
                     continue
                 raise
-            if org is None or view.org == org:
+            if org is None or view.org == org or view.incomplete:
                 results.append((view, can_manage))
         return results
 
@@ -427,6 +448,8 @@ class FeedService:
         indexed, can_manage = self._load_conversation(
             conversation_id, reader=reader,
         )
+        if indexed.incomplete:
+            raise ipc_errors.DaemonUnavailableError("group publication confirmation is pending")
         entry = None if (org is not None and indexed.org != org) else indexed.published_recaps.get(block_id)
         if entry is None:
             raise _block_not_found(conversation_id, block_id)
@@ -435,6 +458,12 @@ class FeedService:
     def list_feed(
         self, params: dict[str, Any], *, trusted_origin: str | None, method: str,
     ) -> dict[str, Any]:
+        result, _ = self.list_with_admissions(params, trusted_origin=trusted_origin, method=method)
+        return result
+
+    def list_with_admissions(
+        self, params: dict[str, Any], *, trusted_origin: str | None, method: str,
+    ) -> tuple[dict[str, Any], str | None]:
         reader = self._authenticate(method, params, trusted_origin)
         viewer = reader.viewer
         org = params.get("org")
@@ -452,19 +481,20 @@ class FeedService:
             "v": 1, "m": "feed.blocks.list", "viewer": viewer,
             "org": org, "list": list_mode, "tag": tag, "filterConversationId": conversation_id,
         }
+        readable = self._collect_readable(
+            reader=reader, org=org, conversation_id=conversation_id,
+        )
+        scope["admissions"] = _admissions(readable)
         after: tuple[int, str, str] | None = None
         if params.get("cursor") is not None:
             decoded = decode_cursor(str(params["cursor"]), scope=scope)
             after = (-int(decoded["publishedAtMs"]), str(decoded["lastConversationId"]), str(decoded["lastBlockId"]))
         personal = self._personal.read(viewer)
-        readable = self._collect_readable(
-            reader=reader, org=org, conversation_id=conversation_id,
-        )
         items: list[dict[str, Any]] = []
         for indexed, can_manage in readable:
             if not indexed.published_recaps:
                 continue
-            likes = self._blocks.likes(indexed.conversation_id)
+            likes = {} if indexed.remote_group else self._blocks.likes(indexed.conversation_id)
             for entry in indexed.published_recaps.values():
                 item = self._project_item(
                     indexed, entry, viewer=viewer, can_manage=can_manage,
@@ -492,7 +522,10 @@ class FeedService:
                 "lastConversationId": str(last["conversationId"]),
                 "lastBlockId": str(last["blockId"]),
             })
-        return {"items": page, "total": total, "nextCursor": next_cursor}
+        result = {"items": page, "total": total, "nextCursor": next_cursor}
+        if any(view.incomplete for view, _ in readable):
+            result["partial"] = True
+        return result, scope["admissions"]
 
     def get_item(
         self, params: dict[str, Any], *, trusted_origin: str | None, method: str,
@@ -506,7 +539,7 @@ class FeedService:
         return {
             "item": self._project_item(
                 indexed, entry, viewer=viewer, can_manage=can_manage,
-                likes=self._blocks.likes(cid), personal=self._personal.read(viewer),
+                likes={} if indexed.remote_group else self._blocks.likes(cid), personal=self._personal.read(viewer),
             )
         }
 
@@ -531,6 +564,7 @@ class FeedService:
         )
         limit = _limit(params.get("limit"), _DEFAULT_PAGE_LIMIT)
         scope = {"v": 1, "m": "feed.blocks.replies.list", "viewer": viewer, "cid": cid, "bid": bid}
+        scope["admission"] = indexed.publication_version
         after: tuple[int, str] | None = None
         if params.get("cursor") is not None:
             decoded = decode_cursor(str(params["cursor"]), scope=scope)
@@ -572,7 +606,9 @@ class FeedService:
             reader = self._authenticate(method, params, trusted_origin)
             viewer = reader.viewer
             version = self._blocks.doc_version(cid)
-            self._require_published_block(cid, bid, reader=reader)
+            indexed, _, _ = self._require_published_block(cid, bid, reader=reader)
+            if indexed.remote_group:
+                raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "projected group posts are read-only")
             if version is None:
                 raise _block_not_found(cid, bid)
             try:
@@ -681,13 +717,14 @@ class FeedService:
         viewer = reader.viewer
         org = params.get("org")
         limit = _limit(params.get("limit"), _DEFAULT_PAGE_LIMIT)
-        scope = {"v": 1, "m": "feed.blocks.related.list", "viewer": viewer, "org": org}
+        readable = self._collect_readable(reader=reader, org=org)
+        scope = {"v": 1, "m": "feed.blocks.related.list", "viewer": viewer, "org": org,
+                 "admissions": _admissions(readable)}
         after: tuple[int, str, str] | None = None
         if params.get("cursor") is not None:
             decoded = decode_cursor(str(params["cursor"]), scope=scope)
             after = (-int(decoded["atMs"]), str(decoded["conversationId"]), str(decoded["messageId"]))
         personal = self._personal.read(viewer)
-        readable = self._collect_readable(reader=reader, org=org)
         events = self._collect_related_events(readable, viewer=viewer, personal=personal)
         if after is not None:
             events = [e for e in events if (-int(e["atMs"]), str(e["conversationId"]), str(e["messageId"])) > after]

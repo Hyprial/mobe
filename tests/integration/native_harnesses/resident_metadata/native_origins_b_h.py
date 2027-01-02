@@ -860,4 +860,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/provider/magpie/impact/change.py": ("resident", ("new-module: recheck model account impact before mutation (#1885)",)),
     "core/app/application/wiring/startup_transport/__init__.py": ("resident", ("split: expose transport open result handling from application/wiring/transport.py",)),
     "core/app/application/wiring/startup_transport/result.py": ("resident", ("split: reconcile opened listeners and peers from application/wiring/transport.py",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/publication/projection.py": ("resident", ("new-module: verify group publication snapshots for the current reader (#3462)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/publication/sync.py": ("resident", ("new-module: renew reader-specific group publication state (#3462)",)),
+    "core/domain/messaging/conversations/groups/publication.py": ("resident", ("new-module: apply published recap revisions to group history (#3462)",)),
 }

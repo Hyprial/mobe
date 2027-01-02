@@ -35,7 +35,7 @@ from mobe.kernel import (
 )
 
 from ...subscription import notify_history
-from ..groups import member_id_of, owner_member_id, read_group_for_blocks, write_refused
+from ..groups import member_id_of, owner_member_id, publication_changed, read_group_for_blocks, write_refused
 from ..history import conversation_authority, conversation_subject, direct_block_sources
 
 _B32 = frozenset("abcdefghijklmnopqrstuvwxyz234567")
@@ -165,6 +165,8 @@ def mutate_overlay(
     except (RecordUnavailable, StorageError) as error:
         raise write_refused(error, _block_unavailable()) from None
     notify_history(app, conversation_id, reset=True)
+    if is_group_id_segment(conversation_id):
+        publication_changed(app)
 
 
 def read_overlays(app: Any, conversation_id: str) -> BlockOverlays:
@@ -253,6 +255,8 @@ def load_member_block(
         )
         if block is None:
             raise DaemonRequestError(ipc_errors.BLOCK_NOT_FOUND, "this conversation has no block with this id", {"conversationId": conversation_id, "blockId": block_id})
+        if read.projected_joins is not None:
+            raise not_authorized("projected group blocks are read-only")
         return MemberBlockContext(block, read.overlays, member.manager, member.joined_at_ms, member.kind == "user", state, read.entries)
     members, blocks, overlays = load_direct(app, conversation_id, caller_subject)
     if caller_id is None or caller_id not in members:

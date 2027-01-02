@@ -87,6 +87,18 @@ def test_daemon_declared_error_is_dispatched() -> None:
     assert envelope.payload["code"] == "INVALID_ARGUMENT"
 
 
+@pytest.mark.parametrize("method", ["feed.blocks.ref.resolve", "feed.blocks.get", "conversations.history"])
+def test_removed_group_is_a_dispatched_permission_refusal(method):
+    server, _ = _server()
+    data = {"conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu", "reason": "removed"}
+    error = RequestPortError(ipc_errors.CONVERSATION_NOT_MEMBER, "removed", data)
+    envelope = server._daemon_failure(error, server._view.routes[method], "http-removed", method)
+    assert envelope.payload["code"] == ipc_errors.CONVERSATION_NOT_MEMBER
+    assert envelope.payload["data"] == data
+    assert envelope.payload["dispatch"] == "dispatched"
+    assert envelope.status == 403
+
+
 def test_retired_session_source_is_unknown_but_caller_authorization_is_still_refused() -> None:
     server, route = _server()
     retired = server._daemon_failure(

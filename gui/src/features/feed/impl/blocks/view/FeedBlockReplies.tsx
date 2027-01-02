@@ -42,6 +42,16 @@ export function FeedBlockReplies({ blockKey, replies, actions }: FeedRepliesProp
               <div className="feed-reply__body">
                 <div className="feed-reply__head">
                   <span className="feed-reply__author">{item.author}</span>
+                  {actions.onOpenComment ? (
+                    <Button
+                      variant="text"
+                      size="compact"
+                      className="feed-reply__trigger"
+                      onClick={() => actions.onOpenComment?.(blockKey, item.messageId)}
+                    >
+                      查看原消息
+                    </Button>
+                  ) : null}
                   {actions.onReplyTo ? (
                     <Button
                       variant="text"

@@ -237,3 +237,10 @@ def notify_history(app: Any, document: str, reset: bool = False, membership: boo
         hub.history(document, reset=reset, membership=membership)
     if membership or is_cell_id_segment(document):
         notify_group_list(app, document)
+
+
+def notify_publication(app: Any, document: str) -> None:
+    """Feed subscribers need the group event even when the chat summary stayed identical."""
+    notify_history(app, document, reset=True)
+    if (hub := getattr(app, "_subscriptions", None)) is not None:
+        hub.groups_changed()

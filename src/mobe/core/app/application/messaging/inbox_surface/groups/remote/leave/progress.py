@@ -73,6 +73,9 @@ def handle(app, method, params, trusted_origin):
         raise _unavailable() from None
     except (KeyError, ValueError, TypeError):
         raise _invalid("check this account's latest group membership and leave progress") from None
+    exchange = getattr(log, "exchange", None)
+    if exchange is not None:
+        exchange.publications.invalidate(row["cid"], row["account"])
     notify(app, row["cid"])
     if rounds:
         rounds.wake()

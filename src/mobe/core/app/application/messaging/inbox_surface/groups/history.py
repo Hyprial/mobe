@@ -163,6 +163,13 @@ def _entry_json(
     return document
 
 
+def projected_history(read: Any, reader: str) -> tuple[dict[str, Any], ...]:
+    """Read the feed and replies from the same filtered projection as the corresponding chat cards."""
+    entries = read.for_member(reader).entries
+    names = _names(entries)
+    return tuple(_entry_json(_Row(row), names=names, overlays=read.overlays) for row in entries if not row.system)
+
+
 def group_history_member(app: Any, subject: str, group_id: str) -> tuple[Any, str]:
     reader = member_id_of(app, subject)
     read = _member_read(app, group_id, reader)[0]

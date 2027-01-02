@@ -5,6 +5,7 @@ import { flashCount, observedFlashes } from './reader-evidence.mjs';
 import { withReaderChat } from './reader-actions.mjs';
 import { watchHighlight } from './watch-highlight.mjs';
 import { verifyReader } from './shared-post.mjs';
+import { openActions } from './publication-actions.mjs';
 import { openDraft, startDraft } from './draft-dialog.mjs';
 import { button, postCard, product } from './journey.mjs';
 import { item, select, text, verifySingle, writer } from './publication.mjs';
@@ -46,13 +47,8 @@ async function publishPair(session) {
   assert.equal(initial.length, 1);
   assert.ok(!initial[0].replyTo);
   const source = item(page, original.messageId);
-  await source.hover();
-  const quote = button(source, /引用到动态|引用发动态|发动态/);
-  if (await quote.count()) await quote.click();
-  else {
-    await button(source, /更多|菜单/).click();
-    await page.getByRole('menuitem', { name: /引用到动态|发动态/ }).click();
-  }
+  const menu = await openActions(source, 'data-message-id', original.messageId);
+  await menu.getByRole('menuitem', { name: /^(引用到动态|发动态)$/ }).click();
   const dialog = page.getByRole('dialog').filter({ has: button(page, '确认发布') });
   await dialog.getByText(original.message, { exact: true }).waitFor();
   await dialog.getByRole('textbox', { name: /正文/ }).fill(text);
@@ -84,11 +80,7 @@ async function fromCorner(page, ref, ...others) {
       target.left > parent.left + parent.width / 2 && target.top < parent.top + parent.height / 2;
   });
   assert.ok(corner);
-  const trigger = button(card, /^(更多|动态菜单)/);
-  await trigger.click();
-  const menu = card.getByRole('menu');
-  await menu.waitFor();
-  assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
+  const menu = await openActions(card, 'data-block-key', ref.conversationId + '/' + ref.blockId);
   assert.equal(await menu.getByRole('menuitem', { name: /定位|查看对话|在对话中查看|回到群/ }).count(), 0);
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'hidden' });

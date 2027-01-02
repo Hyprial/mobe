@@ -5,7 +5,8 @@ import { button, feedPage, product } from './journey.mjs';
 import { scopeChecks } from './feed-scope.mjs';
 import { room } from './post-room.mjs';
 
-await product('F25.04', async ({ check }) => {
+await product('F25.04', async steps => {
+  const { check } = steps;
   await room(async ({ page, posts: [first, other], cards: [card, second], call }) => {
     const feed = feedPage(page);
     const header = page.locator('.app-main > .ui-shell-page');
@@ -46,5 +47,5 @@ await product('F25.04', async ({ check }) => {
       await expected([first, other]);
     });
   });
-  await check('outcome', () => scopeChecks(check));
+  await scopeChecks(steps);
 });

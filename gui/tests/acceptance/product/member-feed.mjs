@@ -1,6 +1,7 @@
 /** F25.01. Current organization, group admission and the post's own scope are separate facts. */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { chatPage, recentConversation } from '../support/browser.mjs';
 import { delay, waitFor } from '../support/home.mjs';
 import { visibleText } from './daily-checks.mjs';
@@ -175,23 +176,51 @@ export function readerPage(target, post, read, manager = false) {
   if (!Array.isArray(entries)) return false;
   const matching = entries.filter(original(target));
   return matching.length === 1 && matching[0].ref === post.ref && exactPost(target, matching[0], manager) &&
-    matching[0].author.displayName === post.author.displayName;
+    matching[0].author.displayName === post.author.displayName && isDeepStrictEqual(matching[0].tags, post.tags);
 }
 
-export function emptyEvidence(read, shown, org) {
+function recoveryList(read, org) {
   const body = read?.body;
-  const state = body?.result?.state;
   const params = read?.params;
   return Boolean(read?.status === 200 && body?.ok === true && body.method === 'feed.blocks.recover' &&
     body.schemaVersion === 1 && body.dispatch === 'dispatched' && params &&
-    nonempty(org) && params.org === org &&
+    nonempty(org) && params.org === org && (params.list === undefined || params.list === 'all') &&
     ['tag', 'cursor', 'conversationId', 'blockId'].every(name => params[name] === undefined) &&
-    Array.isArray(body.result?.items) && body.result.items.length === 0 && !body.result.nextCursor &&
-    ['complete', 'unpaired', 'partial'].includes(state) && readerStatus(state, shown.label) &&
-    shown.count === 0 && shown.empty === Number(state === 'complete') && shown.retry === Number(state !== 'complete'));
+    Array.isArray(body.result?.items));
 }
 
-async function recoveryRead(page, control) {
+function emptyPage(read, org) {
+  if (!recoveryList(read, org)) return false;
+  const { items, nextCursor, state } = read.body.result;
+  return items.length === 0 && !nextCursor && ['complete', 'unpaired', 'partial'].includes(state);
+}
+
+export function emptyEvidence(read, shown, org) {
+  if (!emptyPage(read, org)) return false;
+  const state = read.body.result.state;
+  return readerStatus(state, shown.label) && shown.count === 0 &&
+    shown.empty === Number(state === 'complete') && shown.retry === Number(state !== 'complete');
+}
+
+export function recoverySequence(reads, org, acceptPage) {
+  const limit = reads[0]?.params?.limit;
+  let ticket;
+  for (const read of reads) {
+    if (read?.method !== 'feed.blocks.recover' || !recoveryList(read, org)) return false;
+    const { params, body: { result } } = read;
+    if (params.limit !== limit || params.ticket !== ticket || !nonempty(result.ticket) ||
+        (ticket !== undefined && result.ticket !== ticket)) return false;
+    if (result.state === 'syncing') {
+      ticket = result.ticket;
+    } else {
+      if (!acceptPage(read)) return false;
+      ticket = undefined;
+    }
+  }
+  return reads.length > 0 && ticket === undefined;
+}
+
+async function recoveryRead(page, control, org, acceptPage = read => emptyPage(read, org)) {
   await control.waitFor();
   assert.equal(await control.count(), 1);
   const endpoint = new URL('/daemon/request/feed.blocks.recover', page.url()).href;
@@ -209,21 +238,15 @@ async function recoveryRead(page, control) {
   page.on('request', record);
   try {
     await observeClick(page, control, () => { started = true; });
-    await waitFor(async () => reads.length && reads.every(Boolean) &&
-      reads.at(-1).body?.result?.state !== 'syncing' && await hint(page) !== '正在同步动态…', 'reader retry');
-    const first = reads[0];
-    assert.equal(first.params.ticket, undefined);
-    for (const read of reads) {
-      if (read !== first) assert.ok(first.body.result.ticket && read.params.ticket === first.body.result.ticket);
-      assert.equal(read.status, 200);
-      assert.ok(read.body?.ok === true && read.body.method === read.method && read.body.schemaVersion === 1 &&
-        read.body.dispatch === 'dispatched' && read.body.result);
-      assert.ok(read === reads.at(-1) || read.body.result.state === 'syncing');
-    }
-    const last = reads.at(-1);
-    const state = last.body.result.state;
-    await waitFor(async () => readerStatus(state, await hint(page)), 'reader scope hint', 4000);
-    return last;
+    await waitFor(async () => {
+      const last = reads.at(-1);
+      if (!last || !reads.every(Boolean) || last.body?.result?.state === 'syncing') return false;
+      const label = await hint(page);
+      if (last !== reads.at(-1)) return false;
+      assert.ok(recoverySequence(reads, org, acceptPage), 'reader recovery receipts must match every list refresh');
+      return readerStatus(last.body.result.state, label);
+    }, 'reader recovery and scope hint');
+    return reads.at(-1);
   } finally {
     page.off('request', record);
   }
@@ -231,7 +254,7 @@ async function recoveryRead(page, control) {
 
 async function emptyList({ page, count }, org) {
   const list = feedPage(page);
-  const read = await recoveryRead(page, feedButton(page));
+  const read = await recoveryRead(page, feedButton(page), org);
   const control = button(list, '重试');
   const empty = list.getByText('暂无动态', { exact: true }).filter({ visible: true });
   const verify = async receipt => {
@@ -244,7 +267,7 @@ async function emptyList({ page, count }, org) {
     console.log('empty member list', receipt.body.result.state, 'retry', Boolean(shown.retry));
   };
   await verify(read);
-  if (read.body.result.state !== 'complete') await verify(await recoveryRead(page, control));
+  if (read.body.result.state !== 'complete') await verify(await recoveryRead(page, control, org));
 }
 
 async function chatSource(page, target, post, actor, published = true) {
@@ -282,7 +305,7 @@ async function inspect(session, scenario, post, route, actor) {
   assert.ok(readerStatus(state ?? 'complete', await hint(page)));
   await selectedCard(page, post);
   if (route === 'list' && (state === 'partial' || state === 'unpaired')) {
-    assert.ok(readerPage(target, post, await recoveryRead(page, button(feedPage(page), '重试')), manager));
+    await recoveryRead(page, button(feedPage(page), '重试'), target.org, read => readerPage(target, post, read, manager));
     await selectedCard(page, post);
   }
   const result = matches.at(-1).body.result;

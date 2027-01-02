@@ -1,7 +1,7 @@
 /** A successful local check cannot establish a different member's access. */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { refusedAs } from './paired-membership.mjs';
+import { membershipRefusal } from './paired-membership.mjs';
 
 function opacity(value) {
   const match = value.match(/^rgba\(.+,\s*([\d.]+)\)$/);
@@ -65,6 +65,44 @@ export function oldNoticeEvidence({ unique, visible, disabled, clicked, observed
   return null;
 }
 
+export function readerExposure(post, extra) {
+  const texts = [post.message, ...extra].filter(Boolean);
+  let exposed = false;
+  function observe(method, params, body) {
+    const result = body?.result;
+    if (!result || exposed) return;
+    const scoped = params?.conversationId === post.conversationId;
+    if (method === 'feed.blocks.replies.list' && scoped && result.replies?.length) exposed = true;
+    const rows = [result.item, ...[result.items, result.replies, result.entries].filter(Array.isArray).flat()];
+    if (method === 'feed.blocks.ref.resolve') rows.push(result);
+    exposed ||= rows.some(row => row && (row.conversationId === post.conversationId || row.blockId === post.blockId ||
+      row.messageId === post.blockId || row.replyTo?.messageId === post.blockId ||
+      texts.some(text => row.message?.includes(text) || row.replyTo?.excerpt?.includes(text))));
+  }
+  return { observe, exposed: () => exposed };
+}
+
+export function readerReload(group, org, read) {
+  const params = read?.params;
+  const body = read?.body;
+  const result = body?.result;
+  if (!group || read?.main !== true || read.status !== 200 || body?.ok !== true || !params ||
+      body.method !== read.method || body.schemaVersion !== 1 || body.dispatch !== 'dispatched' ||
+      typeof body.requestId !== 'string' || !body.requestId.trim() || body.code !== undefined ||
+      !['feed.blocks.list', 'feed.blocks.recover'].includes(read.method) ||
+      (params.org !== undefined && params.org !== org) || (params.list !== undefined && params.list !== 'all') ||
+      params.cursor !== undefined || params.tag !== undefined || params.conversationId !== undefined ||
+      params.blockId !== undefined || !Array.isArray(result?.items) || result.nextCursor !== null ||
+      result.items.some(row => !row?.conversationId || !row.blockId || row.conversationId === group)) return null;
+  if (read.method === 'feed.blocks.recover') {
+    if (!['unpaired', 'complete'].includes(result.state) || typeof result.ticket !== 'string' || !result.ticket.trim() ||
+        (params.ticket !== undefined && params.ticket !== result.ticket) ||
+        result.total !== (result.state === 'unpaired' ? null : result.items.length)) return null;
+    if (result.state === 'unpaired' && !result.items.length) return 'local';
+  } else if (result.partial || params.ticket !== undefined || result.total !== result.items.length) return null;
+  return result.items.length ? 'list' : 'empty';
+}
+
 export function reloadEntry(state) {
   if (!state || !['ready', 'empty'].includes(state.status) || state.errors !== 0) return null;
   if (state.rows === 0) return 'removed';
@@ -89,9 +127,9 @@ export function reopenedState(history, selected, status) {
   return history.at(-1) === 'read' && selected && ['empty', 'ready'].includes(status) ? 'read' : null;
 }
 
-export function reloadRead(group, requested, response, messages = []) {
+export function reloadRead(group, requested, response, messages = [], status) {
   if (!group || requested !== group) return null;
-  if (response?.ok === false && refusedAs(response.error, group, 'removed')) return 'denied';
+  if (membershipRefusal(status, response, 'conversations.history', group, 'removed')) return 'denied';
   const result = response?.result;
   if (response?.ok !== true || result?.ok !== true || result.conversationId !== group) return null;
   if (Array.isArray(result.entries) && result.entries.some(row => messages.some(m =>

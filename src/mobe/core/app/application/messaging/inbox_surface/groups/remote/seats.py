@@ -68,13 +68,31 @@ def can_manage(app, read: GroupRead) -> bool:
 
 def authority_space(app, read: GroupRead, pinned: str) -> tuple[str, str] | None:
     """Resolve the root's admission against the current, verified directory."""
-    return next((
+    matches = {
         (org, view["spaceId"]) for org, view, local, _ in local_rosters(app)
         if _scope(org, view) == pinned and local.get("owner") == app.owner
         and read.state.created_by == canonical_user_uri(app.owner)
         and read.root_writer == app.node_id == local.get("deviceId") == view.get("authorityDeviceId")
         and _owns_space(app, view["spaceId"], app.owner)
-    ), None)
+    }
+    return matches.pop() if len(matches) == 1 else None
+
+
+def publication_source(app, read: GroupRead, document_org: str | None) -> tuple[str, str] | None:
+    """Identify the organization and the admission that each recap must attest to."""
+    root = GroupRead(read.root_entries, read.pending, state=read.state) if read.group_id else read
+    pinned = root.member_scope
+    first = root.first_admission
+    if not pinned or not first or first.writer != root.root_writer or first.sender != root.state.created_by:
+        return None
+    source = authority_space(app, root, pinned)
+    if source is None:
+        return None
+    org, space_id = source
+    directory = app._conversation_placement.org_spaces().get(org)
+    if directory is None or directory.space_id != space_id or document_org not in (None, org):
+        return None
+    return org, first.entry_id
 
 
 def authority_matches(read: GroupRead, route: Route, *, receiving: bool = False) -> bool:

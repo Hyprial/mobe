@@ -3,9 +3,10 @@ import { test } from 'vitest';
 import { createElement } from 'react';
 import { render } from '@testing-library/react';
 import { ToastHost } from '../../../src/components/ToastHost.tsx';
+import { membershipRefusal } from './paired-membership.mjs';
 import { sameSource, applyReaderEvidence, flashCount, readInterval, selectedGroup,
   observedFlashes, unreadPageIds, oldNoticeEvidence, chatCleared, reloadEntry, reloadRead,
-  reloadDirectory, reopenedState, freshNoticeResult, noticeRead, noticeSurface } from './reader-evidence.mjs';
+  readerReload, readerExposure, reloadDirectory, reopenedState, freshNoticeResult, noticeRead, noticeSurface } from './reader-evidence.mjs';
 
 const animation = { frames: ['0', '0.45', '0.45', '0'], repeats: 2, active: true, duration: 600,
   target: true, finished: true, offsets: [0, .4, .6, 1] };
@@ -82,10 +83,23 @@ for (const [name, change] of Object.entries({
   test('the group entry is not settled: ' + name, () => assert.equal(reloadEntry({ ...recent, ...change }), null));
 }
 
-const denied = { ok: false, error: { code: 'CONVERSATION_NOT_MEMBER', data: { conversationId: 'g', reason: 'removed' } } };
+const denied = { ok: false, schemaVersion: 1, requestId: 'original', method: 'conversations.history', dispatch: 'dispatched',
+  code: 'CONVERSATION_NOT_MEMBER', data: { conversationId: 'g', reason: 'removed' } };
 const history = { ok: true, result: { ok: true, conversationId: 'g', entries: [], nextCursor: null, pageCompleteness: 'complete' } };
+test('removed or departed members receive an exact domain refusal over HTTP', () => {
+  const method = 'feed.blocks.ref.resolve';
+  const response = { ...denied, method };
+  assert.equal(membershipRefusal(403, response, method, 'g', 'removed'), true);
+  assert.equal(membershipRefusal(404, { ...response, code: 'CONVERSATION_NOT_FOUND', data: { conversationId: 'g' } }, method, 'g', 'left'), true);
+  for (const status of [200, 404, 500]) assert.equal(membershipRefusal(status, response, method, 'g', 'removed'), false);
+  for (const change of [{ ok: true }, { dispatch: 'unknown' }, { method: 'other' }, { schemaVersion: 2 }, { requestId: '' },
+    { result: {} }, { code: 'DAEMON_ERROR' }, { data: {} }, { code: undefined, error: response }]) {
+    assert.equal(membershipRefusal(403, { ...response, ...change }, method, 'g', 'removed'), false);
+  }
+});
 test('only the original group history or a precise denial is a terminal observation', () => {
-  assert.equal(reloadRead('g', 'g', denied), 'denied');
+  assert.equal(reloadRead('g', 'g', denied, [], 403), 'denied');
+  assert.equal(reloadRead('g', 'g', denied, [], 500), null);
   assert.equal(reloadRead('g', 'g', history), 'read');
   assert.equal(reloadRead('g', 'h', denied), null);
   assert.equal(reloadRead('g', 'h', history), null);
@@ -97,12 +111,12 @@ for (const [name, response] of Object.entries({
   unknownCompleteness: { ok: true, result: { ...history.result, pageCompleteness: 'unknown' } },
   empty: {}, unavailable: { ok: false }, partial: { ok: true, result: { ...history.result, pageCompleteness: 'syncing' } },
   incomplete: { ok: true, result: { ...history.result, recordAvailable: false } },
-  unknown: { ok: false, error: { ...denied.error, code: 'OTHER' } },
-  wrongReason: { ok: false, error: { ...denied.error, data: { conversationId: 'g', reason: 'left' } } },
+  unknown: { ...denied, code: 'OTHER' },
+  wrongReason: { ...denied, data: { conversationId: 'g', reason: 'left' } },
   wrongRow: { ok: true, result: { ...history.result, entries: [{ conversationId: 'h' }] } },
   missingEntries: { ok: true, result: { ...history.result, entries: null } },
 })) {
-  test('reopening a group without final evidence: ' + name, () => assert.equal(reloadRead('g', 'g', response), null));
+  test('reopening a group without final evidence: ' + name, () => assert.equal(reloadRead('g', 'g', response, [], response?.ok === false ? 403 : 200), null));
 }
 
 test('a partial or unrelated directory cannot establish that the group has gone', () => {
@@ -432,4 +446,56 @@ test('lost read access cannot prove the separate restriction on replying', async
     assert.deepEqual(await status({ ...complete, mode }, mode), { recovery: 'blocked' });
     assert.deepEqual(await status({ ...complete, mode, removed: false }, mode), { recovery: 'fail' });
   }
+});
+
+test('reloaded reader needs a final response with no removed group content and matching notice', () => {
+  const envelope = { ok: true, schemaVersion: 1, method: 'feed.blocks.recover', requestId: 'read', dispatch: 'dispatched' };
+  const page = { method: 'feed.blocks.recover', status: 200, main: true, params: { org: 'support', limit: 20 },
+    body: { ...envelope, result: { state: 'unpaired', ticket: 'read', items: [], nextCursor: null, total: null } } };
+  const result = page.body.result;
+  const changed = update => ({ ...page, body: { ...envelope, result: { ...result, ...update } } });
+  assert.equal(readerReload('g', 'support', page), 'local');
+  assert.equal(readerReload('g', 'support', changed({ state: 'complete', total: 0 })), 'empty');
+  assert.equal(readerReload('g', 'support', changed({ items: [{ conversationId: 'other', blockId: 'ok' }] })), 'list');
+  for (const override of [{ ok: false }, { method: 'feed.blocks.get' }, { schemaVersion: 2 }, { dispatch: 'unknown' },
+    { requestId: '' }, { requestId: undefined }, { code: 'DAEMON_UNAVAILABLE' }]) {
+    assert.equal(readerReload('g', 'support', { ...page, body: { ...page.body, ...override } }), null);
+  }
+  for (const invalid of [null, { ...page, status: 503 }, { ...page, main: false }, { ...page, body: { ok: false, result } },
+    { ...page, params: { org: 'other' } }, { ...page, params: { tag: 'narrow' } }, { ...page, params: { cursor: 'later' } },
+    { ...page, params: { conversationId: 'other' } }, { ...page, params: { list: 'saved' } },
+    changed({ state: 'partial' }), changed({ state: 'syncing' }), changed({ ticket: '' }), changed({ total: 0 }),
+    changed({ state: 'complete', total: 1 }), changed({ state: 'complete' }),
+    { ...page, params: { ticket: 'old' } },
+    changed({ items: [{ conversationId: 'g', blockId: 'old' }] }), changed({ items: [null] }),
+    changed({ nextCursor: 'more' }), changed({ items: null })]) {
+    assert.equal(readerReload('g', 'support', invalid), null);
+  }
+  const list = (total, partial) => ({ ...page, method: 'feed.blocks.list',
+    body: { ...envelope, method: 'feed.blocks.list', result: { total, partial, items: [], nextCursor: null } } });
+  assert.equal(readerReload('g', 'support', list(0, false)), 'empty');
+  assert.equal(readerReload('g', 'support', list(1, false)), null);
+  assert.equal(readerReload('g', 'support', list(0, true)), null);
+});
+
+test('a transient read of a removed post survives a later empty list and a precise denial', () => {
+  const target = { conversationId: 'g', blockId: 'old', message: 'private post' };
+  for (const [method, result] of [
+    ['feed.blocks.recover', { items: [target], state: 'syncing' }],
+    ['feed.blocks.list', { items: [{ ...target, blockId: 'another' }], nextCursor: 'more' }],
+    ['feed.blocks.get', { item: target }], ['feed.blocks.ref.resolve', target],
+    ['feed.blocks.replies.list', { replies: [{ message: 'private reply' }] }],
+    ['feed.blocks.related.list', { items: [target] }],
+    ['conversations.history', { entries: [{ messageId: 'old' }] }],
+  ]) {
+    const tracker = readerExposure(target, ['private reply']);
+    tracker.observe(method, { conversationId: 'g' }, { ok: true, result });
+    tracker.observe('feed.blocks.recover', {}, { ok: true, result: { state: 'unpaired', items: [] } });
+    tracker.observe('feed.blocks.get', target, denied);
+    assert.equal(tracker.exposed(), true, method);
+  }
+  const clean = readerExposure(target, []);
+  clean.observe('feed.blocks.get', target, denied);
+  clean.observe('feed.blocks.recover', {}, { ok: true, result: { items: [{ conversationId: 'other', blockId: 'new' }] } });
+  assert.equal(clean.exposed(), false);
 });

@@ -9,6 +9,12 @@ export function refusedAs(error, conversationId, phase) {
     data.reason === 'removed' && Object.keys(data).length === 2;
 }
 
+export function membershipRefusal(status, body, method, conversationId, phase) {
+  return status === (phase === 'removed' ? 403 : 404) && body?.schemaVersion === 1 && body.ok === false &&
+    body.method === method && body.dispatch === 'dispatched' && typeof body.requestId === 'string' &&
+    body.requestId.trim().length > 0 && body.result === undefined && refusedAs(body, conversationId, phase);
+}
+
 export function admissionStatus(item, before, phase) {
   return Boolean(item && before.joinId && item.joinId === before.joinId && item.account === before.account &&
     item.organization === before.organization && item.conversationId === before.conversationId &&
