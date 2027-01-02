@@ -32,6 +32,7 @@ from ...daemon.declared import (
     UNAVAILABLE_ERROR,
     domain_error,
     obj,
+    nullable,
     text,
 )
 from .. import _HTTP, _IDENTITY, CALLER_ERRORS, REMOVED_REASON
@@ -90,11 +91,12 @@ def _spec(name: str, params: dict, result: dict, errors: tuple = (), *, mutates:
 BLOCK_EDIT_SPEC = _spec(
     "conversations.block.edit",
     _params(
-        "message", "tags",
+        "message", "tags", "expectedEditedAtMs",
         conversationId=CONVERSATION_ID,
         blockId=STRING,
         message=text(4000),
         tags=TAGS,
+        expectedEditedAtMs=nullable(AT_MS),
     ),
     obj(
         "tags",

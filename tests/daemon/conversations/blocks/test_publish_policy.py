@@ -11,11 +11,13 @@ HTTP route activation while retiring the post-based publish operation.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from mobe import __version__
+from mobe.core.app.application.messaging.inbox_surface.blocks import publish as publish_module
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _ContentDocument
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.core.edge.api.request_catalog.daemon.catalog import daemon_catalog_handler
@@ -58,6 +60,22 @@ def _publish(booted: Any, who: str, conv: str, block_id: str, published: bool) -
     return _invoke(
         booted.app, "feed.blocks.publish",
         {**_ident(booted, who), "conversationId": conv, "blockId": block_id, "published": published},
+    )
+
+
+def _publish_with_params(
+    booted: Any, who: str, conv: str, block_id: str, published: bool, **params: Any
+) -> dict[str, Any]:
+    return _invoke(
+        booted.app,
+        "feed.blocks.publish",
+        {
+            **_ident(booted, who),
+            "conversationId": conv,
+            "blockId": block_id,
+            "published": published,
+            **params,
+        },
     )
 
 
@@ -136,26 +154,198 @@ def test_group_feed_publish_and_unpublish_policy_for_human_and_agents(
     assert by_id[alpha_recap["messageId"]]["publishedBy"] == alpha_id
     assert by_id[alpha_recap["messageId"]]["publishedAtMs"] == pub_alpha["publishedAtMs"]
 
-    edited = _invoke(booted.app, "conversations.block.edit", {
-        **booted.caller("alpha"), "conversationId": group,
-        "blockId": alpha_recap["messageId"], "message": "alpha updated summary",
-    })
+    for changes in (
+        {"message": "alpha updated summary"},
+        {"tags": ["release"]},
+        {"message": "other", "tags": []},
+    ):
+        error = refused(
+            booted, "conversations.block.edit", "alpha",
+            conversationId=group, blockId=alpha_recap["messageId"], **changes,
+        )
+        assert error.code == ipc_errors.CALLER_NOT_AUTHORIZED
     after_edit = {e["messageId"]: e for e in messages(booted, group)}[alpha_recap["messageId"]]
-    assert after_edit["message"] == "alpha updated summary" and after_edit["editedAtMs"] == edited["editedAtMs"]
-    assert after_edit["published"] is True and after_edit["publishedBy"] == alpha_id
+    assert after_edit == by_id[alpha_recap["messageId"]]
 
     assert refused(booted, "feed.blocks.publish", "beta", conversationId=group, blockId=alpha_recap["messageId"], published=False).code == ipc_errors.CALLER_NOT_AUTHORIZED
 
     unpub = _publish(booted, "alpha", group, alpha_recap["messageId"], False)
-    assert unpub == {
-        "conversationId": group, "blockId": alpha_recap["messageId"],
-        "published": False, "publishedBy": None, "publishedAtMs": None,
-    }
+    assert unpub["conversationId"] == group and unpub["blockId"] == alpha_recap["messageId"]
+    assert unpub["published"] is False and unpub["publishedBy"] is None and unpub["publishedAtMs"] is None
+    assert isinstance(unpub["publishedVersionMs"], int)
     after_unpub = {e["messageId"]: e for e in messages(booted, group)}[alpha_recap["messageId"]]
     assert after_unpub["published"] is False and "publishedBy" not in after_unpub and "publishedAtMs" not in after_unpub
-    assert after_unpub["message"] == "alpha updated summary"
+    assert after_unpub["message"] == "alpha summary" and after_unpub["tags"] == ["eng"]
 
     assert _publish(booted, "beta", group, beta_recap["messageId"], False)["published"] is False
+
+
+def test_publish_operation_receipt_can_be_confirmed_and_reports_structured_conflicts(
+    golden_daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    recap = send(booted, group, "operation body", OWNER, key="operation-receipt", kind="recap", tags=["eng"])
+    block_id = recap["messageId"]
+    operation_key = "publication-operation-receipt-1"
+
+    published = _publish_with_params(
+        booted,
+        OWNER,
+        group,
+        block_id,
+        True,
+        publicationOperationKey=operation_key,
+        expectedMessage="operation body",
+        expectedTags=["eng"],
+        expectedEditedAtMs=None,
+        expectedPublishedVersionMs=None,
+    )
+    assert published["published"] is True
+    assert published["operationConfirmed"] is False
+
+    confirmed = _publish_with_params(
+        booted,
+        OWNER,
+        group,
+        block_id,
+        True,
+        publicationOperationKey=operation_key,
+        confirmOnly=True,
+    )
+    assert confirmed == {**published, "operationConfirmed": True}
+
+    _publish(booted, OWNER, group, block_id, False)
+    after_unpublish = _publish_with_params(
+        booted, OWNER, group, block_id, True,
+        publicationOperationKey=operation_key, confirmOnly=True,
+    )
+    assert after_unpublish["operationConfirmed"] is True
+    assert after_unpublish["published"] is False
+
+    _publish(booted, OWNER, group, block_id, True)
+    after_republish = _publish_with_params(
+        booted, OWNER, group, block_id, True,
+        publicationOperationKey=operation_key, confirmOnly=True,
+    )
+    assert after_republish["operationConfirmed"] is True
+    assert after_republish["published"] is True
+
+    writes = 0
+    original_write = booted.fs.write_text
+
+    def count_writes(*args: Any, **kwargs: Any):
+        nonlocal writes
+        writes += 1
+        return original_write(*args, **kwargs)
+
+    monkeypatch.setattr(booted.fs, "write_text", count_writes)
+    with pytest.raises(DaemonRequestError) as missing_key:
+        _publish_with_params(
+            booted, OWNER, group, block_id, True, confirmOnly=True,
+        )
+    assert missing_key.value.data == {"reason": "publish-operation-unavailable", "field": "operationKey"}
+    assert writes == 0
+
+    for field, value in (
+        ("message", "changed body"),
+        ("tags", ["changed"]),
+        ("editedAtMs", 42),
+        ("publishedVersionMs", published["publishedVersionMs"] + 1),
+    ):
+        params = {"publicationOperationKey": operation_key, "confirmOnly": True}
+        if field == "message":
+            params["expectedMessage"] = value
+        elif field == "tags":
+            params["expectedTags"] = value
+        else:
+            params[f"expected{field[0].upper()}{field[1:]}"] = value
+        with pytest.raises(DaemonRequestError) as caught:
+            _publish_with_params(booted, OWNER, group, block_id, True, **params)
+        assert caught.value.code == ipc_errors.INVALID_ARGUMENT
+        assert caught.value.data == {"reason": "publish-confirmation-conflict", "field": field}
+
+    with pytest.raises(DaemonRequestError) as missing:
+        _publish_with_params(
+            booted,
+            OWNER,
+            group,
+            block_id,
+            True,
+            publicationOperationKey="missing-operation",
+            confirmOnly=True,
+        )
+    assert missing.value.code == ipc_errors.INVALID_ARGUMENT
+    assert missing.value.data == {"reason": "publish-operation-unavailable", "field": "operationKey"}
+
+
+def test_author_edit_rechecks_publication_at_commit(golden_daemon, monkeypatch):
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    root = send(booted, group, "original", key="root", kind="recap")["messageId"]
+    ref = {"conversationId": group, "blockId": root}
+    edited = _invoke(booted.app, "conversations.block.edit", {
+        **booted.caller(OWNER), **ref, "message": "before publication", "tags": ["original"],
+    })
+    original_write = booted.fs.write_text
+    changes = []
+
+    def write(space, path, content, **kwargs):
+        if not changes and "late-edit" in content:
+            changes.append(path)
+            _publish(booted, OWNER, group, root, True)
+        return original_write(space, path, content, **kwargs)
+
+    monkeypatch.setattr(booted.fs, "write_text", write)
+    error = refused(booted, "conversations.block.edit", OWNER, **ref, message="late-edit", tags=["changed"])
+    assert len(changes) == 1
+    assert error.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    [only] = messages(booted, group)
+    assert only["published"] is True
+    assert only["message"] == "before publication" and only["tags"] == ["original"]
+    assert only["editedAtMs"] == edited["editedAtMs"]
+
+
+def test_group_publish_rechecks_live_block_kind_before_write(
+    golden_daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    recap = send(booted, group, "draft recap", OWNER, key="publish-recheck", kind="recap")
+    block_id = recap["messageId"]
+    original_fold = publish_module.fold_group_values
+
+    def changed_kind(*args: Any, **kwargs: Any):
+        entries, state = original_fold(*args, **kwargs)
+        return tuple(replace(entry, kind="message") if entry.entry_id == block_id else entry for entry in entries), state
+
+    monkeypatch.setattr(publish_module, "fold_group_values", changed_kind)
+    with pytest.raises(DaemonRequestError) as caught:
+        _publish(booted, OWNER, group, block_id, True)
+    assert caught.value.code == ipc_errors.BLOCK_NOT_PUBLISHABLE
+    entry = next(item for item in messages(booted, group) if item["messageId"] == block_id)
+    assert entry["published"] is False
+
+
+def test_direct_publish_rechecks_live_membership_before_write(
+    golden_daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    booted = record_daemon(golden_daemon, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
+    sent = booted.app.handle("message.send", {
+        "from": BOUND_TARGET, "to": [ALPHA], "summary": "owner recap", "message": "for owner direct",
+        "kind": "recap", "tags": ["owner"], "conversationId": "direct-recheck", "idempotencyKey": "direct-recheck-1",
+    })
+    cell = cell_of(BOUND_TARGET, ALPHA, "direct-recheck")
+    booted.settle()
+
+    original_load = publish_module.load_direct
+    monkeypatch.setattr(publish_module, "load_direct", lambda app, conversation_id, caller_subject: (
+        frozenset(), *original_load(app, conversation_id, caller_subject)[1:]
+    ))
+    with pytest.raises(DaemonRequestError) as caught:
+        _publish(booted, BOUND_TARGET, cell, sent["messageId"], True)
+    assert caught.value.code == ipc_errors.CONVERSATION_NOT_MEMBER
 
 
 def _continue(booted, group, source, parent, key):
@@ -265,6 +455,12 @@ def test_direct_publish_whitelist_and_feed_publish(
     _set_publish(booted, BOUND_TARGET, cell, alpha_id, True)
     published = _publish(booted, ALPHA, cell, alpha_sent["messageId"], True)
     assert published["published"] is True and published["publishedBy"]["id"] == alpha_id
+    with pytest.raises(DaemonRequestError) as denied_edit:
+        _invoke(booted.app, "conversations.block.edit", {
+            **_ident(booted, ALPHA), "conversationId": cell, "blockId": alpha_sent["messageId"],
+            "message": "replace published",
+        })
+    assert denied_edit.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
 
     owner_pub = _publish(booted, BOUND_TARGET, cell, owner_chat["messageId"], True)
     assert owner_pub["published"] is True and owner_pub["publishedBy"]["id"] == OWNER

@@ -299,6 +299,40 @@ describe('read markers in the connected chat', () => {
 });
 
 describe('Recap in the connected chat', () => {
+  it('opens an independent publication dialog from a single group message and from the composer', async () => {
+    const setPublished = vi.fn();
+    const { capabilities } = world({});
+    render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()}
+      recap={{ setPublished }} />);
+    fireEvent.click((await screen.findAllByRole('button', { name: '消息操作' }))[0]!);
+    fireEvent.click(screen.getByRole('menuitem', { name: '引用到动态' }));
+    const quoted = within(screen.getByRole('dialog'));
+    expect(quoted.getByText('群里好')).toBeInTheDocument();
+    fireEvent.change(quoted.getByRole('textbox', { name: '正文' }), { target: { value: '引用草稿' } });
+    fireEvent.click(quoted.getByRole('button', { name: '取消' }));
+    fireEvent.click(screen.getByRole('button', { name: '发动态' }));
+    const blank = within(screen.getByRole('dialog'));
+    expect(blank.queryByText('群里好')).toBeNull();
+    expect(blank.getByRole('textbox', { name: '正文' })).toHaveValue('');
+    expect(blank.getByRole('button', { name: '确认发布' })).toBeDisabled();
+    expect(blank.getByText(/发布人/)).toHaveTextContent('Owner');
+    expect(blank.getByText(/可见范围/)).toHaveTextContent('项目群');
+    fireEvent.click(blank.getByRole('button', { name: '取消' }));
+    fireEvent.click((await screen.findAllByRole('button', { name: '消息操作' }))[0]!);
+    fireEvent.click(screen.getByRole('menuitem', { name: '引用到动态' }));
+    expect(screen.getByRole('textbox', { name: '正文' })).toHaveValue('引用草稿');
+    expect(setPublished).not.toHaveBeenCalled();
+  });
+
+  it('offers publication from the selected message operations dialog', async () => {
+    const { capabilities } = world({});
+    render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()}
+      recap={{ setPublished: vi.fn() }} />);
+    fireEvent.click((await screen.findAllByRole('button', { name: '消息操作' }))[0]!);
+    fireEvent.click(screen.getByRole('menuitem', { name: '引用到动态' }));
+    expect(screen.getByRole('dialog', { name: '发动态' })).toBeInTheDocument();
+  });
+
   function recapEntry(overrides: Record<string, unknown> = {}): Entry {
     return {
       kind: 'recap',
@@ -344,7 +378,7 @@ describe('Recap in the connected chat', () => {
     expect(within(card).queryByRole('button', { name: '编辑' })).toBeNull();
   });
 
-  it.each([false, true])('shows the edit impact only for published recaps (published=%s) and edits the same block', async published => {
+  it.each([false, true])('only edits an unpublished recap (published=%s)', async published => {
     const editBlock = vi.fn(async (params: { conversationId: string; blockId: string; message?: string; tags?: readonly string[] }) => ({
       conversationId: params.conversationId,
       blockId: params.blockId,
@@ -362,14 +396,13 @@ describe('Recap in the connected chat', () => {
     render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()}
       recap={{ editBlock } as unknown as Parameters<typeof useChatController>[0]['recap']} />);
     const card = await screen.findByRole('article', { name: 'Recap' });
-    fireEvent.click(within(card).getByRole('button', { name: '编辑' }));
-    const impact = '保存后，动态中的正文和标签会同步更新，已有引用仍指向这条小结。';
     if (published) {
-      expect(within(card).getByLabelText('小结正文')).toHaveAccessibleDescription(impact);
-      expect(within(card).getByLabelText('标签')).toHaveAccessibleDescription(impact);
-    } else {
-      expect(within(card).queryByText(impact)).toBeNull();
+      expect(within(card).queryByRole('button', { name: '编辑' })).toBeNull();
+      expect(within(card).queryByRole('button', { name: '请求改稿' })).toBeNull();
+      expect(editBlock).not.toHaveBeenCalled();
+      return;
     }
+    fireEvent.click(within(card).getByRole('button', { name: '编辑' }));
     fireEvent.change(within(card).getByLabelText('小结正文'), { target: { value: '更新后的会议要点' } });
     fireEvent.change(within(card).getByLabelText('标签'), { target: { value: '会议, 待办' } });
     fireEvent.click(within(card).getByRole('button', { name: '保存' }));
@@ -378,10 +411,10 @@ describe('Recap in the connected chat', () => {
       blockId: 'b.recap1',
       message: '更新后的会议要点',
       tags: ['会议', '待办'],
+      expectedEditedAtMs: NOW - 60_000,
     }));
     expect(await within(card).findByText('更新后的会议要点')).toBeInTheDocument();
     expect(within(card).getByText('#待办')).toBeInTheDocument();
-    expect(within(card).queryByText(impact)).toBeNull();
     expect(editBlock).toHaveBeenCalledTimes(1);
   });
 
@@ -441,15 +474,31 @@ describe('Recap in the connected chat', () => {
       conversationId: GROUP,
       blockId: 'b.recap1',
       published: true,
+      expectedMessage: '会议要点',
+      expectedTags: ['会议'],
+      expectedEditedAtMs: NOW - 60_000,
+      expectedPublishedAtMs: null,
+      expectedPublishedVersionMs: null,
+
     }));
     const viewBtn = await within(card).findByRole('button', { name: '查看动态' });
     fireEvent.click(viewBtn);
     expect(navigate).toHaveBeenCalledWith({ page: 'feed', block: { conversationId: GROUP, blockId: 'b.recap1' } });
     fireEvent.click(within(card).getByRole('button', { name: '下架' }));
+    expect(setPublished).toHaveBeenCalledTimes(1);
+    const prompt = screen.getByRole('dialog');
+    expect(prompt).toHaveTextContent('下架后，动态列表将不再显示这条内容。聊天里的原文和引用仍可见。');
+    fireEvent.click(within(prompt).getByRole('button', { name: '取消' }));
+    expect(setPublished).toHaveBeenCalledTimes(1);
+    expect(within(card).getByRole('button', { name: '查看动态' })).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole('button', { name: '下架' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认下架' }));
     await waitFor(() => expect(setPublished).toHaveBeenCalledWith({
       conversationId: GROUP,
       blockId: 'b.recap1',
       published: false,
+      expectedPublishedAtMs: NOW,
+      expectedPublishedVersionMs: null,
     }));
     await waitFor(() => expect(within(card).queryByRole('button', { name: '查看动态' })).toBeNull());
   });
@@ -1125,7 +1174,10 @@ describe('当前对话的消息操作', () => {
     ] },
   })} actions={{ ...NOOP, messageScope: scope, onRecheck }} />;
   const click = (label: string) => fireEvent.click(screen.getByRole('button', { name: label }));
-  const inspect = () => fireEvent.click(screen.getAllByRole('button', { name: '消息操作' })[1]!);
+  const inspect = () => {
+    fireEvent.click(screen.getAllByRole('button', { name: '消息操作' })[1]!);
+    fireEvent.click(screen.getByRole('menuitem', { name: '消息详情' }));
+  };
   afterEach(() => vi.unstubAllGlobals());
 
   it('F12.09 只复制所选正文，完成写入才确认', async () => {

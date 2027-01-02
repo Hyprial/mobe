@@ -209,12 +209,16 @@ function recapModelOf(
   context: ChatItemsContext,
 ): RecapBlockModel {
   const authorId = message.authorId ?? (mine ? context.selfId ?? null : null);
-  const editedAtMs = overlay?.editedAtMs ?? message.editedAtMs ?? null;
-  const published = overlay?.published ?? message.published ?? false;
-  const publishedBy = overlay?.publishedBy !== undefined ? overlay.publishedBy : (message.publishedBy ?? null);
-  const publishedAtMs = overlay?.publishedAtMs !== undefined ? overlay.publishedAtMs : (message.publishedAtMs ?? null);
-  const publishedByLabel = overlay?.publishedByLabel !== undefined
-    ? publisherName(publishedBy, overlay.publishedByLabel)
+  const currentOverlay = currentRecapOverlay(message, overlay);
+  const editedAtMs = currentOverlay?.editedAtMs ?? message.editedAtMs ?? null;
+  const published = currentOverlay?.published ?? message.published ?? false;
+  const publishedBy = currentOverlay?.publishedBy !== undefined ? currentOverlay.publishedBy : (message.publishedBy ?? null);
+  const publishedAtMs = currentOverlay?.publishedAtMs !== undefined ? currentOverlay.publishedAtMs : (message.publishedAtMs ?? null);
+  const publishedVersionMs = currentOverlay?.publishedVersionMs !== undefined
+    ? currentOverlay.publishedVersionMs
+    : message.publishedVersionMs ?? null;
+  const publishedByLabel = currentOverlay?.publishedByLabel !== undefined
+    ? publisherName(publishedBy, currentOverlay.publishedByLabel)
     : publishedBy === null
       ? null
       : context.selfId && publishedBy === context.selfId
@@ -225,19 +229,32 @@ function recapModelOf(
   return {
     blockId: message.id,
     authorId,
-    tags: overlay?.tags ?? message.tags ?? [],
+    tags: currentOverlay?.tags ?? message.tags ?? [],
     editedAtMs,
     editedLabel: editedAtMs !== null ? timeSeparatorLabel(editedAtMs, context.now) : null,
     published,
     publishedBy,
     publishedByLabel,
     publishedAtMs,
-    canEdit: isAuthor,
+    publishedVersionMs,
+    canEdit: isAuthor && !published,
     canPublish: context.canPublishRecap === true,
     canUnpublish: published && (isAuthor || isPublisher || context.isOwner === true),
-    ...(overlay?.operation ? { operation: overlay.operation } : {}),
-    ...(overlay?.notice ? { notice: overlay.notice } : {}),
+    ...(currentOverlay?.operation ? { operation: currentOverlay.operation } : {}),
+    ...(currentOverlay?.notice ? { notice: currentOverlay.notice } : {}),
   };
+}
+
+function currentRecapOverlay(
+  message: ConversationMessage,
+  overlay: RecapBlockOverlay | undefined,
+): RecapBlockOverlay | undefined {
+  if (overlay === undefined) return undefined;
+  if (overlay.editedAtMs !== undefined && message.editedAtMs !== undefined
+    && overlay.editedAtMs < message.editedAtMs) return undefined;
+  if (overlay.publishedVersionMs != null && message.publishedVersionMs != null
+    && overlay.publishedVersionMs < message.publishedVersionMs) return undefined;
+  return overlay;
 }
 
 /** The chat stream: time separators, event lines and message rows, in history order. */
@@ -264,10 +281,11 @@ export function chatItems(messages: readonly ConversationMessage[], context: Cha
     const key = authorKey(message);
     const isRecap = message.blockKind === 'recap';
     const overlay = isRecap ? context.recapOverlays?.get(message.id) : undefined;
-    const recap = isRecap ? recapModelOf(message, overlay, mine, context) : undefined;
+    const currentOverlay = isRecap ? currentRecapOverlay(message, overlay) : undefined;
+    const recap = isRecap ? recapModelOf(message, currentOverlay, mine, context) : undefined;
     const quotedRecap = message.replyTo !== undefined && recapIds.has(message.replyTo.messageId);
     const name = mine ? '我' : context.kind === 'direct' ? context.peerName : message.authorName ?? message.authorId ?? context.peerName;
-    const text = overlay?.text ?? message.text;
+    const text = currentOverlay?.text ?? message.text;
     items.push({
       kind: 'message',
       ...(atMs === null ? {} : { atMs }),

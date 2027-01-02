@@ -22,8 +22,9 @@ import {
   feedAvatarKeys,
   toCardViewModel,
   toRelatedItem,
-  toReplyItem,
+  replyItems,
   type FeedActions,
+  type FeedUnpublishConfirmation,
   type FeedItem,
   type FeedRelatedEvent,
   type FeedStatus,
@@ -144,6 +145,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   const routedBlockKey = useRef(focusBlockKey);
   routedBlockKey.current = focusBlockKey;
   const generation = useRef(0);
+  const withdrawn = useRef<Map<string, number>>(new Map());
   /* The list also refreshes itself, so only this tells whether the user left the view. */
   const viewKey = useRef(listKey);
   viewKey.current = listKey;
@@ -179,6 +181,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     if (!feed) return undefined;
     let live = true;
     generation.current += 1;
+    withdrawn.current = new Map();
     setState(LOADING);
     setLoadedKey(listKey);
     setShareDialog(null);
@@ -201,17 +204,30 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       let timer: ReturnType<typeof setTimeout> | undefined;
       let failures = 0;
       const update = async (ticket?: string): Promise<void> => {
+        const started = generation.current;
         const outcome = await recover({ ...query, ...(ticket ? { ticket } : {}) });
         if (!live) return;
+        if (generation.current !== started) {
+          timer = setTimeout(() => { if (live) void update(); }, 15000);
+          return;
+        }
         if (outcome.status !== 'ok') {
           setState({ ...LOADING, ...failedRead(outcome) });
           return;
         }
         const { items, nextCursor, total, state: recovery, ticket: current } = outcome.value;
+        const visibleItems = items.filter((item) => {
+          const blockKey = feedBlockKey(item);
+          const withdrawnAt = withdrawn.current.get(blockKey);
+          if (withdrawnAt === undefined) return true;
+          if (withdrawnAt === item.publishedAtMs) return false;
+          withdrawn.current.delete(blockKey);
+          return true;
+        });
         const pendingRead = recovery === 'syncing';
         if (!pendingRead || ticket === undefined) {
           generation.current += 1;
-          setState({ ...LOADING, status: items.length === 0 ? 'empty' : 'ready', items, recovery, ticket: current,
+          setState({ ...LOADING, status: visibleItems.length === 0 ? 'empty' : 'ready', items: visibleItems, recovery, ticket: current,
             nextCursor: pendingRead ? null : nextCursor, total });
         }
         if (recovery === 'partial') failures += 1;
@@ -243,7 +259,11 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     setState((s) => ({ ...s, loadingMore: true }));
     const params = feedListParams(route.filter, viewedOrg, cursor);
     const done = (outcome: FeedReadOutcome<unknown>, change: (s: ListState) => Partial<ListState>) => {
-      if (!mounted.current || generation.current !== started) return;
+      if (!mounted.current) return;
+      if (generation.current !== started) {
+        setState((s) => (s.loadingMore ? { ...s, loadingMore: false } : s));
+        return;
+      }
       setState((s) => ({ ...s, loadingMore: false, ...(outcome.status === 'ok' ? change(s) : {}) }));
       if (outcome.status === 'method-refused') refused('动态', outcome);
       else if (outcome.status === 'error') toast(FEED_COPY.loadFailed);
@@ -264,7 +284,10 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       : feed.list(params);
     void more.then((outcome) => {
       if (current.ticket && outcome.status === 'error' && outcome.code === 'INVALID_ARGUMENT') {
-        if (mounted.current && generation.current === started) setReload(value => value + 1);
+        if (mounted.current && generation.current === started) {
+          setState((s) => ({ ...s, loadingMore: false }));
+          setReload(value => value + 1);
+        }
         return;
       }
       done(outcome, (s) => {
@@ -361,18 +384,34 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     });
   }, [feed, list, markPending, pending, refused, reread, reportUnknownWrite, setItems, toast]);
 
-  const unpublish = useCallback((blockKey: string) => {
+  const unpublish = useCallback((blockKey: string, confirmation?: FeedUnpublishConfirmation) => {
     const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
     if (!feed || !item || !item.canUnpublish || pending.get(blockKey)?.unpublish) return;
     const block: FeedBlockRef = { conversationId: item.conversationId, blockId: item.blockId };
+    const expected = confirmation ?? { publishedAtMs: item.publishedAtMs, publishedVersionMs: item.publishedVersionMs };
     const view = viewKey.current;
     markPending(blockKey, 'unpublish', true);
-    void feed.setPublished({ conversationId: item.conversationId, blockId: item.blockId, published: false }).then((outcome) => {
+    void feed.setPublished({
+        conversationId: item.conversationId,
+        blockId: item.blockId,
+        published: false,
+        expectedPublishedAtMs: expected.publishedAtMs,
+        expectedPublishedVersionMs: expected.publishedVersionMs,
+    }).then((outcome) => {
       if (!mounted.current) return;
       markPending(blockKey, 'unpublish', false);
       if (outcome.status === 'accepted') {
-        if (viewKey.current === view && outcome.value.published === false) {
+        const current = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
+        const sameVersion = current?.publishedAtMs === expected.publishedAtMs
+          && current?.publishedVersionMs === expected.publishedVersionMs;
+        if (viewKey.current === view && outcome.value.published === false && sameVersion) {
+          withdrawn.current.set(blockKey, item.publishedAtMs);
+          generation.current += 1;
           setState((s) => withoutItem(s, blockKey));
+        } else if (viewKey.current === view && outcome.value.published === false && current) {
+          void reread(block, false, view);
+          toast(FEED_COPY.writeFailed);
+          return;
         }
         toast(FEED_COPY.unpublished);
         void refreshFeedStatus(feed, viewedOrg);
@@ -620,7 +659,8 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   const openSource = useCallback((blockKey: string) => {
     const item = stateRef.current.items.find((entry) => feedBlockKey(entry) === blockKey);
     if (!item || item.remoteOnly) return;
-    navigate({ page: 'chat', conversationId: item.conversationId, focusMessageId: item.blockId });
+    navigate({ page: 'chat', conversationId: item.conversationId, focusMessageId: item.blockId,
+      ...(item.org ? { orgId: item.org } : {}) });
   }, [navigate]);
 
   const nowMs = now();
@@ -639,7 +679,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
         avatars,
         pending: pending.get(blockKey) ?? NO_PENDING,
         targeted: targetedBlockKey === blockKey,
-        replies: reply.repliesFor(item, (reply.threads.get(blockKey)?.replies ?? []).map((entry) => toReplyItem(entry, avatars))),
+        replies: reply.repliesFor(item, replyItems(reply.threads.get(blockKey)?.replies ?? [], avatars)),
       });
     }),
     related: list === 'related' ? state.related.map((event) => toRelatedItem(event, nowMs, avatars)) : [],

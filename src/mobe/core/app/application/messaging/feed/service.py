@@ -341,6 +341,20 @@ class FeedService:
         edited_at = entry.get("editedAtMs")
         likers = likes.get(bid, ())
         replies = _reply_chain(indexed.entries, bid)
+        source_message = None
+        raw_source = entry.get("replyTo")
+        if isinstance(raw_source, dict) and isinstance(raw_source.get("messageId"), str):
+            source_id = str(raw_source["messageId"])
+            source_entry = next(
+                (candidate for candidate in indexed.entries if str(candidate.get("messageId")) == source_id),
+                None,
+            )
+            if source_entry is not None and str(source_entry.get("message") or ""):
+                source_message = {
+                    "messageId": source_id,
+                    "authorName": self._party_for(indexed, self._canonical_id(_author_of(source_entry)))["displayName"],
+                    "excerpt": _excerpt(str(source_entry.get("message") or "")),
+                }
         return {
             "conversationId": cid,
             "blockId": bid,
@@ -351,11 +365,13 @@ class FeedService:
             "canReply": indexed.can_reply,
             "author": self._party_for(indexed, author_id),
             "message": str(entry.get("message") or ""),
+            "sourceMessage": source_message,
             "tags": list(entry.get("tags") or ()),
             "createdAtMs": created_at,
             "editedAtMs": int(edited_at) if isinstance(edited_at, int) else None,
             "publishedBy": self._party_for(indexed, publisher_id),
             "publishedAtMs": published_at,
+            "publishedVersionMs": int(entry.get("publishedVersionMs") or entry.get("publishedAtMs") or created_at),
             "canUnpublish": bool(can_manage or viewer in (author_id, publisher_id)),
             "likeCount": len(likers),
             "liked": viewer in likers,
@@ -604,9 +620,10 @@ class FeedService:
     ) -> dict[str, Any]:
         viewer = self._authenticate(method, params, trusted_origin).viewer
 
-        def collect_eligible() -> list[tuple[str, str, int]]:
+        def collect_eligible() -> tuple[list[tuple[str, str, int]], dict[str, dict[str, int]], set[tuple[str, str]]]:
             reader = self._authenticate(method, params, trusted_origin)
             eligible: list[tuple[str, str, int]] = []
+            related: set[tuple[str, str]] = set()
             visible: dict[str, dict[str, int]] = {}
             for cid, bid in dict.fromkeys((r["conversationId"], r["blockId"]) for r in params["items"]):
                 if cid not in visible:
@@ -622,15 +639,16 @@ class FeedService:
                         visible[cid] = {k: int(e["createdAtMs"]) for k, e in view.published_recaps.items()}
                         for event in self._collect_related_events([(view, False)], viewer=viewer):
                             visible[cid][event["messageId"]] = event["atMs"]
+                            related.add((cid, event["messageId"]))
                 if bid not in visible[cid]:
                     raise DaemonRequestError(
                         ipc_errors.INVALID_ARGUMENT, "invalid feed read reference",
                         {"field": "items", "reason": "expected a visible recap or related event"},
                     )
                 eligible.append((cid, bid, visible[cid][bid]))
-            return eligible
+            return eligible, visible, related
 
-        cleared = self._personal.mark_read(viewer, collect_eligible)
+        cleared = self._personal.mark_feed_read(viewer, collect_eligible)
         return {"cleared": [{"conversationId": cid, "blockId": bid} for cid, bid in cleared]}
 
     def _collect_related_events(

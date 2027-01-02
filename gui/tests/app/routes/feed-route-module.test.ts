@@ -68,6 +68,12 @@ describe('feed route module', () => {
     }
   });
 
+  it('honours an explicit source organisation when a chat deep-link opens a post', () => {
+    const ctx = (currentOrgId: string | null) => ({ shell: { currentOrgId } }) as unknown as RouteContext<FeedPorts>;
+    expect(viewedOrg(ctx('b'), snapshot, 'a')).toBe('a');
+    expect(viewedOrg(ctx(null), snapshot, 'a')).toBe('a');
+  });
+
   it('waits for the organisation list before reading the default organisation badge', () => {
     const status = vi.fn(() => new Promise<never>(() => {}));
     const ctx = {

@@ -15,6 +15,7 @@ import {
   toCardViewModel,
   toRelatedItem,
   toReplyItem,
+  replyItems,
   type FeedItem,
   type FeedRelatedEvent,
   type FeedReply,
@@ -22,6 +23,20 @@ import {
 
 const firstSuccess = (method: string) =>
   contractExamples(method).find((example) => example.kind === 'success')?.result as Record<string, unknown>;
+it('groups replies by visible message identity, retaining peer order and broken reference rows', () => {
+  const row = (id: string, parent: string): FeedReply => ({
+    messageId: id, message: '相同正文', createdAtMs: 1,
+    from: { id: 'user:owner', kind: 'user', displayName: '本人' },
+    replyTo: { messageId: parent, authorName: '本人', excerpt: '引用' },
+  });
+  const result = replyItems([row('a', 'post'), row('b', 'post'), row('c', 'a'), row('d', 'c'),
+    row('e', 'a'), row('f', 'missing'), row('g', 'h'), row('h', 'g')], new Map());
+  expect(result.map(r => [r.messageId, r.nested])).toEqual([
+    ['a', false], ['c', true], ['d', true], ['e', true], ['b', false], ['f', false], ['g', false], ['h', true],
+  ]);
+  expect(result[1]!.quote).toBe('本人：引用');
+});
+
 const ITEMS = firstSuccess('feed.blocks.list').items as FeedItem[];
 const REPLIES = firstSuccess('feed.blocks.replies.list').replies as FeedReply[];
 const RELATED = firstSuccess('feed.blocks.related.list').items as FeedRelatedEvent[];

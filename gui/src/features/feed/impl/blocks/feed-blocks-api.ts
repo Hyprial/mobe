@@ -88,6 +88,14 @@ export interface FeedPublishRequest {
   readonly conversationId: string;
   readonly blockId: string;
   readonly published: boolean;
+  readonly expectedMessage?: string;
+  readonly expectedTags?: readonly string[];
+  readonly expectedEditedAtMs?: number | null;
+  readonly expectedPublishedAtMs?: number | null;
+  readonly expectedPublishedVersionMs?: number | null;
+  readonly expectedOperationKey?: string;
+  readonly publicationOperationKey?: string;
+  readonly confirmOnly?: boolean;
 }
 
 export interface FeedPublishAnswer {
@@ -96,6 +104,8 @@ export interface FeedPublishAnswer {
   readonly published: boolean;
   readonly publishedBy: FeedParty | null;
   readonly publishedAtMs: number | null;
+  readonly publishedVersionMs: number | null;
+  readonly operationConfirmed?: boolean;
 }
 
 export type RecoveryState = FeedBlocksRecoverResult['state'];
@@ -206,6 +216,9 @@ export function createFeedBlocksApiFromClient(client: FeedClient, options: FeedB
     related: (params) => read('feed.blocks.related.list', params, (feed) => feed.related.list(params)),
     replies: (params) => read('feed.blocks.replies.list', params, (feed) => feed.replies.list(params)),
     resolveRef: (ref) => read('feed.blocks.ref.resolve', { ref }, (feed) => feed.ref.resolve({ ref })),
-    setPublished: (params) => write('feed.blocks.publish', params, (feed) => feed.publish(params)),
+    setPublished: (params) => write('feed.blocks.publish', params, (feed) => {
+      const { expectedTags, ...rest } = params;
+      return feed.publish({ ...rest, ...(expectedTags ? { expectedTags: [...expectedTags] } : {}) });
+    }),
   };
 }

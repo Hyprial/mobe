@@ -73,6 +73,10 @@ def test_new_group_replies_quote_the_source_as_edited_when_posted(
         })
     late = send(booted, group, "later", "alpha", key="later", replyTo=original)
     booted.advance()
+    if kind == "recap":
+        _invoke(booted.app, "feed.blocks.publish", {
+            **booted.caller(OWNER), "conversationId": group, "blockId": original, "published": False,
+        })
     _edit(booted, OWNER, group, original, message="third")
     retried = send(booted, group, "later", "alpha", key="later", replyTo=original)
     assert retried["messageId"] == late["messageId"]
@@ -142,6 +146,30 @@ def test_group_block_edit_by_human_and_agent_is_author_only(
     ]
     for who, conv, bid, extra, expected_code in cases:
         assert refused(booted, "conversations.block.edit", who, conversationId=conv, blockId=bid, **extra).code == expected_code
+
+
+def test_edit_rejects_a_stale_snapshot_version(
+    golden_daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    recap = send(booted, group, "initial", OWNER, key="stale-edit", kind="recap", tags=["one"])
+    block_id = recap["messageId"]
+
+    first = _edit(
+        booted, OWNER, group, block_id, message="first", tags=["first"], expectedEditedAtMs=None,
+    )
+    second = _edit(
+        booted, OWNER, group, block_id, message="second", tags=["second"],
+        expectedEditedAtMs=first["editedAtMs"],
+    )
+    assert second["message"] == "second" and second["tags"] == ["second"]
+
+    with pytest.raises(DaemonRequestError) as stale:
+        _edit(
+            booted, OWNER, group, block_id, message="stale", tags=["stale"], expectedEditedAtMs=first["editedAtMs"],
+        )
+    assert stale.value.code == ipc_errors.INVALID_ARGUMENT
 
 
 def test_direct_block_edit_preserves_body_release_digest(

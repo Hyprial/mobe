@@ -8349,6 +8349,17 @@
             "pattern": "^[cg]\\.[a-z2-7]{26}$",
             "type": "string"
           },
+          "expectedEditedAtMs": {
+            "oneOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "message": {
             "maxLength": 4000,
             "minLength": 1,
@@ -12239,9 +12250,11 @@
                 "id": "user:alice",
                 "kind": "user"
               },
+              "publishedVersionMs": 1790000365000,
               "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
               "replyCount": 1,
               "saved": false,
+              "sourceMessage": null,
               "tags": [
                 "release",
                 "tagging"
@@ -12283,9 +12296,11 @@
                 "id": "user:alice",
                 "kind": "user"
               },
+              "publishedVersionMs": 1790000960000,
               "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
               "replyCount": 0,
               "saved": true,
+              "sourceMessage": null,
               "tags": [
                 "design"
               ],
@@ -12577,9 +12592,11 @@
                   "id": "user:alice",
                   "kind": "user"
                 },
+                "publishedVersionMs": 1790000960000,
                 "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
                 "replyCount": 0,
                 "saved": true,
+                "sourceMessage": null,
                 "tags": [
                   "design"
                 ],
@@ -12609,9 +12626,11 @@
                   "id": "user:alice",
                   "kind": "user"
                 },
+                "publishedVersionMs": 1790000365000,
                 "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
                 "replyCount": 1,
                 "saved": false,
+                "sourceMessage": null,
                 "tags": [
                   "release",
                   "tagging"
@@ -12656,9 +12675,11 @@
                   "id": "user:alice",
                   "kind": "user"
                 },
+                "publishedVersionMs": 1790000365000,
                 "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
                 "replyCount": 1,
                 "saved": false,
+                "sourceMessage": null,
                 "tags": [
                   "release",
                   "tagging"
@@ -12703,9 +12724,11 @@
                   "id": "user:alice",
                   "kind": "user"
                 },
+                "publishedVersionMs": 1790000960000,
                 "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
                 "replyCount": 0,
                 "saved": true,
+                "sourceMessage": null,
                 "tags": [
                   "design"
                 ],
@@ -12751,9 +12774,11 @@
                   "id": "user:alice",
                   "kind": "user"
                 },
+                "publishedVersionMs": 1790000960000,
                 "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
                 "replyCount": 0,
                 "saved": true,
+                "sourceMessage": null,
                 "tags": [
                   "design"
                 ],
@@ -12799,9 +12824,11 @@
                   "id": "user:alice",
                   "kind": "user"
                 },
+                "publishedVersionMs": 1790000365000,
                 "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
                 "replyCount": 1,
                 "saved": false,
+                "sourceMessage": null,
                 "tags": [
                   "release",
                   "tagging"
@@ -12905,9 +12932,69 @@
             "minLength": 1,
             "type": "string"
           },
+          "confirmOnly": {
+            "type": "boolean"
+          },
           "conversationId": {
             "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
             "pattern": "^[cg]\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "expectedEditedAtMs": {
+            "oneOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedMessage": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "expectedOperationKey": {
+            "maxLength": 128,
+            "minLength": 22,
+            "type": "string"
+          },
+          "expectedPublishedAtMs": {
+            "oneOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedPublishedVersionMs": {
+            "oneOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedTags": {
+            "items": {
+              "maxLength": 32,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          "publicationOperationKey": {
+            "maxLength": 128,
+            "minLength": 16,
             "type": "string"
           },
           "published": {
@@ -12944,13 +13031,15 @@
           "result": {
             "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
             "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "operationConfirmed": false,
             "published": true,
             "publishedAtMs": 1790000485000,
             "publishedBy": {
               "displayName": "alice",
               "id": "user:alice",
               "kind": "user"
-            }
+            },
+            "publishedVersionMs": 1790000485000
           }
         },
         {
@@ -12965,9 +13054,11 @@
           "result": {
             "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
             "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "operationConfirmed": false,
             "published": false,
             "publishedAtMs": null,
-            "publishedBy": null
+            "publishedBy": null,
+            "publishedVersionMs": 1790000366000
           }
         },
         {
@@ -13267,10 +13358,12 @@
                   "id": "user:alice",
                   "kind": "user"
                 },
+                "publishedVersionMs": 1790000960000,
                 "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
                 "remoteOnly": false,
                 "replyCount": 0,
                 "saved": true,
+                "sourceMessage": null,
                 "tags": [
                   "design"
                 ],
@@ -13300,10 +13393,12 @@
                   "id": "user:alice",
                   "kind": "user"
                 },
+                "publishedVersionMs": 1790000365000,
                 "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
                 "remoteOnly": false,
                 "replyCount": 1,
                 "saved": false,
+                "sourceMessage": null,
                 "tags": [
                   "release",
                   "tagging"

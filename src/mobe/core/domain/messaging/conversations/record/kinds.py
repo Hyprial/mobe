@@ -23,6 +23,7 @@ from mobe.core.domain.messaging.conversations.ids import endpoint_key
 
 EDIT_KEY_PREFIX = "edit:"
 PUBLISH_KEY_PREFIX = "publish:"
+PUBLISH_OPERATION_KEY_PREFIX = "publish-operation:"
 PUBLISH_RIGHT_KEY_PREFIX = "publish-right:"
 BLOCK_EDIT_FORMAT = "mobe-block-edit/v1"
 BLOCK_PUBLISH_FORMAT = "mobe-block-publish/v1"
@@ -35,6 +36,10 @@ def edit_key(block_id: str) -> str:
 
 def publish_key(block_id: str) -> str:
     return f"{PUBLISH_KEY_PREFIX}{block_id}"
+
+
+def publish_operation_key(operation_key: str) -> str:
+    return f"{PUBLISH_OPERATION_KEY_PREFIX}{operation_key}"
 
 
 def publish_right_key(member_id: str) -> str:
@@ -145,6 +150,7 @@ class SessionBlock:
     edited_at_ms: int | None = None
     covered_cursor: str | None = None
     plugin_name: str | None = None
+    published: bool = False
 
     def __post_init__(self) -> None:
         _validate_coverage(self.plugin_name, self.covered_cursor)
@@ -209,6 +215,38 @@ class BlockPublish:
     published_at_ms: int | None
     updated_at_ms: int
 
+    @staticmethod
+    def confirmation_operation(
+        operation_key: str,
+        block_id: str,
+        caller: str,
+        message_digest: str,
+        tags_digest: str,
+        edited_at_ms: int | None,
+        expected_published_version_ms: int | None,
+        published: bool,
+        published_by: str | None,
+        published_at_ms: int | None,
+        published_version_ms: int,
+    ) -> "BlockPublishOperation":
+        return BlockPublishOperation(
+            operation_key,
+            block_id,
+            caller,
+            message_digest,
+            tags_digest,
+            edited_at_ms,
+            expected_published_version_ms,
+            published,
+            published_by,
+            published_at_ms,
+            published_version_ms,
+        )
+
+    @staticmethod
+    def operation_overlay_key(operation_key: str) -> str:
+        return publish_operation_key(operation_key)
+
     def to_wire(self) -> str:
         return _dump_wire({
             "format": BLOCK_PUBLISH_FORMAT, "blockId": self.block_id, "published": self.published,
@@ -227,6 +265,77 @@ class BlockPublish:
         if pub:
             return cls(bid, True, str(by), int(at_ms), updated) if _non_empty(by) and _non_neg_int(at_ms) is not None else None
         return cls(bid, False, None, None, updated) if by is None and at_ms is None else None
+
+
+PUBLISH_OPERATION_FORMAT = "mobe-block-publish-operation/v1"
+
+
+@dataclass(frozen=True, slots=True)
+class BlockPublishOperation:
+    operation_key: str
+    block_id: str
+    caller: str
+    message_digest: str
+    tags_digest: str
+    edited_at_ms: int | None
+    expected_published_version_ms: int | None
+    published: bool
+    published_by: str | None
+    published_at_ms: int | None
+    published_version_ms: int
+
+    def to_wire(self) -> str:
+        return _dump_wire({
+            "format": PUBLISH_OPERATION_FORMAT,
+            "operationKey": self.operation_key,
+            "blockId": self.block_id,
+            "caller": self.caller,
+            "messageDigest": self.message_digest,
+            "tagsDigest": self.tags_digest,
+            "editedAtMs": self.edited_at_ms,
+            "expectedPublishedVersionMs": self.expected_published_version_ms,
+            "published": self.published,
+            "publishedBy": self.published_by,
+            "publishedAtMs": self.published_at_ms,
+            "publishedVersionMs": self.published_version_ms,
+        })
+
+    @classmethod
+    def from_wire(cls, raw: str, *, expected_operation_key: str) -> "BlockPublishOperation | None":
+        doc = _load_wire(raw, PUBLISH_OPERATION_FORMAT)
+        if doc is None or doc.keys() - {
+            "format", "operationKey", "blockId", "caller", "messageDigest", "tagsDigest",
+            "editedAtMs", "expectedPublishedVersionMs", "published", "publishedBy", "publishedAtMs",
+            "publishedVersionMs",
+        }:
+            return None
+        operation_key = _non_empty(doc.get("operationKey"))
+        block_id = _non_empty(doc.get("blockId"))
+        caller = _non_empty(doc.get("caller"))
+        message_digest = _non_empty(doc.get("messageDigest"))
+        tags_digest = _non_empty(doc.get("tagsDigest"))
+        version = _non_neg_int(doc.get("publishedVersionMs"))
+        if operation_key != expected_operation_key or not block_id or not caller or not message_digest or not tags_digest or version is None:
+            return None
+        edited = doc.get("editedAtMs")
+        expected = doc.get("expectedPublishedVersionMs")
+        if edited is not None and _non_neg_int(edited) is None:
+            return None
+        if expected is not None and _non_neg_int(expected) is None:
+            return None
+        published = doc.get("published")
+        if not isinstance(published, bool):
+            return None
+        published_by = doc.get("publishedBy")
+        published_at = doc.get("publishedAtMs")
+        if published_by is not None and not _non_empty(published_by):
+            return None
+        if published_at is not None and _non_neg_int(published_at) is None:
+            return None
+        return cls(
+            operation_key, block_id, caller, message_digest, tags_digest,
+            edited, expected, published, published_by, published_at, version,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,6 +400,7 @@ class BlockCoverage:
 class BlockOverlays:
     edits: Mapping[str, BlockEdit] = field(default_factory=dict)
     publishes: Mapping[str, BlockPublish] = field(default_factory=dict)
+    publish_operations: Mapping[str, BlockPublishOperation] = field(default_factory=dict)
     publish_rights: Mapping[str, PublishRight] = field(default_factory=dict)
     initial: Mapping[str, BlockCoverage] = field(default_factory=dict)
 
@@ -307,6 +417,7 @@ EMPTY_OVERLAYS = BlockOverlays()
 def parse_block_overlays(values: Mapping[str, str]) -> BlockOverlays:
     edits: dict[str, BlockEdit] = {}
     publishes: dict[str, BlockPublish] = {}
+    operations: dict[str, BlockPublishOperation] = {}
     rights: dict[str, PublishRight] = {}
     initial: dict[str, BlockCoverage] = {}
     for key, raw in values.items():
@@ -318,14 +429,17 @@ def parse_block_overlays(values: Mapping[str, str]) -> BlockOverlays:
                 initial[bid] = coverage
         elif key.startswith(PUBLISH_KEY_PREFIX) and (v := BlockPublish.from_wire(raw, expected_block_id=key[len(PUBLISH_KEY_PREFIX):])):
             publishes[v.block_id] = v
+        elif key.startswith(PUBLISH_OPERATION_KEY_PREFIX) and (v := BlockPublishOperation.from_wire(raw, expected_operation_key=key[len(PUBLISH_OPERATION_KEY_PREFIX):])):
+            operations[v.operation_key] = v
         elif key.startswith(PUBLISH_RIGHT_KEY_PREFIX) and (v := PublishRight.from_wire(raw, expected_member_id=key[len(PUBLISH_RIGHT_KEY_PREFIX):])):
             rights[v.member_id] = v
-    return BlockOverlays(edits=edits, publishes=publishes, publish_rights=rights, initial=initial)
+    return BlockOverlays(edits=edits, publishes=publishes, publish_operations=operations, publish_rights=rights, initial=initial)
 
 
 def merge_overlays(items: Iterable[BlockOverlays]) -> BlockOverlays:
     edits: dict[str, BlockEdit] = {}
     publishes: dict[str, BlockPublish] = {}
+    operations: dict[str, BlockPublishOperation] = {}
     rights: dict[str, PublishRight] = {}
     initial: dict[str, BlockCoverage] = {}
     for item in items:
@@ -336,10 +450,13 @@ def merge_overlays(items: Iterable[BlockOverlays]) -> BlockOverlays:
         for k, v in item.publishes.items():
             if (p := publishes.get(k)) is None or (v.updated_at_ms, v.to_wire()) > (p.updated_at_ms, p.to_wire()):
                 publishes[k] = v
+        for k, v in item.publish_operations.items():
+            if (p := operations.get(k)) is None or v.published_version_ms > p.published_version_ms:
+                operations[k] = v
         for k, v in item.publish_rights.items():
             if (p := rights.get(k)) is None or (v.joined_at_ms, v.updated_at_ms, v.to_wire()) > (p.joined_at_ms, p.updated_at_ms, p.to_wire()):
                 rights[k] = v
-    return BlockOverlays(edits=edits, publishes=publishes, publish_rights=rights, initial=initial)
+    return BlockOverlays(edits=edits, publishes=publishes, publish_operations=operations, publish_rights=rights, initial=initial)
 
 
 def effective_can_publish(member_id: str, *, is_owner: bool, joined_at_ms: int, overlays: BlockOverlays) -> bool:
@@ -369,6 +486,7 @@ def apply_block_overlay(
             entry["tags"] = list(edit.tags)
     if kind == "recap" and (pub := overlays.publishes.get(block_id)):
         entry["published"] = pub.published
+        entry["publishedVersionMs"] = pub.updated_at_ms
         if pub.published and pub.published_by is not None and pub.published_at_ms is not None:
             entry["publishedBy"] = pub.published_by
             entry["publishedAtMs"] = pub.published_at_ms

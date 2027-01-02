@@ -4,7 +4,7 @@
 from mobe.core.app.session_plugins import RecapDraft
 from mobe.kernel import HookEvent
 from tests.daemon.conversations.group_messages.group_message_support import (
-    OWNER, deliver_row, group_daemon, make_group, messages, send,
+    OWNER, deliver_row, group_daemon, handle, make_group, messages, send,
 )
 from tests.support.golden.app import golden_daemon as golden_daemon
 
@@ -77,6 +77,42 @@ def test_one_group_recap_rewrites_after_restart_without_summarizing_its_own_work
         recaps = [item for item in messages(boot, group) if item["kind"] == "recap"]
         assert [item["message"] for item in recaps] == ["human recap", "round 2"]
         assert recaps[1]["blockId"] == block["blockId"]
+    finally:
+        assert host.close()
+
+
+def test_recap_generation_pauses_while_published_without_advancing_coverage(golden_daemon, monkeypatch):
+    boot = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(boot)
+    actor = boot.address("alpha")
+    batches = []
+
+    def generate(request):
+        batches.append([row.body for row in request.new_messages])
+        return RecapDraft(f"round {len(batches)}", ("review",))
+
+    host = _host(boot.app, generate)
+
+    def deliver(key):
+        mid = send(boot, group, key, key=key)["messageId"]
+        deliver_row(boot, group, mid, "alpha", row_id=key)
+        host.observe(_turn(actor, group, key))
+        assert host.wait_idle()
+
+    try:
+        deliver("first")
+        block = messages(boot, group)[-1]
+        assert block["message"] == "round 1"
+        ref = {"conversationId": group, "blockId": block["blockId"]}
+        handle(boot, "feed.blocks.publish", OWNER, **ref, published=True)
+        deliver("during")
+        assert batches == [["first"]]
+        assert handle(boot, "feed.blocks.get", OWNER, **ref)["item"]["message"] == "round 1"
+        handle(boot, "feed.blocks.publish", OWNER, **ref, published=False)
+        deliver("after")
+        assert batches == [["first"], ["during", "after"]]
+        [recap] = [item for item in messages(boot, group) if item["kind"] == "recap"]
+        assert recap["blockId"] == ref["blockId"] and recap["message"] == "round 2"
     finally:
         assert host.close()
 

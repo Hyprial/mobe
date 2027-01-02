@@ -239,7 +239,7 @@ export function useCollaborationGuide(
           return;
         }
         if (shell.route.page !== 'chat' || shell.route.conversationId !== targetGroupId) {
-          shell.navigate({ page: 'chat', conversationId: targetGroupId });
+          shell.navigate({ page: 'chat', conversationId: targetGroupId, ...(activeOrgId ? { orgId: activeOrgId } : {}) });
         }
         shell.openPanel({ kind: 'group', conversationId: targetGroupId, addMembers: true });
         return;

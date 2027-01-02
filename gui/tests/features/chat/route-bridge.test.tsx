@@ -18,6 +18,7 @@ import {
   recentRows,
   recentTime,
   recentsViewModel,
+  chatRouteKey,
   routeForTarget,
   selectionForRoute,
   useChatController,
@@ -107,6 +108,14 @@ describe('route resolution', () => {
     expect(routeForTarget(HELPER, { conversationId: null }, directory.sessions))
       .toEqual({ page: 'chat', targetUri: HELPER });
     expect(routeForTarget(HELPER, undefined, directory.sessions)).toEqual({ page: 'chat', targetUri: HELPER });
+  });
+
+  it('retains the selected organisation when resolving an address to a document or a new target', () => {
+    const existing = routeForTarget(WORKER, { conversationId: SEND_ID }, directory.sessions, 'org-a');
+    expect(existing).toEqual({ page: 'chat', conversationId: DOCUMENT, orgId: 'org-a' });
+    expect(routeForTarget(HELPER, undefined, directory.sessions, 'org-a'))
+      .toEqual({ page: 'chat', targetUri: HELPER, orgId: 'org-a' });
+    expect(chatRouteKey(existing)).not.toBe(chatRouteKey({ ...existing, orgId: 'org-b' }));
   });
 });
 

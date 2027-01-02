@@ -76,6 +76,7 @@ export function createConversationPorts(input: AvatarPortInput): ConversationPor
       blockId: params.blockId,
       ...(params.message === undefined ? {} : { message: params.message }),
       ...(params.tags === undefined ? {} : { tags: [...params.tags] }),
+      ...(params.expectedEditedAtMs === undefined ? {} : { expectedEditedAtMs: params.expectedEditedAtMs }),
     })
     : undefined;
   const feedApi = served('feed.blocks.publish') && typeof client.feed?.blocks?.publish === 'function'

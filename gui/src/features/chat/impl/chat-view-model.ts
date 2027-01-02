@@ -21,6 +21,7 @@
  *   result is unknown until it is dismissed. A direct chat may send again after an unknown result; its old key is
  *   settled by lookup, never by a resend.
  */
+import type { PublicationModel } from './publication/use-publication';
 import type { RecheckMessage } from './message/recheck-message';
 import type { RecapDraft } from '../../chat-channels';
 import type { AvatarSubject } from '../../../components/avatar';
@@ -98,6 +99,7 @@ export interface ChatTabs {
 }
 
 export interface ChatActions extends RecapActions {
+  readonly publication?: PublicationModel;
   readonly tabs?: ChatTabs;
   readonly messageScope?: string;
   readonly onRecheck?: RecheckMessage;

@@ -27,11 +27,13 @@ export interface FeedItem {
   readonly org: string | null;
   readonly author: FeedParty;
   readonly message: string;
+  readonly sourceMessage: { readonly messageId: string; readonly authorName: string; readonly excerpt: string } | null;
   readonly tags: readonly string[];
   readonly createdAtMs: number;
   readonly editedAtMs: number | null;
   readonly publishedBy: FeedParty;
   readonly publishedAtMs: number;
+  readonly publishedVersionMs: number;
   readonly canReply: boolean;
   readonly canUnpublish: boolean;
   readonly remoteOnly?: boolean;
@@ -74,6 +76,7 @@ export type FeedAvatars = ReadonlyMap<AvatarKey, FeedAvatar>;
 export type FeedStatus = 'loading' | 'ready' | 'empty' | 'error' | 'unavailable';
 
 export interface FeedReplyItemViewModel {
+  readonly nested?: boolean;
   readonly messageId: string;
   readonly author: string;
   readonly avatar: AvatarSubject;
@@ -105,10 +108,13 @@ export interface FeedCardViewModel {
   readonly blockId: string;
   readonly author: { readonly name: string; readonly avatar: AvatarSubject };
   readonly publishedBy: string;
+  readonly publishedAtMs: number;
+  readonly publishedVersionMs: number;
   readonly source: { readonly kind: 'group' | 'direct'; readonly title: string | null };
   readonly timeLabel: string;
   readonly editedLabel: string | null;
   readonly message: string;
+  readonly sourceMessage: { readonly messageId: string; readonly authorName: string; readonly excerpt: string } | null;
   readonly tags: readonly string[];
   readonly unread: boolean;
   readonly canUnpublish: boolean;
@@ -150,6 +156,11 @@ export interface FeedViewModel {
   readonly errorText: string | null;
 }
 
+export interface FeedUnpublishConfirmation {
+  readonly publishedAtMs: number;
+  readonly publishedVersionMs: number;
+}
+
 export interface FeedActions {
   readonly onSelectList?: (list: FeedList) => void;
   readonly onOpenRelated?: (eventId: string) => void;
@@ -160,7 +171,7 @@ export interface FeedActions {
   readonly onOpenBlock?: (blockKey: string) => void;
   readonly onToggleLike?: (blockKey: string) => void;
   readonly onToggleSave?: (blockKey: string) => void;
-  readonly onUnpublish?: (blockKey: string) => void;
+  readonly onUnpublish?: (blockKey: string, confirmation?: FeedUnpublishConfirmation) => void;
   readonly onShare?: (blockKey: string) => void;
   readonly onCopyShareLink?: () => void;
   readonly onCloseShare?: () => void;
@@ -256,10 +267,13 @@ export function toCardViewModel(item: FeedItem, context: CardContext): FeedCardV
     blockId: item.blockId,
     author: { name: item.author.displayName, avatar: avatarSubjectOf(item.author, context.avatars) },
     publishedBy: item.publishedBy.displayName,
+    publishedAtMs: item.publishedAtMs,
+    publishedVersionMs: item.publishedVersionMs,
     source: { kind: item.conversationKind, title: item.conversationTitle },
     timeLabel: feedTimeLabel(item.publishedAtMs, context.nowMs),
     editedLabel: item.editedAtMs !== null ? `编辑于 ${feedTimeLabel(item.editedAtMs, context.nowMs)}` : null,
     message: item.message,
+    sourceMessage: item.sourceMessage,
     tags: item.tags,
     unread: item.unread,
     canUnpublish: item.canUnpublish,
@@ -273,6 +287,37 @@ export function toCardViewModel(item: FeedItem, context: CardContext): FeedCardV
     targeted: context.targeted ?? false,
     replies: item.remoteOnly ? null : context.replies ?? null,
   };
+}
+
+export function replyItems(replies: readonly FeedReply[], avatars: FeedAvatars): FeedReplyItemViewModel[] {
+  const ids = new Set(replies.map(row => row.messageId));
+  const children = new Map<string, FeedReply[]>();
+  const roots: FeedReply[] = [];
+  for (const reply of replies) {
+    const parent = reply.replyTo?.messageId;
+    if (!parent || !ids.has(parent)) {
+      roots.push(reply);
+      continue;
+    }
+    const bucket = children.get(parent) ?? [];
+    bucket.push(reply);
+    children.set(parent, bucket);
+  }
+
+  const result: FeedReplyItemViewModel[] = [];
+  const seen = new Set<string>();
+  for (const root of [...roots, ...replies]) {
+    const stack = [root];
+    while (stack.length) {
+      const reply = stack.pop()!;
+      if (seen.has(reply.messageId)) continue;
+      seen.add(reply.messageId);
+      result.push({ ...toReplyItem(reply, avatars), nested: reply !== root });
+      const branch = children.get(reply.messageId);
+      if (branch) stack.push(...branch.reverse());
+    }
+  }
+  return result;
 }
 
 export function toReplyItem(reply: FeedReply, avatars: FeedAvatars): FeedReplyItemViewModel {

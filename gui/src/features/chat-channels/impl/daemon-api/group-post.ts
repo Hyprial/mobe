@@ -36,6 +36,8 @@ const OPERATION_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 export interface GroupPostIntent {
   readonly conversationId: string;
   readonly message: string;
+  /** Reuse the in-memory key after a dispatched result is unknown. */
+  readonly operationKey?: string;
   readonly summary?: string;
   readonly replyTo?: string;
   readonly feedBlockId?: string;
@@ -84,8 +86,13 @@ export function isGroupPostMethodRefused(outcome: GroupPostOutcome): outcome is 
   return outcome.status === 'not-started' && outcome.reason === 'method-refused';
 }
 
+export interface GroupPostAttempt {
+  readonly retryKey?: string;
+  readonly onDispatch?: (key: string) => void;
+}
+
 export interface GroupPostApi {
-  post(intent: GroupPostIntent): Promise<GroupPostOutcome>;
+  post(intent: GroupPostIntent, attempt?: GroupPostAttempt): Promise<GroupPostOutcome>;
 }
 
 export interface GroupPostOptions {
@@ -123,6 +130,7 @@ function newOperationKey(randomBytes: (count: number) => Uint8Array): string {
 interface NormalisedGroupPost {
   readonly conversationId: string;
   readonly message: string;
+  readonly operationKey?: string;
   readonly summary: string;
   readonly replyTo?: string;
   readonly feedBlockId?: string;
@@ -135,6 +143,7 @@ function normalise(intent: GroupPostIntent): NormalisedGroupPost | null {
   if (!validId(intent.conversationId)) return null;
   const message = typeof intent.message === 'string' ? intent.message : '';
   if (message.trim().length === 0) return null;
+  if (intent.operationKey !== undefined && !OPERATION_KEY_PATTERN.test(intent.operationKey)) return null;
   const summary = (intent.summary ?? summaryOf(message)).trim();
   if (summary.length === 0) return null;
   if (intent.replyTo !== undefined && !nonEmpty(intent.replyTo)) return null;
@@ -151,6 +160,7 @@ function normalise(intent: GroupPostIntent): NormalisedGroupPost | null {
   return {
     conversationId: intent.conversationId,
     message,
+    ...(intent.operationKey === undefined ? {} : { operationKey: intent.operationKey }),
     summary,
     ...(intent.replyTo === undefined ? {} : { replyTo: intent.replyTo }),
     ...(intent.feedBlockId === undefined ? {} : { feedBlockId: intent.feedBlockId }),
@@ -184,7 +194,7 @@ export function createGroupPostApiFromClient(
     ?? ((count: number) => globalThis.crypto.getRandomValues(new Uint8Array(count)));
 
   return {
-    async post(intent) {
+    async post(intent, attempt) {
       const params = normalise(intent);
       if (params === null) {
         return { status: 'not-started', reason: 'invalid-intent', notice: GROUP_POST_INVALID_INTENT_NOTICE };
@@ -201,14 +211,21 @@ export function createGroupPostApiFromClient(
           source: 'conversations.post',
         };
       }
+      const retryKey = attempt?.retryKey ?? params.operationKey;
+      if (retryKey !== undefined && !OPERATION_KEY_PATTERN.test(retryKey)) {
+        return { status: 'not-started', reason: 'invalid-intent', notice: GROUP_POST_INVALID_INTENT_NOTICE };
+      }
       let operationKey: string;
       try {
-        operationKey = newOperationKey(randomBytes);
+        operationKey = retryKey ?? newOperationKey(randomBytes);
       } catch {
         return { status: 'not-started', reason: 'key-generation-failed', notice: GROUP_POST_KEY_FAILED_NOTICE };
       }
       try {
-        const raw = await client.conversations.post({ ...params, idempotencyKey: operationKey });
+        const payload = { ...params };
+        delete payload.operationKey;
+        attempt?.onDispatch?.(operationKey);
+        const raw = await client.conversations.post({ ...payload, idempotencyKey: operationKey });
         const accepted = acceptedPost(raw, operationKey, params.conversationId);
         if (accepted === null) {
           return { status: 'unknown', operationKey, reason: 'response-mismatch', notice: GROUP_POST_UNKNOWN_NOTICE };

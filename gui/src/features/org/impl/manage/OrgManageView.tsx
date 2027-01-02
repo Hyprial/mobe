@@ -260,7 +260,8 @@ function Dialogs({ controller }: { readonly controller: OrgManageController }): 
   }
   const org = model.org;
   if (dialog.kind === 'invite') {
-    return <InviteDialog orgId={dialog.orgId} orgName={org?.name ?? ''} paused={!org} onClose={controller.onCloseDialog} />;
+    return <InviteDialog orgId={dialog.orgId} orgName={org?.name ?? ''}
+      paused={!org || controller.checking} onClose={controller.onCloseDialog} />;
   }
   if (!org) return null;
   switch (dialog.kind) {

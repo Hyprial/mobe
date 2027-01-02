@@ -7483,9 +7483,11 @@
        "id": "user:alice",
        "kind": "user"
       },
+      "publishedVersionMs": 1790000365000,
       "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
       "replyCount": 1,
       "saved": false,
+      "sourceMessage": null,
       "tags": [
        "release",
        "tagging"
@@ -7527,9 +7529,11 @@
        "id": "user:alice",
        "kind": "user"
       },
+      "publishedVersionMs": 1790000960000,
       "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
       "replyCount": 0,
       "saved": true,
+      "sourceMessage": null,
       "tags": [
        "design"
       ],
@@ -7685,9 +7689,11 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000960000,
        "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
        "replyCount": 0,
        "saved": true,
+       "sourceMessage": null,
        "tags": [
         "design"
        ],
@@ -7717,9 +7723,11 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000365000,
        "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
        "replyCount": 1,
        "saved": false,
+       "sourceMessage": null,
        "tags": [
         "release",
         "tagging"
@@ -7764,9 +7772,11 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000365000,
        "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
        "replyCount": 1,
        "saved": false,
+       "sourceMessage": null,
        "tags": [
         "release",
         "tagging"
@@ -7811,9 +7821,11 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000960000,
        "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
        "replyCount": 0,
        "saved": true,
+       "sourceMessage": null,
        "tags": [
         "design"
        ],
@@ -7859,9 +7871,11 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000960000,
        "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
        "replyCount": 0,
        "saved": true,
+       "sourceMessage": null,
        "tags": [
         "design"
        ],
@@ -7907,9 +7921,11 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000365000,
        "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
        "replyCount": 1,
        "saved": false,
+       "sourceMessage": null,
        "tags": [
         "release",
         "tagging"
@@ -7994,13 +8010,15 @@
     "result": {
      "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
      "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "operationConfirmed": false,
      "published": true,
      "publishedAtMs": 1790000485000,
      "publishedBy": {
       "displayName": "alice",
       "id": "user:alice",
       "kind": "user"
-     }
+     },
+     "publishedVersionMs": 1790000485000
     }
    },
    {
@@ -8015,9 +8033,11 @@
     "result": {
      "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
      "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "operationConfirmed": false,
      "published": false,
      "publishedAtMs": null,
-     "publishedBy": null
+     "publishedBy": null,
+     "publishedVersionMs": 1790000366000
     }
    },
    {
@@ -8181,10 +8201,12 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000960000,
        "ref": "mobe://feed/c.conversationoneaaaaaaaaaaa/recap-direct-design-01",
        "remoteOnly": false,
        "replyCount": 0,
        "saved": true,
+       "sourceMessage": null,
        "tags": [
         "design"
        ],
@@ -8214,10 +8236,12 @@
         "id": "user:alice",
         "kind": "user"
        },
+       "publishedVersionMs": 1790000365000,
        "ref": "mobe://feed/g.5nwm5tv7i6fkxiryphjufinzvu/5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
        "remoteOnly": false,
        "replyCount": 1,
        "saved": false,
+       "sourceMessage": null,
        "tags": [
         "release",
         "tagging"
@@ -44709,6 +44733,17 @@
       "pattern": "^[cg]\\.[a-z2-7]{26}$",
       "type": "string"
      },
+     "expectedEditedAtMs": {
+      "oneOf": [
+       {
+        "minimum": 0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "from": {
       "minLength": 1,
       "type": "string",
@@ -46620,6 +46655,11 @@
          "description": "Stable principal id that published this recap block.",
          "minLength": 1,
          "type": "string"
+        },
+        "publishedVersionMs": {
+         "description": "Monotonic publication-state version, including unpublish transitions.",
+         "minimum": 0,
+         "type": "integer"
         },
         "reactions": {
          "description": "Reactions to a message in a conversation file, omitted when there are none.",
@@ -52936,6 +52976,10 @@
         ],
         "type": "object"
        },
+       "publishedVersionMs": {
+        "minimum": 0,
+        "type": "integer"
+       },
        "ref": {
         "pattern": "^mobe://feed/[cg]\\.[a-z2-7]{26}/[^\\s/]+$",
         "type": "string"
@@ -52946,6 +52990,36 @@
        },
        "saved": {
         "type": "boolean"
+       },
+       "sourceMessage": {
+        "oneOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "authorName": {
+            "minLength": 1,
+            "type": "string"
+           },
+           "excerpt": {
+            "maxLength": 280,
+            "type": "string"
+           },
+           "messageId": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "authorName",
+           "excerpt",
+           "messageId"
+          ],
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
        },
        "tags": {
         "items": {
@@ -52977,9 +53051,11 @@
        "org",
        "publishedAtMs",
        "publishedBy",
+       "publishedVersionMs",
        "ref",
        "replyCount",
        "saved",
+       "sourceMessage",
        "tags",
        "unread"
       ],
@@ -53678,6 +53754,10 @@
          ],
          "type": "object"
         },
+        "publishedVersionMs": {
+         "minimum": 0,
+         "type": "integer"
+        },
         "ref": {
          "pattern": "^mobe://feed/[cg]\\.[a-z2-7]{26}/[^\\s/]+$",
          "type": "string"
@@ -53688,6 +53768,36 @@
         },
         "saved": {
          "type": "boolean"
+        },
+        "sourceMessage": {
+         "oneOf": [
+          {
+           "additionalProperties": false,
+           "properties": {
+            "authorName": {
+             "minLength": 1,
+             "type": "string"
+            },
+            "excerpt": {
+             "maxLength": 280,
+             "type": "string"
+            },
+            "messageId": {
+             "minLength": 1,
+             "type": "string"
+            }
+           },
+           "required": [
+            "authorName",
+            "excerpt",
+            "messageId"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ]
         },
         "tags": {
          "items": {
@@ -53719,9 +53829,11 @@
         "org",
         "publishedAtMs",
         "publishedBy",
+        "publishedVersionMs",
         "ref",
         "replyCount",
         "saved",
+        "sourceMessage",
         "tags",
         "unread"
        ],
@@ -53763,6 +53875,14 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "reason": {
+        "minLength": 1,
+        "type": "string"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -53775,6 +53895,7 @@
         "type": "array"
        }
       },
+      "required": [],
       "type": "object"
      },
      "description": "params, cursor or caller selector rejected"
@@ -54008,15 +54129,75 @@
       "minLength": 1,
       "type": "string"
      },
+     "confirmOnly": {
+      "type": "boolean"
+     },
      "conversationId": {
       "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
       "pattern": "^[cg]\\.[a-z2-7]{26}$",
       "type": "string"
      },
+     "expectedEditedAtMs": {
+      "oneOf": [
+       {
+        "minimum": 0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "expectedMessage": {
+      "maxLength": 4000,
+      "minLength": 1,
+      "type": "string"
+     },
+     "expectedOperationKey": {
+      "maxLength": 128,
+      "minLength": 22,
+      "type": "string"
+     },
+     "expectedPublishedAtMs": {
+      "oneOf": [
+       {
+        "minimum": 0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "expectedPublishedVersionMs": {
+      "oneOf": [
+       {
+        "minimum": 0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "expectedTags": {
+      "items": {
+       "maxLength": 32,
+       "minLength": 1,
+       "type": "string"
+      },
+      "maxItems": 8,
+      "type": "array"
+     },
      "from": {
       "minLength": 1,
       "type": "string",
       "x-mobe-http-forbidden": true
+     },
+     "publicationOperationKey": {
+      "maxLength": 128,
+      "minLength": 16,
+      "type": "string"
      },
      "published": {
       "type": "boolean"
@@ -54045,6 +54226,9 @@
       "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
       "pattern": "^[cg]\\.[a-z2-7]{26}$",
       "type": "string"
+     },
+     "operationConfirmed": {
+      "type": "boolean"
      },
      "published": {
       "type": "boolean"
@@ -54092,14 +54276,27 @@
         "type": "null"
        }
       ]
+     },
+     "publishedVersionMs": {
+      "oneOf": [
+       {
+        "minimum": 0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "required": [
      "blockId",
      "conversationId",
+     "operationConfirmed",
      "published",
      "publishedAtMs",
-     "publishedBy"
+     "publishedBy",
+     "publishedVersionMs"
     ],
     "type": "object"
    },
@@ -54746,6 +54943,10 @@
          ],
          "type": "object"
         },
+        "publishedVersionMs": {
+         "minimum": 0,
+         "type": "integer"
+        },
         "ref": {
          "pattern": "^mobe://feed/[cg]\\.[a-z2-7]{26}/[^\\s/]+$",
          "type": "string"
@@ -54759,6 +54960,36 @@
         },
         "saved": {
          "type": "boolean"
+        },
+        "sourceMessage": {
+         "oneOf": [
+          {
+           "additionalProperties": false,
+           "properties": {
+            "authorName": {
+             "minLength": 1,
+             "type": "string"
+            },
+            "excerpt": {
+             "maxLength": 280,
+             "type": "string"
+            },
+            "messageId": {
+             "minLength": 1,
+             "type": "string"
+            }
+           },
+           "required": [
+            "authorName",
+            "excerpt",
+            "messageId"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ]
         },
         "tags": {
          "items": {
@@ -54788,8 +55019,10 @@
         "org",
         "publishedAtMs",
         "publishedBy",
+        "publishedVersionMs",
         "ref",
         "remoteOnly",
+        "sourceMessage",
         "tags"
        ],
        "type": "object"

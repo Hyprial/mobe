@@ -7,6 +7,7 @@ import { act, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FEED_COPY } from '../../../../../src/features/feed/impl/blocks/feed-blocks-outcomes';
 import type { FeedBlocksApi } from '../../../../../src/features/feed/impl/blocks/feed-blocks-api';
+import { feedBlockKey } from '../../../../../src/features/feed/impl/blocks/feed-blocks-filter';
 import {
   DIRECT_BLOCK,
   DIRECT_KEY,
@@ -153,6 +154,8 @@ describe('like, save and unpublish', () => {
       conversationId: RELEASE_BLOCK.conversationId,
       blockId: RELEASE_BLOCK.blockId,
       published: false,
+      expectedPublishedAtMs: 1790000365000,
+      expectedPublishedVersionMs: 1790000365000,
     });
     expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unpublished);
   });
@@ -198,6 +201,46 @@ describe('like, save and unpublish', () => {
     await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unknownWriteRead));
   });
 
+  it('does not let a delayed unpublish answer remove a newer publication version', async () => {
+    const held = holdBack();
+    let refresh = false;
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({
+        ...api,
+        list: async (params) => {
+          const outcome = await api.list(params);
+          if (!refresh || outcome.status !== 'ok') return outcome;
+          return {
+            ...outcome,
+            value: {
+              ...outcome.value,
+              items: outcome.value.items.map((item) => (
+                feedBlockKey(item) === RELEASE_KEY
+                  ? { ...item, publishedAtMs: item.publishedAtMs + 1, publishedVersionMs: item.publishedVersionMs + 1 }
+                  : item
+              )),
+            },
+          };
+        },
+        setPublished: async (params) => {
+          await held.gate;
+          return api.setPublished(params);
+        },
+      }),
+    });
+    await view.settled();
+    act(() => view.current().actions.onUnpublish?.(RELEASE_KEY));
+    refresh = true;
+    view.rerender({ route: { filter: { kind: 'liked' } } });
+    await view.settled();
+    view.rerender({ route: {} });
+    await view.settled();
+    expect(view.current().model.cards.some((card) => card.blockKey === RELEASE_KEY)).toBe(true);
+    await held.open();
+    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.writeFailed));
+    expect(view.current().model.cards.some((card) => card.blockKey === RELEASE_KEY)).toBe(true);
+  });
+
   it('removes an accepted unpublish after the list refreshes itself meanwhile', async () => {
     const held = holdBack();
     let recovered = 0;
@@ -220,6 +263,69 @@ describe('like, save and unpublish', () => {
     await held.open();
     await waitFor(() => expect(view.current().model.cards.some((card) => card.blockKey === RELEASE_KEY)).toBe(false));
     expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unpublished);
+  });
+
+  it('does not let an older recover response resurrect a block withdrawn locally', async () => {
+    const held = holdBack();
+    let recovered = 0;
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({
+        ...api,
+        recover: async (params) => {
+          recovered += 1;
+          const page = await api.recover!(params);
+          if (page.status === 'ok' && recovered === 1) {
+            return { ...page, value: { ...page.value, state: 'syncing' as const } };
+          }
+          if (recovered === 2) await held.gate;
+          return page;
+        },
+      }),
+    }, { draftOwner: 'first' });
+    await waitFor(() => expect(recovered).toBe(2), { timeout: 3000 });
+    expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([DIRECT_KEY, RELEASE_KEY]);
+
+    act(() => view.current().actions.onUnpublish?.(RELEASE_KEY));
+    await waitFor(() => expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([DIRECT_KEY]));
+    await held.open();
+
+    await waitFor(() => expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([DIRECT_KEY]));
+    expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unpublished);
+  });
+
+  it('shows a block again when it is republished after a local withdrawal', async () => {
+    const held = holdBack();
+    let recovered = 0;
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({
+        ...api,
+        recover: async (params) => {
+          recovered += 1;
+          const page = await api.recover!(params);
+          if (page.status === 'ok' && recovered === 1) {
+            return { ...page, value: { ...page.value, state: 'syncing' as const } };
+          }
+          if (recovered === 2) await held.gate;
+          if (page.status !== 'ok') return page;
+          return {
+            ...page,
+            value: {
+              ...page.value,
+              items: page.value.items.map((item) => (
+                feedBlockKey(item) === RELEASE_KEY ? { ...item, publishedAtMs: item.publishedAtMs + 1 } : item
+              )),
+              state: 'complete' as const,
+            },
+          };
+        },
+      }),
+    }, { draftOwner: 'first' });
+    await waitFor(() => expect(recovered).toBe(1), { timeout: 3000 });
+    act(() => view.current().actions.onUnpublish?.(RELEASE_KEY));
+    await waitFor(() => expect(view.current().model.cards.some((card) => card.blockKey === RELEASE_KEY)).toBe(false));
+    await waitFor(() => expect(recovered).toBe(2), { timeout: 3000 });
+    await held.open();
+    await waitFor(() => expect(view.current().model.cards.some((card) => card.blockKey === RELEASE_KEY)).toBe(true));
   });
 
   it('refreshes the unread count when a read is accepted after the filter changes', async () => {
@@ -312,6 +418,16 @@ describe('sharing and source links', () => {
       page: 'chat',
       conversationId: RELEASE_BLOCK.conversationId,
       focusMessageId: RELEASE_BLOCK.blockId,
+      orgId: 'group-mobe-dev',
+    });
+  });
+
+  it('keeps a direct source without an organisation unscoped', async () => {
+    const view = await renderFeed();
+    await view.settled();
+    act(() => view.current().actions.onOpenSource?.(DIRECT_KEY));
+    expect(view.effects.navigate).toHaveBeenCalledWith({
+      page: 'chat', conversationId: DIRECT_BLOCK.conversationId, focusMessageId: DIRECT_BLOCK.blockId,
     });
   });
 

@@ -477,16 +477,21 @@ function createStore(port: NotificationsPort): NotificationsStore {
         const status = state.status === 'ready'
           ? items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' as const : state.status
           : state.status;
+        const localCount = items.filter((candidate) => candidate.unseen).length;
         set({
           markingAllSeen: false,
           status,
           items,
+          unseenCount: Math.max(outcome.value.unseenCount, state.unseenCount, localCount),
         });
       } else if (state.status === 'ready') {
+        const localCount = items.filter((candidate) => candidate.unseen).length;
+        const countFloor = postMutationListObserved ? localCount : Math.max(state.unseenCount, localCount);
         set({
           markingAllSeen: false,
+          status: items.length === 0 && state.unseenOnly && state.nextCursor === null ? 'empty' : state.status,
           items,
-          unseenCount: items.filter((candidate) => candidate.unseen).length,
+          unseenCount: Math.max(outcome.value.unseenCount, countFloor),
         });
       } else {
         set({ markingAllSeen: false });

@@ -240,6 +240,24 @@
   overflow-wrap: anywhere;
 }
 
+.feed-card__quote {
+  margin: var(--ui-space-2) 0 0;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-inline-start: 3px solid var(--ui-ink-3);
+  color: var(--ui-ink-2);
+  display: grid;
+  gap: var(--ui-space-1);
+}
+
+.feed-card__quote-label {
+  font-size: var(--ui-text-sm);
+  font-weight: 600;
+}
+
+.feed-card__quote-text {
+  white-space: pre-wrap;
+}
+
 .feed-card__tag-slot {
   white-space: nowrap;
 }
@@ -327,9 +345,23 @@
   opacity: 0.48;
 }
 
-.feed-card__action--source {
-  margin-left: auto;
+.feed-card .ui-button.feed-card__locate,
+.feed-card .ui-button.feed-card__menu {
+  position: relative;
+  width: var(--ui-space-10);
+  padding-inline: 0;
   color: var(--ui-ink-2);
+}
+
+.feed-card__actions .feed-filter__popover {
+  top: auto;
+  bottom: calc(100% + var(--ui-space-1));
+}
+
+@media (min-width: 821px) and (hover: hover) and (pointer: fine) {
+  .feed-card:not(:hover, :focus-within) .feed-card__locate {
+    opacity: 0;
+  }
 }
 
 .feed-card__count {
@@ -372,6 +404,10 @@
   align-items: flex-start;
   gap: var(--ui-space-2);
   min-width: 0;
+}
+
+.feed-reply--nested {
+  margin-inline-start: calc(24px + var(--ui-space-2));
 }
 
 .feed-reply__body {

@@ -612,7 +612,7 @@ describe('G01 organization owner creates a shared group', () => {
     expect(work.load).toHaveBeenCalledWith(ORG);
     expect(work.createGroup).not.toHaveBeenCalled();
     submitGroup();
-    await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID }));
+    await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID, orgId: ORG }));
     expect(work.createGroup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ members: [], title: '周末协作' }));
     expect(work.addMember).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ conversationId: GROUP_ID, member: ZHOU_REF }));
     expect(work.getGroup).toHaveBeenCalledWith(GROUP_ID);
@@ -664,7 +664,7 @@ describe('G01 organization owner creates a shared group', () => {
     fireEvent.click(await screen.findByRole('button', { name: '重试建群' }));
     const second = await screen.findByRole('dialog');
     fireEvent.click(within(second).getByRole('button', { name: /确认.*重试|确认.*建群|确认.*创建/ }));
-    await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID }));
+    await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID, orgId: ORG }));
     expect(roots.size).toBe(1);
     const calls = work.createGroup.mock.calls.map(([params]) => params);
     expect(calls).toHaveLength(2);
@@ -719,7 +719,7 @@ describe('G01 organization owner creates a shared group', () => {
     await waitFor(() => expect(work.refresh).toHaveBeenCalledTimes(1));
     expect(work.createGroup).not.toHaveBeenCalled();
     await act(async () => { approve('valid'); });
-    await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID }));
+    await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID, orgId: ORG }));
     expect(work.createGroup).toHaveBeenCalledTimes(1);
     expect(work.addMember).toHaveBeenCalledTimes(1);
   });
@@ -801,7 +801,7 @@ describe('G01 organization owner creates a shared group', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent(/已创建.*小周/);
       expect(screen.getByRole('button', { name: '创建群聊' })).toBeDisabled();
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: '打开原群' })); });
-      expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID });
+      expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID, orgId: ORG });
     } else expect(screen.queryByRole('button', { name: '打开原群' })).toBeNull();
   });
 
@@ -885,7 +885,7 @@ describe('G01 organization owner creates a shared group', () => {
     expect(work.addMember).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ member: LIN_REF }));
     expect(work.navigate).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '打开原群' })); });
-    expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID });
+    expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID, orgId: ORG });
   });
 
   it('never reuses a draft person from a different viewed organization', async () => {

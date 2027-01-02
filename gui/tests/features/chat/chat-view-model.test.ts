@@ -152,6 +152,27 @@ describe('message rows', () => {
     });
   });
 
+  it('takes recap text, tags and publication version from one current overlay snapshot', () => {
+    const message = msg('b.recap-overlay', 'assistant', at(9, 20, 30), {
+      blockKind: 'recap',
+      text: '当前正文',
+      tags: ['当前标签'],
+      editedAtMs: 20,
+      published: true,
+      publishedVersionMs: 20,
+    });
+    const [row] = chatItems([message], {
+      kind: 'group', now: NOW, peerName: '项目群',
+      recapOverlays: new Map([['b.recap-overlay', {
+        text: '旧正文', tags: ['旧标签'], editedAtMs: 10, publishedVersionMs: 10,
+      }]]),
+    }).filter(item => item.kind === 'message');
+    expect(row).toMatchObject({
+      text: '当前正文',
+      recap: { tags: ['当前标签'], editedAtMs: 20, publishedVersionMs: 20 },
+    });
+  });
+
   it.each([
     ['the reader', 'user:alice', 'user:alice', () => 'Alice', null],
     ['a named member', 'user:bob', 'user:alice', () => 'Bob', 'Bob'],

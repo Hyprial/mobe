@@ -12,6 +12,7 @@ export interface RecapBlockEditInput {
   readonly blockId: string;
   readonly message?: string;
   readonly tags?: readonly string[];
+  readonly expectedEditedAtMs?: number | null;
 }
 
 export interface RecapBlockEditResult {
@@ -35,12 +36,22 @@ export interface RecapPublishResult {
   readonly published: boolean;
   readonly publishedBy: RecapPublishParty | null;
   readonly publishedAtMs: number | null;
+  readonly publishedVersionMs?: number | null;
+  readonly operationConfirmed?: boolean;
 }
 
 export interface RecapPublishParams {
   readonly conversationId: string;
   readonly blockId: string;
   readonly published: boolean;
+  readonly expectedMessage?: string;
+  readonly expectedTags?: readonly string[];
+  readonly expectedEditedAtMs?: number | null;
+  readonly expectedPublishedAtMs?: number | null;
+  readonly expectedPublishedVersionMs?: number | null;
+  readonly expectedOperationKey?: string;
+  readonly publicationOperationKey?: string;
+  readonly confirmOnly?: boolean;
 }
 
 export type RecapPublishOutcome = FeedWriteOutcome<RecapPublishResult>;
@@ -53,6 +64,7 @@ export interface RecapBlockOverlay {
   readonly publishedBy?: string | null;
   readonly publishedByLabel?: string | null;
   readonly publishedAtMs?: number | null;
+  readonly publishedVersionMs?: number | null;
   readonly operation?: 'editing' | 'publishing' | 'unpublishing';
   readonly notice?: string;
 }
@@ -67,6 +79,7 @@ export interface RecapBlockModel {
   readonly publishedBy: string | null;
   readonly publishedByLabel: string | null;
   readonly publishedAtMs: number | null;
+  readonly publishedVersionMs: number | null;
   readonly canEdit: boolean;
   readonly canPublish: boolean;
   readonly canUnpublish: boolean;
@@ -75,9 +88,26 @@ export interface RecapBlockModel {
 }
 
 export interface RecapActions {
-  readonly onEditRecap?: (blockId: string, update: { readonly message: string; readonly tags: readonly string[] }) => Promise<boolean>;
-  readonly onPublishRecap?: (blockId: string) => void;
-  readonly onUnpublishRecap?: (blockId: string) => void;
+  readonly onEditRecap?: (blockId: string, update: {
+    readonly message: string;
+    readonly tags: readonly string[];
+    readonly expectedEditedAtMs?: number | null;
+  }) => Promise<boolean>;
+  readonly onPublishRecap?: (blockId: string, confirmation?: {
+    readonly message: string;
+    readonly tags: readonly string[];
+    readonly editedAtMs: number | null;
+    readonly publishedAtMs?: number | null;
+    readonly publishedVersionMs?: number | null;
+  }) => void;
+  readonly onUnpublishRecap?: (blockId: string, confirmation?: {
+    readonly message: string;
+    readonly tags: readonly string[];
+    readonly editedAtMs: number | null;
+    readonly publishedAtMs?: number | null;
+    readonly publishedVersionMs?: number | null;
+  }) => void;
+  readonly onOpenPublication?: (sourceId?: string) => void;
   readonly onViewFeedBlock?: (blockId: string) => void;
 }
 

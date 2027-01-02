@@ -37,7 +37,7 @@ export function FeedBlockReplies({ blockKey, replies, actions }: FeedRepliesProp
       {replies.status === 'ready' && replies.items.length > 0 ? (
         <ul className="feed-replies__list">
           {replies.items.map((item) => (
-            <li key={item.messageId} className="feed-reply">
+            <li key={item.messageId} className={item.nested ? 'feed-reply feed-reply--nested' : 'feed-reply'}>
               <Avatar subject={item.avatar} size={24} decorative />
               <div className="feed-reply__body">
                 <div className="feed-reply__head">

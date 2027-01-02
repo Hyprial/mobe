@@ -61,6 +61,7 @@ AUDIENCE_ALL = ("local-operator", "bound-agent")
 ORG = {**STRING, "description": "The organisation name; omitted, every readable conversation."}
 REF = {"type": "string", "pattern": r"^mobe://feed/[cg]\.[a-z2-7]{26}/[^\s/]+$"}
 BLOCK_REF = obj(conversationId=CONVERSATION_ID, blockId=STRING)
+REPLY_TO = obj(messageId=STRING, authorName=STRING, excerpt={"type": "string", "maxLength": 280})
 
 FEED_ITEM = obj(
     conversationId=CONVERSATION_ID,
@@ -77,14 +78,15 @@ FEED_ITEM = obj(
     editedAtMs=nullable(AT_MS),
     publishedBy=PARTY,
     publishedAtMs=AT_MS,
+    publishedVersionMs=AT_MS,
     canUnpublish={"type": "boolean"},
     likeCount=COUNT,
     liked={"type": "boolean"},
     saved={"type": "boolean"},
     replyCount=COUNT,
     unread={"type": "boolean"},
+    sourceMessage=nullable(REPLY_TO),
 )
-REPLY_TO = obj(messageId=STRING, authorName=STRING, excerpt={"type": "string", "maxLength": 280})
 REPLY = obj(
     messageId=STRING, **{"from": PARTY}, message={"type": "string"}, createdAtMs=AT_MS,
     replyTo=nullable(REPLY_TO),
@@ -167,23 +169,37 @@ _LIST_PARAMS = _identity_params(
 )
 _READ_ITEMS = {"type": "array", "items": BLOCK_REF, "minItems": 1, "maxItems": 50}
 
+_PUBLISH_PARAMS = _identity_params(
+    conversationId=CONVERSATION_ID,
+    blockId=STRING,
+    published={"type": "boolean"},
+)
+_PUBLISH_PARAMS["properties"].update({
+    "expectedMessage": {**STRING, "maxLength": 4000},
+    "expectedTags": {"type": "array", "maxItems": 8, "items": {**STRING, "maxLength": 32}},
+    "expectedEditedAtMs": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+    "expectedPublishedAtMs": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+    "expectedPublishedVersionMs": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+    "expectedOperationKey": {**STRING, "minLength": 22, "maxLength": 128},
+    "publicationOperationKey": {**STRING, "minLength": 16, "maxLength": 128},
+    "confirmOnly": {"type": "boolean"},
+})
+
 PUBLISH_SPEC = MethodSpec(
     name="feed.blocks.publish",
     owner=OWNER,
-    params_schema=_identity_params(
-        conversationId=CONVERSATION_ID,
-        blockId=STRING,
-        published={"type": "boolean"},
-    ),
+    params_schema=_PUBLISH_PARAMS,
     result_schema=obj(
         conversationId=CONVERSATION_ID,
         blockId=STRING,
         published={"type": "boolean"},
         publishedBy=nullable(PARTY),
         publishedAtMs=nullable(AT_MS),
+        publishedVersionMs=nullable(AT_MS),
+        operationConfirmed={"type": "boolean"},
     ),
     errors=(
-        *CALLER_ERRORS,
+        *_FEED_CALLER_ERRORS,
         NOT_FOUND,
         NOT_MEMBER,
         BLOCK_NOT_FOUND_ERROR,

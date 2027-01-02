@@ -12,9 +12,11 @@ interface DetailsProps {
   readonly recheck?: RecheckMessage;
   readonly topic: string;
   readonly close: () => void;
+  readonly onOpenPublication?: (messageId: string) => void;
+  readonly canOpenPublication?: boolean;
 }
 
-export function MessageDetails({ item, topic, close, recheck }: DetailsProps) {
+export function MessageDetails({ item, topic, close, recheck, onOpenPublication, canOpenPublication }: DetailsProps) {
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState('');
   const request = useRef<AbortController | null>(null);
@@ -88,6 +90,7 @@ export function MessageDetails({ item, topic, close, recheck }: DetailsProps) {
       ) : (
         <Button size="sm" onClick={copy} disabled={state === 'writing'}>复制正文</Button>
       )}
+      {onOpenPublication && canOpenPublication ? <Button size="sm" onClick={() => { close(); onOpenPublication(item.id); }}>引用到动态</Button> : null}
       {state === 'copied' && <span role="status">已复制</span>}
     </Dialog>
   );

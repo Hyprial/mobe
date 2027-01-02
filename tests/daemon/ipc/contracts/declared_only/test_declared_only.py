@@ -191,7 +191,8 @@ def test_feed_blocks_contracts_use_block_identity_without_legacy_post_id() -> No
     assert set(publish_spec.params_schema["required"]) == {"conversationId", "blockId", "published"}
     assert "idempotencyKey" not in publish_spec.params_schema["properties"]
     assert set(publish_spec.result_schema["required"]) == {
-        "conversationId", "blockId", "published", "publishedBy", "publishedAtMs",
+        "conversationId", "blockId", "published", "publishedBy", "publishedAtMs", "publishedVersionMs",
+        "operationConfirmed",
     }
 
     list_spec = METHOD_REGISTRY.get("feed.blocks.list").spec  # type: ignore[union-attr]
@@ -200,8 +201,8 @@ def test_feed_blocks_contracts_use_block_identity_without_legacy_post_id() -> No
     assert item_props == {
         "conversationId", "blockId", "ref", "conversationKind", "conversationTitle",
         "org", "canReply", "author", "message", "tags", "createdAtMs", "editedAtMs",
-        "publishedBy", "publishedAtMs", "canUnpublish", "likeCount", "liked", "saved",
-        "replyCount", "unread",
+        "publishedBy", "publishedAtMs", "publishedVersionMs", "canUnpublish", "likeCount", "liked", "saved",
+        "replyCount", "unread", "sourceMessage",
     }
 
     get_spec = METHOD_REGISTRY.get("feed.blocks.get").spec  # type: ignore[union-attr]

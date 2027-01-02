@@ -124,7 +124,10 @@ describe('the open group after the reader was removed', () => {
   async function withTopicDraft() {
     const topic = 'g.5nwm5tv7i6fkxiryphjufinzva';
     const chat = setup(false, topic);
-    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    const click = (name: string) => {
+      const button = screen.queryByRole('button', { name });
+      fireEvent.click(button ?? screen.getByRole('menuitem', { name }));
+    };
     await screen.findByText('shared draft');
     await chat.show(topic);
     await screen.findByText('shared draft');
@@ -143,6 +146,7 @@ describe('the open group after the reader was removed', () => {
     let deny!: () => void;
     chat.history.mockImplementationOnce(() => new Promise((_, reject) => { deny = () => reject(removed()); }));
     click('消息操作');
+    click('消息详情');
     click('重新核实');
     click('关闭对话框');
     fireEvent.change(composer()!, { target: { value: 'root draft' } });
@@ -151,6 +155,7 @@ describe('the open group after the reader was removed', () => {
     if (order === 'closed checks') {
       chat.history.mockReturnValueOnce(pending);
       click('消息操作');
+      click('消息详情');
       click('重新核实');
       click('关闭对话框');
       const before = chat.history.mock.calls.length;
@@ -179,11 +184,13 @@ describe('the open group after the reader was removed', () => {
     chat.history.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
     if (order === 'details') {
       click('消息操作');
+      click('消息详情');
       click('重新核实');
       await chat.historyNotice();
     } else {
       await chat.historyNotice();
       click('消息操作');
+      click('消息详情');
       click('重新核实');
       await screen.findByText('已写入原对话');
     }
@@ -209,6 +216,7 @@ describe('the open group after the reader was removed', () => {
     if (order === 'older refresh') await chat.historyNotice();
     else {
       click('消息操作');
+      click('消息详情');
       click('重新核实');
       if (order === 'reopen') click('关闭对话框');
     }
@@ -217,6 +225,7 @@ describe('the open group after the reader was removed', () => {
     if (order === 'refresh') await chat.historyNotice();
     else {
       click('消息操作');
+      click('消息详情');
       click('重新核实');
       await screen.findByText('已写入原对话');
     }
@@ -241,6 +250,7 @@ describe('the open group after the reader was removed', () => {
     let deny!: () => void;
     chat.history.mockImplementationOnce(() => new Promise((_, reject) => { deny = () => reject(removed()); }));
     fireEvent.click(screen.getByRole('button', { name: '消息操作' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '消息详情' }));
     fireEvent.click(screen.getByRole('button', { name: '重新核实' }));
     fireEvent.click(screen.getByRole('button', { name: '关闭对话框' }));
     if (kind === 'timeout') chat.history.mockRejectedValueOnce(domain('REQUEST_TIMEOUT', {}));

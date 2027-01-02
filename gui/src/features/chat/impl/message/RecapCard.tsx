@@ -4,7 +4,8 @@
  *   author-only edit form (`conversations.block.edit`), publish/unpublish switch (`feed.blocks.publish`), and a link
  *   to the live block on the feed page. Legacy draft/superseded/re-summarize/continuation controls are removed.
  */
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { WithdrawPostButton } from '../../../../components/WithdrawPostButton';
 import { Button, Chip, Icon } from '../../../../components/primitives';
 import { parseRecapTags, publishedLine, type RecapActions, type RecapBlockModel } from './recap-model';
 
@@ -14,30 +15,39 @@ export function RecapCard({ item, text, actions, children }: {
   readonly actions: RecapActions;
   readonly children: ReactNode;
 }) {
-  const impactId = useId();
-  const [editing, setEditing] = useState(false);
+  const [editRequested, setEditing] = useState(false);
   const [bodyDraft, setBodyDraft] = useState(text);
   const [tagsDraft, setTagsDraft] = useState(item.tags.join(', '));
+  const [editVersion, setEditVersion] = useState<number | null>(item.editedAtMs);
   const busy = item.operation !== undefined;
-  const canEdit = item.canEdit && Boolean(actions.onEditRecap);
+  const canEdit = !item.published && item.canEdit && Boolean(actions.onEditRecap);
+  const editing = editRequested && canEdit;
+  useEffect(() => {
+    if (!canEdit) setEditing(false);
+  }, [canEdit]);
   const canPublish = !item.published && item.canPublish && Boolean(actions.onPublishRecap);
   const canUnpublish = item.published && item.canUnpublish && Boolean(actions.onUnpublishRecap);
 
   function startEdit() {
     setBodyDraft(text);
     setTagsDraft(item.tags.join(', '));
+    setEditVersion(item.editedAtMs);
     setEditing(true);
   }
 
   async function submitEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = bodyDraft.trim();
-    if (!actions.onEditRecap || !trimmed || busy) return;
+    if (!editing || !actions.onEditRecap || !trimmed || busy) return;
     const ok = await actions.onEditRecap(item.blockId, {
       message: trimmed,
       tags: parseRecapTags(tagsDraft),
+      expectedEditedAtMs: editVersion,
     });
-    if (ok) setEditing(false);
+    if (ok) {
+      setEditing(false);
+      setEditVersion(item.editedAtMs);
+    }
   }
 
   return (
@@ -49,13 +59,9 @@ export function RecapCard({ item, text, actions, children }: {
       </header>
       {editing ? (
         <form className="chat-recap__edit-form" onSubmit={(event) => { void submitEdit(event); }}>
-          {item.published && (
-            <p className="chat-recap__notice" id={impactId}>保存后，动态中的正文和标签会同步更新，已有引用仍指向这条小结。</p>
-          )}
           <textarea
             className="ui-input"
             aria-label="小结正文"
-            aria-describedby={item.published ? impactId : undefined}
             rows={3}
             value={bodyDraft}
             disabled={busy}
@@ -64,7 +70,6 @@ export function RecapCard({ item, text, actions, children }: {
           <input
             className="ui-input"
             aria-label="标签"
-            aria-describedby={item.published ? impactId : undefined}
             placeholder="用逗号分隔标签"
             value={tagsDraft}
             disabled={busy}
@@ -91,14 +96,26 @@ export function RecapCard({ item, text, actions, children }: {
           {canEdit && <Button variant="text" size="sm" disabled={busy} onClick={startEdit}>编辑</Button>}
           {canPublish && (
             <Button size="sm" disabled={busy} loading={item.operation === 'publishing'}
-              onClick={() => actions.onPublishRecap?.(item.blockId)}>发布到动态</Button>
+              onClick={() => actions.onPublishRecap?.(item.blockId, {
+                message: text,
+                tags: item.tags,
+                editedAtMs: item.editedAtMs,
+                publishedAtMs: item.publishedAtMs,
+                publishedVersionMs: item.publishedVersionMs,
+              })}>发布到动态</Button>
           )}
           {item.published && actions.onViewFeedBlock && (
             <Button size="sm" onClick={() => actions.onViewFeedBlock?.(item.blockId)}>查看动态</Button>
           )}
           {canUnpublish && (
-            <Button variant="ghost" size="sm" disabled={busy} loading={item.operation === 'unpublishing'}
-              onClick={() => actions.onUnpublishRecap?.(item.blockId)}>下架</Button>
+            <WithdrawPostButton key={JSON.stringify([item.blockId, item.publishedAtMs, item.publishedVersionMs])}
+              busy={busy} onConfirm={() => actions.onUnpublishRecap?.(item.blockId, {
+                message: text,
+                tags: item.tags,
+                editedAtMs: item.editedAtMs,
+                publishedAtMs: item.publishedAtMs,
+                publishedVersionMs: item.publishedVersionMs,
+              })} />
           )}
         </div>
       )}

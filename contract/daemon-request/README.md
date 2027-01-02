@@ -1220,9 +1220,14 @@ The owner controls who may publish with `conversations.members.publish.set`.
 All ten `feed.blocks.*` methods are live. `feed.blocks.publish` sets
 `published` on the source block. Readers need access to the conversation.
 The pair `(conversationId, blockId)` identifies that same block in history,
-in the feed and in `mobe://feed/<conversationId>/<blockId>` links. An edit
-updates the published view. Unpublishing removes it from the feed and
-leaves the block in the conversation. A write whose OrgFS result cannot be
+in the feed and in `mobe://feed/<conversationId>/<blockId>` links.
+While the recap is published, `conversations.block.edit` rejects edits
+to its message or tags with `CALLER_NOT_AUTHORIZED`, including edits by
+the original author. The daemon checks publication again at commit.
+The GUI asks for confirmation before unpublishing. Cancelling sends no
+write. Unpublishing removes the block from the feed and preserves the
+original conversation, quotes and replies for its current readers.
+A write whose OrgFS result cannot be
 established returns `SUBMIT_OUTCOME_UNKNOWN` with `commitState` set to `saved`
 or `unknown`. The GUI reads the block again and does not resend the write.
 

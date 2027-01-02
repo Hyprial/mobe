@@ -69,12 +69,14 @@ def _item(conversation_id: str, block_id: str, **fields: object) -> dict:
         "tags": [],
         "editedAtMs": None,
         "publishedBy": ALICE,
+        "publishedVersionMs": _PUBLISHED_AT_MS,
         "canUnpublish": True,
         "likeCount": 0,
         "liked": False,
         "saved": False,
         "replyCount": 0,
         "unread": False,
+        "sourceMessage": None,
     }
     record.update(fields)
     return record
@@ -103,6 +105,7 @@ DIRECT_ITEM = _item(
     createdAtMs=_DIRECT_AT_MS - 10000,
     editedAtMs=None,
     publishedAtMs=_DIRECT_AT_MS,
+    publishedVersionMs=_DIRECT_AT_MS,
     saved=True,
     unread=True,
 )
@@ -142,6 +145,8 @@ EXAMPLES = (
                     "published": True,
                     "publishedBy": ALICE,
                     "publishedAtMs": RECAP_DRAFT_AT_MS + 5000,
+                    "publishedVersionMs": RECAP_DRAFT_AT_MS + 5000,
+                    "operationConfirmed": False,
                 },
             ),
             success(
@@ -154,6 +159,8 @@ EXAMPLES = (
                     "published": False,
                     "publishedBy": None,
                     "publishedAtMs": None,
+                    "publishedVersionMs": RECAP_PUBLISHED_AT_MS + 6000,
+                    "operationConfirmed": False,
                 },
             ),
             invalid_case(

@@ -97,6 +97,8 @@ describe('phone chat with the full method table', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: '发布到动态' }))[0]);
     await phone.expectCall('feed.blocks.publish', { conversationId: GROUP, published: true });
     fireEvent.click((await screen.findAllByRole('button', { name: '下架' }))[0]);
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '下架这条动态？' }))
+      .getByRole('button', { name: '确认下架' }));
     await phone.expectCall('feed.blocks.publish', { conversationId: GROUP, published: false });
   });
 

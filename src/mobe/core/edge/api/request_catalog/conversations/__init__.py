@@ -355,6 +355,11 @@ _ENTRY = {
             "minimum": 0,
             "description": "Publish timestamp in epoch milliseconds, omitted when unpublished.",
         },
+        "publishedVersionMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Monotonic publication-state version, including unpublish transitions.",
+        },
         "origin": {"type": "object", "additionalProperties": _JSON_VALUE},
         "messageClass": {"enum": ["system", "interaction"]},
         "bodyOmitted": {

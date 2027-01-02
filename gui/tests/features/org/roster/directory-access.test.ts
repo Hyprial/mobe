@@ -150,6 +150,14 @@ describe('organisation access across directory refreshes', () => {
     expectHidden(get());
   });
 
+  it('keeps the last trusted roster for a later mismatched read', async () => {
+    const { get, gateway, state } = await directory();
+    state.failure = 'MEMBER_REVOKED';
+    await gateway.refresh(child);
+    expect(get().details[child].people).toBeNull();
+    expect(get().details[child].presentationRoster?.map(person => person.account)).toContain('bob');
+  });
+
   it('does not trust a username-only roster after disappearance and relisting', async () => {
     const { get, gateway, state, focus } = await directory();
     state.failure = 'MEMBER_REVOKED';

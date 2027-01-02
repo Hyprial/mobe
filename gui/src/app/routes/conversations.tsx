@@ -60,14 +60,18 @@ import { defineRouteModule, type AvailabilityContext, type RouteContext } from '
 type ChatPorts = ConversationPorts;
 type Ctx = RouteContext<ChatPorts>;
 
-function useConversationNavigation({ shell: { navigate, notify }, canCall }: Ctx) {
+function useConversationNavigation({ shell: { navigate, notify, currentOrgId }, canCall }: Ctx) {
+  const { snapshot } = useOrgDomain();
+  const orgId = currentOrgId ?? resolveViewedOrgId(null, snapshot);
   return useCallback((next: GuiRoute) => {
     if (next.page === 'feed' && (!canCall('feed.blocks.list') || (next.shareLink && !canCall('feed.blocks.ref.resolve')))) {
       notify(unavailableNotice('动态'));
       return;
     }
-    navigate(next);
-  }, [canCall, navigate, notify]);
+    if (orgId && next.page === 'chat' && next.conversationId?.startsWith('g.') && next.orgId === undefined) {
+      navigate({ ...next, orgId });
+    } else navigate(next);
+  }, [canCall, navigate, notify, orgId]);
 }
 
 function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRoute }) {
@@ -130,6 +134,7 @@ function SearchRoute({ ctx }: { readonly ctx: Ctx }) {
 
 function Recents({ ctx }: { readonly ctx: Ctx }) {
   const { shell, capabilities, ports, canCall, authenticated, state } = ctx;
+  const open = useConversationNavigation(ctx);
   const newShown = usePageAvailable('chat-new');
   const orgShown = usePageAvailable('org');
   const groupNewShown = usePageAvailable('group-new');
@@ -141,7 +146,7 @@ function Recents({ ctx }: { readonly ctx: Ctx }) {
           capabilities={capabilities}
           ports={ports}
           selectedId={selectedId}
-          onOpen={conversationId => shell.navigate({ page: 'chat', conversationId })}
+          onOpen={conversationId => open({ page: 'chat', conversationId })}
           onNew={newShown ? () => shell.navigate({ page: 'chat-new' }) : undefined}
         />
       </div>

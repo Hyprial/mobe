@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DomainError, TransportError } from '../../../../src/client';
+import { DomainError, HttpError, TransportError } from '../../../../src/client';
 import type { GeneratedClient } from '../../../../src/client/generated';
+import { createGeneratedClient } from '../../../../src/client/generated';
+import { HttpTransport } from '../../../../src/client/transport';
 import { createFeedBlocksApiFromClient } from '../../../../src/features/feed/impl/blocks/feed-blocks-api';
 import { connectFeedMock } from '../../../support/feed/feed-contract-mock';
 
@@ -64,6 +66,45 @@ describe('feed.blocks.publish toggle adapter', () => {
     expect(await api.setPublished({ conversationId: GROUP_ID, blockId: DRAFT_BLOCK, published: true }))
       .toEqual({ status: 'unknown' });
     expect(publish).toHaveBeenCalledOnce();
+  });
+
+  it('keeps an HTTP 503 with unknown dispatch as unknown', async () => {
+    const publish = vi.fn(async () => {
+      throw new HttpError('DAEMON_DISCONNECTED', 'lost after dispatch', 503, diagnostics('unknown'));
+    });
+    const api = createFeedBlocksApiFromClient(clientWith(publish));
+    expect(await api.setPublished({ conversationId: GROUP_ID, blockId: DRAFT_BLOCK, published: true }))
+      .toEqual({ status: 'unknown' });
+    expect(publish).toHaveBeenCalledOnce();
+  });
+
+  it('maps a real HTTP 503 unknown envelope through transport to an unknown publication outcome', async () => {
+    const transport = new HttpTransport({
+      baseUrl: 'http://127.0.0.1:47831/',
+      token: 'test-token-not-a-secret',
+      fetch: (async () => new Response(JSON.stringify({
+        schemaVersion: 1,
+        ok: false,
+        method: 'feed.blocks.publish',
+        requestId: 'req-publication-unknown',
+        code: 'DAEMON_DISCONNECTED',
+        message: 'lost after dispatch',
+        dispatch: 'unknown',
+      }), { status: 503, headers: { 'content-type': 'application/json' } })) as typeof fetch,
+      requestBudgetMs: 1000,
+    });
+    const api = createFeedBlocksApiFromClient(createGeneratedClient(transport));
+    expect(await api.setPublished({ conversationId: GROUP_ID, blockId: DRAFT_BLOCK, published: true }))
+      .toEqual({ status: 'unknown' });
+  });
+
+  it('maps a domain error with unknown dispatch to unknown instead of refused', async () => {
+    const publish = vi.fn(async () => {
+      throw new DomainError('DAEMON_DISCONNECTED', 'lost after dispatch', null, diagnostics('unknown'));
+    });
+    const api = createFeedBlocksApiFromClient(clientWith(publish));
+    expect(await api.setPublished({ conversationId: GROUP_ID, blockId: DRAFT_BLOCK, published: true }))
+      .toEqual({ status: 'unknown' });
   });
 
   it('refuses before dispatch when feed.blocks.publish is missing from the catalog', async () => {

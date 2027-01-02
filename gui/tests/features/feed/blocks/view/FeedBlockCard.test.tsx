@@ -112,7 +112,48 @@ function makeReplies(overrides: Partial<FeedRepliesViewModel> = {}): FeedReplies
 }
 
 describe('FeedBlockCard', () => {
-  it('renders exact aria labels, edited time, unpublish button, pressed states, copied note and stops propagation on inner buttons', async () => {
+  it('renders only the selected source message with its stable id', () => {
+    render(
+      <FeedBlockCard
+        card={makeCard({
+          sourceMessage: { messageId: 'm.source', authorName: '陈默', excerpt: '原始消息正文' },
+        })}
+        copied={false}
+        actions={{}}
+      />,
+    );
+    const quote = document.querySelector('[data-quote-id="m.source"]');
+    expect(quote).not.toBeNull();
+    expect(quote).toHaveTextContent('陈默');
+    expect(quote).toHaveTextContent('原始消息正文');
+    expect(document.querySelector('[data-quote-id="m.other"]')).toBeNull();
+  });
+
+  it('opens only the current bookmark action, restores focus and does not follow the card', async () => {
+    const user = userEvent.setup();
+    const onToggleSave = vi.fn();
+    const onOpenSource = vi.fn();
+    const actions = { onToggleSave, onOpenSource };
+    const { rerender } = render(<FeedBlockCard card={makeCard({ saved: false })} copied={false} actions={actions} />);
+    const more = screen.getByRole('button', { name: '动态菜单' });
+    more.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('menuitem', { name: '收藏' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(more).toHaveFocus();
+    expect(onToggleSave).not.toHaveBeenCalled();
+    await user.click(more);
+    await user.click(screen.getByRole('menuitem', { name: '收藏' }));
+    expect(onToggleSave).toHaveBeenCalledExactlyOnceWith('g.room1/b.card1');
+    expect(more).toHaveFocus();
+    await user.click(more);
+    rerender(<FeedBlockCard card={makeCard({ saved: true })} copied={false} actions={{ onOpenSource }} />);
+    expect(screen.queryByRole('menuitem')).toBeNull();
+    expect(screen.queryByRole('button', { name: '动态菜单' })).toBeNull();
+    expect(onOpenSource).not.toHaveBeenCalled();
+  });
+
+  it('renders exact aria labels, edited time, menu actions, pressed states, copied note and stops propagation on inner buttons', async () => {
     const user = userEvent.setup();
     const actions: Record<string, unknown> = {
       onOpenSource: vi.fn(),
@@ -136,8 +177,8 @@ describe('FeedBlockCard', () => {
 
     const likeBtn = screen.getByRole('button', { name: /喜欢/ });
     expect(likeBtn).toHaveAttribute('aria-pressed', 'false');
-    const saveBtn = screen.getByRole('button', { name: '收藏' });
-    expect(saveBtn).toHaveAttribute('aria-pressed', 'true');
+    const saveBtn = screen.getByRole('button', { name: '动态菜单' });
+    expect(saveBtn).toHaveAccessibleDescription('已收藏');
 
     await user.click(screen.getByRole('button', { name: '只看 #性能优化 的动态' }));
     expect(actions.onTag).toHaveBeenCalledWith('性能优化');
@@ -152,9 +193,21 @@ describe('FeedBlockCard', () => {
     expect(actions.onToggleLike).toHaveBeenCalledWith('g.room1/b.card1');
 
     await user.click(saveBtn);
+    expect(actions.onToggleSave).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('menuitem', { name: '取消收藏' }));
     expect(actions.onToggleSave).toHaveBeenCalledWith('g.room1/b.card1');
 
-    await user.click(screen.getByRole('button', { name: '下架' }));
+    await user.click(saveBtn);
+    await user.click(screen.getByRole('menuitem', { name: '下架' }));
+    expect(actions.onUnpublish).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toHaveTextContent('下架后，动态列表将不再显示这条内容。聊天里的原文和引用仍可见。');
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(actions.onUnpublish).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(saveBtn);
+    await user.click(screen.getByRole('menuitem', { name: '下架' }));
+    await user.click(screen.getByRole('button', { name: '确认下架' }));
+    expect(actions.onUnpublish).toHaveBeenCalledTimes(1);
     expect(actions.onUnpublish).toHaveBeenCalledWith('g.room1/b.card1');
 
     expect(actions.onOpenSource).not.toHaveBeenCalled();
@@ -163,6 +216,46 @@ describe('FeedBlockCard', () => {
     await user.click(screen.getByText('同步了本周性能基线数据。'));
     expect(actions.onOpenSource).toHaveBeenCalledTimes(1);
     expect(actions.onOpenSource).toHaveBeenCalledWith('g.room1/b.card1');
+  });
+
+  it('drops a withdrawal confirmation when the post changes or permission is lost', async () => {
+    const user = userEvent.setup();
+    const actions = { onUnpublish: vi.fn(), onOpenSource: vi.fn() };
+    const view = (card: FeedCardViewModel) => <FeedBlockCard card={card} copied={false} actions={actions} />;
+    const card = makeCard();
+    const { rerender } = render(view(card));
+    await user.click(screen.getByRole('button', { name: '动态菜单' }));
+    await user.click(screen.getByRole('menuitem', { name: '下架' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    rerender(view({ ...card, blockKey: 'g.room2/b.card2' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    rerender(view(card));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '动态菜单' }));
+    await user.click(screen.getByRole('menuitem', { name: '下架' }));
+    rerender(view({ ...card, canUnpublish: false }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    rerender(view(card));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(actions.onUnpublish).not.toHaveBeenCalled();
+    expect(actions.onOpenSource).not.toHaveBeenCalled();
+  });
+
+  it('passes the publication version captured when the withdrawal dialog opened', async () => {
+    const user = userEvent.setup();
+    const onUnpublish = vi.fn();
+    const card = makeCard({ publishedAtMs: 100, publishedVersionMs: 7 });
+    render(<FeedBlockCard card={card} copied={false} actions={{ onUnpublish }} />);
+
+    await user.click(screen.getByRole('button', { name: '动态菜单' }));
+    await user.click(screen.getByRole('menuitem', { name: '下架' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '确认下架' }));
+    expect(onUnpublish).toHaveBeenCalledExactlyOnceWith('g.room1/b.card1', {
+      publishedAtMs: 100,
+      publishedVersionMs: 7,
+    });
   });
 
   it('hides controls when actions are undefined and hides 下架 when canUnpublish is false', () => {
@@ -187,11 +280,11 @@ describe('FeedBlockCard', () => {
         } as unknown as FeedActions}
       />,
     );
-    expect(screen.queryByRole('button', { name: '下架' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: '下架' })).toBeNull();
     expect(screen.queryByText('在')).toBeNull();
     expect(screen.getByText('14:20')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /喜欢/ })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '收藏' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '动态菜单' })).toBeDisabled();
   });
 
   it('renders an accessible link control when asLink is true and isolates button clicks from onOpenBlock', async () => {
