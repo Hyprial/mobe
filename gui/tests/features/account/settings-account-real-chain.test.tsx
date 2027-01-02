@@ -140,6 +140,24 @@ describe('settings account real chain (port + hook)', () => {
     ...dispatchDiagnostics(method), dispatch: 'unknown', status: 504,
   });
 
+  it('refreshes an unavailable account when the visible shell regains focus', async () => {
+    const { client, actions } = chainActions(fakeClient());
+    client.onboarding.status
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(statusReceipt({ authenticated: true, owner: OWNER }));
+    const result = await mountedHook(actions);
+    expect(result.current.snapshot.account.status).toBe('unavailable');
+
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.snapshot.account).toMatchObject({ status: 'authenticated', owner: OWNER });
+    expect(client.onboarding.status).toHaveBeenCalledTimes(2);
+  });
+
   it.each(['auth.login.begin', 'auth.operation.get'])('holds the original request after %s times out until a status read succeeds', async method => {
     const { client, actions } = chainActions(fakeClient());
     client.onboarding.status.mockResolvedValueOnce(signedOut)

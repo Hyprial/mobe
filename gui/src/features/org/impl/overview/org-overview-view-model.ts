@@ -45,6 +45,7 @@ export interface StatCard {
 
 export interface PersonRow {
   readonly id: string;
+  readonly spaceId?: string;
   readonly owner: string;
   readonly name: string;
   readonly subtitle: string;
@@ -91,6 +92,9 @@ export interface OrgOverviewModel {
   readonly tab: OrgTab;
   readonly stats: readonly StatCard[];
   readonly people: readonly PersonRow[] | null;
+  readonly networkOrgIds: readonly string[] | null;
+  readonly networkUnavailableOrgs: readonly { readonly org: string; readonly reason: string }[];
+  readonly membersReadStatus: 'loading' | 'ready' | 'error' | null;
   readonly agents: readonly AgentRow[] | null;
   readonly subOrgs: readonly SubOrgRow[];
   readonly machines: MachinesModel | null;
@@ -117,6 +121,7 @@ export interface OrgOverviewInput {
   readonly inviteOffered: boolean;
   readonly membersRefused?: boolean;
   readonly filesRefused?: boolean;
+  readonly membersReadStatus?: 'loading' | 'ready' | 'error';
 }
 
 export function ancestry(orgs: readonly OrgSummary[], org: OrgSummary): readonly OrgSummary[] {
@@ -144,6 +149,7 @@ function card(key: StatCard['key'], count: number | null, label: string, note?: 
 export function personRow(person: OrgPerson): PersonRow {
   return {
     id: person.id,
+    spaceId: person.spaceId,
     owner: person.account,
     name: person.displayName,
     subtitle: person.role === 'owner' ? '所有者' : '成员',
@@ -218,6 +224,9 @@ function emptyModel(status: OrgOverviewStatus, error: string | null, org: Overvi
     tab: 'overview',
     stats: [],
     people: null,
+    networkOrgIds: null,
+    networkUnavailableOrgs: [],
+    membersReadStatus: null,
     agents: null,
     subOrgs: [],
     machines: null,
@@ -251,7 +260,7 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
 
   const directory = snapshot.orgAgentDirectory?.[summary.id] ?? null;
   const rosterIssue = input.detailError ?? detail.identityIssue;
-  const people = rosterIssue ? detail.previousRoster ?? null : detail.people;
+  const people = rosterIssue ? detail.presentationRoster ?? detail.previousRoster ?? null : detail.people;
   const children = childOrgs(orgs, summary.id);
   const root = ancestry(orgs, summary)[0]!;
   const isSub = summary.parentId !== null && root.id !== summary.id;
@@ -296,6 +305,9 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
       ...(rosterIssue && !person.isMe ? { target: undefined } : {}),
       chatPending: snapshot.status === 'loading',
     })) ?? null,
+    networkOrgIds: detail.network?.orgIds ?? null,
+    networkUnavailableOrgs: detail.network?.unavailableOrgs ?? [],
+    membersReadStatus: input.membersReadStatus ?? detail.membersStatus ?? 'error',
     agents: directory?.map(agentRow) ?? null,
     subOrgs: subOrgRows(snapshot, children),
     machines,

@@ -41,6 +41,7 @@ import {
   useOrgDomain,
 } from '../../features/org';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
+import { pendingNotificationTarget, presentPendingNotification, type MemberPresentationProof } from '../../features/notifications';
 import {
   ContactAgentOwner,
   ContactsScreen,
@@ -107,18 +108,38 @@ function OrgOverviewRoute({ ctx, route }: {
   const manage = usePageAvailable('org-manage');
   const inviteOrg = useCurrentInviteOrg(ctx.shell.currentOrgId);
   const toolbarInviteOrgId = ctx.authenticated && !ctx.shell.compact ? inviteOrg?.id : undefined;
+  const notificationRoute = JSON.stringify({ page: 'org', orgId: route.orgId, tab: 'members' });
+  const pendingTarget = pendingNotificationTarget(
+    ctx.state.sessionIdentity,
+    ctx.state.navigationInstance ?? 0,
+    notificationRoute,
+    ctx.capabilities.chatSession?.generation,
+  );
   return (
     <OrgOverviewScreen
       shell={ctx.shell}
       route={{ orgId: route.orgId, tab: route.tab }}
       access={{ chat, manage, toolbarInviteOrgId }}
       avatarPorts={ctx.ports?.avatar}
+      navigationInstance={ctx.state.navigationInstance}
       notice={(
         <LoginExpiredNotice
           accountActions={ctx.capabilities.account}
           onOpenSettings={() => ctx.shell.navigate({ page: 'settings' })}
         />
       )}
+      onMembersPresented={(proof: MemberPresentationProof, isLive?: () => boolean) => presentPendingNotification(
+        ctx.state.sessionIdentity,
+        ctx.state.navigationInstance ?? 0,
+        notificationRoute,
+        proof,
+        ctx.capabilities.chatSession?.generation,
+        isLive,
+      )}
+      expectedOrgId={pendingTarget?.orgId}
+      expectedSpaceId={pendingTarget?.spaceId}
+      expectedAccount={ctx.state.sessionIdentity ?? ctx.capabilities.chatSession?.actor ?? null}
+      notificationTarget={pendingTarget !== null}
     />
   );
 }

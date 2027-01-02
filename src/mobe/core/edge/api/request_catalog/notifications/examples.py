@@ -55,6 +55,8 @@ EXAMPLES = (
                     {"throughSeq": 3}, {"unseenCount": 0}),
             success("see-some", "a mark at seq 2 leaves the newest unseen",
                     {"throughSeq": 2}, {"unseenCount": 1}),
+            success("see-one", "opening one notification marks only that event",
+                    {"eventId": "notification-0002"}, {"unseenCount": 1}),
             invalid_case("zero-seq", "seq starts at 1", {"throughSeq": 0}, "throughSeq is less than 1"),
         ),
         empty_not_applicable="a seen mark answers the unseen count left",

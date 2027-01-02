@@ -159,6 +159,70 @@ export function OrgDomainProvider({
     autoloaded.current = gateway;
     void gateway.refresh(null);
   }, [source, gateway]);
+  useEffect(() => {
+    if (!source.autoload) return undefined;
+    let active = true;
+    let refreshing = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let recoveryController: AbortController | undefined;
+    const delays = [1_000, 2_000, 5_000, 10_000, 20_000];
+    const schedule = () => {
+      if (timer !== undefined) return;
+      const delay = delays.shift();
+      if (active && delay !== undefined) {
+        timer = setTimeout(() => {
+          timer = undefined;
+          recover();
+          schedule();
+        }, delay);
+      }
+    };
+    const beginBackoff = () => schedule();
+    const recover = (force = false) => {
+      if (!active || refreshing || (!force && document.visibilityState === 'hidden')) return;
+      if (!force && typeof navigator !== 'undefined' && navigator.onLine === false) {
+        beginBackoff();
+        return;
+      }
+      const current = snapshotRef.current;
+      const detailReads = Object.entries(current.details)
+        .filter(([, detail]) => detail.membersStatus === 'error'
+          && detail.previousRoster === undefined
+          && detail.presentationRoster === undefined)
+        .map(([orgId, detail]) => ({ orgId, detail }));
+      const listNeedsRecovery = current.status === 'error' || current.status === 'unwired';
+      if (!listNeedsRecovery && detailReads.length === 0) return;
+      refreshing = true;
+      recoveryController?.abort();
+      recoveryController = new AbortController();
+      const reads: Promise<unknown>[] = [];
+      if (listNeedsRecovery) reads.push(gateway.refreshShared ? gateway.refreshShared(null) : gateway.refresh(null));
+      for (const { orgId, detail } of detailReads) {
+        const roster = detail.pendingRoster ?? detail.rosterScope;
+        reads.push(roster
+          ? gateway.loadOrgDetail(orgId, { roster, signal: recoveryController.signal })
+          : gateway.loadOrgDetail(orgId, { requireApplied: true }));
+      }
+      void Promise.allSettled(reads).finally(() => {
+        refreshing = false;
+      });
+    };
+    const recoverOnline = () => recover(true);
+    const recoverPassive = () => recover();
+    window.addEventListener('online', recoverOnline);
+    window.addEventListener('focus', recoverPassive);
+    document.addEventListener('visibilitychange', recoverPassive);
+    window.addEventListener('offline', beginBackoff);
+    return () => {
+      active = false;
+      recoveryController?.abort();
+      clearTimeout(timer);
+      window.removeEventListener('online', recoverOnline);
+      window.removeEventListener('focus', recoverPassive);
+      document.removeEventListener('visibilitychange', recoverPassive);
+      window.removeEventListener('offline', beginBackoff);
+    };
+  }, [gateway, source.autoload]);
   const waitingForMembership = source.autoload && needsMembershipCheck(snapshot);
   useEffect(() => {
     if (!waitingForMembership) return;

@@ -34,7 +34,7 @@ export type OrgLifecycle = 'active' | 'creating' | 'partial' | 'sync-problem' | 
  */
 export interface InvitePreview {
   readonly name: string;
-  readonly spaceId: string;
+  readonly spaceId?: string;
   readonly operationId: string;
   readonly expiresAtMs: number;
 }
@@ -64,6 +64,7 @@ export type SyncState = 'synced' | 'syncing' | 'unknown';
 
 export interface OrgPerson {
   readonly id: string;
+  readonly spaceId?: string;
   readonly displayName: string;
   readonly account: string;
   readonly role: OrgRole;
@@ -106,6 +107,8 @@ export interface OrgMachineRecord {
 }
 
 export interface OrgNetworkView {
+  readonly orgIds: readonly string[] | null;
+  readonly unavailableOrgs: readonly { readonly org: string; readonly reason: string }[];
   readonly panes: Readonly<Record<'directory' | 'mappedPeers' | 'sidecar', boolean>>;
   readonly devices: readonly {
     readonly id: string;
@@ -364,7 +367,10 @@ export interface OrgDetail {
   readonly identityError?: string;
   readonly seatConflict?: boolean;
   readonly pendingRoster?: PendingRoster;
+  /** Members data from the current detail read. Cached rows are not proof of a successful current read. */
+  readonly membersStatus?: 'loading' | 'ready' | 'error';
   readonly rosterScope?: PendingRoster & { readonly deviceId: string };
+  readonly presentationRoster?: readonly OrgPerson[];
   readonly previousRoster?: readonly OrgPerson[];
   readonly people: readonly OrgPerson[] | null;
   readonly agents: readonly OrgAgentRecord[] | null;
@@ -557,13 +563,15 @@ export interface OrgGateway {
   configureAuthorities?(orgId: string, change: AuthorityChange): Promise<OrgResult>;
   setRequestPolicy?(orgId: string, accept: boolean): Promise<OrgResult<OrgRequestPolicyView>>;
   refresh(orgId: string, options: { readonly requireApplied: true; readonly checkEmpty?: false; readonly listOnly?: false }): Promise<OrgResult>;
-  refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly receipt?: OrgSummary }): Promise<OrgResult>;
+  refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly receipt?: OrgSummary; readonly shared?: boolean }): Promise<OrgResult>;
+  refreshShared?(orgId: string | null): Promise<OrgResult>;
   verifyMembership?(org: OrgSummary | { readonly requestedSpaceId: string }, owner: string, isCurrent?: () => boolean): Promise<OrgResult>;
   /**
    * 只读取指定组织的明细并合并缓存；不改变当前组织或列表。
    * 切换查看对象时由页面显式调用，绝不自动调用 org.fetch。
    */
   loadOrgDetail(orgId: string, recheck?: { readonly roster: PendingRoster; readonly signal: AbortSignal } | { readonly requireApplied: true }): Promise<OrgResult>;
+  isDetailReadPending?(orgId: string): boolean;
   previewRemoveMember(orgId: string, personId: string): Promise<OrgResult<RemovalPreview>>;
   removeMember(orgId: string, personId: string, revision: number): Promise<OrgResult>;
   previewLeave(orgId: string): Promise<OrgResult<LeavePreview>>;

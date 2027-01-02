@@ -6,12 +6,15 @@
  * - Authenticated readers can open connected views even when lists are refused. Badges stay silent.
  *   A declined read never produces a count, an empty list, or a seen acknowledgement.
  * - A continuation goes through the composed `capabilities.groupPost`; the feed never imports chat-channels.
- * - The viewed organisation is read in `viewedOrg` alone. Until P3's `resolveViewedOrgId` reaches intg it is
- *   `shell.currentOrgId`; null means no organisation is named to the daemon.
+ * - The route and badge follow the organisation switcher. A pending organisation list cannot trigger an unscoped read.
  * - The read dwell stops while any shell popover or modal is open (`state.shell.popover`).
  */
+import { useCallback } from 'react';
+import { ErrorState, LoadingState } from '../../components/primitives';
+import { ShellPage } from '../../components/shell';
 import { useNotifyUnavailable } from '../../components/notifications';
 import { useRestrictedGroups } from '../../features/chat';
+import { resolveViewedOrgId, useOrgDomain, type OrgDomainSnapshot } from '../../features/org';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
 import {
   createFeedApiFromClient,
@@ -43,8 +46,12 @@ type FeedContext = RouteContext<FeedPorts>;
 type FeedPageRoute = Extract<GuiRoute, { page: 'feed' }>;
 
 /** The organisation the feed asks the daemon about. */
-export function viewedOrg(ctx: FeedContext): string | null {
-  return ctx.shell.currentOrgId;
+export function viewedOrg(ctx: FeedContext, snapshot?: OrgDomainSnapshot, requestedOrgId?: string): string | null | undefined {
+  const resolved = snapshot ?? useOrgDomain().snapshot;
+  if (requestedOrgId !== undefined) return typeof requestedOrgId === 'string' && requestedOrgId.trim() ? requestedOrgId : undefined;
+  if (resolved.status === 'unwired') return ctx.shell.currentOrgId;
+  if (resolved.orgs === null) return undefined;
+  return resolveViewedOrgId(ctx.shell.currentOrgId, resolved);
 }
 
 function servedFeed(ctx: Pick<FeedContext, 'ports' | 'canCall'>): FeedApi | undefined {
@@ -65,9 +72,32 @@ function usePairingUnread(ctx: FeedContext) {
   return notice?.unseen ?? false;
 }
 
-function FeedPage({ ctx, route }: { readonly ctx: FeedContext; readonly route: FeedPageRoute }) {
+function FeedGate({ ctx, route }: { readonly ctx: FeedContext; readonly route: FeedPageRoute }) {
+  const { snapshot, gateway } = useOrgDomain();
+  const org = viewedOrg(ctx, snapshot, route.orgId);
+  if (org === undefined) {
+    return (
+      <ShellPage title="动态">
+        {route.orgId !== undefined
+          ? <ErrorState message="无法识别这条动态的来源组织。" />
+          : snapshot.status === 'error'
+            ? <ErrorState message="无法读取当前组织。" retryable onRetry={() => void gateway.refresh(null)} />
+            : <LoadingState />}
+      </ShellPage>
+    );
+  }
+  return <FeedPage key={JSON.stringify([ctx.state.sessionIdentity, org])} ctx={ctx} route={route} org={org} />;
+}
+
+function FeedPage({ ctx, route, org }: { readonly ctx: FeedContext; readonly route: FeedPageRoute; readonly org: string | null }) {
   const notifyUnavailable = useNotifyUnavailable();
   const feed = servedFeed(ctx);
+  const { navigate: open } = ctx.shell;
+  const navigate = useCallback((next: GuiRoute) => {
+    if (next.page === 'feed' && next.orgId === undefined && route.orgId !== undefined) {
+      open({ ...next, orgId: route.orgId });
+    } else open(next);
+  }, [open, route.orgId]);
   const { model, actions } = useFeedController({
     feed,
     draftOwner: ctx.state.sessionIdentity,
@@ -75,16 +105,16 @@ function FeedPage({ ctx, route }: { readonly ctx: FeedContext; readonly route: F
     avatar: ctx.ports?.avatar,
     reply: ctx.capabilities.groupPost,
     route,
-    viewedOrg: viewedOrg(ctx),
+    viewedOrg: org,
     popoverOpen: (ctx.state.shell?.popover ?? null) !== null,
-    navigate: ctx.shell.navigate,
+    navigate,
     toast: ctx.shell.toast,
     notifyUnavailable,
   });
   const declined = () => notifyUnavailable('动态');
   return <FeedView model={model} actions={feed ? actions : {
     onSelectList: declined,
-    onClearFilter: () => ctx.shell.navigate({ page: 'feed' }),
+    onClearFilter: () => navigate({ page: 'feed' }),
     onRetry: declined,
   }} />;
 }
@@ -92,6 +122,7 @@ function FeedPage({ ctx, route }: { readonly ctx: FeedContext; readonly route: F
 function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode: 'popover' | 'page' }) {
   const notifyUnavailable = useNotifyUnavailable();
   const port = servedNotifications(ctx);
+  const orgSnapshot = useOrgDomain().snapshot;
   const pairing = localPairing(ctx);
   const notice = usePairingNotice(pairing, ctx.state.sessionIdentity, mode);
   const { model: ordinary, actions: connected } = useNotificationsController({
@@ -101,6 +132,13 @@ function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode
     closePopover: ctx.shell.closePopover,
     notifyUnavailable,
     toast: ctx.shell.toast,
+    sessionIdentity: ctx.state.sessionIdentity,
+    sessionGeneration: ctx.capabilities.chatSession?.generation,
+    navigationInstance: ctx.state.navigationInstance,
+    resolveOrgTarget: (orgId) => {
+      const org = orgSnapshot.orgs?.find((row) => row.id === orgId);
+      return org ? { spaceId: org.spaceId ?? null } : undefined;
+    },
   });
   const original = port ? connected : {
     onRetry: () => notifyUnavailable('通知'),
@@ -145,7 +183,7 @@ export const feedModule = defineRouteModule<FeedPorts>({
     avatar: createAvatarPorts(input),
   }),
   pages: {
-    feed: (ctx) => <FeedPage key={JSON.stringify([ctx.state.sessionIdentity, viewedOrg(ctx)])} ctx={ctx} route={ctx.route} />,
+    feed: (ctx) => <FeedGate ctx={ctx} route={ctx.route} />,
     notifications: (ctx) => <Notifications ctx={ctx} mode="page" />,
   },
   available: {

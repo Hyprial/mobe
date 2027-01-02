@@ -140,6 +140,20 @@ describe('connected account port', () => {
     return new DomainError(code, 'moving', null, { ...diagnostics(method, 'not-dispatched'), status: 503 });
   }
 
+  it('retries a read-only onboarding status after transient HTTP_BUSY', async () => {
+    const client = fakeClient();
+    client.onboarding.status
+      .mockRejectedValueOnce(new HttpError('HTTP_BUSY', 'busy', 429, {
+        ...diagnostics('onboarding.status', 'not-dispatched'), status: 429,
+      }))
+      .mockResolvedValueOnce(signedOut);
+    const { actions } = createConnectedAccountPort(asClient(client), allowAll());
+    const read = actions.getAccountState!();
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(read).resolves.toMatchObject({ account: { status: 'unauthenticated' } });
+    expect(client.onboarding.status).toHaveBeenCalledTimes(2);
+  });
+
   function waitingLogin() {
     const client = fakeClient();
     client.auth.login.begin.mockResolvedValue({

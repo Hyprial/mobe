@@ -172,6 +172,7 @@ export function useContactsController(
   function message(row: ContactRow, targetUri: string | undefined) {
     if (!access.chat || !targetUri || targetUri !== row.messageTarget) return;
     const attempt = ++revision.current;
+    const readToken = viewed.readToken;
     const org = contactOrg(snapshot, viewedId);
     const detail = viewedId ? snapshot.details[viewedId] : undefined;
     const account = verifiedSelf(detail, access.owner);
@@ -189,7 +190,7 @@ export function useContactsController(
         if (attempt !== revision.current) return;
         const next = currentSnapshot().details[org.id];
         if (result.kind === 'ok' && sameOrg() && next && next !== detail && memberAddresses(next, access.owner).get(row.id) === targetUri) {
-          openMemberChat(targetUri);
+          openMemberChat(targetUri, readToken);
         } else unavailable('成员私聊');
       }, () => { if (attempt === revision.current) unavailable('成员私聊'); });
       return;
@@ -198,6 +199,8 @@ export function useContactsController(
     if (!selected) return;
     const finish = (confirmed: boolean) => {
       if (attempt !== revision.current) return;
+      if (!viewed.isCurrentRead(readToken)) return;
+      if (viewedId && gateway.isDetailReadPending?.(viewedId)) return;
       if (confirmed) shell.navigate({ page: 'chat', targetUri });
       else unavailable('向此 Agent 发消息');
     };

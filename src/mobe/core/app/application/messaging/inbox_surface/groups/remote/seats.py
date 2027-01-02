@@ -63,15 +63,18 @@ def _owns_space(app, space_id: str, owner: str) -> bool:
 def can_manage(app, read: GroupRead) -> bool:
     """Only the root writer can act, even if the last guest has left the organization."""
     pinned = read.member_scope
-    if pinned is None:
-        return True
-    return any(
-        _scope(org, view) == pinned and local.get("owner") == app.owner
+    return pinned is None or authority_space(app, read, pinned) is not None
+
+
+def authority_space(app, read: GroupRead, pinned: str) -> tuple[str, str] | None:
+    """Resolve the root's admission against the current, verified directory."""
+    return next((
+        (org, view["spaceId"]) for org, view, local, _ in local_rosters(app)
+        if _scope(org, view) == pinned and local.get("owner") == app.owner
         and read.state.created_by == canonical_user_uri(app.owner)
         and read.root_writer == app.node_id == local.get("deviceId") == view.get("authorityDeviceId")
         and _owns_space(app, view["spaceId"], app.owner)
-        for org, view, local, _ in local_rosters(app)
-    )
+    ), None)
 
 
 def authority_matches(read: GroupRead, route: Route, *, receiving: bool = False) -> bool:

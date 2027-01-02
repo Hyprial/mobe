@@ -22,13 +22,24 @@ import {
 
 it('associates known Agent memberships with their owning organization member', () => {
   const people = peopleFromMembers({
-    members: [{ user: 'user:alice' }],
+    members: [{ user: 'user:alice', spaceId: 'space-a' }],
+    spaceId: 'space-a',
     spaceOwner: 'user:alice',
     selfOwner: 'user:alice',
     devices: [],
     agents: [{ id: 'a.' + 'a'.repeat(26), ownerLabel: 'user:alice' }],
   });
   expect(people?.[0].agentIds).toEqual(['a.' + 'a'.repeat(26)]);
+});
+
+it('rejects a roster containing a member from another space', () => {
+  expect(peopleFromMembers({
+    members: [{ user: 'user:alice', spaceId: 'space-b' }],
+    spaceId: 'space-a',
+    spaceOwner: 'user:alice',
+    selfOwner: 'user:alice',
+    devices: [],
+  })).toBeNull();
 });
 
 function memoryStore(initial: OrgDomainSnapshot): OrgStore {

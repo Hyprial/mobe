@@ -1,6 +1,6 @@
 # teleport 改造：把 Agent 搬到自己的另一台设备
 
-> **状态**　当前状态：未实现。决定见 [decisions.md](../reference/decisions.md#d-teleport-cell-move)。
+当前状态：部分实现（#3163；未实现：新目录接入启动、已有数据迁移和跨设备搬迁）。#3163 仅实现按成员和 harness 计算目录及只读观察。决定见 [decisions.md](../reference/decisions.md#d-teleport-cell-move)。
 
 由 agent t329 撰写，2026-12-24。依据是读代码和已有决定；行数是估计，「待验证」的要实测。
 
