@@ -51,7 +51,9 @@ from .requests import (
     _ActorIncarnation,
     _ActorRestart,
     _ReadinessRegistration,
+    drain_index_boundary,
     settle_request,
+    submit_ordered_request,
 )
 
 RECONCILE_ACTOR_GROUP = "cell-reconcile"
@@ -71,8 +73,8 @@ class _CellReconcileHandler:
         facts_port: LocalMemberFactsPort,
         effects_port: MemberEffectPort,
         get_last_cell: Callable[[str], Cell | None],
-        dequeue_documents: Callable[[ReconcileDocCommand | None], tuple[ReconcileDocCommand, ...]],
-        begin_document: Callable[[ReconcileDocCommand], None],
+        dequeue_documents: Callable[[ReconcileDocCommand | None, int], tuple[ReconcileDocCommand, ...]],
+        begin_document: Callable[[ReconcileDocCommand], bool],
         owns_document: Callable[[], bool],
         permits_handoff_work: Callable[[str], bool],
         publish: Callable[[str, CellReconcileSnapshot], None],
@@ -120,7 +122,9 @@ class _CellReconcileHandler:
             isinstance(command, (CompleteEffectCommand, RecheckTurnsCommand, BeginWorkCommand, FinishWorkCommand))
             and self._owns_document()
         ):
-            previous = self._dequeue_documents(command if isinstance(command, ReconcileDocCommand) else None)
+            previous = self._dequeue_documents(
+                command if isinstance(command, ReconcileDocCommand) else None, drain_index_boundary(command, self.epoch),
+            )
             self._restore_document()
             for document in previous:
                 self._apply_document(document)
@@ -144,7 +148,8 @@ class _CellReconcileHandler:
         return self._core.snapshot()
 
     def _apply_document(self, command: ReconcileDocCommand) -> CellReconcileSnapshot | None:
-        self._begin_document(command)
+        if not self._begin_document(command):
+            return None
         snap = self._core.apply_document(command.cell, recheck=command.recheck)
         if snap is not None:
             if self._core.last_cell is command.cell:
@@ -212,6 +217,7 @@ class CellReconcileCoordinator:
         self._readiness: dict[str, _ReadinessRegistration] = {}
         self._incarnations: dict[str, _ActorIncarnation] = {}
         self._actor_restarts: dict[str, _ActorRestart] = {}
+        self._index_order = 0
         self._held_handoffs: dict[str, ActorHandle] = {}
         self._host_closed = False
         self._stop_recoveries: dict[str, _ActorRestart] = {}
@@ -411,12 +417,10 @@ class CellReconcileCoordinator:
 
         def submit(request: ReconcileRequest) -> AdmissionResult:
             with self._lock:
-                if self._actors.get(cell_id) is not actor or self._host_closed:
+                if self._actors.get(cell_id) is not actor or self._closed or self._host_closed:
                     return AdmissionResult.CLOSED
                 restart = self._actor_restarts.get(cell_id)
-                if restart is not None and restart.pending_index:
-                    return AdmissionResult.OVERLOADED
-                return actor.tell(request, require_retained_mailbox=True)
+                return submit_ordered_request(actor, request, restart.pending_boundary if restart is not None else 0)
 
         _, reply = self._requests.try_request(submit, command)
         return reply
@@ -432,10 +436,11 @@ class CellReconcileCoordinator:
                 self.reconcile_cell(cell, recheck=names)
                 continue
             cell_id = cell.cell_id
-            command = ReconcileDocCommand(cell, names)
             with self._lock:
                 if self._closed or self._host_closed:
                     continue
+                self._index_order += 1
+                command = ReconcileDocCommand(cell, names, self._index_order)
                 state = self._actor_state(cell_id)
                 restart = self._actor_restarts.get(cell_id)
                 actor = self._actors.get(cell_id)
@@ -475,7 +480,8 @@ class CellReconcileCoordinator:
                 if incarnation is None:
                     actor.tell(CompleteEffectCommand(completion))
                 else:
-                    incarnation.send_completion(actor, completion)
+                    restart = self._actor_restarts.get(cell_id)
+                    incarnation.send_completion(actor, completion, restart.pending_boundary if restart is not None else 0)
                     if incarnation.pending_completions:
                         self._queue_stop_recovery(cell_id)
             return self.snapshot(cell_id)
@@ -521,13 +527,8 @@ class CellReconcileCoordinator:
 
         if self._host is not None:
             with self._lock:
-                if self._closed:
-                    return False
                 actor = self._actors.get(cell_id)
-            if actor is None:
-                return False
-            ok, reply = self._requests.try_request(actor.tell, FinishWorkCommand(member, work_id))
-            return bool(ok and reply)
+            return bool(self._request_after_index(cell_id, actor, FinishWorkCommand(member, work_id)))
         with self._lock:
             if self._closed:
                 return False
@@ -818,18 +819,18 @@ class CellReconcileCoordinator:
                 return restart
             return None
 
-        def dequeue_documents(command: ReconcileDocCommand | None) -> tuple[ReconcileDocCommand, ...]:
+        def dequeue_documents(command: ReconcileDocCommand | None, through: int) -> tuple[ReconcileDocCommand, ...]:
             with self._lock:
                 restart = current_handoff()
-                return restart.dequeue_index(command) if restart is not None else ()
+                return restart.dequeue_index(command, through) if restart is not None else ()
 
-        def begin_document(command: ReconcileDocCommand) -> None:
+        def begin_document(command: ReconcileDocCommand) -> bool:
             with self._lock:
                 restart = current_handoff()
-                if restart is not None:
-                    restart.begin_index(command)
+                entered = incarnation.enter_document(restart, command)
+                if entered and restart is not None:
                     self._retire_empty_restart(cell_id, restart)
-                incarnation.owns_document = True
+                return entered
 
         def permits_handoff_work(epoch: str) -> bool:
             with self._lock:

@@ -13,10 +13,10 @@ from mobe.core.domain.cells.reconcile.actor import (
     INDEX_REPLAY_LIMIT, MAILBOX_CAPACITY, RECONCILE_ACTOR_GROUP, _CellReconcileHandler,
 )
 from mobe.core.domain.cells.reconcile.core import _CellReconcileCore
-from mobe.core.domain.cells.reconcile.requests import ReconcileRequest
+from mobe.core.domain.cells.reconcile.requests import CompleteEffectCommand, FinishWorkCommand, ReconcileRequest
 from mobe.kernel import ActorEventKind, ActorState, AdmissionResult
 from tests.daemon.cells.actor.actor_support import wait_until
-from tests.daemon.cells.reconcile.test_recovery import _agent_cell, _readiness_probe
+from tests.daemon.cells.reconcile.test_recovery import _NoOpenWork, _agent_cell, _complete, _facts, _readiness_probe
 from tests.daemon.cells.reconcile.test_requests import hosted_index as hosted_index
 
 
@@ -249,3 +249,131 @@ def test_native_explicit_restart_factory_failure_returns_no_old_snapshot(hosted_
     assert attempts == [key] and host.find(RECONCILE_ACTOR_GROUP, key) is None
     assert old.supervision_status()[0] is ActorState.STOPPED
     assert coordinator.snapshot(key) == before
+
+
+def _stage_member_removal(coordinator, actor, v2, removed):
+    assert (INDEX_REPLAY_LIMIT, MAILBOX_CAPACITY) == (64, 128)
+    for _ in range(INDEX_REPLAY_LIMIT):
+        coordinator.on_index([v2], recheck=("absent",))
+    coordinator.on_index([removed])
+    assert actor.snapshot().queued == INDEX_REPLAY_LIMIT
+    with coordinator._lock:
+        (pending,) = coordinator._actor_restarts[v2.cell_id].pending_index
+        assert pending.cell is removed
+
+
+@pytest.mark.parametrize(("full", "silent"), [(False, False), (True, False), (True, True)],
+                         ids=["headroom", "full-events", "full-silent"])
+def test_native_replacement_stop_completion_cannot_pass_pending_removal(hosted_index, monkeypatch, full, silent):
+    host, coordinator, v1, _ = hosted_index
+    key, aid = v1.cell_id, v1.binding.value
+    monkeypatch.setattr(coordinator, "_facts_port", _NoOpenWork({(aid, "w1"): _facts(aid, "w1")}))
+    if silent:
+        make_sink = coordinator._make_event_sink
+
+        def drop_capacity(cell_id, *context):
+            sink = make_sink(cell_id, *context)
+            return lambda event: sink(event) if event.kind is not ActorEventKind.COMMAND_COMPLETED else None
+
+        monkeypatch.setattr(coordinator, "_make_event_sink", drop_capacity)
+    assert coordinator.reconcile_cell(v1) is not None
+    coordinator.complete_effect(_ensure_completion(coordinator))
+    wait_until(lambda: coordinator.can_admit_work(key, "w1"))
+    v2 = _agent_cell(aid, cell_members={"w1": {"kind": "claude", "model": "opus"}}, revision=2)
+    removed = _agent_cell(aid, members=(), revision=3)
+    assert coordinator.reconcile_cell(v2) is not None
+    effects = coordinator._effects_port.intents
+    restart = effects[-1]
+    assert restart.action is MemberEffectAction.STOP and restart.spec is not None
+    actor = host.find(RECONCILE_ACTOR_GROUP, key)
+    assert actor is not None
+    marker, entered, release = _hold_mailbox(monkeypatch)
+    tell = type(actor).tell
+    admissions = []
+    applied = []
+    apply = _CellReconcileCore.apply_document
+
+    def capture(target, command, **options):
+        admission = tell(target, command, **options)
+        if isinstance(command, CompleteEffectCommand) and command.completion.attempt_id == restart.attempt_id:
+            admissions.append(admission)
+        return admission
+
+    def record(core, cell, **options):
+        result = apply(core, cell, **options)
+        if cell is removed:
+            applied.append(result)
+        return result
+
+    monkeypatch.setattr(type(actor), "tell", capture)
+    monkeypatch.setattr(_CellReconcileCore, "apply_document", record)
+    try:
+        assert actor.tell(marker) is AdmissionResult.ACCEPTED and entered.wait(5.0)
+        _stage_member_removal(coordinator, actor, v2, removed)
+        if full:
+            for _ in range(MAILBOX_CAPACITY - INDEX_REPLAY_LIMIT):
+                assert actor.tell(object()) is AdmissionResult.ACCEPTED
+        _complete(coordinator, restart)
+        assert admissions == [AdmissionResult.OVERLOADED if full else AdmissionResult.ACCEPTED]
+    finally:
+        release.set()
+    wait_until(lambda: coordinator._get_last_cell(key) is removed and len(effects) >= 3)
+    actor.ask(object(), timeout=5.0)
+    assert [(intent.action, intent.spec is not None) for intent in effects] == [
+        (MemberEffectAction.ENSURE, True), (MemberEffectAction.STOP, True), (MemberEffectAction.STOP, False),
+    ]
+    assert admissions.count(AdmissionResult.ACCEPTED) == 1
+    assert len(applied) == 1 and applied[0] is not None and applied[0].effective_revision == 3
+    _complete(coordinator, effects[-1])
+    wait_until(lambda: not coordinator.snapshot(key).members)
+    assert len(effects) == 3
+
+
+def test_native_finish_releases_slot_without_applying_policy_before_pending_removal(hosted_index, monkeypatch):
+    host, coordinator, v1, _ = hosted_index
+    key, aid = v1.cell_id, v1.binding.value
+    assert coordinator.reconcile_cell(v1) is not None
+    coordinator.complete_effect(_ensure_completion(coordinator))
+    wait_until(lambda: coordinator.can_admit_work(key, "w1"))
+    assert coordinator.begin_work(key, "w1", "work-1")
+    v2 = _agent_cell(aid, cell_members={"w1": {"kind": "claude", "allow": ["Read"]}}, revision=2)
+    removed = _agent_cell(aid, members=(), revision=3)
+    interim = coordinator.reconcile_cell(v2)
+    assert interim is not None and interim.members[0].in_flight_work_id == "work-1"
+    effects = coordinator._effects_port.intents
+    assert [intent.action for intent in effects] == [MemberEffectAction.ENSURE]
+    actor = host.find(RECONCILE_ACTOR_GROUP, key)
+    assert actor is not None
+    marker, entered, release = _hold_mailbox(monkeypatch)
+    admitted = SimpleQueue()
+    tell = type(actor).tell
+    replies = SimpleQueue()
+
+    def capture(target, command, **options):
+        admission = tell(target, command, **options)
+        if isinstance(command, ReconcileRequest) and isinstance(command.command, FinishWorkCommand):
+            admitted.put_nowait(admission)
+        return admission
+
+    monkeypatch.setattr(type(actor), "tell", capture)
+    caller = threading.Thread(target=lambda: replies.put_nowait(coordinator.finish_work(key, "w1", "work-1")))
+    try:
+        assert actor.tell(marker) is AdmissionResult.ACCEPTED and entered.wait(5.0)
+        _stage_member_removal(coordinator, actor, v2, removed)
+        caller.start()
+        assert admitted.get(timeout=5.0) is AdmissionResult.ACCEPTED
+    finally:
+        release.set()
+        if caller.ident is not None:
+            caller.join(5.0)
+    assert not caller.is_alive() and replies.get_nowait() is True
+    wait_until(lambda: coordinator._get_last_cell(key) is removed and len(effects) >= 2)
+    actor.ask(object(), timeout=5.0)
+    (member,) = coordinator.snapshot(key).members
+    assert member.in_flight_work_id is None
+    assert [(intent.action, intent.fence.revision) for intent in effects] == [
+        (MemberEffectAction.ENSURE, 1), (MemberEffectAction.STOP, 3),
+    ]
+    assert effects[-1].spec is None
+    _complete(coordinator, effects[-1])
+    wait_until(lambda: not coordinator.snapshot(key).members)

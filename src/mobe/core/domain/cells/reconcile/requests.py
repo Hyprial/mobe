@@ -59,11 +59,13 @@ def _tell_actor_command(actor: ActorCell, command: object) -> AdmissionResult:
 class ReconcileDocCommand:
     cell: Cell
     recheck: frozenset[str] = frozenset()
+    index_order: int = field(default=0, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
 class CompleteEffectCommand:
     completion: MemberEffectCompletion
+    index_through: int = field(default=0, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +78,15 @@ class BeginWorkCommand:
 class FinishWorkCommand:
     member: str
     work_id: str
+    index_through: int = 0
+
+
+def drain_index_boundary(command: object, current_epoch: str) -> int:
+    if isinstance(command, FinishWorkCommand):
+        return command.index_through
+    if isinstance(command, CompleteEffectCommand) and command.completion.fence.epoch == current_epoch:
+        return command.index_through
+    return 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,9 +176,10 @@ def _same_document(left: Cell, right: Cell) -> bool:
 class _ActorRestart:
     """Track direct index publications from admission to application under the coordinator lock.
 
-    Restoring items have left the native FIFO. Admitted items remain there
-    across supervision and are recovered only when the FIFO is discarded.
-    Correlated requests settle independently and are never recorded here.
+    Restoring items are claimed for the next application; an ordered drain
+    may claim them before a native copy reaches handler entry. Admitted items
+    remain in the native FIFO across supervision and are recovered only when
+    it is discarded. Correlated requests settle independently of this custody.
     """
 
     old_actor: ActorCell | None
@@ -196,7 +208,16 @@ class _ActorRestart:
                 self.admitted_index.append(self.pending_index.popleft())
         return AdmissionResult.ACCEPTED
 
-    def dequeue_index(self, command: ReconcileDocCommand | None) -> tuple[ReconcileDocCommand, ...]:
+    @property
+    def pending_boundary(self) -> int:
+        return self.pending_index[-1].index_order if self.pending_index else 0
+
+    def dequeue_index(self, command: ReconcileDocCommand | None, through: int) -> tuple[ReconcileDocCommand, ...]:
+        """Keep custody of the prefix until entry, even if a native copy follows the drain."""
+        if through:
+            for queue in (self.admitted_index, self.pending_index):
+                while queue and queue[0].index_order <= through:
+                    self.restoring_index.append(queue.popleft())
         earlier = tuple(self.restoring_index)
         if self.admitted_index and self.admitted_index[0] is command:
             self.restoring_index.append(self.admitted_index.popleft())
@@ -223,9 +244,20 @@ class _ActorIncarnation:
     epoch: str | None = None
     rebuild_pending: bool = False
     owns_document: bool = False
+    entered_index: int = 0
     pending_completions: dict[tuple[ReconcileFence, str, MemberEffectAction], CompleteEffectCommand] = field(
         default_factory=dict,
     )
+
+    def enter_document(self, restart: _ActorRestart | None, command: ReconcileDocCommand) -> bool:
+        if command.index_order:
+            if command.index_order <= self.entered_index:
+                return False
+            self.entered_index = command.index_order
+        if restart is not None:
+            restart.begin_index(command)
+        self.owns_document = True
+        return True
 
     def send_rebuild(self, actor: ActorCell, command: RebuildCommand | ReconcileRequest) -> AdmissionResult:
         admission = _tell_actor_command(actor, command)
@@ -234,12 +266,13 @@ class _ActorIncarnation:
             self.owns_document = True
         return admission
 
-    def send_completion(self, actor: ActorCell, completion: MemberEffectCompletion) -> None:
-        command = CompleteEffectCommand(completion)
-        current_epoch = completion.fence.epoch == self.epoch
-        if not current_epoch:
-            actor.tell(command)
-        elif self.pending_completions or actor.tell(command) is AdmissionResult.OVERLOADED:
+    def send_completion(self, actor: ActorCell, completion: MemberEffectCompletion, index_through: int) -> None:
+        if completion.fence.epoch != self.epoch:
+            actor.tell(CompleteEffectCommand(completion))
+            return
+        boundary = index_through if completion.action is MemberEffectAction.STOP else 0
+        command = CompleteEffectCommand(completion, boundary)
+        if self.pending_completions or actor.tell(command) is AdmissionResult.OVERLOADED:
             key = (completion.fence, completion.attempt_id, completion.action)
             self.pending_completions.setdefault(key, command)
 
@@ -298,6 +331,16 @@ class ReconcileRequest:
 
     command: object
     reply: ReconcileReply
+
+
+def submit_ordered_request(actor: ActorCell, request: ReconcileRequest, through: int) -> AdmissionResult:
+    command = request.command
+    if isinstance(command, FinishWorkCommand):
+        ordered = FinishWorkCommand(command.member, command.work_id, through)
+        return actor.tell(ReconcileRequest(ordered, request.reply))
+    if through:
+        return AdmissionResult.OVERLOADED
+    return actor.tell(request, require_retained_mailbox=True)
 
 
 def settle_request(request: ReconcileRequest, dispatch: Callable[[object], object]) -> object:
