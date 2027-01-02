@@ -332,7 +332,7 @@
 | KP-503 | 更新已装好、后台还没重启时，旧后台第一次用到某些功能会报错 | 0.5.7 不修；重启后台即消失；核实 2026-12-24 |
 | KP-504 | 连接或 `cell.failOpen` 指向附加 harness 成员时，`agent.reset` 被拒绝，要先手动改 cell | 暂不改，维持拒绝（不丢数据）；读代码得出，未重现；核实 2026-12-24 |
 | KP-505 | 组织更换申请信箱时，少数情况下申请没有答复，或信箱关不掉 | 暂不修，已分别登记（#2738、#2755、#2756、#2767）；读代码得出，未重现；核实 2026-12-25 |
-| KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
+| KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 中健康 worker 偶发准入超时 | 已修复（unreleased (dev)，#2682） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
 | KP-291 | dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s） | 待查（读代码的推断，未实测；倾向改为断言顺序）；核实 2026-12-14 |
@@ -4039,10 +4039,12 @@
 - 同一写法的其他位置（未改，只记录）：`tests/daemon/application/transport/test_daemon_zenoh_failloud.py` 与 `tests/daemon/organizations/zenoh/test_org_zenoh_integration.py` 也用 `_free_port` 先绑后关，再把端口交给 zenoh 端点；没有观测到失败。
 - 负责人：GUI 启动线。登记人与修复：t26d（2026-12-08，t1rd 裁定）。
 
-## KP-287 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳
+## KP-287 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 中健康 worker 偶发准入超时
 
-- 决定：待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14
-- 核实依据：`tests/daemon/dispatch/offers/test_dispatch_offers_actor.py:152-159` 仍对健康 worker 传入 `timeout_ms=20`，而 `src/mobe/core/domain/messaging/dispatch/runtime/offers.py` 将同一 20 ms 预算用于 `_submit` 准入等待，CI 高负载下健康 offer 仍可能因准入超时触发 `DispatchAgentTimeout`。
+- 决定：已修复（unreleased (dev)，#2682）
+- 核实依据：`tests/daemon/dispatch/offers/test_dispatch_offers_actor.py:222–262` 保留四个阻塞派发各自的 20 ms 超时断言，等四个派发都进入回调后，再以 1,500 ms 的期限向健康 worker 派发。同文件第 266–286 行的异常释放用例也采用 1,500 ms，仍检查未完成的任务数归零、活动槽已释放。此次调整仅涉及测试，未改变产品的派发期限。
+
+**修复前的记录**
 
 - 现象：`tests/daemon/dispatch/offers/test_dispatch_offers_actor.py::test_four_hung_dispatches_do_not_starve_a_healthy_worker` 在第 152 行给健康 worker 的 `owner.offer_sync(..., timeout_ms=20)` 抛 `DispatchAgentTimeout: dispatch offer dispatch-offer-admission timed out after 20ms`（`src/mobe/core/domain/messaging/dispatch/runtime/offers.py:226`）。前面 4 个挂住的 offer 各自按预期在 20 ms 后超时。CI 上见于 #414 的 gate run 47915483472 attempt 1，pytest (2)，job 146964058338：`2 failed, 9131 passed, 20 skipped, 1 xfailed, 10 warnings in 1121.47s (0:18:41)`；同一作业的另一条失败属 KP-240，KP-240 条目已有这次的出现记录。PR head `c22ce36861`，GitHub 托管 runner；attempt 2 全绿；dev 在 `722e6df11c` 与 `b38074b904` 的 push gate 也绿。
 - 已知事实：`offer_sync` 把同一个 `timeout` 既作为 `_submit` 的准入等待（`wait_seconds=timeout`），也作为整个 offer 的期限；`_submit` 返回 None 且已过 `timeout_ms` 时抛 `dispatch-offer-admission`。所以失败点是健康 offer 在 20 ms 内没有被 actor host 接纳，而不是健康 worker 的 dispatch 本身变慢。

@@ -48,6 +48,7 @@ describe('local pairing notices', () => {
     fireEvent.click(await screen.findByRole('button', { name: '通知，3 条未读' }));
     await screen.findByText('laptop has been offline since 09:12.');
     expect(screen.getAllByText('手机请求连接这台电脑')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }));
     await waitFor(() => expect(seen).toHaveBeenCalledExactlyOnceWith({ throughSeq: 3 }));
     fireEvent.click(await screen.findByRole('button', { name: '通知' }));
     await waitFor(() => expect(screen.queryByText('手机请求连接这台电脑')).toBeNull());

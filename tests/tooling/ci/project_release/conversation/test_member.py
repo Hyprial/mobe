@@ -70,6 +70,45 @@ def test_wrong_ack_or_unbound_reply_cannot_prove_delivery(exchange, key, value):
     assert len(calls) == 1
 
 
+@pytest.fixture
+def deferred_body(exchange, monkeypatch, member):
+    reply, read, receipt, calls = exchange
+    read.update(body=None, bodyBytes=8, conversationId="thread")
+    body = {
+        "ok": True, "messageId": "q", "message": "question", "from": "owner", "to": "actor",
+        "conversationId": "thread", "bodyBytes": 8, "fetched": True, "pending": True,
+    }
+
+    def run(worker, *args, **kwargs):
+        calls.append((worker.env, args))
+        return 0, "", "", body if args[1] == "read" else receipt
+
+    monkeypatch.setattr(member, "run_cli", run)
+    return reply, body, calls
+
+
+def test_deferred_question_is_recovered_by_the_recipient_before_reply(deferred_body):
+    reply, _, calls = deferred_body
+    assert reply() == {"id": "r", "original": "q", "ack": True}
+    assert calls[0] == (
+        {"PATH": "tools", "MOBE_WORKER_ACTOR": "actor", "MOBE_WORKER_SESSION_REF": "session"},
+        ("message", "read", "q", "--from", "actor", "--json"),
+    )
+    assert len(calls) == 2 and calls[1][1][1] == "reply"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("ok", False), ("messageId", "other"), ("conversationId", "elsewhere"), ("message", "wrong"),
+    ("to", "other"), ("from", "other"), ("bodyBytes", 9), ("fetched", False), ("pending", False),
+])
+def test_deferred_body_must_still_belong_to_the_incoming_question(deferred_body, field, value):
+    reply, body, calls = deferred_body
+    body[field] = value
+    with pytest.raises(AssertionError):
+        reply()
+    assert [args[1] for _, args in calls] == ["read"]
+
+
 def test_refuse_an_unrelated_home_before_any_worker_setup(member, monkeypatch, tmp_path):
     monkeypatch.setenv("MOBE_NETWORK_ISOLATED", "1")
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "other"))

@@ -291,6 +291,45 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     return task;
   }, [actions]);
 
+  useEffect(() => {
+    if (shared !== null) return undefined;
+    let active = true;
+    let timer: number | undefined;
+    const delays = [1_000, 2_000, 5_000, 10_000, 20_000];
+    const recover = () => {
+      if (!active || document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        schedule();
+        return;
+      }
+      if (snapshot.account.status !== 'unknown' && snapshot.account.status !== 'unavailable') return;
+      void refresh();
+    };
+    const schedule = () => {
+      if (timer !== undefined) return;
+      const delay = delays.shift();
+      if (active && delay !== undefined) {
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          recover();
+          schedule();
+        }, delay);
+      }
+    };
+    window.addEventListener('online', recover);
+    window.addEventListener('focus', recover);
+    document.addEventListener('visibilitychange', recover);
+    window.addEventListener('offline', schedule);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      window.removeEventListener('online', recover);
+      window.removeEventListener('focus', recover);
+      document.removeEventListener('visibilitychange', recover);
+      window.removeEventListener('offline', schedule);
+    };
+  }, [refresh, shared, snapshot.account.status]);
+
   async function run(kind: 'login' | 'device' | 'read', observer?: LoginObserver): Promise<Refusal | null> {
     const blocked = kind !== 'read' && (operation.current || logoutState?.status === 'unknown' || logoutState?.nextAction === 'inspect');
     if (kind === 'login' && (!actions.authenticateAccount || blocked)) {

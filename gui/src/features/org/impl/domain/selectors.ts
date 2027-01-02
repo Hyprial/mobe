@@ -186,7 +186,8 @@ function displayUser(value: string): string {
  * 因此整份成员列表保持 UnknownBlock。已知 Agent 归属按 owner 关联到成员。
  */
 export function peopleFromMembers(input: {
-  readonly members: readonly { readonly user: string; readonly uidRef?: string }[] | null;
+  readonly members: readonly { readonly user: string; readonly spaceId: string; readonly uidRef?: string }[] | null;
+  readonly spaceId: string;
   readonly spaceOwner: string | null;
   readonly devices: readonly { readonly deviceId: string; readonly owner: string }[];
   readonly selfOwner: string | null | undefined;
@@ -196,12 +197,14 @@ export function peopleFromMembers(input: {
     input.members === null ||
     input.spaceOwner === null ||
     input.selfOwner === null ||
-    input.selfOwner === undefined
+    input.selfOwner === undefined ||
+    input.members.some((member) => member.spaceId !== input.spaceId)
   ) {
     return null;
   }
   return input.members.map((member) => ({
     id: member.user,
+    spaceId: member.spaceId,
     ...(isCanonicalUserUri(`user:${member.uidRef}`) ? { chatTargetId: `user:${member.uidRef}` } : {}),
     displayName: displayUser(member.user),
     account: displayUser(member.user),

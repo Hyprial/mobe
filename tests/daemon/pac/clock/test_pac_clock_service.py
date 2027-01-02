@@ -687,7 +687,9 @@ def test_partial_drain_gives_both_actor_classes_bounded_service(pac_state) -> No
     )
 
 
-def test_closed_graph_with_live_actor_is_still_reclaimed(pac_state) -> None:
+def test_closed_graph_with_live_actor_is_still_reclaimed(
+    pac_state, monkeypatch: pytest.MonkeyPatch
+) -> None:
     state_dir, store = pac_state
     workflow = GraphWorkflowService(
         state_dir=state_dir,
@@ -710,6 +712,17 @@ nodes:
     )["graphId"]
     _seed_pending_activations(store, graph_id)
     runtime = _RecordingActorRuntime()
+    stop_recorded = threading.Event()
+    release_stop = threading.Event()
+    stop = runtime.stop
+
+    def stop_before_commit(*args: Any, **kwargs: Any) -> RuntimeObservation:
+        observation = stop(*args, **kwargs)
+        stop_recorded.set()
+        assert release_stop.wait(3.0), "test did not release the runtime stop"
+        return observation
+
+    monkeypatch.setattr(runtime, "stop", stop_before_commit)
     events: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
     service = _service(
         state_dir,
@@ -717,16 +730,25 @@ nodes:
         events,
         runtime=runtime,
     )
+
+    def start_settled() -> bool:
+        with service._lock:
+            return len(runtime.starts) == 1 and not service._active_actors
+
     try:
         service.submit_tick()
-        _wait_until(lambda: len(runtime.starts) == 1)
+        _wait_until(start_settled)
         worker_name = runtime.starts[0]
         workflow.cancel(run_id=graph_id, actor="user:mobe-unit-owner")
         assert workflow.status(run_id=graph_id)["workerCleanup"] == "pending"
         service.submit_tick()
-        _wait_until(lambda: runtime.stops == [worker_name])
-        assert workflow.status(run_id=graph_id)["workerCleanup"] == "complete"
+        assert stop_recorded.wait(3.0), "runtime stop was not called"
+        assert runtime.stops == [worker_name]
+        assert workflow.status(run_id=graph_id)["workerCleanup"] == "pending"
+        release_stop.set()
+        _wait_until(lambda: workflow.status(run_id=graph_id)["workerCleanup"] == "complete")
     finally:
+        release_stop.set()
         assert service.close()
         assert workflow.close()
 

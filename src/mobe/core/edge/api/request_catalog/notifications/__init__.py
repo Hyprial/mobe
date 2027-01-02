@@ -11,9 +11,9 @@ rework line 2026-12-08):
 - ``text`` is the daemon's final wording; the GUI does not compose text from
   ``kind``.  ``target`` says where the GUI goes on a click, one closed shape
   per kind.
-- ``seq`` is the daemon's increasing sequence; ``notifications.seen`` sets
-  the person's seen mark to ``throughSeq`` (a target value, no key) and
-  answers the unseen count left.  A mark below the current one changes
+- ``seq`` is the daemon's increasing sequence. ``notifications.seen`` accepts
+  either one ``eventId`` or a ``throughSeq`` upper bound, never both, and
+  answers the unseen count left. A mark below the current one changes
   nothing.
 - There are no notification settings (#36 removed them), so no
   ``notifications.settings.*``.
@@ -47,6 +47,8 @@ from ..onboarding.schemas import DEVICE_ID
 OWNER = "daemon.notifications"
 KINDS = ["platform-reauth", "device-offline", "org-member-joined"]
 SEQ = {"type": "integer", "minimum": 1}
+EVENT_ID = {"type": "string", "minLength": 1}
+UNSEEN_ONLY = {"type": "boolean"}
 
 TARGET = {
     "oneOf": [
@@ -90,10 +92,19 @@ def _handler(method: str):
 
 LIST_SPEC = _spec(
     "notifications.list",
-    obj("cursor", "limit", cursor=CURSOR, limit=LIMIT),
+    obj("cursor", "limit", "unseenOnly", cursor=CURSOR, limit=LIMIT, unseenOnly=UNSEEN_ONLY),
     page("items", NOTIFICATION),
 )
-SEEN_SPEC = _spec("notifications.seen", obj(throughSeq=SEQ), UNSEEN, mutates=True)
+SEEN_SPEC = _spec(
+    "notifications.seen",
+    {"type": "object", "properties": {"throughSeq": SEQ, "eventId": EVENT_ID},
+     "additionalProperties": False,
+     "oneOf": [
+         {"type": "object", "required": ["throughSeq"], "not": {"type": "object", "required": ["eventId"]}},
+         {"type": "object", "required": ["eventId"], "not": {"type": "object", "required": ["throughSeq"]}},
+     ]},
+    UNSEEN, mutates=True,
+)
 STATUS_SPEC = _spec("notifications.status", obj(), UNSEEN)
 
 SPECS = (LIST_SPEC, SEEN_SPEC, STATUS_SPEC)
