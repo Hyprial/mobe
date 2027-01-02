@@ -73,7 +73,7 @@ class GroupChannel:
             return None
         return result
 
-    def send(self, route, cid, action, data, *, unknown_on_missing=False):
+    def send(self, route, cid, action, data, *, unknown_on_missing=False, timeout=5.0):
         """Verify the requested result type against the exact request and live route."""
 
         body = _body_bytes([PROTOCOL, time.time_ns() // 1000000, cid, action, data])
@@ -84,9 +84,10 @@ class GroupChannel:
         signed = _binding(route, cid, str(uuid4()), body, incoming=False)
         sealed = self.direct._seal(route, "body", signed, body)
         key = self.key(route.peer["deviceId"])
-        deadline = time.monotonic() + 5.0
+        timeout = min(5.0, timeout)
+        deadline = time.monotonic() + timeout
         try:
-            for sample in self.direct.session.query(key, sealed, timeout=5.0, all_replies=True):
+            for sample in self.direct.session.query(key, sealed, timeout=timeout, all_replies=True):
                 try:
                     if action in leave.ACTIONS or action == "snapshot-v2":
                         result = self._body_result(route, signed, action, data, sample.payload)

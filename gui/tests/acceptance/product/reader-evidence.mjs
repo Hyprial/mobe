@@ -84,8 +84,11 @@ export function readerExposure(post, extra) {
 
 export function readerReload(group, org, read) {
   const params = read?.params;
-  const result = read?.body?.result;
-  if (!group || read?.main !== true || read.status !== 200 || read.body?.ok !== true || !params ||
+  const body = read?.body;
+  const result = body?.result;
+  if (!group || read?.main !== true || read.status !== 200 || body?.ok !== true || !params ||
+      body.method !== read.method || body.schemaVersion !== 1 || body.dispatch !== 'dispatched' ||
+      typeof body.requestId !== 'string' || !body.requestId.trim() || body.code !== undefined ||
       !['feed.blocks.list', 'feed.blocks.recover'].includes(read.method) ||
       (params.org !== undefined && params.org !== org) || (params.list !== undefined && params.list !== 'all') ||
       params.cursor !== undefined || params.tag !== undefined || params.conversationId !== undefined ||

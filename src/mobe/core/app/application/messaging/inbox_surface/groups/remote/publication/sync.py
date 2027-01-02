@@ -174,6 +174,7 @@ class PublicationSync:
         return reader in dict(self.allowed(cid, view) or ()) and self._placed(cid, view)
 
     def sync(self):
+        """Share two five-second rounds among due renewals. Retries get the full timeout."""
         exchange = self.exchange
         views = exchange.current()
         keys = sorted((cid, reader) for cid, view in views.items() for reader, _ in view[2].projected_joins or ())
@@ -188,19 +189,23 @@ class PublicationSync:
                         renewals[cid, reader] = item.confirmed
         ordered = keys[start:] + keys[:start]
         ordered.sort(key=lambda key: renewals.get(key, now))
+        renewal_timeout = min(5.0, max(0.1, 10.0 / max(1, len(renewals))))
         for cid, reader in ordered:
             if exchange.stop.is_set() or time.monotonic() >= deadline:
+                if (cid, reader) in renewals:
+                    exchange.changed.set()
                 break
-            if (cid, reader) not in renewals:
+            renewing = (cid, reader) in renewals
+            if not renewing:
                 self.last_probe = cid, reader
             try:
-                self._probe(cid, views[cid], reader)
+                self._probe(cid, views[cid], reader, renewal_timeout if renewing else 5.0)
             except (StorageError, *FAILURES) as error:
                 exchange._delayed(type(error).__name__)
         if time.monotonic() >= deadline:
             exchange.current()
 
-    def _probe(self, cid, view, reader):
+    def _probe(self, cid, view, reader, timeout):
         exchange = self.exchange
         _, route, read = view
         with exchange.lock:
@@ -214,7 +219,7 @@ class PublicationSync:
         try:
             if not self._current(cid, view, reader):
                 return
-            reply = exchange.channel.send(route, cid, 'snapshot-v2', item.scope)
+            reply = exchange.channel.send(route, cid, 'snapshot-v2', item.scope, timeout=timeout)
             if not self._current(cid, view, reader) or not reply:
                 return
             records = projection.verify(read, route, item.scope, reply)

@@ -449,13 +449,18 @@ test('lost read access cannot prove the separate restriction on replying', async
 });
 
 test('reloaded reader needs a final response with no removed group content and matching notice', () => {
+  const envelope = { ok: true, schemaVersion: 1, method: 'feed.blocks.recover', requestId: 'read', dispatch: 'dispatched' };
   const page = { method: 'feed.blocks.recover', status: 200, main: true, params: { org: 'support', limit: 20 },
-    body: { ok: true, result: { state: 'unpaired', ticket: 'read', items: [], nextCursor: null, total: null } } };
+    body: { ...envelope, result: { state: 'unpaired', ticket: 'read', items: [], nextCursor: null, total: null } } };
   const result = page.body.result;
-  const changed = update => ({ ...page, body: { ok: true, result: { ...result, ...update } } });
+  const changed = update => ({ ...page, body: { ...envelope, result: { ...result, ...update } } });
   assert.equal(readerReload('g', 'support', page), 'local');
   assert.equal(readerReload('g', 'support', changed({ state: 'complete', total: 0 })), 'empty');
   assert.equal(readerReload('g', 'support', changed({ items: [{ conversationId: 'other', blockId: 'ok' }] })), 'list');
+  for (const override of [{ ok: false }, { method: 'feed.blocks.get' }, { schemaVersion: 2 }, { dispatch: 'unknown' },
+    { requestId: '' }, { requestId: undefined }, { code: 'DAEMON_UNAVAILABLE' }]) {
+    assert.equal(readerReload('g', 'support', { ...page, body: { ...page.body, ...override } }), null);
+  }
   for (const invalid of [null, { ...page, status: 503 }, { ...page, main: false }, { ...page, body: { ok: false, result } },
     { ...page, params: { org: 'other' } }, { ...page, params: { tag: 'narrow' } }, { ...page, params: { cursor: 'later' } },
     { ...page, params: { conversationId: 'other' } }, { ...page, params: { list: 'saved' } },
@@ -467,7 +472,7 @@ test('reloaded reader needs a final response with no removed group content and m
     assert.equal(readerReload('g', 'support', invalid), null);
   }
   const list = (total, partial) => ({ ...page, method: 'feed.blocks.list',
-    body: { ok: true, result: { total, partial, items: [], nextCursor: null } } });
+    body: { ...envelope, method: 'feed.blocks.list', result: { total, partial, items: [], nextCursor: null } } });
   assert.equal(readerReload('g', 'support', list(0, false)), 'empty');
   assert.equal(readerReload('g', 'support', list(1, false)), null);
   assert.equal(readerReload('g', 'support', list(0, true)), null);

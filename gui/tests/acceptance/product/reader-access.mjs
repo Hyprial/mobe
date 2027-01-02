@@ -80,6 +80,7 @@ async function reopenFeed({ page, post, parent, answer, link }, absent) {
   let pending = 0;
   let incomplete = false;
   let opened = false;
+  let latestList;
   let state = null;
   function observe(request) {
     const url = new URL(request.url());
@@ -87,15 +88,22 @@ async function reopenFeed({ page, post, parent, answer, link }, absent) {
     if (url.origin !== origin || request.method() !== 'POST' || request.frame() !== page.mainFrame() ||
         (!method.startsWith('feed.blocks.') && method !== 'conversations.history')) return;
     const params = request.postDataJSON();
-    const afterOpen = opened;
+    if (opened && ['feed.blocks.list', 'feed.blocks.recover'].includes(method) &&
+        !params?.conversationId && !params?.blockId && !params?.cursor && !params?.tag && (!params?.list || params.list === 'all')) {
+      latestList = request;
+      state = null;
+    }
     pending++;
     request.response().then(async response => {
-      if (!response) return;
+      if (!response) {
+        incomplete = true;
+        return;
+      }
       const body = await response.json();
       tracker.observe(method, params, body);
-      if (afterOpen) state = readerReload(conversationId, org, {
+      if (request === latestList) state = readerReload(conversationId, org, {
         method, main: true, params, status: response.status(), body,
-      }) ?? state;
+      });
     }).catch(() => { incomplete = true; }).finally(() => { pending--; });
   }
   async function clear() {

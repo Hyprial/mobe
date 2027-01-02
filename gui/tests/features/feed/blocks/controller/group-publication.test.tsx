@@ -302,3 +302,87 @@ it('uses the initial group subscription signal for the first read without issuin
   expect(starts()).toHaveLength(2);
   view.hook.unmount();
 });
+
+for (const scenario of ['syncing', 'invalidated']) {
+  it(`refreshes six pages after a ${scenario} recovery cursor without mixing two snapshots`, async () => {
+    vi.useFakeTimers();
+    try {
+      let refresh = false;
+      let changed = false;
+      const requests: (string | undefined)[][] = [];
+      const view = await renderFeed({ selection, wrap: base => ({
+        ...base,
+        recover: async params => {
+          const page = await base.list({ list: 'all' });
+          if (page.status !== 'ok') return page;
+          if (refresh) requests.push([params.ticket, params.cursor]);
+          if (refresh && !changed && params.cursor) {
+            changed = true;
+            return { status: 'error', code: 'INVALID_ARGUMENT' };
+          }
+          if (refresh && scenario === 'syncing' && params.ticket === 'next') changed = true;
+          const rows = Array.from({ length: 124 }, (_, i) => ({ ...page.value.items[0], blockId: `${changed ? 'new' : 'old'}-${i}` }));
+          return { status: 'ok', value: { ...windowOf(rows, params), ticket: refresh ? 'next' : 'initial',
+            state: refresh && !changed && scenario === 'syncing' ? 'syncing' : 'complete' } };
+        },
+      }) }, { draftOwner: 'reader' });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      for (let i = 0; i < 5; i++) {
+        await act(async () => { view.current().actions.onLoadMore?.(); await vi.advanceTimersByTimeAsync(1); });
+      }
+      expect(view.current().model.cards).toHaveLength(120);
+      refresh = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(16000); });
+      if (scenario === 'syncing') expect(requests.slice(0, 2)).toEqual([[undefined, undefined], ['next', undefined]]);
+      expect(view.current().model.status).toBe('ready');
+      expect(view.current().model.cards).toHaveLength(120);
+      expect(view.current().model.cards.every(card => card.blockKey.includes('new-'))).toBe(true);
+      expect(requests.at(-1)).toEqual(['next', '100']);
+      view.hook.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+}
+
+it('honours a revoked group link even when an earlier recovery ticket contains the same post', async () => {
+  const resolveRef = vi.fn().mockResolvedValue({ status: 'error', code: 'CONVERSATION_NOT_MEMBER' });
+  const view = await renderFeed({ wrap: base => ({ ...base, resolveRef }) }, { draftOwner: 'reader', route: { shareLink: RELEASE_REF } });
+  await waitFor(() => expect(view.effects.navigate).toHaveBeenCalled());
+  expect(resolveRef).toHaveBeenCalledWith(RELEASE_REF);
+  expect(view.effects.navigate).toHaveBeenCalledWith({ page: 'feed' });
+  expect(view.effects.toast).toHaveBeenCalledWith('原动态已不存在或你无权查看。');
+  expect(view.calls.filter(c => c.method === 'feed.blocks.recover')).toHaveLength(1);
+  view.hook.unmount();
+});
+
+it('can still open a verified paired-only group when this device has no local conversation', async () => {
+  const resolveRef = vi.fn().mockResolvedValue({ status: 'error', code: 'CONVERSATION_NOT_FOUND' });
+  const view = await renderFeed({ wrap: base => ({ ...base, resolveRef, recover: async params => {
+    const result = await base.list({ list: 'all' });
+    if (result.status !== 'ok') return result;
+    const items = result.value.items.filter(row => row.ref === RELEASE_REF).map(row => ({ ...row, remoteOnly: true }));
+    return { status: 'ok', value: { ...result.value, items, ticket: params.ticket ?? 'paired', state: 'complete' } };
+  } }) }, { draftOwner: 'reader', route: { shareLink: RELEASE_REF } });
+  await waitFor(() => expect(view.effects.navigate).toHaveBeenCalledWith({ page: 'feed', block: RELEASE_BLOCK }));
+  expect(resolveRef).toHaveBeenCalledWith(RELEASE_REF);
+  expect(view.effects.toast).not.toHaveBeenCalled();
+  view.hook.unmount();
+});
+
+it('coalesces a first group reset queued during subscription and revalidates after a later reset', async () => {
+  let notify = () => {};
+  const watchGroupList = (listener: () => void) => {
+    notify = listener;
+    queueMicrotask(listener);
+    return () => {};
+  };
+  const view = await renderFeed({}, { draftOwner: 'reader', watchGroupList });
+  await view.settled();
+  const starts = () => view.calls.filter(c => c.method === 'feed.blocks.recover' && !(c.params as { ticket?: string }).ticket);
+  expect(starts()).toHaveLength(1);
+  act(() => notify());
+  await view.settled();
+  expect(starts()).toHaveLength(2);
+  view.hook.unmount();
+});

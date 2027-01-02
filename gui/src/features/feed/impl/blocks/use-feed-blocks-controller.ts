@@ -121,20 +121,31 @@ function filterKey(filter: FeedFilter | undefined): string {
   return filter.kind;
 }
 
-async function readWindow<Page extends { items: readonly unknown[]; nextCursor: string | null; ticket?: string }>(
+async function readWindow<Page extends { items: readonly unknown[]; nextCursor: string | null; ticket?: string; state?: RecoveryState }>(
   size: number,
   read: (limit: number, cursor?: string, ticket?: string) => Promise<FeedReadOutcome<Page>>,
   live: () => boolean,
 ): Promise<FeedReadOutcome<Page>> {
-  const first = await read(Math.min(size, 100));
-  if (first.status !== 'ok' || size <= 100) return first;
+  const limit = Math.min(size, 100);
+  let first = await read(limit);
+  if (first.status !== 'ok' || size <= 100 || first.value.state === 'syncing') return first;
   const items = [...first.value.items];
   const visited = new Set<string>();
+  let restarted = false;
   let nextCursor = first.value.nextCursor;
   while (live() && nextCursor && items.length < size) {
     if (visited.has(nextCursor)) return { status: 'error', code: 'INVALID_ARGUMENT' };
     visited.add(nextCursor);
     const page = await read(Math.min(size - items.length, 100), nextCursor, first.value.ticket);
+    if (!restarted && page.status === 'error' && page.code === 'INVALID_ARGUMENT' && live()) {
+      restarted = true;
+      first = await read(limit, undefined, first.value.ticket);
+      if (first.status !== 'ok' || first.value.state === 'syncing') return first;
+      items.splice(0, items.length, ...first.value.items);
+      nextCursor = first.value.nextCursor;
+      visited.clear();
+      continue;
+    }
     if (page.status !== 'ok') return page;
     if (page.value.ticket !== first.value.ticket || (!page.value.items.length && page.value.nextCursor)) {
       return { status: 'error', code: 'INVALID_ARGUMENT' };
@@ -206,7 +217,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       generation.current += 1;
       setRevision(value => value + 1);
     });
-    subscribed = true;
+    queueMicrotask(() => { subscribed = true; });
     return stop;
   }, [feed, input.watchGroupList]);
 
@@ -275,9 +286,11 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
         if (paired.length) items = [...items, ...paired].sort((a, b) => b.publishedAtMs - a.publishedAtMs);
       }
       const block = routedBlock.current;
-      if (current() && block && stateRef.current.status === 'ready' && !items.some(item => feedBlockKey(item) === feedBlockKey(block))) {
+      if (current() && !syncing && block && stateRef.current.status !== 'loading' && !items.some(item => feedBlockKey(item) === feedBlockKey(block))) {
         const target = await readTarget(feed, block, viewedOrg, active, recovery);
-        if (target.status === 'ok' && block === routedBlock.current) items = [target.value.item, ...items];
+        if (target.status === 'ok' && routedBlock.current && feedBlockKey(block) === feedBlockKey(routedBlock.current)) {
+          items = [target.value.item, ...items];
+        }
         if (target.status === 'error' && target.code === NOT_JOINED) return target;
       }
       return { status: 'ok', value: { ...LOADING, status: items.length ? 'ready' : 'empty', items, recovery,
@@ -304,7 +317,8 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       const delay = syncing ? 450 : failures ? Math.min(30000, 2500 * 2 ** failures) : 15000;
       timer = setTimeout(() => void update(syncing ? page.ticket : undefined), delay);
     };
-    void update();
+    if (input.watchGroupList) queueMicrotask(() => { if (live) void update(); });
+    else void update();
     return () => { live = false; clearTimeout(timer); };
   }, [feed, key, viewedOrg, listKey, windowKey, reload, failedRead, recover, input.watchGroupList]);
 
@@ -619,9 +633,16 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     const resolve = async () => {
       if (!recover || !state.ticket || state.recovery === 'unpaired') return feed.resolveRef(ref);
       const [, conversationId, blockId] = ref.slice('mobe://'.length).split('/');
+      const group = conversationId.startsWith('g.');
+      if (group) {
+        const local = await feed.resolveRef(ref);
+        if (local.status !== 'error' || !['CONVERSATION_NOT_FOUND', 'BLOCK_NOT_FOUND'].includes(local.code ?? '')) return local;
+      }
       const page = await recover({ conversationId, blockId, ticket: state.ticket, org: viewedOrg ?? undefined });
       if (page.status !== 'ok') return page;
-      const item = page.value.items.find(row => row.ref === ref);
+      if (page.value.ticket !== state.ticket) return { status: 'error' as const, code: null };
+      const item = page.value.items.find(row => row.ref === ref && row.conversationId === conversationId && row.blockId === blockId
+        && (!group || (row.remoteOnly && !isGroupProjection(row))));
       if (item) return { status: 'ok' as const, value: item };
       return { status: 'error' as const, code: page.value.state === 'complete' ? 'BLOCK_NOT_FOUND' : null };
     };

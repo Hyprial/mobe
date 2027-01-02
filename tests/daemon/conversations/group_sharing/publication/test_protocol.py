@@ -95,7 +95,7 @@ def test_history_alone_cannot_renew_publication_and_failed_probes_back_off(share
     assert card(shared)['published']
     attempts = []
     real = shared.receiver.channel.send
-    monkeypatch.setattr(shared.receiver.channel, 'send', lambda *args: attempts.append(clock[0]))
+    monkeypatch.setattr(shared.receiver.channel, 'send', lambda *args, **kwargs: attempts.append(clock[0]))
     for offset in (19, 20, 21, 24, 25, 59, 60):
         clock[0] = 200 + offset
         shared.receiver.sync()
@@ -131,6 +131,15 @@ def test_result_must_be_for_this_request_and_within_five_seconds(shared, monkeyp
 
     monkeypatch.setattr(shared.bus, 'query', slow)
     assert not client.send(shared.route, shared.cid, 'snapshot-v2', data)
+
+    def late(*args, **kwargs):
+        assert kwargs['timeout'] == 1.5
+        result = original(*args, **kwargs)
+        clock[0] += 1.5
+        return result
+
+    monkeypatch.setattr(shared.bus, 'query', late)
+    assert not client.send(shared.route, shared.cid, 'snapshot-v2', data, timeout=1.5)
 
 
 def test_reply_limit_covers_envelope_and_rejects_duplicate_json_fields(shared, monkeypatch):
@@ -254,7 +263,7 @@ def test_pruning_and_expiry_preserve_the_revision_until_a_new_admission(shared, 
         shared.source.sent.clear()
         shared.source.sync()
         with monkeypatch.context() as patch:
-            patch.setattr(receiver.channel, "send", lambda *args: old)
+            patch.setattr(receiver.channel, "send", lambda *args, **kwargs: old)
             receiver.sync()
         assert not card(shared)["published"] and eligible(shared)[0] is None
         shared.source.sent.clear()
@@ -282,16 +291,16 @@ def test_slow_publication_probes_yield_to_history_and_rotate_across_groups(share
         receiver.views[cid] = clock[0], route, read
         receiver.publications.received(cid, route, read)
 
-    def timeout(route, cid, action, body):
+    def delayed(route, cid, action, body, *, timeout):
         assert action == "snapshot-v2"
         events.append(cid)
-        clock[0] += 5
+        clock[0] += timeout
 
     def owned():
         events.append("local")
         return original()
 
-    monkeypatch.setattr(receiver.channel, "send", timeout)
+    monkeypatch.setattr(receiver.channel, "send", delayed)
     monkeypatch.setattr(receiver, "local", owned)
     for _ in range(3):
         receiver.sync()
@@ -329,11 +338,11 @@ def test_a_healthy_reader_stays_current_with_many_timing_out_peers(shared, monke
     slow = {f"slow-{i}" for i in range(13)}
     attempted = set()
 
-    def send(route, cid, action, body):
+    def send(route, cid, action, body, *, timeout):
         if cid == shared.cid:
-            return original(route, cid, action, body)
+            return original(route, cid, action, body, timeout=timeout)
         attempted.add(cid)
-        clock[0] += 5
+        clock[0] += timeout
         return None
 
     monkeypatch.setattr(receiver.channel, "send", send)
@@ -345,3 +354,40 @@ def test_a_healthy_reader_stays_current_with_many_timing_out_peers(shared, monke
         assert card(shared)["published"]
         clock[0] += 1
     assert attempted == slow
+
+
+def test_renewal_of_many_previously_healthy_peers_cannot_starve_the_healthy_reader(shared, monkeypatch):
+    clock = [100.0]
+    timer = SimpleNamespace(monotonic=lambda: clock[0])
+    monkeypatch.setattr(exchange, 'time', timer)
+    monkeypatch.setattr(sync, 'time', timer)
+    monkeypatch.setattr(sync.store, 'blocked', lambda app, cid, join: False)
+    change(shared, True)
+    receiver = shared.receiver
+    publications = receiver.publications
+    _, route, read = receiver.views[shared.cid]
+    healthy = publications.by_group[shared.cid][GUEST]
+    slow = {f'slow-{index}' for index in range(13)}
+    for cid in slow:
+        publications.by_group[cid] = {GUEST: replace(healthy, confirmed=99.0)}
+    requested = set()
+    original = receiver.channel.send
+
+    def delayed(route, cid, action, body, *, timeout=5.0):
+        if cid == shared.cid:
+            return original(route, cid, action, body)
+        requested.add(cid)
+        clock[0] += timeout
+        return False
+
+    monkeypatch.setattr(receiver.channel, 'send', delayed)
+    clock[0] = 120.0
+    while clock[0] < 185:
+        for cid in slow | {shared.cid}:
+            receiver.views[cid] = clock[0], route, read
+            publications.received(cid, route, read)
+        receiver.sync()
+        assert card(shared)['published']
+        clock[0] += 5
+    assert requested == slow
+    assert healthy.confirmed > 150

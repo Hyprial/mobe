@@ -151,7 +151,7 @@ def test_reconnect_does_not_forget_an_acknowledged_withdrawal(shared, monkeypatc
     receiver._peer_online(SimpleNamespace(actor=shared.route.peer["deviceId"], generation=2, sequence=1))
     shared.source.sent.clear()
     shared.source.sync()
-    monkeypatch.setattr(receiver.channel, "send", lambda *args: old)
+    monkeypatch.setattr(receiver.channel, "send", lambda *args, **kwargs: old)
     receiver.sync()
     assert not card(shared)["published"]
     assert eligible(shared)[0] is None
@@ -215,8 +215,8 @@ def test_a_missing_directory_revokes_an_inflight_confirmation_and_preserves_hist
     directory = shared.guest._conversation_placement
     original = receiver.channel.send
 
-    def interrupt(*args):
-        response = original(*args)
+    def interrupt(*args, **kwargs):
+        response = original(*args, **kwargs)
         with monkeypatch.context() as patch:
             patch.setattr(directory, "org_spaces", lambda: {})
             assert card(shared)["message"] == "original" and not card(shared)["published"]
