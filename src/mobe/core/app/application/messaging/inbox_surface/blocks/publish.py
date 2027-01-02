@@ -283,13 +283,13 @@ def publish_block(
             ):
                 raise not_authorized("only the author, publisher or owner may unpublish this block")
             if not currently_published:
-                outcome[0] = (None, live_state, live_entries)
+                outcome[0] = (current, live_state, live_entries)
                 return
             record = BlockPublish(block_id, False, None, None, updated_at_ms)
             wire = record.to_wire()
             require_overlay_size(wire)
             values[publish_key(block_id)] = wire
-            outcome[0] = (None, live_state, live_entries)
+            outcome[0] = (record, live_state, live_entries)
 
         return apply_publish
 
