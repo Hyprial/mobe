@@ -119,17 +119,20 @@ async function reopenFeed({ page, post, parent, answer, link }, absent) {
     await openList(page);
     const feed = feedPage(page);
     await feed.waitFor();
-    await waitFor(async () => {
+    const confirmed = async () => {
       await clear();
       if (pending || !state) return false;
-      if (state === 'list') return feed.locator('.feed-list').isVisible();
-      if (state === 'local') return feed.getByRole('status').getByText('当前仅显示本机动态。', { exact: true }).isVisible();
-      return feed.getByText(/^(暂无动态|还没有动态。)$/).isVisible();
-    }, 'a matching complete feed or local-only view after removal');
+      const request = latestList;
+      const content = state === 'list' ? feed.locator('.feed-list')
+        : state === 'local' ? feed.getByRole('status').getByText('当前仅显示本机动态。', { exact: true })
+          : feed.getByText(/^(暂无动态|还没有动态。)$/);
+      return await content.isVisible() && request === latestList && !pending && Boolean(state);
+    };
+    await waitFor(confirmed, 'a matching complete feed or local-only view after removal');
     await absent();
     if (mode === 'link') await follow(page, post, link, false);
     await absent();
-    await waitFor(() => pending === 0, 'post-removal requests to settle');
+    await waitFor(confirmed, 'the latest complete feed after checking the removed post');
     await clear();
     if (incomplete) throw new Error('Unconfirmed response after removal');
   } finally {

@@ -174,7 +174,7 @@ class PublicationSync:
         return reader in dict(self.allowed(cid, view) or ()) and self._placed(cid, view)
 
     def sync(self):
-        """Share two five-second rounds among due renewals. Retries get the full timeout."""
+        """Share the remaining lease among due renewals, reserving a round for history."""
         exchange = self.exchange
         views = exchange.current()
         keys = sorted((cid, reader) for cid, view in views.items() for reader, _ in view[2].projected_joins or ())
@@ -189,7 +189,10 @@ class PublicationSync:
                         renewals[cid, reader] = item.confirmed
         ordered = keys[start:] + keys[:start]
         ordered.sort(key=lambda key: renewals.get(key, now))
-        renewal_timeout = min(5.0, max(0.1, 10.0 / max(1, len(renewals))))
+        renewal_timeout = 5.0
+        if renewals:
+            remaining = min(renewals.values()) + 60 - deadline
+            renewal_timeout = min(5.0, max(0.1, remaining / len(renewals)))
         for cid, reader in ordered:
             if exchange.stop.is_set() or time.monotonic() >= deadline:
                 if (cid, reader) in renewals:
@@ -239,7 +242,7 @@ class PublicationSync:
         exchange = self.exchange
         with exchange.lock:
             view = exchange.views.get(cid)
-            if not view or view[2].entries is not read.entries:
+            if not view or view[2].entries is not read.entries or time.monotonic() - view[0] >= 60:
                 return None
             item = self.by_group.get(cid, {}).get(reader)
             if item is None or (item.confirmed is None and not item.querying):

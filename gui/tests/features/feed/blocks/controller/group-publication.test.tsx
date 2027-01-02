@@ -345,16 +345,122 @@ for (const scenario of ['syncing', 'invalidated']) {
   });
 }
 
-it('honours a revoked group link even when an earlier recovery ticket contains the same post', async () => {
+for (const route of ['sixth-page', 'outside-window']) {
+  it(`revalidates an open ${route} group post while the paired device is syncing`, async () => {
+    vi.useFakeTimers();
+    try {
+      let syncing = false;
+      let removed = false;
+      const view = await renderFeed({ selection, wrap: base => {
+        const rows = async () => {
+          const page = await base.list({ list: 'all' });
+          if (page.status !== 'ok') throw new Error('group fixture');
+          const post = page.value.items[0];
+          const other = Array.from({ length: 110 }, (_, i) => ({ ...post, conversationId: `other-${i}` }));
+          return removed ? other : [...other, post];
+        };
+        return {
+          ...base,
+          list: async params => ({ status: 'ok', value: windowOf(await rows(), params) }),
+          get: async () => removed ? { status: 'error', code: 'CONVERSATION_NOT_MEMBER' }
+            : { status: 'ok', value: { item: (await rows())[110] } },
+          recover: async params => {
+            const all = await rows();
+            const items = params.blockId ? all.filter(row => row.conversationId === GROUP_ID) : all;
+            return { status: 'ok', value: { ...windowOf(items, params), ticket: syncing ? 'second' : 'first',
+              state: syncing ? 'syncing' : 'complete' } };
+          },
+        };
+      } }, { draftOwner: 'reader', route: route === 'outside-window' ? { block: RELEASE_BLOCK } : {} });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      if (route === 'sixth-page') {
+        for (let i = 0; i < 5; i++) {
+          await act(async () => { view.current().actions.onLoadMore?.(); await vi.advanceTimersByTimeAsync(1); });
+        }
+      }
+      act(() => {
+        view.current().actions.onShare?.(RELEASE_KEY);
+        view.current().actions.onToggleReplies?.(RELEASE_KEY);
+      });
+      expect(view.current().model.shareDialog?.link).toBe(RELEASE_REF);
+      syncing = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+      expect(view.current().model.recovery).toBe('syncing');
+      expect(view.current().model.shareDialog?.link).toBe(RELEASE_REF);
+      expect(view.current().model.cards.find(row => row.blockKey === RELEASE_KEY)?.replies?.status).toBe('ready');
+      removed = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+      expect(view.current().model.cards.some(row => row.blockKey === RELEASE_KEY)).toBe(false);
+      expect(view.current().model.shareDialog).toBeNull();
+      view.hook.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+}
+
+it('clears the open post, pending replies and share as soon as a pasted group link is refused', async () => {
   const resolveRef = vi.fn().mockResolvedValue({ status: 'error', code: 'CONVERSATION_NOT_MEMBER' });
-  const view = await renderFeed({ wrap: base => ({ ...base, resolveRef }) }, { draftOwner: 'reader', route: { shareLink: RELEASE_REF } });
+  const replies = holdBack();
+  const refresh = holdBack();
+  const reads: (string | undefined)[] = [];
+  const view = await renderFeed({ selection, wrap: base => ({
+    ...base,
+    resolveRef,
+    replies: async request => { await replies.gate; return base.replies(request); },
+    recover: async params => {
+      reads.push(params.blockId);
+      const page = await base.list({ list: 'all' });
+      if (page.status !== 'ok') return page;
+      if (reads.length > 1) await refresh.gate;
+      const items = reads.length === 1 ? page.value.items : [];
+      return { status: 'ok', value: { items, ticket: String(reads.length), state: 'complete', total: items.length, nextCursor: null } };
+    },
+  }) }, { draftOwner: 'reader' });
+  await view.settled();
+  act(() => {
+    view.current().actions.onToggleReplies?.(RELEASE_KEY);
+    view.current().actions.onShare?.(RELEASE_KEY);
+  });
+  expect(view.current().model.shareDialog?.link).toBe(RELEASE_REF);
+  expect(view.current().model.cards[0].replies?.status).toBe('loading');
+  view.rerender({ route: { shareLink: RELEASE_REF } });
   await waitFor(() => expect(view.effects.navigate).toHaveBeenCalled());
-  expect(resolveRef).toHaveBeenCalledWith(RELEASE_REF);
+  expect(view.current().model.shareDialog).toBeNull();
+  expect(view.current().model.cards).toHaveLength(0);
+  await replies.open();
+  await refresh.open();
+  expect(view.current().model.cards).toHaveLength(0);
+  expect(resolveRef).toHaveBeenCalledExactlyOnceWith(RELEASE_REF);
   expect(view.effects.navigate).toHaveBeenCalledWith({ page: 'feed' });
   expect(view.effects.toast).toHaveBeenCalledWith('原动态已不存在或你无权查看。');
-  expect(view.calls.filter(c => c.method === 'feed.blocks.recover')).toHaveLength(1);
+  expect(reads).toEqual([undefined, undefined]);
   view.hook.unmount();
 });
+
+for (const route of [{ shareLink: RELEASE_REF }, { block: RELEASE_BLOCK }]) {
+  it(`follows a replacement device ticket when another window refreshes ${Object.keys(route)[0]}`, async () => {
+    const requests: (string | undefined)[] = [];
+    const view = await renderFeed({ wrap: base => ({
+      ...base,
+      resolveRef: async () => ({ status: 'error', code: 'CONVERSATION_NOT_FOUND' }),
+      recover: async params => {
+        const result = await base.list({ list: 'all' });
+        if (result.status !== 'ok') return result;
+        requests.push(params.ticket);
+        const items = params.ticket === 'replacement'
+          ? result.value.items.filter(row => row.ref === RELEASE_REF).map(row => ({ ...row, remoteOnly: true })) : [];
+        return { status: 'ok', value: { items, total: items.length, nextCursor: null,
+          ticket: params.blockId ? 'replacement' : 'first', state: params.ticket === 'first' ? 'syncing' : 'complete' } };
+      },
+    }) }, { draftOwner: 'reader', route });
+    await waitFor(() => expect(requests).toEqual([undefined, 'first', 'replacement']));
+    if (route.shareLink) expect(view.effects.navigate).toHaveBeenCalledWith({ page: 'feed', block: RELEASE_BLOCK });
+    else expect(view.current().model.cards[0].blockKey).toBe(RELEASE_KEY);
+    expect(view.effects.toast).not.toHaveBeenCalled();
+    view.hook.unmount();
+  });
+}
 
 it('can still open a verified paired-only group when this device has no local conversation', async () => {
   const resolveRef = vi.fn().mockResolvedValue({ status: 'error', code: 'CONVERSATION_NOT_FOUND' });

@@ -524,26 +524,31 @@ class SharedLog(GroupLog):
         return tuple(sorted(set(super().groups()) | set(self.exchange.current())))
 
     def read_status(self, group_id):
-        read = super().read_status(group_id)
-        remote = self.exchange.current().get(group_id)
-        if remote and not read.pending and read.state.created_by is None:
-            from .leave import store
+        from .leave import store
 
+        read = super().read_status(group_id)
+        if read.pending or read.state.created_by is not None:
+            return read
+        for _ in range(2):
+            remote = self.exchange.current().get(group_id)
+            if remote is None:
+                return read
             stamp, _, view = remote
             try:
                 allowed = self.exchange.publications.allowed(group_id, remote)
-                if allowed is None:
-                    raise RecordUnavailable("group-route")
             except store.Unavailable as error:
                 raise RecordUnavailable("group-membership-store") from error
             except (StorageError, *FAILURES) as error:
                 raise RecordUnavailable("group-route") from error
             with self.exchange.lock:
                 if self.exchange.views.get(group_id) is not remote or time.monotonic() - stamp >= 60:
-                    return read
-            if allowed:
-                return view if allowed == view.projected_joins else replace(view, projected_joins=allowed)
-        return read
+                    continue
+            if allowed is None:
+                raise RecordUnavailable("group-route")
+            if not allowed:
+                return read
+            return view if allowed == view.projected_joins else replace(view, projected_joins=allowed)
+        raise RecordUnavailable("group-snapshot-replaced")
 
     def append(self, group_id, entries, *, feed_block_id=None, member_snapshot=None):
         remote = self.exchange.current().get(group_id)

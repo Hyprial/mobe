@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from mobe.core.app.application.messaging.inbox_surface.groups.remote import channel, exchange
 from mobe.core.app.application.messaging.inbox_surface.groups.remote.publication import projection, sync
 from tests.daemon.conversations.group_sharing.publication.test_exchange import (
@@ -356,7 +358,8 @@ def test_a_healthy_reader_stays_current_with_many_timing_out_peers(shared, monke
     assert attempted == slow
 
 
-def test_renewal_of_many_previously_healthy_peers_cannot_starve_the_healthy_reader(shared, monkeypatch):
+@pytest.mark.parametrize(('before', 'latency'), [(13, 0.0), (8, 2.0)])
+def test_renewal_of_many_previously_healthy_peers_cannot_starve_the_healthy_reader(shared, monkeypatch, before, latency):
     clock = [100.0]
     timer = SimpleNamespace(monotonic=lambda: clock[0])
     monkeypatch.setattr(exchange, 'time', timer)
@@ -368,26 +371,31 @@ def test_renewal_of_many_previously_healthy_peers_cannot_starve_the_healthy_read
     _, route, read = receiver.views[shared.cid]
     healthy = publications.by_group[shared.cid][GUEST]
     slow = {f'slow-{index}' for index in range(13)}
-    for cid in slow:
-        publications.by_group[cid] = {GUEST: replace(healthy, confirmed=99.0)}
+    for index, cid in enumerate(sorted(slow)):
+        publications.by_group[cid] = {GUEST: replace(healthy, confirmed=99.0 if index < before else 100.5)}
     requested = set()
     original = receiver.channel.send
 
     def delayed(route, cid, action, body, *, timeout=5.0):
         if cid == shared.cid:
-            return original(route, cid, action, body)
+            clock[0] += min(latency, timeout)
+            if timeout < latency:
+                return False
+            return original(route, cid, action, body, timeout=timeout)
         requested.add(cid)
         clock[0] += timeout
         return False
 
     monkeypatch.setattr(receiver.channel, 'send', delayed)
-    clock[0] = 120.0
+    clock[0] = 121.0
     while clock[0] < 185:
         for cid in slow | {shared.cid}:
             receiver.views[cid] = clock[0], route, read
             publications.received(cid, route, read)
+        receiver.changed.clear()
         receiver.sync()
         assert card(shared)['published']
-        clock[0] += 5
+        if not latency or not receiver.changed.is_set():
+            clock[0] += 5
     assert requested == slow
     assert healthy.confirmed > 150

@@ -29,6 +29,56 @@ def target(account):
     return {"conversationId": account.cid, "blockId": account.block}
 
 
+@pytest.mark.parametrize('during', ['allowed', 'for_reader'])
+def test_continuous_replacement_cannot_expose_a_stale_detail_or_retry_forever(account, monkeypatch, during):
+    change(account, True)
+    publications = account.receiver.publications
+    original = getattr(publications, during)
+    reads = []
+
+    def refresh(*args):
+        reads.append(during)
+        assert len(reads) <= 2
+        account.source.sent.clear()
+        account.source.sync()
+        return original(*args)
+
+    monkeypatch.setattr(publications, during, refresh)
+    error = _refused(lambda: call(account, 'get', **target(account)))
+    assert error.code == 'DAEMON_UNAVAILABLE'
+    assert reads == [during, during]
+
+
+@pytest.mark.parametrize('during', ['allowed', 'for_reader'])
+@pytest.mark.parametrize('update', ['refresh', 'withdraw', 'remove'])
+def test_a_new_snapshot_during_detail_reads_rechecks_the_current_admission(account, monkeypatch, during, update):
+    change(account, True)
+    assert card(account)['published']
+    publications = account.receiver.publications
+    original = getattr(publications, during)
+
+    def replace_snapshot(*args):
+        monkeypatch.setattr(publications, during, original)
+        if update == 'remove':
+            _remove(account)
+        elif update == 'withdraw':
+            change(account, False)
+        else:
+            account.source.sent.clear()
+            account.source.sync()
+        return original(*args)
+
+    monkeypatch.setattr(publications, during, replace_snapshot)
+    if update == 'refresh':
+        assert call(account, 'get', **target(account))['item']['message'] == 'original'
+        return
+    error = _refused(lambda: call(account, 'get', **target(account)))
+    if update == 'remove':
+        assert error.code == 'CONVERSATION_NOT_MEMBER' and error.data['reason'] == 'removed'
+    else:
+        assert error.code == 'BLOCK_NOT_FOUND'
+
+
 def test_group_reader_can_follow_a_post_and_only_mutate_personal_state(account):
     assert call(account, "list")["items"] == []
     change(account, True)

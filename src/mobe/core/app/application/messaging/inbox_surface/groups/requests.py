@@ -186,16 +186,18 @@ def _viewer_read(app: Any, log: GroupLog, cid: str, viewer: str | None, *, compl
 
     from .remote.removal import is_removed
 
+    publications = getattr(getattr(log, "exchange", None), "publications", None)
     try:
-        read, state = _existing_read(log, cid, complete=complete)
-        if not read.permits_reader(viewer):
-            raise _not_member(cid, reason=_removal_reason(app, read, viewer))
-        exchange = getattr(log, "exchange", None)
-        if read.projected_joins is not None and getattr(exchange, "publications", None) is not None:
-            read = exchange.publications.for_reader(cid, read, viewer)
-            if read is None:
-                raise _unavailable()
-        return read, state
+        for _ in range(2):
+            read, state = _existing_read(log, cid, complete=complete)
+            if not read.permits_reader(viewer):
+                raise _not_member(cid, reason=_removal_reason(app, read, viewer))
+            if read.projected_joins is None or publications is None:
+                return read, state
+            current = publications.for_reader(cid, read, viewer)
+            if current is not None:
+                return current, state
+        raise _unavailable()
     except DaemonRequestError as error:
         if error.code != ipc_errors.CONVERSATION_NOT_FOUND or viewer != owner_member_id(app):
             raise
