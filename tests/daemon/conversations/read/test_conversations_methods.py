@@ -176,6 +176,20 @@ def test_history_pages_a_one_thread_conversation_in_every_mode(golden_daemon, ca
     assert after["entries"] == [] and after["nextCursor"] is None
 
 
+@pytest.mark.parametrize("caller", [ALPHA, BETA])
+def test_direct_history_projects_visible_reply_parent(golden_daemon, caller) -> None:
+    daemon = golden_daemon()
+    cells = _traffic(daemon)
+    page = _history(daemon.app, _session(caller), conversationId=cells["ab1"], limit=50)
+    request, reply = page["entries"]
+    assert "replyTo" not in request
+    assert reply["replyTo"] == {
+        "messageId": request["messageId"],
+        "from": request["from"],
+        "excerpt": request["message"],
+    }
+
+
 def test_history_keeps_only_the_thread_of_a_shared_legacy_id(golden_daemon) -> None:
     daemon = golden_daemon()
     cells = _traffic(daemon)

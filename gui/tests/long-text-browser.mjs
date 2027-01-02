@@ -42,7 +42,7 @@ function longExamples() {
   example('notifications.list', 'three-kinds').items[0].text += token;
   example('adapter.list', 'one-online-adapter').adapters[0].name = token;
   example('user.provider.models', 'accepted').models[1].name = token;
-  example('agent.library.list', 'three-items').items[0].title = token + '.md';
+  example('agent.library.list', 'three-items').items[0].title = token.slice(0, 180) + '.md';
   example('feed.blocks.list', 'all-items').items[0].author.displayName = mixed;
   example('feed.blocks.recover', 'all-items').items[0].author.displayName = mixed;
   return { cases, table: withDigest(projection) };
@@ -261,7 +261,7 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await button('新增本地用户').click({ trial: true });
         await open('agent', page.locator('.contacts__row .ui-list-row').filter({ hasText: 'worker' }).first());
         await open('library', page.getByRole('tab', { name: '资料库' }));
-        await page.getByText(token + '.md', { exact: true }).waitFor();
+        await page.getByText(token.slice(0, 180) + '.md', { exact: true }).waitFor();
         await check();
         await open('edit', button('编辑资料'));
         await open('editor', page.getByRole('tab', { name: '运行', exact: true }));

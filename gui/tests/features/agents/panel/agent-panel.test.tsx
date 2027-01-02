@@ -8,15 +8,16 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { HttpTransport } from '../../../../src/client';
 import type { GeneratedClient } from '../../../../src/client/generated';
-import type { AgentCellGetResult, AgentDestroyPreviewResult } from '../../../../src/client/generated/types';
+import type { AgentCellGetResult, AgentDestroyPreviewResult, AgentLibraryListResult } from '../../../../src/client/generated/types';
 import { readTrialEntry } from '../../../../src/features/agents';
 import { agentsModule } from '../../../../src/app/routes/agents';
-import { connectContractMock, type Selection } from '../../../../src/dev/contract-mock/index';
+import { connectContractMock, contractExamples, type Selection } from '../../../../src/dev/contract-mock/index';
 import type { AgentDirectoryRow } from '../../../../src/features/agents/impl/api';
 import { AgentRequestError } from '../../../../src/features/agents/impl/api/agent-writes';
 import type { RuntimeActionHandler, RuntimeActionOutcome } from '../../../../src/features/agents/impl/api/contract-gateway';
 import { AgentPanelView } from '../../../../src/features/agents/impl/panel/AgentPanelView';
 import { PREVIEW_EXPIRED_TEXT } from '../../../../src/features/agents/impl/panel/DeleteAgentDialog';
+import { createLibraryPort } from '../../../../src/features/agents/impl/panel/library-api';
 import { relativeTime } from '../../../../src/features/agents/impl/panel/agent-panel-view-model';
 import {
   EMPTY_NAME_TEXT,
@@ -27,6 +28,8 @@ import {
 } from '../../../../src/features/agents/impl/panel/use-agent-panel-controller';
 import { createAgentPorts } from '../../../../src/features/agents/impl/ports/agent-ports';
 import { createTestAgentsApi } from '../../../unified-backend/agents-test-client';
+
+const validLibraryItem = (contractExamples('agent.library.list').find(row => row.kind === 'success')!.result as unknown as AgentLibraryListResult).items[0]!;
 
 function Panel(props: AgentPanelControllerInput) {
   const { model, actions, deleteDialog } = useAgentPanelController(props);
@@ -132,6 +135,110 @@ function preview(expiresAt: number, operationId = 'op-1'): AgentDestroyPreviewRe
 }
 
 describe('Agent panel against the Contract Mock', () => {
+  it('only shows an empty library after a complete empty page and opens the bound run settings', async () => {
+    const ports = await mockPanelPorts({ scenario: 'success' });
+    const onOpenMembers = vi.fn();
+    let finish!: () => void;
+    const library = vi.fn(() => new Promise<{ items: []; nextCursor: null }>((resolve) => {
+      finish = () => resolve({ items: [], nextCursor: null });
+    }));
+    mount({ ...ports, library }, { onOpenMembers });
+    fireEvent.click(await screen.findByRole('tab', { name: '资料库' }));
+    expect(screen.getByText('正在读取资料')).toBeTruthy();
+    expect(screen.queryByText('暂无资料')).toBeNull();
+    expect(screen.queryByRole('button', { name: '运行设置' })).toBeNull();
+    await act(async () => finish());
+    expect(screen.getByText('暂无资料')).toBeTruthy();
+    expect(screen.getByText('请在运行设置中选择资料库。')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '运行设置' }));
+    expect(onOpenMembers).toHaveBeenCalledTimes(1);
+    expect(library).toHaveBeenCalledWith('worker');
+    expect(library).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { nextCursor: null },
+    { items: null, nextCursor: null },
+    { items: [] },
+    { items: [], nextCursor: 'another-page' },
+    { items: [{ source: 'workspace', title: 'untrusted-title' }], nextCursor: null },
+    { items: [{ ...validLibraryItem, id: '' }], nextCursor: null },
+    { items: [{ ...validLibraryItem, title: '' }], nextCursor: null },
+    { items: [{ ...validLibraryItem, title: 'x'.repeat(201) }], nextCursor: null },
+    { items: [{ ...validLibraryItem, locator: '' }], nextCursor: null },
+    { items: [{ ...validLibraryItem, locator: 'x'.repeat(2049) }], nextCursor: null },
+  ])('does not report an empty or readable library on incomplete result %#', async (payload) => {
+    const { connection } = await connectContractMock({ scenario: 'success' });
+    const read = vi.spyOn(connection.client.agent.library, 'list').mockResolvedValue(payload as never);
+    mount(createAgentPorts(connection).panel, { onOpenMembers: vi.fn() });
+    fireEvent.click(await screen.findByRole('tab', { name: '资料库' }));
+    expect(screen.getByText('资料读取失败')).toBeTruthy();
+    expect(screen.getByText('资料库返回的信息不完整，请稍后重试。')).toBeTruthy();
+    expect(screen.queryByText('暂无资料')).toBeNull();
+    expect(screen.queryByText('untrusted-title')).toBeNull();
+    expect(screen.queryByRole('button', { name: '运行设置' })).toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('validates library title and locator limits by Unicode code points', async () => {
+    const { connection } = await connectContractMock({ scenario: 'success' });
+    const read = vi.spyOn(connection.client.agent.library, 'list');
+    const port = createLibraryPort(connection.client, connection.methodAccess)!;
+    for (const [field, limit] of [['title', 200], ['locator', 2048] ] as const) {
+      const accepted = { ...validLibraryItem, [field]: '😀'.repeat(limit) };
+      read.mockResolvedValueOnce({ items: [accepted], nextCursor: null } as never);
+      await expect(port('worker')).resolves.toEqual({ items: [accepted], nextCursor: null });
+      const rejected = { ...validLibraryItem, [field]: '😀'.repeat(limit + 1) };
+      read.mockResolvedValueOnce({ items: [rejected], nextCursor: null } as never);
+      await expect(port('worker')).rejects.toMatchObject({ code: 'AGENT_RESPONSE_INVALID' });
+    }
+  });
+
+  it('rechecks the same Agent on session switch without retaining the previous library', async () => {
+    const { connection } = await connectContractMock({ scenario: 'success' });
+    const read = vi.spyOn(connection.client.agent.library, 'list');
+    const ports = createAgentPorts(connection).panel;
+    const props = {
+      agentId: 'worker', ports, shell: fakeShell(), avatar: { look: null, image: null }, onDeleted: vi.fn(),
+    };
+    const { rerender } = render(<Panel {...props} sessionIdentity="first" />);
+    fireEvent.click(await screen.findByRole('tab', { name: '资料库' }));
+    expect(await screen.findByRole('list', { name: '资料库' })).toBeTruthy();
+    read.mockResolvedValueOnce({ items: [], nextCursor: null });
+    rerender(<Panel {...props} sessionIdentity="second" />);
+    expect(screen.queryByRole('list', { name: '资料库' })).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText('暂无资料')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '运行设置' })).toBeNull();
+  });
+
+  it('does not expose the previous session cell or run-settings action while the replacement cell is pending', async () => {
+    let finish!: (value: AgentCellGetResult) => void;
+    const pending = new Promise<AgentCellGetResult>((resolve) => { finish = resolve; });
+    const cellGet = vi.fn<NonNullable<AgentPanelPorts['cellGet']>>();
+    cellGet.mockResolvedValueOnce(cellResult()).mockReturnValueOnce(pending);
+    const ports: AgentPanelPorts = {
+      list: async () => [row('online')],
+      cellGet,
+      library: async () => ({ items: [], nextCursor: null }),
+    };
+    const onOpenMembers = vi.fn();
+    const props = { agentId: 'worker', ports, shell: fakeShell(), avatar: { look: null, image: null }, onOpenMembers };
+    const { rerender } = render(<Panel {...props} sessionIdentity="first" />);
+    fireEvent.click(await screen.findByRole('tab', { name: '资料库' }));
+    await screen.findByText('暂无资料');
+    fireEvent.click(screen.getByRole('button', { name: '运行设置' }));
+    expect(onOpenMembers).toHaveBeenCalledTimes(1);
+
+    rerender(<Panel {...props} sessionIdentity="second" />);
+    expect(screen.queryByRole('button', { name: '运行设置' })).toBeNull();
+    expect(onOpenMembers).toHaveBeenCalledTimes(1);
+    await act(async () => finish(cellResult()));
+    await screen.findByText('暂无资料');
+    fireEvent.click(screen.getByRole('button', { name: '运行设置' }));
+    expect(onOpenMembers).toHaveBeenCalledTimes(2);
+  });
+
   it('shows the settings rows and the library from the examples', async () => {
     const ports = await mockPanelPorts({ scenario: 'success' });
     mount(ports);
@@ -225,7 +332,7 @@ describe('Agent panel against the Contract Mock', () => {
       source: 'agent.library.list · METHOD_NOT_FOUND',
       autoDismiss: true,
     }));
-    expect(screen.queryByText('还没有资料')).toBeNull();
+    expect(screen.queryByText(/还没有资料|暂无资料/)).toBeNull();
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('button', { name: '删除 Agent' })).toBeNull();
     expect(screen.getByRole('button', { name: '编辑资料' })).toBeTruthy();

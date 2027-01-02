@@ -212,11 +212,47 @@ describe('agents route module in the shell', () => {
     await edit.findByRole('tab', { name: '运行' });
     expect(edit.getByRole('heading', { name: '编辑 worker' })).not.toHaveAttribute('tabindex');
     const methods = methodNames(invoke);
-    expect(methods.filter((method) => method === 'agent.cell.get')).toHaveLength(2);
+    expect(methods.filter((method) => method === 'agent.cell.get')).toHaveLength(3);
     const lists = methods.filter((method) => method === 'agent.list').length;
     expect(lists).toBeGreaterThanOrEqual(2);
     expect(lists).toBeLessThanOrEqual(4);
     expect(methods.filter((method) => /^(?:link|pac|secret|agent\.(?:links?|pac|provider|secret))\./.test(String(method)))).toEqual([]);
+  });
+
+  it('opens current run settings from a complete empty library without writing or rereading the library', async () => {
+    const invoke = vi.spyOn(HttpTransport.prototype, 'invoke');
+    const bootstrap = await connectContractMock({
+      scenario: 'success',
+      cases: { 'agent.library.list': 'no-items' },
+    });
+    render(<Harness
+      chat
+      capabilities={createConnectedGuiCapabilities(bootstrap.connection)}
+      path={[
+        { type: 'navigate', page: 'chat' },
+        { type: 'shell-panel', subject: { kind: 'agent', agentId: 'worker' } },
+      ]}
+    />);
+
+    const panel = within(await screen.findByRole('complementary', { name: 'worker' }));
+    await panel.findByRole('button', { name: '编辑资料' });
+    fireEvent.click(panel.getByRole('tab', { name: '资料库' }));
+    await panel.findByText('暂无资料');
+    expect(panel.getByText('请在运行设置中选择资料库。')).toBeVisible();
+    const cellReads = () => invoke.mock.calls.filter(([method]) => method === 'agent.cell.get');
+    const libraryReads = () => invoke.mock.calls.filter(([method]) => method === 'agent.library.list');
+    const workerCellReads = () => cellReads().filter(([, params]) => (params as { readonly name?: unknown }).name === 'worker');
+    expect(workerCellReads()).toHaveLength(2);
+    expect(libraryReads()).toHaveLength(2);
+
+    fireEvent.click(panel.getByRole('button', { name: '运行设置' }));
+    const edit = within(await screen.findByRole('region', { name: '编辑 worker' }));
+    expect(await edit.findByRole('tab', { name: '运行' })).toHaveAttribute('aria-selected', 'true');
+    expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker', tab: 'members' });
+    expect(workerCellReads()).toHaveLength(3);
+    expect(libraryReads()).toHaveLength(2);
+    expect(invoke.mock.calls.filter(([method]) => ['agent.cell.update', 'agent.start', 'adapter.start'].includes(String(method))))
+      .toHaveLength(0);
   });
 
   it('does not offer or send local management writes for a remote Agent absent from the local registry', async () => {

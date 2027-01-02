@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from collections.abc import Callable, Sequence
 import json
+from typing import Any
 
 from mobe.core.domain.messaging.inbox import (
     DeliveryStatus,
@@ -39,6 +41,8 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 
+HistoryRead = Callable[..., Sequence[Any]]
+
 
 def _query_entry(message: InboxMessage, *, kind: str) -> JsonObject:
     """One row of ``message.query``: the fields a person reads, text included."""
@@ -60,6 +64,50 @@ def _query_entry(message: InboxMessage, *, kind: str) -> JsonObject:
     }
     entry["origin"] = _visible_message_origin(body, message.sender)
     return entry
+
+
+def direct_reply_reference(message: Any, visible: dict[str, Any]) -> JsonObject | None:
+    """Project a direct reply only when its parent is in the visible history."""
+
+    try:
+        payload = json.loads(message.payload)
+    except (TypeError, ValueError, RecursionError):
+        return None
+    target = payload.get("replyTo") if isinstance(payload, dict) else None
+    if not isinstance(target, str) or not target:
+        return None
+    parent = visible.get(target)
+    if parent is None:
+        return None
+    try:
+        parent_payload = json.loads(parent.payload)
+    except (TypeError, ValueError, RecursionError):
+        parent_payload = {}
+    excerpt = parent_payload.get("message", "") if isinstance(parent_payload, dict) else ""
+    return {
+        "messageId": target,
+        "from": parent.sender,
+        "excerpt": excerpt[:120] if isinstance(excerpt, str) else "",
+    }
+
+
+def all_history_rows(read: HistoryRead, limit: int) -> tuple[Any, ...]:
+    """Collect conversation pages used to validate reply targets."""
+
+    rows: list[Any] = []
+    after: tuple[int, str] | None = None
+    while True:
+        batch = tuple(read(after=after, limit=limit))
+        if not batch:
+            break
+        rows.extend(batch)
+        if len(batch) < limit:
+            break
+        marker = (batch[-1].created_at_ms, batch[-1].message_id)
+        if marker == after:
+            break
+        after = marker
+    return tuple(rows)
 
 def _outbox_entry_json(item: OutboxItem) -> JsonObject:
     entry: JsonObject = {

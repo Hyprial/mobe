@@ -119,6 +119,7 @@ export interface AgentPanelActions {
   readonly onEdit?: () => void;
   readonly onToggle?: (on: boolean) => void;
   readonly onOpenMembers?: () => void;
+  readonly onOpenLibraryMembers?: () => void;
   readonly onOpenCredential?: () => void;
   readonly onOpenRecap?: () => void;
   readonly onRenameOpen?: () => void;

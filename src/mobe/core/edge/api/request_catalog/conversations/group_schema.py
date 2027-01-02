@@ -139,7 +139,8 @@ GROUP_HEAD = {
     "additionalProperties": False,
 }
 
-#: The properties only a group history entry carries (slice GC3).
+#: Optional history properties shared by group entries and visible direct
+#: replies. Group-only fields remain explicitly named below.
 GROUP_ENTRY_PROPERTIES = {
     "replyTo": {
         "type": "object",
@@ -153,7 +154,10 @@ GROUP_ENTRY_PROPERTIES = {
         },
         "required": ["messageId", "from", "excerpt"],
         "additionalProperties": False,
-        "description": "Group entries only: the group message this one answers.",
+        "description": (
+            "The visible message this entry answers. Direct and group entries "
+            "omit it when the parent is not readable."
+        ),
     },
     "mentions": {
         "type": "array",

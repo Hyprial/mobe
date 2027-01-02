@@ -73,6 +73,9 @@ export const STATE: CopyMap = {
   "features/chat-channels/impl/daemon-api/chat-send.ts": [
     "不支持向该目标发送，本次未发送。",
   ],
+  "features/chat/impl/chat-copy.ts": [
+    "原服务不可用，请核对账号和组织。",
+  ],
   "features/org/impl/domain/copy.ts": [
     "组织服务暂时不可用。",
   ],

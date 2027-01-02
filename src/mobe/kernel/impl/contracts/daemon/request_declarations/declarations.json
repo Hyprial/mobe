@@ -46252,7 +46252,7 @@
         },
         "replyTo": {
          "additionalProperties": false,
-         "description": "Group entries only: the group message this one answers.",
+         "description": "The visible message this entry answers. Direct and group entries omit it when the parent is not readable.",
          "properties": {
           "excerpt": {
            "description": "The first 120 characters of the replied message.",

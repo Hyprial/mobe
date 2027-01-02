@@ -25,6 +25,8 @@ import {
   type ChatActions,
   type ChatSubjectModel,
 } from '../../../src/features/chat';
+import { MessageList } from '../../../src/features/chat/impl/message/MessageList';
+import type { ChatItem } from '../../../src/features/chat/impl/message/message-view-model';
 import {
   createChatSendApi,
   type ChatSendParams,
@@ -166,6 +168,25 @@ function open(capabilities: GuiCapabilities, route: { conversationId?: string; t
 }
 
 describe('target entry into the connected chat', () => {
+  it('keeps a pending quote location through a refresh before the older page starts', async () => {
+    const older = vi.fn();
+    const item = (id: string): ChatItem => ({
+      kind: 'message', id, author: 'other', authorId: WORKER_ID, authorName: 'Worker', showAuthor: false,
+      text: id, segments: [{ kind: 'text', text: id }], mentions: [], quote: null, delivery: null,
+      bodyNotRecorded: false, replyLabel: `回复：${id}`,
+    });
+    const base = {
+      topic: 'Worker', scope: 'direct', items: [item('latest')], canLoadOlder: true, historyNotice: null,
+      onLoadOlder: older, onOpenReference: vi.fn(), recapActions: {}, focusMessageId: 'target', focusRequest: {},
+    } as const;
+    const view = render(<MessageList {...base} loadingOlder={false} />);
+    await waitFor(() => expect(older).toHaveBeenCalledTimes(1));
+    view.rerender(<MessageList {...base} loadingOlder={false} />);
+    view.rerender(<MessageList {...base} loadingOlder items={[item('old'), item('target'), item('latest')]} />);
+    await waitFor(() => expect(view.container.querySelector('[data-message-id="target"]'))
+      .toHaveClass('chat-message--highlight'));
+  });
+
   it('opens only a verified Agent, preserves its draft, and never sends the trial', async () => {
     const { capabilities, calls } = world();
     const view = renderHook(() => useSharedConnectedChat(capabilities));

@@ -840,7 +840,8 @@ export class ConnectedChatController {
           messages: mergeMessages(this.snapshot.entries[targetId].messages, page.entries, targetId, this.reader),
         }) : undefined,
         replace: ({ pages, progress }) => this.entry(targetId, {
-          ...progress, historyStatus: 'ready', historyError: undefined, historyRevoked: undefined,
+          ...progress, loadingMore: this.snapshot.entries[targetId].loadingMore === true,
+          historyStatus: 'ready', historyError: undefined, historyRevoked: undefined,
           messages: mergeMessages(this.snapshot.entries[targetId].messages.filter(row => row.delivery === 'sent'),
             pages.flatMap(page => page.entries), targetId, this.reader),
         }),

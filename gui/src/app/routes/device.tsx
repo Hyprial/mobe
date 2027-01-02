@@ -194,7 +194,7 @@ function DeviceOverview({ ctx, ports, route }: { readonly ctx: Ctx; readonly por
 }
 
 function ServicePage({ ctx, ports, route }: { ctx: Ctx; ports: DevicePorts; route: DeviceRoute }) {
-  const controller = useServicesController(ports.services, ctx.shell.currentOrgId);
+  const controller = useServicesController(ports.services, ctx.shell.currentOrgId, ctx.state.sessionIdentity);
   return <ServicesView {...controller} currentOrgId={ctx.shell.currentOrgId} providers={ports.providers}
     onBack={route.returnToProviders && ports.providers ? () => ctx.shell.navigate(deviceRoute(null, 'provider-keys')) : undefined} />;
 }

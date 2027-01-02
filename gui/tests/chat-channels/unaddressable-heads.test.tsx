@@ -11,7 +11,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { ChatView, ConnectedRecents, useChatController, type ConversationPorts } from '../../src/features/chat';
 import { directNames, targetOf } from '../../src/features/chat-channels/impl/direct-targets';
-import { ConnectedChatController, createChatSendApi, type ChatSendApi, type MessageReadApi } from '../../src/features/chat-channels';
+import { ConnectedChatController, createChatSendApi, type ChatSendApi, type ConnectedChatPort, type MessageReadApi } from '../../src/features/chat-channels';
 import type { HostLinkPort } from '../../src/features/settings';
 import type { GuiRoute } from '../../src/state/routes';
 
@@ -339,6 +339,19 @@ describe('direct heads the connection cannot address (#1487)', () => {
     await open(/^未知 Agent/);
     expect(await screen.findByText('history of c.gone')).toBeVisible();
     expect(screen.getByText('这个 Agent 已不在目录中，只能查看。')).toBeVisible();
+    expect(screen.getByText('原服务不可用，请核对账号和组织。')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+  });
+
+  it('rechecks the original agent when the same conversation reconnects', async () => {
+    let agents: Awaited<ReturnType<NonNullable<ConnectedChatPort['targets']>>> = [worker];
+    const targets: NonNullable<ConnectedChatPort['targets']> = vi.fn(async (kind) => kind === 'agent' ? agents : []);
+    render(<ChatShell caps={{ ...capabilities(false), chatTargets: targets }} />);
+    await open(/worker-name/);
+    expect(await screen.findByText('history of c.worker')).toBeVisible();
+    agents = [];
+    fireEvent(window, new Event('online'));
+    await waitFor(() => expect(screen.getByText('原服务不可用，请核对账号和组织。')).toBeVisible());
     expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
   });
 

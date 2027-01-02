@@ -128,10 +128,16 @@ function SettingsBody({ model, actions, orgSections }: Pick<AgentPanelViewProps,
   );
 }
 
-function LibraryBody({ library }: { readonly library: NonNullable<AgentPanelViewModel['library']> }) {
+function LibraryBody({ library, onOpenMembers }: {
+  readonly library: NonNullable<AgentPanelViewModel['library']>;
+  readonly onOpenMembers?: AgentPanelActions['onOpenLibraryMembers'];
+}) {
   if (library.status === 'loading') return <LoadingState title="正在读取资料" />;
   if (library.status === 'error') return <ErrorState title="资料读取失败" message={library.message ?? ''} />;
-  if (library.status === 'empty') return <EmptyState title="还没有资料" />;
+  if (library.status === 'empty') {
+    const action = onOpenMembers ? { label: '运行设置', onClick: onOpenMembers } : undefined;
+    return <EmptyState title="暂无资料" description="请在运行设置中选择资料库。" action={action} />;
+  }
   return (
     <div className="agent-panel__library" role="list" aria-label="资料库">
       {library.items.map((item) => (
@@ -148,7 +154,9 @@ function Body({ model, actions, orgSections }: Pick<AgentPanelViewProps, 'model'
   if (model.status === 'error') return <ErrorState message={model.error ?? ''} retryable onRetry={actions.onRetry} />;
   if (model.status === 'unavailable') return <EmptyState title="这个会话读不到 Agent 列表" />;
   if (model.status === 'gone') return null;
-  if (model.tab === 'library' && model.library) return <LibraryBody library={model.library} />;
+  if (model.tab === 'library' && model.library) {
+    return <LibraryBody library={model.library} onOpenMembers={actions.onOpenLibraryMembers} />;
+  }
   return <SettingsBody model={model} actions={actions} orgSections={orgSections} />;
 }
 

@@ -1,11 +1,41 @@
 import type { ServiceGrantParams, ServiceGrantResult, ServiceGrantsResult } from '../../../../client/generated/types';
 import type { DeviceApisInput } from '../api/device-apis';
 import type { GrantRow, ServiceModel, ShareSelection } from './controller';
+import { inWindow } from './grant-window';
 
 type Grant = ServiceGrantResult['grant'];
 
-function active(grant: GrantRow) {
-  return grant.effective && (grant.expiresAtMs === null || grant.expiresAtMs > Date.now());
+type Received = ServiceGrantsResult['received'][number];
+
+function active(grant: Grant) {
+  return grant.effective === true && grant.revokedAtMs === null && inWindow(grant.expiresAtMs)
+    && !!grant.org && !!grant.grantor && !!grant.grantId && !!grant.service?.deviceId && !!grant.recipient;
+}
+
+function sameGrant(original: Grant, current: Grant | undefined) {
+  if (!current || !active(original) || !active(current)) return false;
+  const a = original.recipient;
+  const b = current.recipient;
+  const service = original.service;
+  const other = current.service;
+  return original.org === current.org && original.grantor === current.grantor && original.grantId === current.grantId
+    && original.grantedAtMs === current.grantedAtMs && original.updatedAtMs === current.updatedAtMs
+    && original.expiresAtMs === current.expiresAtMs
+    && (a === '@members' || b === '@members' ? a === b : a?.owner === b?.owner && a?.deviceId === b?.deviceId)
+    && service?.deviceId === other?.deviceId && service?.port === other?.port && service?.kind === other?.kind
+    && service?.name === other?.name && service?.protocol === other?.protocol;
+}
+
+export function receivedSource(page: ServiceGrantsResult | undefined, name: string) {
+  if (!name || !page || !complete(page)) return;
+  const candidates = page.received.filter(row => row.serviceName === name);
+  if (candidates.length === 1 && active(candidates[0])) return candidates[0];
+}
+
+export function grantedSource(page: ServiceGrantsResult | undefined, org: string, id: string) {
+  if (!page || !complete(page)) return;
+  const candidates = page.granted.filter(row => row.org === org && row.grantId === id);
+  if (candidates.length === 1 && active(candidates[0])) return candidates[0];
 }
 
 function displayGrant(row: Grant): GrantRow {
@@ -28,10 +58,6 @@ function matches(row: Grant, params: ServiceGrantParams, gateway: boolean) {
 
 function complete(rows: ServiceGrantsResult) {
   return !rows.unreadableOrgs.length && !rows.limitedGrantors.length;
-}
-
-export function hasReceived(model: ServiceModel, name: string) {
-  return !!name && model.received?.some(row => row.serviceName === name && active(row));
 }
 
 export function createServiceApi({ client, methodAccess }: DeviceApisInput, org: string | null) {
@@ -78,10 +104,31 @@ export function createServiceApi({ client, methodAccess }: DeviceApisInput, org:
       model.mappings = mappings.value.services.map(({ name, state, localPort, errorCode }) => ({ name, state, localPort, errorCode }));
     }
     if (access.status === 'fulfilled') {
+      model.grantsUnavailable = !complete(access.value);
+      const receivedNames = new Set(previous.receivedNames);
+      access.value.received.forEach(row => {
+        if (row.serviceName) receivedNames.add(row.serviceName);
+      });
+      model.receivedNames = receivedNames;
       model.granted = access.value.granted.map(displayGrant);
+      const nameCounts = new Map<string, number>();
+      access.value.received.forEach(row => {
+        if (row.serviceName) nameCounts.set(row.serviceName, (nameCounts.get(row.serviceName) ?? 0) + 1);
+      });
       model.received = access.value.received.map(row => ({
         ...displayGrant(row), serviceName: row.serviceName, connected: row.connected,
+        ...(model.grantsUnavailable
+          ? { actionReason: '授权列表未完整核实，不能连接或查看说明。' }
+          : row.serviceName === null
+          ? { actionReason: '服务名称未确认，不能连接或查看说明。' }
+          : nameCounts.get(row.serviceName) !== 1
+            ? { actionReason: '同名服务无法区分，不能连接或查看说明。' }
+            : !active(row)
+              ? { actionReason: '授权已失效，不能连接或查看说明。' }
+              : {}),
       }));
+    } else {
+      model.grantsUnavailable = true;
     }
     if (access.status === 'fulfilled' && model.received?.some(row => row.effective && !row.serviceName)) {
       model.notice = '部分服务尚未分配连接名称，请稍后刷新。';
@@ -97,9 +144,9 @@ export function createServiceApi({ client, methodAccess }: DeviceApisInput, org:
     };
   }
 
-  async function gatewayPort(signal: AbortSignal) {
+  async function gatewayPort(signal: AbortSignal, expiresAtMs: number | null) {
     const gateway = await discover(signal);
-    if (!gateway.ready || !gateway.port) return null;
+    if (!gateway.ready || !gateway.port || !inWindow(expiresAtMs)) return null;
     if (gateway.exposurePort !== null) return gateway.exposurePort;
     const params = { port: gateway.port };
     check(signal, 'network.expose', params);
@@ -113,9 +160,9 @@ export function createServiceApi({ client, methodAccess }: DeviceApisInput, org:
   async function share(signal: AbortSignal, selection: ShareSelection, ordinaryPort?: number) {
     const { device, expiresAtMs } = selection;
     if (!org || selection.org !== org || (device !== '@members' && !/^[^/\s]+\/[^/\s]+$/.test(device))
-      || (expiresAtMs !== null && (!Number.isSafeInteger(expiresAtMs) || expiresAtMs <= Date.now()))) return;
+      || !inWindow(expiresAtMs)) return;
     const gateway = ordinaryPort === undefined;
-    const port = ordinaryPort ?? await gatewayPort(signal);
+    const port = ordinaryPort ?? await gatewayPort(signal, expiresAtMs);
     if (!port) return;
     const ports = await exposures(signal);
     if (!ports.exposures.some(row => row.port === port && (gateway
@@ -124,6 +171,7 @@ export function createServiceApi({ client, methodAccess }: DeviceApisInput, org:
       org, device, expiresAtMs, port, name: gateway ? 'magpie' : 'service-' + port, protocol: gateway ? 'http' : 'tcp',
     };
     check(signal, 'service.grant', params);
+    if (!inWindow(expiresAtMs)) return;
     const { grant, updated } = await service.grant(params, { signal });
     return (after: Snapshot) => after.grantsReady && matches(grant, params, gateway)
       && after.grants?.granted.some(row => row.grantId === grant.grantId && row.grantor === grant.grantor
@@ -132,24 +180,34 @@ export function createServiceApi({ client, methodAccess }: DeviceApisInput, org:
       ? updated ? '已更新共享授权。' : '已共享服务。' : undefined;
   }
 
-  async function revoke(signal: AbortSignal, targetOrg: string, grantId: string) {
+  async function reviewRevoke(signal: AbortSignal, original: Grant) {
+    return sameGrant(original, grantedSource(await grants(signal), original.org, original.grantId));
+  }
+
+  async function revoke(signal: AbortSignal, original: Grant) {
+    if (!active(original) || !(await reviewRevoke(signal, original))) return;
+    const { org: targetOrg, grantId } = original;
     const params = { org: targetOrg, grantId };
     check(signal, 'service.revoke', params);
     const result = await service.revoke(params, { signal });
     return (after: Snapshot) => result.grantId === grantId && result.revoked && after.grantsReady
-      && !after.model.granted?.some(row => row.org === targetOrg && row.grantId === grantId && active(row))
+      && inWindow(original.expiresAtMs)
+      && !after.grants?.granted.some(row => row.org === targetOrg && row.grantId === grantId && row.revokedAtMs === null)
       ? '已撤销共享。' : undefined;
   }
 
-  async function connect(signal: AbortSignal, name: string) {
-    const current = await grants(signal);
-    if (!complete(current) || !current.received.some(row => row.serviceName === name && active(row))) return;
+  async function connect(signal: AbortSignal, original: Received) {
+    const name = original.serviceName;
+    if (!name || !sameGrant(original, receivedSource(await grants(signal), name))) return;
     check(signal, 'service.connect', { name });
     const result = await service.connect({ name }, { signal });
-    return (after: Snapshot) => result.service.name === name && result.service.state === 'listening'
-      && result.service.localPort && after.mappingsReady && after.grantsReady && hasReceived(after.model, name)
-      && after.model.mappings?.some(row => row.name === name && row.state === 'listening' && row.localPort === result.service.localPort)
-      ? '本地端口已开始监听。' : undefined;
+    return (after: Snapshot) => {
+      const bound = receivedSource(after.grants, name);
+      return bound?.connected && sameGrant(original, bound) && after.mappingsReady
+        && result.service.name === name && result.service.state === 'listening' && result.service.localPort
+        && after.model.mappings?.some(row => row.name === name && row.state === 'listening' && row.localPort === result.service.localPort)
+        ? '本地端口已开始监听。' : undefined;
+    };
   }
 
   async function disconnect(signal: AbortSignal, name: string) {
@@ -159,15 +217,23 @@ export function createServiceApi({ client, methodAccess }: DeviceApisInput, org:
       && !after.model.mappings?.some(row => row.name === name) ? '已断开连接。' : undefined;
   }
 
-  async function guide(signal: AbortSignal, name: string) {
+  async function guide(signal: AbortSignal, original: Received | string) {
+    const received = typeof original !== 'string';
+    const name = received ? original.serviceName : original;
+    if (!name || (received && !sameGrant(original, receivedSource(await grants(signal), name)))) return;
     check(signal, 'service.guide', { name });
     const { entry } = await service.guide({ name }, { signal });
     if (entry.name !== name) return;
-    return () => entry.localPort && Number.isSafeInteger(entry.localPort)
-      ? '连接服务后，使用分配的本地端口 ' + entry.localPort + '。' : '连接服务后，使用分配的本地端口。';
+    return (after: Snapshot) => {
+      if (received && !sameGrant(original, receivedSource(after.grants, name))) return;
+      if (!received && !after.mappingsReady) return;
+      if (!received && !after.model.mappings?.some(row => row.name === name)) return;
+      return entry.localPort && Number.isSafeInteger(entry.localPort)
+        ? '连接服务后，使用分配的本地端口 ' + entry.localPort + '。' : '连接服务后，使用分配的本地端口。';
+    };
   }
 
-  return { can, read, share, revoke, connect, disconnect, guide };
+  return { can, read, share, reviewRevoke, revoke, connect, disconnect, guide };
 }
 
 export type Snapshot = Awaited<ReturnType<ReturnType<typeof createServiceApi>['read']>>;

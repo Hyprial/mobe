@@ -84,13 +84,13 @@ from functools import partial
 from typing import Any
 
 from mobe.core.app.application.messaging.delivery.status_queries import (
+    HistoryRead,
+    all_history_rows,
+    direct_reply_reference,
     _query_entry,
 )
 from mobe.core.domain.messaging.inbox.envelope.rules import message_class_of
-from mobe.core.domain.messaging.inbox.history import (
-    HISTORY_PAGE_MAX,
-    HISTORY_READ_LIMIT_MAX,
-)
+from mobe.core.domain.messaging.inbox.history import HISTORY_PAGE_MAX, HISTORY_READ_LIMIT_MAX
 from mobe.core.edge.api.ipc.params import JsonObject, _required_string
 from mobe.kernel import (
     DaemonRequestError,
@@ -283,6 +283,8 @@ class _MessageHistoryMixin:
                 read = merged_read(recorded, read, batch=HISTORY_READ_LIMIT_MAX)
         from ..blocks import principal_for_address
 
+        visible = {row.message_id: row for row in all_history_rows(read, HISTORY_READ_LIMIT_MAX)}
+
         page = history_answer(
             params,
             read=read,
@@ -290,7 +292,10 @@ class _MessageHistoryMixin:
             conversation_id=cell_id,
             classed=True,
             project=receipts.project(partial(
-                _classed_entry, overlays=overlays, author_of=partial(principal_for_address, self),
+                _classed_entry,
+                overlays=overlays,
+                author_of=partial(principal_for_address, self),
+                reply_to_of=partial(direct_reply_reference, visible=visible),
             )),
         )
         receipts.apply()
@@ -372,9 +377,6 @@ class _MessageHistoryMixin:
         from ..blocks import publish_block
 
         return publish_block(self, dict(params), trusted_origin=_trusted_message_origin)
-
-
-HistoryRead = Callable[..., Sequence[Any]]
 
 
 def _list_kinds(value: object) -> tuple[str, ...] | None:
@@ -927,6 +929,7 @@ def _classed_entry(
     *,
     overlays: Any = None,
     author_of: Callable[[str], str | None] | None = None,
+    reply_to_of: Callable[[Any], JsonObject | None] | None = None,
 ) -> JsonObject:
     entry = {
         **_query_entry(message, kind="message"),
@@ -943,6 +946,8 @@ def _classed_entry(
     omitted = getattr(message, "body_omitted", None)
     if isinstance(omitted, str) and omitted:
         entry["bodyOmitted"] = omitted
+    if reply_to_of is not None and (reply_to := reply_to_of(message)) is not None:
+        entry["replyTo"] = reply_to
     expected_author = author_of(message.sender) if author_of is not None else entry.get("author")
     return apply_block_overlay(
         entry,

@@ -208,6 +208,41 @@ it('starts one conversation per agent: the first send adopts the default id and 
   ]);
 });
 
+it('keeps each direct reply attached to its authoritative question when replies arrive in reverse order', async () => {
+  const entries: Entry[] = [
+    message('question-length', DEFAULT, { message: '篇幅是多少？' }),
+    message('question-roles', DEFAULT, { message: '初稿怎样分工？' }),
+    message('reply-roles', DEFAULT, {
+      from: TARGET, to: OWNER, intent: 'reply', message: '编辑撰写，审阅复核。', createdAtMs: 3000,
+      replyTo: { messageId: 'question-roles', from: OWNER, excerpt: '初稿怎样分工？' },
+    }),
+    message('reply-length', DEFAULT, {
+      from: TARGET, to: OWNER, intent: 'reply', message: '三页正文。', createdAtMs: 4000,
+      replyTo: { messageId: 'question-length', from: OWNER, excerpt: '篇幅是多少？' },
+    }),
+    message('spoofed-reply', DEFAULT, {
+      from: TARGET, to: OWNER, intent: 'reply', message: '看起来像答复', createdAtMs: 5000,
+      replyTo: { messageId: 'question-length', from: 'user:other', excerpt: '篇幅是多少？' },
+    }),
+  ];
+  const controller = new ConnectedChatController({
+    targets: async () => [targetRow()], query: async () => [], identity: OWNER,
+    conversations: async () => ({ entries: [head(DEFAULT_DOCUMENT, DEFAULT, 5)], nextCursor: null }),
+    history: async () => ({ entries, nextCursor: null }),
+  });
+  await controller.start();
+  controller.select(TARGET);
+  await waitFor(() => expect(controller.getSnapshot().entries[TARGET]?.historyStatus).toBe('ready'));
+  const rows = controller.getSnapshot().entries[TARGET].messages;
+  expect(rows.find(row => row.id === 'reply-roles')?.replyTo).toEqual({
+    messageId: 'question-roles', authorName: '我', excerpt: '初稿怎样分工？',
+  });
+  expect(rows.find(row => row.id === 'reply-length')?.replyTo).toEqual({
+    messageId: 'question-length', authorName: '我', excerpt: '篇幅是多少？',
+  });
+  expect(rows.find(row => row.id === 'spoofed-reply')?.replyTo).toBeUndefined();
+});
+
 it('labels the bound user’s durable send as mine when the host identifies the reader by owner name', async () => {
   const subject = 'user:u.0b6f3c1e-1d2a-4c55-9f00-5a1e2d3c4b5a';
   const controller = new ConnectedChatController({
@@ -412,6 +447,19 @@ describe('ChatView renders the document', () => {
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByText('本次读取仅返回本地队列中的消息。')).toBeInTheDocument();
+  });
+
+  it('renders a direct answer quote from its verified question id', async () => {
+    openDoc([
+      message('question', DEFAULT, { message: '篇幅是多少？' }),
+      message('answer', DEFAULT, {
+        from: TARGET, to: OWNER, intent: 'reply', message: '三页正文。', createdAtMs: 2000,
+        replyTo: { messageId: 'question', from: OWNER, excerpt: '篇幅是多少？' },
+      }),
+    ], true);
+    const row = (await screen.findByText('三页正文。')).closest('[data-message-id]');
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByRole('button', { name: '查看原消息：我' })).toHaveAttribute('data-quote-id', 'question');
   });
 
   it('explains an unrecorded body on a system entry', async () => {

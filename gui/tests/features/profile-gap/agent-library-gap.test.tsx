@@ -102,14 +102,14 @@ describe('DEV-UI-05 Agent library control', () => {
       autoDismiss: true,
     })));
     expect(within(tabs).getByRole('tab', { name: '设置' }).getAttribute('aria-selected')).toBe('true');
-    expect(within(panel).queryByText('还没有资料')).toBeNull();
+    expect(within(panel).queryByText(/还没有资料|暂无资料/)).toBeNull();
     expect(within(panel).queryByRole('list', { name: '资料库' })).toBeNull();
 
     await act(async () => {
       fireEvent.keyDown(within(tabs).getByRole('tab', { name: '设置' }), { key: 'ArrowLeft' });
     });
     expect(within(tabs).getByRole('tab', { name: '设置' }).getAttribute('aria-selected')).toBe('true');
-    expect(within(panel).queryByText('还没有资料')).toBeNull();
+    expect(within(panel).queryByText(/还没有资料|暂无资料/)).toBeNull();
 
     const called = invoke.mock.calls.map(([method]) => String(method));
     expect(called).not.toContain('agent.library.list');
@@ -160,7 +160,7 @@ describe('DEV-UI-05 Agent library control', () => {
       text: '资料库暂不可用。',
       autoDismiss: true,
     }));
-    expect(screen.queryByText('还没有资料')).toBeNull();
+    expect(screen.queryByText(/还没有资料|暂无资料/)).toBeNull();
     expect(screen.queryByRole('list', { name: '资料库' })).toBeNull();
   });
 });

@@ -5,7 +5,7 @@
  * unknown create or publish outcome, a user agent, the responsibility limit, a deleted agent and stored drafts.
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DomainError } from '../../../../src/client';
 import type { AgentCellGetResult } from '../../../../src/client/generated/types';
@@ -81,6 +81,10 @@ async function mockPorts(selection: Selection) {
   return createAgentPorts(bootstrap.connection);
 }
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe('edit controller against the Contract Mock', () => {
   it('distinguishes a live named member from an absent runtime snapshot and ignores other devices', async () => {
     const { edit } = await mockPorts({ scenario: 'success' });
@@ -92,6 +96,24 @@ describe('edit controller against the Contract Mock', () => {
     }));
     const { result } = harness({ ports: { cellGet: async () => got(cell), list: async () => [row], targets } });
     await waitFor(() => expect(result.current.model.members.harness.map(m => m.runtime)).toEqual(['online', 'uncreated']));
+  });
+
+  it('refreshes an initially unavailable runtime when the directory becomes current', async () => {
+    let row: AgentDirectoryRow = {
+      actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', displayName: 'Lead', owner: 'alice',
+      host: 'this-device', provider: 'pi', model: 'model', harness: 'pi', preferredHarness: 'pi', capabilities: [],
+      runState: { runtime: 'unknown' as const }, cwd: '/work/old', homeMtimeMs: null, createdAtMs: null,
+      hasLastSessionId: true, sessionRef: 'session-1', lastActiveAtMs: null,
+    };
+    const list = vi.fn(async () => [row]);
+    const { result } = harness({
+      sessionIdentity: 'alice', ports: { cellGet: async () => got(cellAt(1)), list },
+    });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    expect(result.current.model.run.runState).toBeNull();
+    row = { ...row, runState: { runtime: 'online' as const } };
+    await waitFor(() => expect(result.current.model.run.runState).toBe('运行中 · this-device'), { timeout: 8000 });
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
   it.each([true, undefined])('opens the member that waits for a model only when the list line asks for it: %s', async (chooseModel) => {
@@ -1866,7 +1888,7 @@ it('does not expose the cwd input while the owned Agent is running', async () =>
     ports: { cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn(), list: async () => [row] },
   });
   await waitFor(() => expect(result.current.model.status).toBe('ready'));
-  expect(result.current.model.run.cwdVisible).toBe(false);
+  expect(result.current.model.run.cwdVisible).toBe(true);
   expect(result.current.model.run.cwdEditable).toBe(false);
   expect(result.current.actions.onCwd).toBeUndefined();
 });

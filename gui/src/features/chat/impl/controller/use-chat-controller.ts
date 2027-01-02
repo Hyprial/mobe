@@ -87,6 +87,7 @@ import { useWaitingMembers } from '../members/use-waiting-members';
 import type { WaitingAgent } from '../../../agents';
 import { useMemberChangeRefresh } from '../members/use-member-change-refresh';
 import { useMainAgentChat, type MainAgentChat } from '../main-agent/use-main-agent-chat';
+import { CHAT_ORIGINAL_SERVICE_UNAVAILABLE } from '../chat-copy';
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
 
@@ -245,17 +246,32 @@ function useChatProjection({
     [route.conversationId, foundId, route.targetUri, recipient, draftId]);
   const recentMember = capabilities.chatTargets && !capabilities.hostLink && isCanonicalUserUri(listed)
     ? listed : undefined;
-  const checkTarget = recentMember ?? (draftId ? undefined : agent);
+  const listedAgent = listed?.startsWith('agent:') ? listed : undefined;
+  const checkTarget = recentMember ?? (draftId ? undefined : agent ?? listedAgent);
   const attempted = useRef<string | null>(null);
   useEffect(() => {
     if (!checkTarget) {
       attempted.current = null;
       return;
     }
-    if (!controller || state.status !== 'ready' || attempted.current === checkTarget || state.targetRefresh?.status === 'loading') return;
-    attempted.current = checkTarget;
-    if (!state.targets.some(row => row.id === checkTarget)) void controller.refreshTargets();
-  }, [controller, checkTarget, state.status, state.targetRefresh, state.targets]);
+    if (!controller || state.status !== 'ready' || state.targetRefresh?.status === 'loading') return;
+    const routeKey = chatRouteKey(ref);
+    const attemptKey = `${checkTarget}:${routeKey}`;
+    if (attempted.current === attemptKey) return;
+    attempted.current = attemptKey;
+    if (!state.targets.some(row => row.id === checkTarget) || checkTarget.startsWith('agent:')) {
+      void controller.refreshTargets();
+    }
+  }, [controller, checkTarget, ref, state.status, state.targetRefresh, state.targets]);
+  useEffect(() => {
+    if (!controller || !checkTarget?.startsWith('agent:')) return undefined;
+    const recheck = () => {
+      attempted.current = null;
+      void controller.refreshTargets();
+    };
+    window.addEventListener('online', recheck);
+    return () => window.removeEventListener('online', recheck);
+  }, [controller, checkTarget]);
   const listRead = state.status === 'ready' && !state.groupsUnknown;
   const routedGroupId = route.conversationId && (groupState.entries[route.conversationId]
     || (groupController && listRead && route.conversationId.startsWith('g.'))) ? route.conversationId : null;
@@ -441,7 +457,12 @@ function useChatProjection({
   const unaddressable = capabilities.chatTargets !== undefined && directSelected && state.status === 'ready'
     ? directReadonlyReason(directSelected, state.targets, state.listing, capabilities.hostLink !== undefined)
     : null;
+  const serviceUnavailableNotice = directSelected?.startsWith('agent:')
+    && directEntry?.conversationId
+    && unaddressable === '这个 Agent 已不在目录中，只能查看。'
+    ? CHAT_ORIGINAL_SERVICE_UNAVAILABLE : null;
   const sendable = !directEntry?.historyRevoked && capabilities.chatSend !== undefined && trusted && unaddressable === null
+    && serviceUnavailableNotice === null
     && (capabilities.chatTargets !== undefined
       || Boolean(verified.row && verified.row.uri === directSelected)
       || (selection.kind === 'session' && confirmed && isCanonicalAgentUri(selection.peer)));
@@ -612,6 +633,7 @@ function useChatProjection({
     notice: !controller
       ? '当前连接不能读取对话。'
       : ([state.recoveryPending ? null : (duplicateFailure ? state.notice : directEntry?.notice ?? state.notice),
+        serviceUnavailableNotice,
         opening ? undefined : verified.error, state.directoryNotice,
         capabilities.chatDrafts?.store.notice].filter(Boolean).join(' ') || null),
     recovery: state.recoveryPending
