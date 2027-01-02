@@ -219,26 +219,42 @@ class Installations:
             raise PermissionError("Invalid installation clock")
         return observed, invalid_through
 
+    @staticmethod
+    def _save_clock(db, observed, invalid_through):
+        update = db.execute("UPDATE installation_clock SET observed=?, invalid_through=? WHERE id=1",
+                            (observed, invalid_through))
+        if update.rowcount != 1:
+            raise sqlite3.OperationalError("Cannot record installation clock")
+
     @classmethod
-    def _time(cls, db, *, before_write=False):
-        """Commit a new observation before risking a rollback of the declaration transaction."""
-        previous = cls._clock(db)
-        while True:
-            observed, invalid_through = previous
-            now = now_ms()
-            current = max(now, observed), observed if now < observed else invalid_through
-            if current == previous:
-                return now, invalid_through
-            update = db.execute("UPDATE installation_clock SET observed=?, invalid_through=? WHERE id=1", current)
-            if update.rowcount != 1:
-                raise sqlite3.OperationalError("Cannot record installation clock")
-            if not before_write:
-                return now, current[1]
+    def _time(cls, db):
+        observed, invalid_through = cls._clock(db)
+        now = now_ms()
+        if now < observed:
+            invalid_through = observed
+        if now != observed:
+            cls._save_clock(db, max(now, observed), invalid_through)
+        return now, invalid_through
+
+    @classmethod
+    @contextmanager
+    def _declaration_time(cls, db):
+        """Keep the first observation durable, then decide under the final write lock."""
+        cls._time(db)
+        db.commit()
+        db.execute("BEGIN IMMEDIATE")
+        now, invalid_through = cls._time(db)
+        try:
+            yield now, invalid_through
             db.commit()
+        except BaseException:
+            db.rollback()
             db.execute("BEGIN IMMEDIATE")
-            previous = cls._clock(db)
-            if previous == current:
-                return now, current[1]
+            observed, barrier = cls._clock(db)
+            if now > observed or invalid_through > barrier:
+                cls._save_clock(db, max(now, observed), max(invalid_through, barrier))
+            db.commit()
+            raise
 
     @contextmanager
     def _db(self, *, create=False):
@@ -319,8 +335,7 @@ class Installations:
             now = now_ms()
             if s["issuedAtMs"] > now or (not revoked and not entry.usable(now)):
                 raise PermissionError("Expired or unapproved release")
-        with self._db(create=True) as db:
-            now, rollback = self._time(db, before_write=True)
+        with self._db(create=True) as db, self._declaration_time(db) as (now, rollback):
             prior = self._read(db, s["host"], principal, history=True)
             record = _replacement(prior, entry, now, rollback)
             if self._principal() != principal:

@@ -3,16 +3,15 @@
 from dataclasses import replace
 from uuid import uuid4
 
-from mobe.core.app.composition import harness_launch_projection
 from mobe.core.app.composition.cells import nudge_member_reconcile
-from mobe.core.app.lifecycle_manager import LifecycleKind, LifecycleOperation, LifecycleState
+from mobe.core.app.lifecycle_manager import LifecycleOperation
 from mobe.kernel import HarnessLaunchSpec
 
 from ..access import approved, denied, local_subject
 from ..selection import Selections
 from . import authorize
 from .handover import finish
-from .source import current_launch, guarded, source_for, unavailable
+from .source import completed_launch, current_launch, guarded, source_for, unavailable
 
 
 def _process(app, subject, version):
@@ -106,23 +105,10 @@ def _recover_launch(app, store, agent, choice):
     row, token = current_launch(app, agent.actor, for_change=True)
     if not row or row.status == "stopped":
         return None
-    pending = store.pending_launch(choice)
-    binding = app._agent_liveness.binding(agent.uri)
-    launch = pending or (binding and binding.operation_id)
-    if (not launch or not token or row.status != "running" or row.connector_version != choice.version
-            or (binding and binding.operation_id and binding.operation_id != launch)):
+    if row.status != "running":
         raise unavailable()
-    journal = app._state_persistence.settled_journal
-    resume = journal.load(launch)
-    target = resume.target
-    if (resume.operation_id != launch or resume.kind != LifecycleKind.RESUME
-            or journal.result(launch).state != LifecycleState.COMPLETED
-            or target.actor != agent.uri or target.agent_name != agent.actor
-            or target.expected_entity_token != agent.entity_token or resume.observed_entity_token != agent.entity_token
-            or harness_launch_projection(row) != replace(target.harness, session_ref=target.harness.session_ref or row.session_ref)
-            or journal.forward_resource_token(launch, "harness.ensure") != token):
-        raise unavailable()
-    assignment, login, _ = approved(app, agent, row)
+    pending = completed_launch(app, store, agent, choice, row, token)
+    assignment, login, _ = approved(app, agent, row, launching=True)
     if (assignment != choice.intent.proposed or current_launch(app, agent.actor, for_change=True) != (row, token)
             or local_subject(app, app.agents.get(agent.actor)) != (choice.intent.subject, login)):
         raise unavailable()

@@ -7,8 +7,11 @@ import sqlite3
 
 from mobe.core.app.bootstrap.names import require_agent_name_available
 from mobe.core.app.composition import harness_launch_projection
+from mobe.core.app.lifecycle_manager import LifecycleKind, LifecycleState
 from mobe.core.app.terminals import terminal_errors
-from mobe.core.app.terminals.members import interrupted_connector, launch_resource_token, member_supervisor
+from mobe.core.app.terminals.members import (
+    interrupted_connector, launch_resource_token, member_supervisor, resumed_terminal_id,
+)
 from mobe.core.app.terminals.supervisor.environment import validate_hc_socket_paths
 from mobe.core.domain.cells.interface import attached_earlier
 from mobe.core.runtime.harness import external_protocol as protocol
@@ -147,6 +150,48 @@ def current_launch(app, name, *, for_change=False):
     return row, token
 
 
+def completed_launch(app, store, agent, choice, row, token):
+    """Require the exact completed resume before repairing or withdrawing an unmarked launch."""
+    pending = store.pending_launch(choice)
+    binding = app._agent_liveness.binding(agent.uri)
+    launch = pending or (binding and binding.operation_id)
+    if (not launch or not token or row.harness != "external" or row.connector_version != choice.version
+            or (binding and binding.operation_id and binding.operation_id != launch)):
+        raise unavailable()
+    journal = app._state_persistence.settled_journal
+    resume = journal.load(launch)
+    target = resume.target
+    if (resume.operation_id != launch or resume.kind != LifecycleKind.RESUME
+            or journal.result(launch).state != LifecycleState.COMPLETED
+            or target.actor != agent.uri or target.agent_name != agent.actor
+            or target.expected_entity_token != agent.entity_token or resume.observed_entity_token != agent.entity_token
+            or harness_launch_projection(row) != replace(target.harness, session_ref=target.harness.session_ref or row.session_ref)
+            or journal.forward_resource_token(launch, "harness.ensure") != token):
+        raise unavailable()
+    return pending
+
+
+def _connector_digest(app, agent, row):
+    from mobe.core.app.composition.cells.member_rows.rows import live_member_digest
+
+    return live_member_digest(app, agent_id=agent.agent_id, member=agent.uri, live_spec=row,
+                              env_ref=None, policy_digest=None)
+
+
+def _verify_rejected_launch(app, store, agent, choice, row, token, live):
+    completed_launch(app, store, agent, choice, row, token)
+    if not live:
+        return
+    terminal, = live
+    digest = _connector_digest(app, agent, row)
+    owner = getattr(app, "_member_terminal_connector", None)
+    process = owner.communication(agent.uri) if owner else None
+    if (terminal.key != MemberTerminalKey(agent.agent_id, agent.actor, "tui") or terminal.spec_digest != digest
+            or terminal.launch_id != resumed_terminal_id(token, digest).hex
+            or (process and (process.token != token or process.observed != terminal))):
+        raise unavailable()
+
+
 def source_for(app, name, *, stopping=None, releasing=False):
     with terminal_errors():
         validate_hc_socket_paths(app.mobe_home)
@@ -163,7 +208,8 @@ def source_for(app, name, *, stopping=None, releasing=False):
     subject, login = local_subject(app, agent)
     if name != subject.member:
         raise denied()
-    choice = Selections(app.state_dir).get(subject)
+    store = Selections(app.state_dir)
+    choice = store.get(subject)
     if stopping and stopping != choice:
         raise denied()
     if choice and choice.phase == "stopping" and not stopping:
@@ -171,11 +217,15 @@ def source_for(app, name, *, stopping=None, releasing=False):
     version = stopping.intent.previous if stopping else (choice.version if choice else None)
     if row and row.pinned_owner not in (None, app.owner):
         raise denied()
+    rejected_launch = False
     if row and row.harness == "external":
         if not choice or row.connector_version != version:
             raise denied()
-        recovering_stop = choice.phase == "needs-recovery" and row.status == "stopped"
-        if not stopping and choice.phase != "external" and not recovering_stop:
+        if choice.phase == "needs-recovery":
+            rejected_launch = row.status != "stopped"
+            if rejected_launch and not releasing:
+                raise denied()
+        elif not stopping and choice.phase != "external":
             raise denied()
     live = current_terminals(app, agent)
     withdrawing = releasing or (stopping is not None and stopping.intent.target == "revoked")
@@ -183,6 +233,8 @@ def source_for(app, name, *, stopping=None, releasing=False):
     if live and (not row or row.headless or (row.status != "running" and not failed_connector) or not token
                  or row.harness != "codex" and any(r.key.role != "tui" for r in live)):
         raise unavailable()
+    if rejected_launch:
+        _verify_rejected_launch(app, store, agent, choice, row, token, live)
     release_proof = row and row.harness == "external" and (releasing or (stopping and has_release_key(stopping)))
     return Source(agent, subject, login, version, attached_earlier(agent),
                   row, token, live, [] if release_proof else _organizations(app, agent))
@@ -190,8 +242,6 @@ def source_for(app, name, *, stopping=None, releasing=False):
 
 def retired_connector(app, agent, choice, target, live):
     """Match the precise terminal observed at release, including after a daemon restart."""
-    from mobe.core.app.composition.cells.member_rows.rows import live_member_digest
-
     subject, login = local_subject(app, app.agents.get(agent.actor))
     token = dict(target.deactivate_fences).get("harness")
     if (not token or not target.retire_observed_harness or target.expected_entity_token != agent.entity_token
@@ -200,9 +250,7 @@ def retired_connector(app, agent, choice, target, live):
             or len(live) > 1 or (live and live[0].key != MemberTerminalKey(agent.agent_id, subject.member, "tui"))):
         raise unavailable()
     row = HarnessLaunchSpec.from_json(target.harness.to_payload(), "retired connector")
-    if live and live[0].spec_digest != live_member_digest(
-        app, agent_id=agent.agent_id, member=agent.uri, live_spec=row, env_ref=None, policy_digest=None,
-    ):
+    if live and live[0].spec_digest != _connector_digest(app, agent, row):
         raise unavailable()
     if has_release_key(choice):
         observed = Source(agent, subject, login, choice.intent.previous, False, row, token, live, [])
